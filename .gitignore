@@ -23,7 +23,7 @@ env/
 *.db
 *.duckdb
 *.duckdb.wal
-captures/*.pcap
+captures/
 reports/*.html
 reports/*.pdf
 missions/
