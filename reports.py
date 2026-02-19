@@ -1,0 +1,269 @@
+"""
+Aegis-6 Report Generation (#11)
+Generates HTML mission reports that can be saved or printed to PDF.
+"""
+
+import os
+import time
+import logging
+from datetime import datetime
+from typing import List, Dict, Optional
+
+from config import CONFIG
+from state import state
+from database import db_read
+from alerts_human import get_alert_info
+
+logger = logging.getLogger("aegis6.reports")
+
+
+def _reports_dir() -> str:
+    d = CONFIG["reports_dir"]
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def generate_report(title: str = None, notes: str = "") -> str:
+    """
+    Generate a full HTML mission report.
+    Returns the path to the saved HTML file.
+    """
+    now = datetime.now()
+    mission_name = ""
+    if state.active_mission:
+        mission_name = state.active_mission.name
+    if not title:
+        title = mission_name or f"Aegis-6 Report {now.strftime('%Y-%m-%d %H:%M')}"
+
+    # Gather data
+    uptime = time.time() - state.start_time
+    hours, rem = divmod(int(uptime), 3600)
+    mins, secs = divmod(rem, 60)
+    duration_str = f"{hours}h {mins}m {secs}s"
+
+    # Devices
+    devices = []
+    with state.lock:
+        for bssid, dev in state.device_history.items():
+            if bssid.startswith("deauth_"):
+                continue
+            devices.append({
+                "bssid": bssid,
+                "ssid": list(dev.ssids)[0] if dev.ssids else "",
+                "vendor": dev.vendor,
+                "security": dev.security,
+                "he_capable": dev.he_capable,
+                "mfp_capable": dev.mfp_capable,
+                "channels": sorted(dev.channels),
+                "frame_count": dev.frame_count,
+            })
+
+    # Alerts from DB
+    alert_rows = db_read(
+        "SELECT * FROM alerts ORDER BY timestamp DESC LIMIT 500"
+    )
+    alerts = []
+    for r in alert_rows:
+        info = get_alert_info(r[2])
+        alerts.append({
+            "timestamp": str(r[0]),
+            "bssid": r[1],
+            "type": r[2],
+            "severity": r[3],
+            "details": r[4],
+            "title": info["title"],
+            "icon": info["icon"],
+        })
+
+    # Mission notes from DB
+    note_rows = db_read("SELECT * FROM mission_logs ORDER BY timestamp DESC")
+    mission_notes = [{"timestamp": str(r[0]), "note": r[1]} for r in note_rows]
+
+    # GPS track
+    gps_points = []
+    with state.lock:
+        for tp in state.gps_track:
+            gps_points.append({"lat": tp.lat, "lon": tp.lon, "ts": tp.timestamp})
+
+    # Severity summary
+    sev_counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
+    for a in alerts:
+        sev_counts[a["severity"]] = sev_counts.get(a["severity"], 0) + 1
+
+    wifi6_count = sum(1 for d in devices if d["he_capable"])
+    open_count = sum(1 for d in devices if d["security"] == "OPEN")
+    no_mfp = sum(1 for d in devices if not d["mfp_capable"]
+                 and d["security"] not in ("OPEN", "WEP"))
+
+    # Build HTML
+    html = _build_report_html(
+        title=title,
+        generated_at=now.strftime("%Y-%m-%d %H:%M:%S"),
+        mission_name=mission_name,
+        duration=duration_str,
+        notes=notes,
+        devices=devices,
+        alerts=alerts,
+        mission_notes=mission_notes,
+        gps_points=gps_points,
+        sev_counts=sev_counts,
+        total_devices=len(devices),
+        wifi6_count=wifi6_count,
+        open_count=open_count,
+        no_mfp=no_mfp,
+        ble_count=len(state.ble_devices),
+    )
+
+    filename = f"report_{now.strftime('%Y%m%d_%H%M%S')}.html"
+    filepath = os.path.join(_reports_dir(), filename)
+    with open(filepath, "w", encoding="utf-8") as f:
+        f.write(html)
+
+    logger.info(f"Report generated: {filepath}")
+    return filepath
+
+
+def list_reports() -> List[dict]:
+    """List all generated reports."""
+    d = _reports_dir()
+    if not os.path.exists(d):
+        return []
+    reports = []
+    for f in sorted(os.listdir(d), reverse=True):
+        if f.endswith(".html"):
+            path = os.path.join(d, f)
+            reports.append({
+                "filename": f,
+                "size_kb": round(os.path.getsize(path) / 1024, 1),
+                "created_at": os.path.getmtime(path),
+            })
+    return reports
+
+
+def _build_report_html(**kw) -> str:
+    """Build the report HTML string."""
+    # Device table rows
+    dev_rows = ""
+    for d in kw["devices"]:
+        tags = ""
+        if d["he_capable"]:
+            tags += '<span class="tag t-wifi6">WiFi 6</span> '
+        if d["mfp_capable"]:
+            tags += '<span class="tag t-mfp">MFP</span> '
+        elif d["security"] not in ("OPEN", "WEP"):
+            tags += '<span class="tag t-nomfp">No MFP</span> '
+        if d["security"] == "OPEN":
+            tags += '<span class="tag t-open">OPEN</span> '
+
+        dev_rows += f"""<tr>
+            <td class="mono">{d['bssid']}</td>
+            <td>{d['ssid'] or '—'}</td>
+            <td>{d['vendor']}</td>
+            <td>{d['security']}</td>
+            <td>{','.join(str(c) for c in d['channels'])}</td>
+            <td>{tags}</td>
+            <td>{d['frame_count']}</td>
+        </tr>"""
+
+    # Alert rows
+    alert_rows = ""
+    for a in kw["alerts"][:100]:
+        sev_class = f"sev-{a['severity'].lower()}"
+        alert_rows += f"""<tr class="{sev_class}">
+            <td>{a['icon']}</td>
+            <td>{a['severity']}</td>
+            <td>{a['title']}</td>
+            <td class="mono">{a['bssid']}</td>
+            <td>{a['details']}</td>
+            <td>{a['timestamp']}</td>
+        </tr>"""
+
+    # Notes
+    note_items = ""
+    for n in kw["mission_notes"]:
+        note_items += f"<li><strong>{n['timestamp']}</strong>: {n['note']}</li>"
+
+    sc = kw["sev_counts"]
+
+    return f"""<!DOCTYPE html>
+<html><head><meta charset="UTF-8">
+<title>{kw['title']} — Aegis-6 Report</title>
+<style>
+*{{box-sizing:border-box;margin:0;padding:0}}
+body{{font-family:-apple-system,system-ui,sans-serif;background:#fff;color:#1a1a2e;padding:40px;max-width:1100px;margin:0 auto;font-size:14px}}
+h1{{font-size:1.8em;margin-bottom:4px;color:#1a1a2e}}
+h2{{font-size:1.2em;margin:24px 0 12px;padding-bottom:6px;border-bottom:2px solid #6366f1;color:#6366f1}}
+h3{{font-size:1em;margin:16px 0 8px;color:#444}}
+.subtitle{{color:#666;font-size:.9em;margin-bottom:24px}}
+.stats{{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin:20px 0}}
+.stat{{text-align:center;padding:16px;border-radius:8px;border:1px solid #e2e8f0}}
+.stat-val{{font-size:1.8em;font-weight:700}}
+.stat-label{{font-size:.75em;color:#666;margin-top:4px}}
+.sev-crit{{color:#dc2626}}.sev-high{{color:#ea580c}}.sev-med{{color:#2563eb}}.sev-low{{color:#64748b}}
+table{{width:100%;border-collapse:collapse;margin:12px 0;font-size:.85em}}
+th{{text-align:left;padding:8px;border-bottom:2px solid #e2e8f0;color:#64748b;font-weight:600}}
+td{{padding:6px 8px;border-bottom:1px solid #f1f5f9}}
+tr:hover td{{background:#f8fafc}}
+.mono{{font-family:monospace;font-size:.85em}}
+.tag{{display:inline-block;padding:1px 6px;border-radius:4px;font-size:.7em;font-weight:600;margin:1px}}
+.t-wifi6{{background:#7c3aed;color:#fff}}.t-mfp{{background:#16a34a;color:#fff}}
+.t-nomfp{{background:#f59e0b;color:#000}}.t-open{{background:#dc2626;color:#fff}}
+.sev-critical td{{background:#fef2f2}}.sev-high td{{background:#fff7ed}}
+.summary-box{{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:16px;margin:16px 0}}
+.exec-summary{{font-size:1em;line-height:1.6}}
+ul{{padding-left:20px;margin:8px 0}}
+li{{margin:4px 0}}
+@media print{{body{{padding:20px}}.no-print{{display:none}}}}
+.print-btn{{background:#6366f1;color:#fff;border:none;padding:8px 20px;border-radius:6px;cursor:pointer;font-size:.9em;margin:20px 0}}
+.print-btn:hover{{background:#4f46e5}}
+.footer{{margin-top:40px;padding-top:16px;border-top:1px solid #e2e8f0;color:#94a3b8;font-size:.8em;text-align:center}}
+</style></head><body>
+
+<div class="no-print">
+    <button class="print-btn" onclick="window.print()">🖨 Print / Save as PDF</button>
+</div>
+
+<h1>⚡ {kw['title']}</h1>
+<div class="subtitle">
+    Generated: {kw['generated_at']} | Duration: {kw['duration']}
+    {f" | Mission: {kw['mission_name']}" if kw['mission_name'] else ""}
+</div>
+
+<h2>Executive Summary</h2>
+<div class="summary-box exec-summary">
+    Aegis-6 monitored the wireless environment for <strong>{kw['duration']}</strong>,
+    detecting <strong>{kw['total_devices']}</strong> WiFi devices
+    and <strong>{kw['ble_count']}</strong> BLE devices.
+    <strong>{sc['CRITICAL']}</strong> critical and <strong>{sc['HIGH']}</strong> high-severity
+    alerts were generated.
+    {f"<strong>{kw['wifi6_count']}</strong> devices support WiFi 6." if kw['wifi6_count'] else ""}
+    {f"<strong>{kw['open_count']}</strong> open (unsecured) networks detected." if kw['open_count'] else ""}
+    {f"<strong>{kw['no_mfp']}</strong> secured APs lack Management Frame Protection." if kw['no_mfp'] else ""}
+</div>
+
+<div class="stats">
+    <div class="stat"><div class="stat-val">{kw['total_devices']}</div><div class="stat-label">WiFi Devices</div></div>
+    <div class="stat"><div class="stat-val">{kw['ble_count']}</div><div class="stat-label">BLE Devices</div></div>
+    <div class="stat"><div class="stat-val sev-crit">{sc['CRITICAL']}</div><div class="stat-label">Critical</div></div>
+    <div class="stat"><div class="stat-val sev-high">{sc['HIGH']}</div><div class="stat-label">High</div></div>
+    <div class="stat"><div class="stat-val sev-med">{sc['MEDIUM']+sc['LOW']}</div><div class="stat-label">Med / Low</div></div>
+</div>
+
+<h2>Security Alerts</h2>
+{f'<table><thead><tr><th></th><th>Severity</th><th>Alert</th><th>Device</th><th>Details</th><th>Time</th></tr></thead><tbody>{alert_rows}</tbody></table>' if alert_rows else '<p style="color:#64748b">No alerts recorded.</p>'}
+
+<h2>Device Inventory ({kw['total_devices']})</h2>
+<table><thead><tr>
+    <th>BSSID</th><th>SSID</th><th>Vendor</th><th>Security</th><th>Channels</th><th>Tags</th><th>Frames</th>
+</tr></thead><tbody>{dev_rows}</tbody></table>
+
+<h2>Operator Notes</h2>
+{f'<ul>{note_items}</ul>' if note_items else '<p style="color:#64748b">No notes recorded.</p>'}
+
+{f'<h2>Additional Notes</h2><div class="summary-box">{kw["notes"]}</div>' if kw.get('notes') else ''}
+
+<div class="footer">
+    Aegis-6 Enterprise — WiFi 6 + BLE Threat Detection<br>
+    Report generated automatically. For internal use only.
+</div>
+</body></html>"""

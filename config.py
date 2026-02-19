@@ -1,0 +1,157 @@
+"""
+Aegis-6 Configuration — loads from aegis6.yaml if present, else defaults.
+"""
+
+import os
+import logging
+
+logger = logging.getLogger("aegis6.config")
+
+DEFAULTS = {
+    # WiFi - primary
+    "wifi_interface": "wlan1mon",
+    "wifi_phy": "wlan1",
+    # WiFi - optional 6GHz
+    "wifi_interface_6g": None,
+    "wifi_phy_6g": None,
+    "hop_interval": 0.3,
+    "channels_2g": [1, 6, 11],
+    "channels_5g": [36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112,
+                    116, 120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161, 165],
+    "channels_6g": [1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 45, 49, 53, 57, 61],
+    "enable_6g": True,
+
+    # Adaptive dwell
+    "adaptive_dwell": True,
+    "min_dwell": 0.1,
+    "max_dwell": 1.0,
+    "dwell_decay": 0.95,
+
+    # BLE
+    "ble_interface": "hci0",
+    "ble_enabled": True,
+    "ble_scan_duration": 5.0,
+
+    # BLE RPA Resolution
+    "ble_rpa_enabled": True,
+    "irk_resolve_on_scan": True,
+
+    # btrpa-scan Integration
+    "btrpa_scan_path": "",
+    "btrpa_scan_primary": False,
+    "btrpa_gui_port": 8089,
+    "btrpa_gui_host": "0.0.0.0",
+    "btrpa_environment": "outdoor",
+    "btrpa_rssi_window": 5,
+    "btrpa_alert_within": 0.0,
+    "btrpa_active_scan": False,
+    "btrpa_extra_args": [],
+
+    # Detection thresholds
+    "deauth_threshold": 50,
+    "deauth_window": 10,
+    "burst_threshold": 55,
+    "jitter_threshold": 12.0,
+    "exfil_volume_threshold": 500000,
+    "exfil_volume_window": 60,
+    "exfil_timing_burst_count": 20,
+    "exfil_timing_burst_window": 2.0,
+
+    # Chain detection
+    "correlation_window": 60,
+    "correlation_threshold": 0.7,
+    "distributed_burst_window": 5.0,
+    "distributed_burst_threshold": 50000,
+    "p2p_session_timeout": 300,
+
+    # Alert rate limiting
+    "alert_cooldown": 30,
+
+    # Audio alerts
+    "audio_alerts": True,
+
+    # Countermeasures
+    "deauth_response_count": 5,
+
+    # Storage
+    "db_path": "aegis6_recon.db",
+    "oui_path": "oui.txt",
+    "pcap_dir": "captures",
+    "db_batch_interval": 2.0,
+    "db_batch_size": 100,
+
+    # PCAP rotation
+    "pcap_max_size_mb": 100,
+    "pcap_max_duration_sec": 3600,
+
+    # GPS
+    "gps_enabled": True,
+    "gps_track_interval": 5.0,
+
+    # Missions & profiles
+    "missions_dir": "missions",
+    "reports_dir": "reports",
+    "active_mission": None,
+
+    # Baseline
+    "baseline_dir": "baselines",
+
+    # Map - tile server (use local for offline)
+    "map_tile_url": "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+    "map_tile_attribution": "&copy; OpenStreetMap contributors",
+    "map_default_zoom": 17,
+
+    # Web
+    "web_host": "0.0.0.0",
+    "web_port": 5000,
+
+    # Setup
+    "setup_complete": False,
+
+    # Webhook
+    "alert_webhook": None,
+
+    # Antenna Gain
+    "antenna_gain_dbi": 5.0,
+}
+
+
+def load_config() -> dict:
+    cfg = dict(DEFAULTS)
+    yaml_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aegis6.yaml")
+
+    if os.path.exists(yaml_path):
+        try:
+            import yaml
+            with open(yaml_path, "r") as f:
+                user_cfg = yaml.safe_load(f) or {}
+            cfg.update(user_cfg)
+            logger.info(f"Loaded config from {yaml_path}")
+        except ImportError:
+            logger.warning("PyYAML not installed — using defaults")
+        except Exception as e:
+            logger.error(f"Config load error: {e}")
+    else:
+        logger.info("No aegis6.yaml — using defaults")
+
+    return cfg
+
+
+def save_config(cfg: dict):
+    """Save config to aegis6.yaml."""
+    yaml_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aegis6.yaml")
+    try:
+        import yaml
+        with open(yaml_path, "w") as f:
+            yaml.dump(cfg, f, default_flow_style=False, sort_keys=False)
+        logger.info(f"Config saved to {yaml_path}")
+        return True
+    except ImportError:
+        logger.warning("PyYAML not installed — cannot save config")
+        return False
+    except Exception as e:
+        logger.error(f"Config save error: {e}")
+        return False
+
+
+CONFIG = load_config()

@@ -1,0 +1,173 @@
+"""
+Aegis-6 Global Runtime State
+All shared mutable state lives here. Thread-safe access via state.lock.
+"""
+import time
+import threading
+import logging
+from queue import Queue
+from typing import Dict, Set, Tuple, Optional, List, Callable
+from collections import defaultdict, deque
+from models import (
+    DeviceState, BLEDevice, AlertRecord, P2PSession,
+    ChainCandidate, MACFingerprint,
+)
+
+logger = logging.getLogger("aegis6.state")
+
+
+class GlobalState:
+    def __init__(self):
+        # ── Thread lock ──────────────────────────────────────────
+        self.lock = threading.Lock()
+
+        # ── Shutdown event ───────────────────────────────────────
+        self.shutdown = threading.Event()
+        self.start_time: float = time.time()
+
+        # ── Device tracking (in-memory) ──────────────────────────
+        self.device_history: Dict[str, DeviceState] = {}
+        self.hidden_ssid_map: Dict[str, str] = {}
+        self.deauth_tracker: Dict[str, Tuple[int, float]] = {}
+        self.probe_tracker: Dict[str, Set[str]] = defaultdict(set)
+        self.pmkid_attempts: Dict[str, int] = defaultdict(int)
+        self.ble_devices: Dict[str, BLEDevice] = {}
+
+        # ── SSID tracking ────────────────────────────────────────
+        # FIX #5: Removed dead `ssid_map`. Only `ssid_bssid_map` is used
+        # (by wifi_handler and rules_engine._eval_evil_twin).
+        self.ssid_bssid_map: Dict[str, set] = defaultdict(set)
+
+        # ── Authorized devices (loaded from DB at init) ──────────
+        self.authorized_devices: Set[str] = set()
+
+        # ── Write queue — ALL DB writes go through this ──────────
+        self.write_queue: Queue = Queue()
+
+        # ── Legacy queues (drain into write_queue in batch writer)
+        self.signal_queue: Queue = Queue()
+        self.alert_queue: Queue = Queue()
+
+        # ── Correlation / chain detection ────────────────────────
+        self.correlation_engine = None
+        self.burst_detector = None
+        self.chain_candidates: Dict[Tuple, ChainCandidate] = {}
+        self.reported_chains: Set[Tuple] = set()
+        # FIX #4: Use deque of dicts so rules_engine._eval_chain_correlation
+        # can iterate with .get("devices"), .get("correlation_score").
+        # correlation.py _report_chain should append dicts here.
+        self.detected_chains: deque = deque(maxlen=200)
+        self.p2p_sessions: Dict[Tuple[str, str], P2PSession] = {}
+        self.p2p_graph: Dict[str, Set[str]] = defaultdict(set)
+
+        # ── Rules engine reference ───────────────────────────────
+        self.rules_engine = None
+
+        # ── Sensor state ─────────────────────────────────────────
+        self.current_channel: int = 1
+        self.current_channel_6g: int = 0
+        self.channel_activity: Dict[int, float] = defaultdict(float)
+        self.gps_cache: Dict = {
+            "lat": 0.0, "lon": 0.0, "alt": 0.0,
+            "speed": 0.0, "heading": 0.0,
+            "mode": 0, "timestamp": 0,
+        }
+        self.oui_db: Dict[str, str] = {}
+        self.monitor_mode_active: bool = False
+        self.monitor_mode_6g_active: bool = False
+        self.ble_active: bool = False
+
+        # ── PCAP recording ───────────────────────────────────────
+        self.pcap_writer = None
+        self.pcap_active: bool = False
+        self.pcap_file: Optional[str] = None
+
+        # ── Countermeasures ──────────────────────────────────────
+        self.countermeasures_active: bool = False
+        self.attack_sources: Set[str] = set()
+
+        # ── Hardware status ──────────────────────────────────────
+        self.hw_status: Dict = {}
+        self.service_status: Dict[str, Dict] = {}
+        self.active_baseline = None
+        self.setup_complete: bool = False
+
+        # ── Mission ──────────────────────────────────────────────
+        self.active_mission = None
+
+        # ── GPS track log ────────────────────────────────────────
+        # FIX #2: Bounded deque instead of unbounded list.
+        # 17,280 = 24h at 5s intervals. Keeps ~24h of track data.
+        self.gps_track: deque = deque(maxlen=20000)
+
+        # ── Recent alerts (in-memory ring for dashboard + risk scoring)
+        # FIX #1: Use deque(maxlen=) for atomic bounded append.
+        # No manual trim needed — deque auto-evicts from the left.
+        self.recent_alerts: deque = deque(maxlen=500)
+
+        # ── Alert cooldowns for emit_alert ───────────────────────
+        self._alert_cooldowns: Dict[str, float] = {}
+
+        # ── Alert callbacks (registered at startup, e.g. notifications)
+        self._alert_callbacks: List[Callable] = []
+
+        # ── MAC fingerprinting / clustering ──────────────────────
+        self.mac_fingerprints: Dict[str, MACFingerprint] = {}
+        self.mac_clusters: Dict[str, set] = defaultdict(set)
+        self.bss_colors: Dict[int, set] = defaultdict(set)
+
+        # ── BLE RPA Resolution ───────────────────────────────────
+        self.btrpa_bridge = None  # Initialized in main.py via btrpa_bridge.BtrpaBridge
+        # FIX #3: Bounded deque — no manual trim needed, thread-safe append.
+        self.rpa_resolve_log: deque = deque(maxlen=100)
+
+    # ── Alert helper ─────────────────────────────────────────────
+
+    def emit_alert(self, anomaly_type: str, bssid: str, severity: str,
+                   details: str = "", cooldown: float = 30.0):
+        """
+        Thread-safe alert emission with per-type+bssid cooldown.
+        Pushes to alert_queue, then fires registered callbacks
+        (webhook, audio, etc.).
+        """
+        key = f"{anomaly_type}:{bssid}"
+        now = time.time()
+
+        with self.lock:
+            last = self._alert_cooldowns.get(key, 0)
+            if now - last < cooldown:
+                return  # Still in cooldown
+            self._alert_cooldowns[key] = now
+
+        alert = AlertRecord(
+            timestamp=now,
+            bssid=bssid,
+            anomaly_type=anomaly_type,
+            severity=severity,
+            details=details,
+        )
+        self.alert_queue.put(alert)
+        # FIX #1: deque(maxlen=500) auto-evicts — no manual trim.
+        self.recent_alerts.append(alert)
+
+        # ── Fire registered callbacks ────────────────────────
+        for cb in self._alert_callbacks:
+            try:
+                cb(anomaly_type, bssid, severity, details)
+            except Exception as e:
+                # FIX #6: Log callback failures instead of silent swallow
+                logger.warning(f"Alert callback error: {e}")
+
+    # ── Debug repr ───────────────────────────────────────────────
+    # FIX #9: Quick status for debugging
+
+    def __repr__(self) -> str:
+        uptime = int(time.time() - self.start_time)
+        return (
+            f"<GlobalState devices={len(self.device_history)} "
+            f"ble={len(self.ble_devices)} alerts={len(self.recent_alerts)} "
+            f"uptime={uptime}s monitor={'ON' if self.monitor_mode_active else 'OFF'}>"
+        )
+
+
+state = GlobalState()

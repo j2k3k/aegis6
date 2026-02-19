@@ -1,0 +1,504 @@
+"""
+Aegis-6 Enterprise — WiFi 6 + BLE Threat Detection
+Entry point. Starts all background threads and the web server.
+
+Resilient startup: boots even when hardware, packages, or OS features
+are unavailable. Dashboard always launches; degraded subsystems are
+reported via state.service_status and the dashboard UI.
+"""
+import os
+import sys
+import signal
+import platform
+import threading
+import time
+import logging
+from config import CONFIG
+from state import state
+
+logger = logging.getLogger("aegis6")
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
+    datefmt="%H:%M:%S",
+)
+
+IS_WINDOWS = platform.system() == "Windows"
+IS_ROOT = True  # Will be checked properly below
+
+
+# ══════════════════════════════════════════════════════════════════
+#  Safe imports — each returns (module_or_func, error_string)
+# ══════════════════════════════════════════════════════════════════
+
+def _safe_import(description, import_fn):
+    """Try an import; return (result, None) or (None, error_msg)."""
+    try:
+        return import_fn(), None
+    except ImportError as e:
+        return None, f"{description}: missing package — {e}"
+    except Exception as e:
+        return None, f"{description}: import error — {e}"
+
+
+# ══════════════════════════════════════════════════════════════════
+#  Signal Handler — Graceful Shutdown
+# ══════════════════════════════════════════════════════════════════
+
+_shutdown_requested = False
+
+
+def _signal_handler(signum, frame):
+    global _shutdown_requested
+    sig_name = signal.Signals(signum).name
+    if _shutdown_requested:
+        logger.warning(f"Second {sig_name} — forcing exit")
+        sys.exit(1)
+    _shutdown_requested = True
+    logger.info(f"\n{sig_name} received — shutting down gracefully...")
+    state.shutdown.set()
+
+def patch_main_shutdown():
+    """
+    Add this to the shutdown sequence in main.py, 
+    before state.shutdown.set() or in _signal_handler:
+    """
+    # Stop btrpa live scanner if running
+    bridge = getattr(state, 'btrpa_bridge', None)
+    if bridge and bridge.live_scanner.running:
+        logger.info("Stopping btrpa live scanner...")
+        bridge.stop_live_scanner()
+
+# ══════════════════════════════════════════════════════════════════
+#  Thread Monitor
+# ══════════════════════════════════════════════════════════════════
+
+_tracked_threads: list = []
+
+
+def _thread_monitor():
+    """Periodically check if critical threads are still alive."""
+    while not state.shutdown.is_set():
+        state.shutdown.wait(30)
+        if state.shutdown.is_set():
+            break
+        for name, thread in _tracked_threads:
+            if not thread.is_alive():
+                logger.error(f"Thread '{name}' has died!")
+                with state.lock:
+                    state.service_status[name] = {
+                        "status": "dead",
+                        "reason": "Thread exited unexpectedly",
+                    }
+
+
+# ══════════════════════════════════════════════════════════════════
+#  Safe Thread Launcher
+# ══════════════════════════════════════════════════════════════════
+
+def _safe_thread_target(name, target):
+    """Wrapper that catches exceptions in thread targets and updates status."""
+    def wrapper():
+        try:
+            with state.lock:
+                state.service_status[name] = {"status": "running", "reason": ""}
+            target()
+        except Exception as e:
+            logger.error(f"Thread '{name}' crashed: {e}")
+            with state.lock:
+                state.service_status[name] = {
+                    "status": "crashed",
+                    "reason": str(e),
+                }
+    return wrapper
+
+
+# ══════════════════════════════════════════════════════════════════
+#  Web Server
+# ══════════════════════════════════════════════════════════════════
+
+_web_server = None
+
+
+def start_web_server():
+    """Start web server in current thread. Blocks until shutdown."""
+    global _web_server
+
+    try:
+        from web import create_app
+    except ImportError as e:
+        logger.error(f"Cannot start web server: {e}")
+        return
+
+    app = create_app()
+    host = CONFIG.get("web_host", "0.0.0.0")
+    port = CONFIG.get("web_port", 5000)
+
+    try:
+        from waitress import create_server
+        _web_server = create_server(app, host=host, port=port, threads=4)
+        logger.info(f"Dashboard (Waitress): http://{host}:{port}")
+        _web_server.run()
+    except ImportError:
+        logger.warning(
+            "Waitress not installed — using Flask dev server. "
+            "Install with: pip install waitress"
+        )
+        logger.info(f"Dashboard (dev): http://{host}:{port}")
+        app.run(host=host, port=port, threaded=True, use_reloader=False)
+
+
+def stop_web_server():
+    """Stop the web server if it's a Waitress server."""
+    global _web_server
+    if _web_server is not None:
+        try:
+            _web_server.close()
+        except Exception:
+            pass
+
+
+# ══════════════════════════════════════════════════════════════════
+#  Main
+# ══════════════════════════════════════════════════════════════════
+
+def main():
+    global IS_ROOT
+
+    # ── Register signal handlers ─────────────────────────────────
+    signal.signal(signal.SIGINT, _signal_handler)
+    if hasattr(signal, 'SIGTERM'):
+        signal.signal(signal.SIGTERM, _signal_handler)
+
+    logger.info("=" * 60)
+    logger.info("  Aegis-6 Enterprise — WiFi6 + BLE Threat Detection")
+    logger.info("  Rules Engine + Chain Detection")
+    logger.info("=" * 60)
+
+    # ── Initialize service status tracker ────────────────────────
+    if not hasattr(state, 'service_status'):
+        state.service_status = {}
+
+    # ── Platform-aware privilege check ───────────────────────────
+    if IS_WINDOWS:
+        # On Windows we can't do raw sockets for WiFi sniffing,
+        # but the dashboard and analysis features still work.
+        IS_ROOT = True  # No equivalent check; user gets warned below
+        logger.warning(
+            "Running on Windows — WiFi monitor mode, BLE scanning, "
+            "and GPS serial access are unavailable. "
+            "Dashboard and analysis features will work normally."
+        )
+        state.service_status["Platform"] = {
+            "status": "degraded",
+            "reason": "Windows: hardware capture unavailable",
+        }
+    else:
+        try:
+            IS_ROOT = os.geteuid() == 0
+        except AttributeError:
+            IS_ROOT = False
+
+        if not IS_ROOT:
+            logger.warning(
+                "Not running as root — WiFi monitor mode and some "
+                "hardware features will be unavailable. Run with sudo "
+                "for full functionality."
+            )
+            state.service_status["Privileges"] = {
+                "status": "degraded",
+                "reason": "Not running as root (sudo required for full features)",
+            }
+
+    # ── Initialize database ──────────────────────────────────────
+    try:
+        from database import init_db
+        init_db()
+        state.service_status["Database"] = {"status": "running", "reason": ""}
+    except Exception as e:
+        logger.error(f"Database init failed: {e}")
+        state.service_status["Database"] = {
+            "status": "down",
+            "reason": str(e),
+        }
+
+    # ── Load OUI vendor database ─────────────────────────────────
+    try:
+        from oui import load_oui_database
+        load_oui_database()
+    except Exception as e:
+        logger.warning(f"OUI database load failed (vendor names unavailable): {e}")
+
+    # ── Create required directories ──────────────────────────────
+    for d in [CONFIG.get("pcap_dir", "captures"),
+              CONFIG.get("missions_dir", "missions"),
+              CONFIG.get("reports_dir", "reports"),
+              CONFIG.get("baseline_dir", "baselines")]:
+        os.makedirs(d, exist_ok=True)
+
+    # ── Hardware auto-detection (non-fatal) ──────────────────────
+    try:
+        from hardware_detect import get_hardware_status, run_auto_setup
+        if not CONFIG.get("setup_complete"):
+            logger.info("First run — auto-detecting hardware...")
+            result = run_auto_setup()
+            for change in result.get("changes", []):
+                logger.info(f"  {change}")
+        else:
+            hw = get_hardware_status()
+            n_wifi = len(hw.get("wifi_adapters", []))
+            n_ble = len(hw.get("ble_interfaces", []))
+            logger.info(
+                f"Hardware: {n_wifi} WiFi adapter(s), {n_ble} BLE, "
+                f"GPS: {'yes' if hw.get('gps', {}).get('found') else 'no'}, "
+                f"Antenna: {hw.get('antenna', {}).get('name', '?')}"
+            )
+    except Exception as e:
+        logger.warning(f"Hardware detection failed (continuing with defaults): {e}")
+        state.service_status["HardwareDetect"] = {
+            "status": "down",
+            "reason": str(e),
+        }
+
+    # ── Initialize btrpa-scan bridge ────────────────────────────────
+    # Always try to init — it handles graceful fallback internally.
+    # This replaces the old rpa_resolver / IRKManager init.
+    try:
+        from btrpa_bridge import BtrpaBridge
+        state.btrpa_bridge = BtrpaBridge()
+
+        if state.btrpa_bridge.available:
+            irk_count = len(state.btrpa_bridge.irks)
+            is_primary = state.btrpa_bridge.is_primary
+            logger.info(
+                f"btrpa-scan bridge: {irk_count} known IRKs, "
+                f"resolution active, primary={'yes' if is_primary else 'no'}"
+            )
+            state.service_status["btrpa-scan"] = {
+                "status": "running",
+                "reason": f"{irk_count} IRKs loaded" + (
+                    ", primary BLE scanner" if is_primary else ""
+                ),
+            }
+        else:
+            # Bridge loaded but btrpa-scan not found on disk
+            script_found = state.btrpa_bridge.live_scanner._find_script() is not None
+            if script_found:
+                # Script exists but module didn't load (maybe missing deps)
+                logger.info("btrpa-scan found but module didn't load — "
+                            "check btrpa-scan dependencies")
+                state.service_status["btrpa-scan"] = {
+                    "status": "degraded",
+                    "reason": "Script found but module failed to load. "
+                              "Run: pip install -r btrpa-scan/requirements.txt",
+                    "install_hint": "pip install -r btrpa-scan/requirements.txt",
+                }
+            else:
+                logger.info(
+                    "btrpa-scan not installed — BLE RPA resolution and "
+                    "radar/map features unavailable. Install for enhanced BLE: "
+                    "git clone https://github.com/HackingDave/btrpa-scan.git"
+                )
+                state.service_status["btrpa-scan"] = {
+                    "status": "unavailable",
+                    "reason": "Not installed. Provides BLE radar/map, RPA resolution, "
+                              "and proximity alerts.",
+                    "install_hint": "git clone https://github.com/HackingDave/btrpa-scan.git && "
+                                    "pip install -r btrpa-scan/requirements.txt",
+                    "install_url": "https://github.com/HackingDave/btrpa-scan",
+                }
+    except ImportError:
+        logger.warning("btrpa_bridge module not found — RPA features disabled")
+        state.btrpa_bridge = None
+        state.service_status["btrpa-scan"] = {
+            "status": "unavailable",
+            "reason": "btrpa_bridge.py missing from project",
+        }
+    except Exception as e:
+        logger.error(f"btrpa-scan bridge init error: {e}")
+        state.btrpa_bridge = None
+        state.service_status["btrpa-scan"] = {
+            "status": "down",
+            "reason": str(e),
+        }
+
+    # ── Initialize correlation engines ───────────────────────────
+    try:
+        from correlation import CorrelationEngine, DistributedBurstDetector
+        state.correlation_engine = CorrelationEngine()
+        state.burst_detector = DistributedBurstDetector()
+        logger.info("Correlation engine initialized")
+    except Exception as e:
+        logger.warning(f"Correlation engine unavailable: {e}")
+        state.service_status["Correlation"] = {
+            "status": "down",
+            "reason": str(e),
+        }
+
+    # ── Initialize rules engine ──────────────────────────────────
+    try:
+        from rules_engine import RulesEngine
+        state.rules_engine = RulesEngine()
+        logger.info(f"Rules engine: {len(state.rules_engine.rules)} rules loaded")
+    except Exception as e:
+        logger.warning(f"Rules engine unavailable: {e}")
+        state.service_status["RulesEngine"] = {
+            "status": "down",
+            "reason": str(e),
+        }
+
+    # ── Register notification callback ───────────────────────────
+    try:
+        from notifications import dispatch_alert
+        state._alert_callbacks.append(
+            lambda atype, bssid, sev, details: dispatch_alert(
+                atype, bssid, sev, details, CONFIG
+            )
+        )
+        logger.info("Notification callbacks registered")
+    except Exception as e:
+        logger.warning(f"Notification system unavailable: {e}")
+
+    # ══════════════════════════════════════════════════════════════
+    #  Start background threads — each is individually optional
+    # ══════════════════════════════════════════════════════════════
+    thread_defs = []
+
+    # -- Database writer & memory pruner (always try) --
+    db_writer, db_err = _safe_import("database batch writer",
+        lambda: __import__("database", fromlist=["db_batch_writer", "memory_pruner"]))
+    if db_writer:
+        thread_defs.append(("DBWriter", db_writer.db_batch_writer))
+        thread_defs.append(("MemPruner", db_writer.memory_pruner))
+    else:
+        logger.warning(db_err)
+        state.service_status["DBWriter"] = {"status": "down", "reason": db_err}
+
+    # -- GPS poller --
+    gps_mod, gps_err = _safe_import("GPS handler",
+        lambda: __import__("gps_handler", fromlist=["gps_poller"]))
+    if gps_mod and not IS_WINDOWS:
+        thread_defs.append(("GPS", gps_mod.gps_poller))
+    elif IS_WINDOWS:
+        state.service_status["GPS"] = {
+            "status": "unavailable",
+            "reason": "GPS serial not supported on Windows",
+        }
+    elif gps_err:
+        logger.warning(gps_err)
+        state.service_status["GPS"] = {"status": "down", "reason": gps_err}
+
+    # -- WiFi sniffer & channel hopper --
+    wifi_mod, wifi_err = _safe_import("WiFi handler",
+        lambda: __import__("wifi_handler", fromlist=["channel_hopper", "wifi_sniffer"]))
+    if wifi_mod and IS_ROOT and not IS_WINDOWS:
+        thread_defs.append(("ChannelHop", wifi_mod.channel_hopper))
+        thread_defs.append(("WiFiSniffer", wifi_mod.wifi_sniffer))
+
+        # 6GHz dedicated threads if second adapter configured
+        if CONFIG.get("wifi_interface_6g"):
+            try:
+                from wifi_handler import channel_hopper_6g, wifi_sniffer_6g
+                thread_defs.append(("ChannelHop6G", channel_hopper_6g))
+                thread_defs.append(("WiFiSniffer6G", wifi_sniffer_6g))
+                logger.info(f"Dual-interface: 6GHz on {CONFIG['wifi_interface_6g']}")
+            except ImportError:
+                logger.warning("6GHz handler functions not found")
+    else:
+        reason = wifi_err or ("Windows" if IS_WINDOWS else "Not root")
+        logger.warning(f"WiFi sniffing unavailable: {reason}")
+        state.service_status["WiFiSniffer"] = {"status": "unavailable", "reason": reason}
+        state.service_status["ChannelHop"] = {"status": "unavailable", "reason": reason}
+
+    # -- BLE scanner --
+    if CONFIG.get("ble_enabled", True) and not IS_WINDOWS:
+        ble_mod, ble_err = _safe_import("BLE handler",
+            lambda: __import__("ble_handler", fromlist=["ble_scanner"]))
+        if ble_mod:
+            thread_defs.append(("BLEScanner", ble_mod.ble_scanner))
+        else:
+            logger.warning(ble_err)
+            state.service_status["BLEScanner"] = {"status": "down", "reason": ble_err}
+    elif IS_WINDOWS:
+        state.service_status["BLEScanner"] = {
+            "status": "unavailable",
+            "reason": "BLE scanning not supported on Windows",
+        }
+
+    # -- Rules engine evaluation loop --
+    if state.rules_engine:
+        thread_defs.append(("RulesEngine", state.rules_engine.evaluation_loop))
+
+    # ── Launch threads ───────────────────────────────────────────
+    for name, target in thread_defs:
+        wrapped = _safe_thread_target(name, target)
+        t = threading.Thread(target=wrapped, daemon=True, name=name)
+        t.start()
+        _tracked_threads.append((name, t))
+        logger.info(f"  ▸ {name}")
+
+    # ── Start thread monitor ─────────────────────────────────────
+    mon = threading.Thread(target=_thread_monitor, daemon=True, name="ThreadMonitor")
+    mon.start()
+
+    # ── Print service status summary ─────────────────────────────
+    _print_status_summary()
+
+    # ── Launch web server (ALWAYS — this is the dashboard) ───────
+    logger.info("-" * 60)
+    host = CONFIG.get("web_host", "0.0.0.0")
+    port = CONFIG.get("web_port", 5000)
+    logger.info(f"  Dashboard: http://{host}:{port}")
+    if CONFIG.get("setup_complete"):
+        logger.info("  Use System panel to manage monitor mode")
+    else:
+        logger.info("  Open browser to complete first-run setup")
+    logger.info("-" * 60)
+
+    web_thread = threading.Thread(target=start_web_server, daemon=True, name="WebServer")
+    web_thread.start()
+
+    # Main thread waits for shutdown signal
+    try:
+        while not state.shutdown.is_set():
+            state.shutdown.wait(timeout=1.0)
+    except KeyboardInterrupt:
+        state.shutdown.set()
+
+    bridge = getattr(state, 'btrpa_bridge', None)
+    if bridge and bridge.live_scanner.running:
+        bridge.stop_live_scanner()
+
+    # ── Graceful shutdown ────────────────────────────────────────
+    logger.info("Shutting down...")
+    stop_web_server()
+    logger.info("Waiting for threads to flush...")
+    time.sleep(2)
+    logger.info("Aegis-6 stopped.")
+
+
+def _print_status_summary():
+    """Log a summary of what's running and what's degraded/down."""
+    with state.lock:
+        statuses = dict(state.service_status)
+
+    down = {k: v for k, v in statuses.items() if v["status"] in ("down", "crashed")}
+    degraded = {k: v for k, v in statuses.items() if v["status"] in ("degraded", "unavailable")}
+
+    if not down and not degraded:
+        logger.info("All subsystems operational ✓")
+        return
+
+    if degraded:
+        logger.warning("Degraded subsystems:")
+        for name, info in degraded.items():
+            logger.warning(f"  ⚠ {name}: {info['reason']}")
+
+    if down:
+        logger.error("Down subsystems:")
+        for name, info in down.items():
+            logger.error(f"  ✗ {name}: {info['reason']}")
+
+
+if __name__ == "__main__":
+    main()

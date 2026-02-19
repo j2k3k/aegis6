@@ -1,0 +1,580 @@
+"""
+Aegis-6 Web API Routes
+All DB reads use read_only connections. All writes go through state.write_queue.
+"""
+import os
+import csv
+import time
+import logging
+from datetime import datetime
+from flask import jsonify, request, send_file
+from config import CONFIG
+from state import state
+from database import get_read_connection
+from oui import get_vendor
+from risk_scoring import score_all_devices, get_top_risks
+from system_control import (
+    stop_monitor_mode, stop_ble, get_system_status,
+    start_pcap_capture, stop_pcap_capture,
+)
+from hardware_detect import (
+    start_monitor_mode, start_ble,
+    get_hardware_status, detect_wifi_adapters, detect_ble_interfaces,
+    detect_gps_device, get_antenna_profiles, set_antenna_profile,
+    get_active_antenna, run_auto_setup,
+)
+
+logger = logging.getLogger("aegis6.routes")
+
+
+def register_routes(app):
+    """Register all API routes on the Flask app."""
+
+    # ── Live device data (from memory) ────────────────────────────
+
+    @app.route('/api/devices')
+    def api_devices():
+        now = time.time()
+        devices = []
+        with state.lock:
+            for bssid, dev in state.device_history.items():
+                if bssid.startswith("deauth_"):
+                    continue
+
+                # FIX #1: Return a single SSID string, not a set.
+                # Prefer last_ssid, fall back to first entry in ssids_probed.
+                ssid = ""
+                if hasattr(dev, 'last_ssid') and dev.last_ssid:
+                    ssid = dev.last_ssid
+                elif dev.ssids_probed:
+                    try:
+                        ssid = next(iter(dev.ssids_probed))
+                    except StopIteration:
+                        pass
+
+                devices.append({
+                    "bssid": bssid,
+                    "ssid": ssid,
+                    "vendor": get_vendor(bssid),
+                    "signal_dbm": list(dev.signal_history)[-1] if dev.signal_history else -100,
+                    "channel": list(dev.channels_seen)[-1] if dev.channels_seen else 0,
+                    "first_seen": dev.first_seen,
+                    "last_seen": dev.last_seen,
+                    "anomaly_type": getattr(dev, 'last_anomaly', ''),
+                    "authorized": bssid in state.authorized_devices,
+                    "age_sec": round(now - dev.last_seen, 1),
+                })
+        return jsonify(devices)
+
+    @app.route('/api/signals')
+    def api_signals():
+        con = get_read_connection()
+        try:
+            rows = con.execute("""
+                SELECT timestamp, bssid, ssid, vendor, signal_dbm, dist_ft,
+                       jitter_ms, entropy, anomaly_type, lat, lon, channel,
+                       frequency, frame_type, he_capable, security, device_type
+                FROM signals ORDER BY timestamp DESC LIMIT 500
+            """).fetchall()
+            return jsonify([{
+                "timestamp": str(r[0]), "bssid": r[1], "ssid": r[2],
+                "vendor": r[3], "signal_dbm": r[4], "dist_ft": r[5],
+                "jitter_ms": r[6], "entropy": r[7], "anomaly_type": r[8],
+                "lat": r[9], "lon": r[10], "channel": r[11],
+                "frequency": r[12], "frame_type": r[13], "he_capable": r[14],
+                "security": r[15], "device_type": r[16]
+            } for r in rows])
+        finally:
+            con.close()
+
+    @app.route('/api/alerts')
+    def api_alerts():
+        con = get_read_connection()
+        try:
+            rows = con.execute(
+                "SELECT timestamp, bssid, anomaly_type, severity, details "
+                "FROM alerts ORDER BY timestamp DESC LIMIT 100"
+            ).fetchall()
+            return jsonify([{
+                "timestamp": str(r[0]), "bssid": r[1],
+                "anomaly_type": r[2], "severity": r[3], "details": r[4]
+            } for r in rows])
+        finally:
+            con.close()
+
+    @app.route('/api/probes')
+    def api_probes():
+        with state.lock:
+            probes = [
+                {"client": mac, "ssids": list(ssids)[:10]}
+                for mac, ssids in list(state.probe_tracker.items())[:50]
+            ]
+        return jsonify(probes)
+
+    @app.route('/api/ble_devices')
+    def api_ble_devices():
+        with state.lock:
+            devs = [
+                {
+                    "mac": d.mac, "name": d.name, "vendor": d.vendor,
+                    "rssi": d.rssi, "first_seen": d.first_seen,
+                    "last_seen": d.last_seen, "services": d.services[:5],
+                    "is_rpa": d.is_rpa,
+                    "resolved_identity": d.resolved_identity,
+                    "identity_address": d.identity_address,
+                }
+                for d in state.ble_devices.values()
+            ]
+        return jsonify(devs)
+
+    @app.route('/api/gps_status')
+    def api_gps_status():
+        with state.lock:
+            return jsonify(state.gps_cache.copy())
+
+    @app.route('/api/p2p_sessions')
+    def api_p2p_sessions():
+        con = get_read_connection()
+        try:
+            rows = con.execute(
+                "SELECT timestamp, device_a, device_b, action_type, duration_sec "
+                "FROM p2p_sessions ORDER BY timestamp DESC LIMIT 50"
+            ).fetchall()
+            return jsonify([{
+                "timestamp": str(r[0]), "device_a": r[1], "device_b": r[2],
+                "action_type": r[3], "duration_sec": r[4]
+            } for r in rows])
+        finally:
+            con.close()
+
+    # ── Scoring & Risk ────────────────────────────────────────────
+
+    @app.route('/api/risk/scores')
+    def api_risk_scores():
+        return jsonify(score_all_devices())
+
+    @app.route('/api/risk/top')
+    def api_risk_top():
+        n = request.args.get('n', 10, type=int)
+        return jsonify(get_top_risks(n))
+
+    # ── Rules Engine ──────────────────────────────────────────────
+
+    @app.route('/api/rules')
+    def api_rules():
+        if not state.rules_engine:
+            return jsonify([])
+        return jsonify(state.rules_engine.get_rules_status())
+
+    @app.route('/api/rules/<rule_id>/toggle', methods=['POST'])
+    def api_toggle_rule(rule_id):
+        if not state.rules_engine:
+            return jsonify({"error": "Rules engine not initialized"}), 500
+        result = state.rules_engine.toggle_rule(rule_id)
+        return jsonify(result)
+
+    @app.route('/api/rules/hits')
+    def api_rule_hits():
+        con = get_read_connection()
+        try:
+            rows = con.execute(
+                "SELECT timestamp, rule_id, rule_name, bssid, severity, details "
+                "FROM rule_hits ORDER BY timestamp DESC LIMIT 100"
+            ).fetchall()
+            return jsonify([{
+                "timestamp": str(r[0]), "rule_id": r[1], "rule_name": r[2],
+                "bssid": r[3], "severity": r[4], "details": r[5]
+            } for r in rows])
+        finally:
+            con.close()
+
+    @app.route('/api/rules/reset_cooldowns', methods=['POST'])
+    def api_reset_cooldowns():
+        if not state.rules_engine:
+            return jsonify({"error": "Rules engine not initialized"}), 500
+        state.rules_engine.reset_cooldowns()
+        return jsonify({"status": "cooldowns_reset"})
+
+    # ── Chain Detection ───────────────────────────────────────────
+
+    @app.route('/api/chains')
+    def api_chains():
+        # Also pull richer data from chain_candidates where available.
+        chains = []
+        with state.lock:
+            for key in state.reported_chains:
+                devices = list(key)  # key is a tuple of BSSIDs
+                cand = state.chain_candidates.get(key)
+                if cand:
+                    chains.append({
+                        "type": "RELAY_CHAIN",
+                        "score": round(cand.correlation_score, 2),
+                        "devices": ", ".join(cand.devices),
+                        "count": cand.event_count,
+                        "first": str(cand.first_detected),
+                    })
+                else:
+                    chains.append({
+                        "type": "P2P_CHAIN",
+                        "score": 0,
+                        "devices": ", ".join(devices),
+                        "count": 1,
+                        "first": "",
+                    })
+        return jsonify(chains)
+
+    # ── OUI Download ──────────────────────────────────────────────
+
+    @app.route('/api/system/oui/download', methods=['POST'])
+    def api_oui_download():
+        from system_control import download_oui_database
+        ok, msg = download_oui_database()
+        return jsonify({"status": "ok" if ok else "error", "message": msg})
+    
+    @app.route('/api/system/oui/status')
+    def api_oui_status():
+        path = CONFIG["oui_path"]
+        if os.path.exists(path):
+            stat = os.stat(path)
+            return jsonify({
+                "found": True,
+                "path": path,
+                "size_kb": round(stat.st_size / 1024, 1),
+                "modified": datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M"),
+                "loaded": len(state.oui_db),
+            })
+        return jsonify({"found": False, "loaded": len(state.oui_db)})
+
+    @app.route('/api/system/oui/reload', methods=['POST'])
+    def api_oui_reload():
+        from oui import load_oui_database
+        try:
+            load_oui_database()
+            return jsonify({"status": "ok", "message": f"Loaded {len(state.oui_db)} vendors"})
+        except Exception as e:
+            return jsonify({"status": "error", "message": str(e)}), 500
+
+    # ── Report Generation ─────────────────────────────────────────
+
+    @app.route('/api/reports/generate', methods=['POST'])
+    def api_generate_report():
+        from reports import generate_report
+        try:
+            data = request.json or {}
+            path = generate_report(
+                title=data.get("title"),
+                notes=data.get("notes", ""),
+            )
+            return jsonify({"status": "ok", "path": path})
+        except Exception as e:
+            logger.error(f"Report generation failed: {e}")
+            return jsonify({"error": str(e)}), 500
+
+    @app.route('/api/reports')
+    def api_list_reports():
+        from reports import list_reports
+        return jsonify(list_reports())
+
+    # ── Actions (all writes via queue) ────────────────────────────
+
+    @app.route('/api/authorize', methods=['POST'])
+    def authorize_device():
+        bssid = request.json.get('bssid') if request.json else None
+        if not bssid:
+            return jsonify({"error": "bssid required"}), 400
+        state.write_queue.put(("authorize", {
+            "bssid": bssid,
+            "vendor": get_vendor(bssid),
+            "ssid": request.json.get('ssid', ''),
+        }))
+        state.authorized_devices.add(bssid)
+        return jsonify({"status": "queued", "bssid": bssid})
+
+    @app.route('/api/mission_log', methods=['POST'])
+    def save_mission_log():
+        note = request.json.get('note', '') if request.json else ''
+        if not note:
+            return jsonify({"error": "note required"}), 400
+        state.write_queue.put(("mission", note))
+        return jsonify({"status": "saved"})
+
+    @app.route('/api/cleanup', methods=['POST'])
+    def cleanup():
+        state.write_queue.put(("cleanup", None))
+        with state.lock:
+            state.chain_candidates.clear()
+            state.reported_chains.clear()
+        return jsonify({"status": "cleanup queued"})
+
+    @app.route('/api/countermeasures/toggle', methods=['POST'])
+    def toggle_countermeasures():
+        state.countermeasures_active = not state.countermeasures_active
+        logger.info(f"Countermeasures: {'ACTIVE' if state.countermeasures_active else 'INACTIVE'}")
+        return jsonify({"active": state.countermeasures_active})
+
+    # ── PCAP ──────────────────────────────────────────────────────
+
+    @app.route('/api/pcap/start', methods=['POST'])
+    def api_pcap_start():
+        filepath = start_pcap_capture()
+        return jsonify({"status": "recording", "file": filepath})
+
+    @app.route('/api/pcap/stop', methods=['POST'])
+    def api_pcap_stop():
+        stop_pcap_capture()
+        return jsonify({"status": "stopped"})
+
+    # ── Export (reads only) ───────────────────────────────────────
+
+    @app.route('/api/export/csv')
+    def export_csv():
+        con = get_read_connection()
+        rows = con.execute("SELECT * FROM signals").fetchall()
+        cols = [d[0] for d in con.description]
+
+        capture_dir = os.path.abspath(CONFIG["pcap_dir"])
+        os.makedirs(capture_dir, exist_ok=True)
+        filename = f"export_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
+        filepath = os.path.join(capture_dir, filename)
+
+        with open(filepath, 'w', newline='') as f:
+            w = csv.writer(f)
+            w.writerow(cols)
+            w.writerows(rows)
+
+        return send_file(filepath, as_attachment=True)
+
+    @app.route('/api/export/pcap')
+    def export_pcap():
+        # Use absolute path — CONFIG["pcap_dir"] is relative to project root,
+        # not to web/, so resolve it against the project base directory.
+        pcap_dir = os.path.abspath(CONFIG.get("pcap_dir", "captures"))
+        if os.path.exists(pcap_dir):
+            pcaps = sorted(
+                [f for f in os.listdir(pcap_dir) if f.endswith('.pcap')],
+                reverse=True
+            )
+            if pcaps:
+                return send_file(
+                    os.path.join(pcap_dir, pcaps[0]),
+                    as_attachment=True
+                )
+        return jsonify({"error": "No captures available"}), 404
+
+    # ── System Control ────────────────────────────────────────────
+
+    @app.route('/api/system/status')
+    def api_system_status():
+        return jsonify(get_system_status())
+
+    @app.route('/api/system/monitor/start', methods=['POST'])
+    def api_monitor_start():
+        iface = request.json.get('interface') if request.json else None
+        ok, msg = start_monitor_mode(iface)
+        return jsonify({"status": "ok" if ok else "error", "message": msg}), 200 if ok else 400
+
+    @app.route('/api/system/monitor/stop', methods=['POST'])
+    def api_monitor_stop():
+        ok, msg = stop_monitor_mode()
+        return jsonify({"status": "ok" if ok else "error", "message": msg}), 200 if ok else 400
+
+    @app.route('/api/system/ble/start', methods=['POST'])
+    def api_ble_start():
+        iface = request.json.get('interface') if request.json else None
+        ok, msg = start_ble(iface)
+        return jsonify({"status": "ok" if ok else "error", "message": msg}), 200 if ok else 400
+
+    @app.route('/api/system/ble/stop', methods=['POST'])
+    def api_ble_stop():
+        ok, msg = stop_ble()
+        return jsonify({"status": "ok" if ok else "error", "message": msg}), 200 if ok else 400
+
+    @app.route('/api/auth_filter/toggle', methods=['POST'])
+    def toggle_auth_filter():
+        from wifi_handler import set_ignore_authorized, get_ignore_authorized
+        current = get_ignore_authorized()
+        set_ignore_authorized(not current)
+        return jsonify({"ignore_authorized": not current})
+
+    # ── Hardware Detection ────────────────────────────────────────
+
+    @app.route('/api/hardware/status')
+    def api_hardware_status():
+        return jsonify(get_hardware_status())
+
+    @app.route('/api/hardware/wifi')
+    def api_hardware_wifi():
+        return jsonify(detect_wifi_adapters())
+
+    @app.route('/api/hardware/ble')
+    def api_hardware_ble():
+        return jsonify(detect_ble_interfaces())
+
+    @app.route('/api/hardware/gps')
+    def api_hardware_gps():
+        return jsonify(detect_gps_device())
+
+    @app.route('/api/hardware/auto_setup', methods=['POST'])
+    def api_auto_setup():
+        return jsonify(run_auto_setup())
+
+    # ── Antenna Profiles ──────────────────────────────────────────
+
+    @app.route('/api/antenna/profiles')
+    def api_antenna_profiles():
+        return jsonify(get_antenna_profiles())
+
+    @app.route('/api/antenna/active')
+    def api_antenna_active():
+        return jsonify(get_active_antenna())
+
+    @app.route('/api/antenna/set', methods=['POST'])
+    def api_antenna_set():
+        data = request.json or {}
+        profile_id = data.get('profile')
+        custom_gain = data.get('gain_dbi')
+        if not profile_id:
+            return jsonify({"error": "profile required"}), 400
+        result = set_antenna_profile(profile_id, custom_gain)
+        if "error" in result:
+            return jsonify(result), 400
+        return jsonify(result)
+
+    # ── BLE RPA / IRK Management ──────────────────────────────────
+
+    @app.route('/api/irk', methods=['GET'])
+    def api_irk_list():
+        bridge = getattr(state, 'btrpa_bridge', None)
+        if not bridge:
+            return jsonify({"error": "btrpa-scan bridge not enabled"}), 400
+        return jsonify(bridge.get_all())
+
+    @app.route('/api/irk', methods=['POST'])
+    def api_irk_add():
+        bridge = getattr(state, 'btrpa_bridge', None)
+        if not bridge:
+            return jsonify({"error": "btrpa-scan bridge not enabled"}), 400
+        data = request.get_json()
+        if not data:
+            return jsonify({"error": "JSON body required"}), 400
+        irk_hex = data.get("irk", "")
+        label = data.get("label", "")
+        identity = data.get("identity_address", "")
+        if bridge.add_irk(irk_hex, label, identity):
+            return jsonify({"status": "ok", "count": len(bridge.irks)})
+        return jsonify({"error": "Invalid IRK (need 32 hex chars)"}), 400
+
+    @app.route('/api/irk', methods=['DELETE'])
+    def api_irk_remove():
+        bridge = getattr(state, 'btrpa_bridge', None)
+        if not bridge:
+            return jsonify({"error": "btrpa-scan bridge not enabled"}), 400
+        data = request.get_json()
+        if not data:
+            return jsonify({"error": "JSON body required"}), 400
+        irk_hex = data.get("irk", "")
+        if bridge.remove_irk(irk_hex):
+            return jsonify({"status": "removed"})
+        return jsonify({"error": "IRK not found"}), 404
+
+    @app.route('/api/irk/resolve_log')
+    def api_irk_resolve_log():
+        with state.lock:
+            return jsonify(list(state.rpa_resolve_log))
+
+    @app.route('/api/btrpa/status')
+    def api_btrpa_status():
+        bridge = getattr(state, 'btrpa_bridge', None)
+        if not bridge:
+            return jsonify({"available": False, "reason": "bridge not initialized"})
+        return jsonify(bridge.get_status())
+
+    @app.route('/api/btrpa/scan', methods=['POST'])
+    def api_btrpa_scan():
+        """Launch a dedicated btrpa-scan subprocess for on-demand BLE scanning."""
+        bridge = getattr(state, 'btrpa_bridge', None)
+        if not bridge:
+            return jsonify({"error": "btrpa-scan bridge not enabled"}), 400
+        data = request.get_json() or {}
+        timeout = min(data.get("timeout", 30), 120)
+        irk = data.get("irk")
+        result = bridge.run_scan(timeout=timeout, irk_hex=irk)
+        if result is None:
+            return jsonify({"error": "btrpa-scan not found or failed"}), 500
+        return jsonify(result)
+    
+    @app.route('/api/system/services')
+    def api_service_status():
+        """Return status of all subsystems for the dashboard."""
+        with state.lock:
+            return jsonify(dict(state.service_status))
+        
+# ── btrpa-scan Live Scanner + GUI ────────────────────────────────
+    # Add these routes inside register_routes(app), alongside existing btrpa routes
+
+    @app.route('/api/btrpa/live/start', methods=['POST'])
+    def api_btrpa_live_start():
+        """Start the btrpa-scan live scanner with GUI radar/map."""
+        bridge = getattr(state, 'btrpa_bridge', None)
+        if not bridge:
+            return jsonify({"error": "btrpa-scan bridge not enabled"}), 400
+
+        if bridge.live_scanner.running:
+            return jsonify({
+                "status": "already_running",
+                "gui_url": bridge.live_scanner.gui_url,
+            })
+
+        data = request.get_json() or {}
+        irk = data.get("irk")
+        target_mac = data.get("target_mac")
+
+        if bridge.live_scanner.start(irk_hex=irk, target_mac=target_mac):
+            return jsonify({
+                "status": "started",
+                "gui_url": bridge.live_scanner.gui_url,
+            })
+        return jsonify({"error": "Failed to start btrpa live scanner"}), 500
+
+    @app.route('/api/btrpa/live/stop', methods=['POST'])
+    def api_btrpa_live_stop():
+        """Stop the btrpa-scan live scanner."""
+        bridge = getattr(state, 'btrpa_bridge', None)
+        if not bridge:
+            return jsonify({"error": "btrpa-scan bridge not enabled"}), 400
+        bridge.live_scanner.stop()
+        return jsonify({"status": "stopped"})
+
+    @app.route('/api/btrpa/live/status')
+    def api_btrpa_live_status():
+        """Get live scanner status including GUI URL."""
+        bridge = getattr(state, 'btrpa_bridge', None)
+        if not bridge:
+            return jsonify({"available": False, "reason": "bridge not initialized"})
+        return jsonify(bridge.live_scanner.get_status())
+
+    @app.route('/api/btrpa/live/devices')
+    def api_btrpa_live_devices():
+        """Get raw device data from the btrpa-scan live scanner."""
+        bridge = getattr(state, 'btrpa_bridge', None)
+        if not bridge:
+            return jsonify([])
+        return jsonify(bridge.live_scanner.get_devices())
+
+    @app.route('/api/btrpa/gui_url')
+    def api_btrpa_gui_url():
+        """
+        Return the btrpa-scan GUI URL for iframe embedding.
+        The dashboard uses this to show/hide the BLE Radar tab.
+        """
+        bridge = getattr(state, 'btrpa_bridge', None)
+        if not bridge:
+            return jsonify({"available": False})
+
+        running = bridge.live_scanner.running
+        return jsonify({
+            "available": running,
+            "url": bridge.live_scanner.gui_url if running else None,
+            "is_primary": bridge.is_primary,
+            "port": CONFIG.get("btrpa_gui_port", 8089),
+        })

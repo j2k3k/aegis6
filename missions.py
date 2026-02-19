@@ -1,0 +1,169 @@
+"""
+Aegis-6 Mission Profiles (#9)
+Save/load named mission configurations for different environments.
+"""
+
+import os
+import json
+import time
+import logging
+from typing import List, Optional
+
+from config import CONFIG
+from state import state
+from models import MissionProfile
+
+logger = logging.getLogger("aegis6.missions")
+
+
+def _missions_dir() -> str:
+    d = CONFIG["missions_dir"]
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _profile_path(name: str) -> str:
+    safe_name = "".join(c if c.isalnum() or c in "-_ " else "_" for c in name)
+    return os.path.join(_missions_dir(), f"{safe_name}.json")
+
+
+def list_missions() -> List[dict]:
+    """List all saved mission profiles."""
+    d = _missions_dir()
+    profiles = []
+    for f in sorted(os.listdir(d)):
+        if f.endswith(".json"):
+            try:
+                with open(os.path.join(d, f), "r") as fh:
+                    data = json.load(fh)
+                    profiles.append({
+                        "name": data.get("name", f[:-5]),
+                        "description": data.get("description", ""),
+                        "created_at": data.get("created_at", 0),
+                        "filename": f,
+                    })
+            except Exception:
+                continue
+    return profiles
+
+
+def save_mission(profile: MissionProfile) -> bool:
+    """Save a mission profile to disk."""
+    try:
+        path = _profile_path(profile.name)
+        data = {
+            "name": profile.name,
+            "description": profile.description,
+            "created_at": profile.created_at or time.time(),
+            "channels_2g": profile.channels_2g,
+            "channels_5g": profile.channels_5g,
+            "channels_6g": profile.channels_6g,
+            "enable_6g": profile.enable_6g,
+            "ble_enabled": profile.ble_enabled,
+            "deauth_threshold": profile.deauth_threshold,
+            "burst_threshold": profile.burst_threshold,
+            "jitter_threshold": profile.jitter_threshold,
+            "authorized_devices": profile.authorized_devices,
+            "notes": profile.notes,
+        }
+        with open(path, "w") as f:
+            json.dump(data, f, indent=2)
+        logger.info(f"Mission saved: {profile.name}")
+        return True
+    except Exception as e:
+        logger.error(f"Failed to save mission: {e}")
+        return False
+
+
+def load_mission(name: str) -> Optional[MissionProfile]:
+    """Load a mission profile from disk."""
+    path = _profile_path(name)
+    if not os.path.exists(path):
+        # Try exact filename match
+        alt = os.path.join(_missions_dir(), name)
+        if os.path.exists(alt):
+            path = alt
+        else:
+            return None
+    try:
+        with open(path, "r") as f:
+            data = json.load(f)
+        return MissionProfile(
+            name=data["name"],
+            description=data.get("description", ""),
+            created_at=data.get("created_at", 0),
+            channels_2g=data.get("channels_2g", [1, 6, 11]),
+            channels_5g=data.get("channels_5g", CONFIG["channels_5g"]),
+            channels_6g=data.get("channels_6g", CONFIG["channels_6g"]),
+            enable_6g=data.get("enable_6g", True),
+            ble_enabled=data.get("ble_enabled", True),
+            deauth_threshold=data.get("deauth_threshold", 50),
+            burst_threshold=data.get("burst_threshold", 55),
+            jitter_threshold=data.get("jitter_threshold", 12.0),
+            authorized_devices=data.get("authorized_devices", []),
+            notes=data.get("notes", ""),
+        )
+    except Exception as e:
+        logger.error(f"Failed to load mission: {e}")
+        return None
+
+
+def activate_mission(name: str) -> bool:
+    """Load a mission profile and apply its settings."""
+    profile = load_mission(name)
+    if not profile:
+        return False
+
+    # Apply thresholds to runtime config
+    CONFIG["channels_2g"] = profile.channels_2g
+    CONFIG["channels_5g"] = profile.channels_5g
+    CONFIG["channels_6g"] = profile.channels_6g
+    CONFIG["enable_6g"] = profile.enable_6g
+    CONFIG["ble_enabled"] = profile.ble_enabled
+    CONFIG["deauth_threshold"] = profile.deauth_threshold
+    CONFIG["burst_threshold"] = profile.burst_threshold
+    CONFIG["jitter_threshold"] = profile.jitter_threshold
+
+    # Load authorized devices
+    with state.lock:
+        state.authorized_devices = set(profile.authorized_devices)
+        state.active_mission = profile
+        state.mission_start_time = time.time()
+
+    logger.info(f"Mission activated: {profile.name}")
+    return True
+
+
+def delete_mission(name: str) -> bool:
+    """Delete a saved mission profile."""
+    path = _profile_path(name)
+    try:
+        if os.path.exists(path):
+            os.remove(path)
+            logger.info(f"Mission deleted: {name}")
+            return True
+    except Exception as e:
+        logger.error(f"Failed to delete mission: {e}")
+    return False
+
+
+def save_current_as_mission(name: str, description: str = "") -> bool:
+    """Save the current runtime configuration as a mission profile."""
+    with state.lock:
+        auth_list = list(state.authorized_devices)
+
+    profile = MissionProfile(
+        name=name,
+        description=description,
+        created_at=time.time(),
+        channels_2g=CONFIG["channels_2g"],
+        channels_5g=CONFIG["channels_5g"],
+        channels_6g=CONFIG["channels_6g"],
+        enable_6g=CONFIG["enable_6g"],
+        ble_enabled=CONFIG["ble_enabled"],
+        deauth_threshold=CONFIG["deauth_threshold"],
+        burst_threshold=CONFIG["burst_threshold"],
+        jitter_threshold=CONFIG["jitter_threshold"],
+        authorized_devices=auth_list,
+    )
+    return save_mission(profile)

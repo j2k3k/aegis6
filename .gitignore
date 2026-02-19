@@ -1,0 +1,50 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+dist/
+build/
+*.egg
+
+# Virtual environment
+venv/
+.venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Aegis-6 runtime data
+*.db
+*.duckdb
+*.duckdb.wal
+captures/*.pcap
+reports/*.html
+reports/*.pdf
+missions/
+baselines/*.json
+!baselines/.gitkeep
+known_irks.json
+
+# Logs
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Config with local overrides (keep the default)
+aegis6.yaml
+
+# External tools (installed separately)
+btrpa-scan/
+
+# Secrets / keys
+*.pem
+*.key

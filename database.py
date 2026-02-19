@@ -1,0 +1,431 @@
+"""
+Aegis-6 Database Layer
+Single-writer DuckDB pattern. ALL writes go through db_batch_writer via state.write_queue.
+Reads use read_only=True connections (safe from any thread).
+"""
+import time
+import logging
+import threading
+import duckdb
+from datetime import datetime
+from queue import Empty
+from config import CONFIG
+from state import state
+
+logger = logging.getLogger("aegis6.db")
+
+# ── Read connection pool (one per thread) ─────────────────────────
+_read_local = threading.local()
+
+
+# ── Schema ────────────────────────────────────────────────────────
+
+def init_db():
+    """Create tables and load authorized devices into memory."""
+    con = duckdb.connect(CONFIG["db_path"])
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS signals (
+            timestamp TIMESTAMP, bssid VARCHAR, ssid VARCHAR, vendor VARCHAR,
+            signal_dbm INTEGER, dist_ft FLOAT, jitter_ms FLOAT, entropy FLOAT,
+            anomaly_type VARCHAR, lat FLOAT, lon FLOAT, channel INTEGER,
+            frequency INTEGER, frame_type VARCHAR, he_capable BOOLEAN,
+            security VARCHAR, device_type VARCHAR
+        );
+        CREATE TABLE IF NOT EXISTS ble_devices (
+            timestamp TIMESTAMP, mac VARCHAR, name VARCHAR, vendor VARCHAR,
+            rssi INTEGER, lat FLOAT, lon FLOAT, adv_type INTEGER
+        );
+        CREATE TABLE IF NOT EXISTS authorized_devices (
+            bssid VARCHAR PRIMARY KEY, vendor VARCHAR, ssid VARCHAR, added_at TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS alerts (
+            timestamp TIMESTAMP, bssid VARCHAR, anomaly_type VARCHAR,
+            severity VARCHAR, details VARCHAR
+        );
+        CREATE TABLE IF NOT EXISTS mission_logs (timestamp TIMESTAMP, note TEXT);
+        CREATE TABLE IF NOT EXISTS countermeasure_log (
+            timestamp TIMESTAMP, target_bssid VARCHAR, action VARCHAR, packets_sent INTEGER
+        );
+        CREATE TABLE IF NOT EXISTS chain_detections (
+            timestamp TIMESTAMP, chain_type VARCHAR, devices VARCHAR,
+            correlation_score FLOAT, details VARCHAR
+        );
+        CREATE TABLE IF NOT EXISTS p2p_sessions (
+            timestamp TIMESTAMP, device_a VARCHAR, device_b VARCHAR,
+            action_type VARCHAR, duration_sec FLOAT
+        );
+        CREATE TABLE IF NOT EXISTS rule_hits (
+            timestamp TIMESTAMP, rule_id VARCHAR, rule_name VARCHAR,
+            bssid VARCHAR, severity VARCHAR, details VARCHAR
+        );
+        CREATE TABLE IF NOT EXISTS gps_track (
+            timestamp TIMESTAMP, lat FLOAT, lon FLOAT, alt FLOAT,
+            speed FLOAT, heading FLOAT
+        );
+        CREATE INDEX IF NOT EXISTS idx_signals_ts ON signals(timestamp);
+        CREATE INDEX IF NOT EXISTS idx_signals_bssid ON signals(bssid);
+        CREATE INDEX IF NOT EXISTS idx_alerts_ts ON alerts(timestamp);
+        CREATE INDEX IF NOT EXISTS idx_ble_mac ON ble_devices(mac);
+        CREATE INDEX IF NOT EXISTS idx_gps_ts ON gps_track(timestamp);
+        CREATE INDEX IF NOT EXISTS idx_rule_hits_ts ON rule_hits(timestamp);
+    """)
+
+    # Load authorized devices into in-memory set
+    rows = con.execute("SELECT bssid FROM authorized_devices").fetchall()
+    state.authorized_devices = {r[0] for r in rows}
+    logger.info(f"Loaded {len(state.authorized_devices)} authorized devices")
+
+    con.close()
+    logger.info("Database initialized")
+
+
+# ── Read-only helpers ─────────────────────────────────────────────
+
+def get_read_connection():
+    """
+    Return a thread-local DuckDB connection for reads.
+    Reuses the same connection within a thread to avoid open/close overhead.
+    Note: read_only=True is not used because DuckDB on Windows cannot mix
+    read-only and read-write connections to the same file.
+    """
+    con = getattr(_read_local, "con", None)
+    if con is None:
+        con = duckdb.connect(CONFIG["db_path"])
+        _read_local.con = con
+    return con
+
+
+def db_read(query: str, params: list = None) -> list:
+    """
+    Execute a read-only query and return all rows.
+    Safe to call from any thread (uses thread-local connection).
+    """
+    try:
+        con = get_read_connection()
+        if params:
+            return con.execute(query, params).fetchall()
+        return con.execute(query).fetchall()
+    except duckdb.ConnectionException:
+        # Connection went stale — reset and retry once
+        _read_local.con = None
+        try:
+            con = get_read_connection()
+            if params:
+                return con.execute(query, params).fetchall()
+            return con.execute(query).fetchall()
+        except Exception as e:
+            logger.error(f"db_read retry failed: {e}")
+            return []
+    except Exception as e:
+        logger.error(f"db_read error: {e}")
+        return []
+
+
+# ── Queue helpers (called from any thread) ────────────────────────
+
+def queue_track(track_point):
+    """Queue a GPS track point for DB insertion."""
+    state.write_queue.put(("track", track_point))
+
+
+def queue_ble(ble_device, lat: float = 0.0, lon: float = 0.0):
+    """
+    Queue a BLE device record for DB insertion.
+    FIX #1: Accepts (BLEDevice, lat, lon) to match ble_handler.py callers.
+    Wraps into a dict so the batch writer has a clean, flat record.
+    """
+    state.write_queue.put(("ble", {
+        "timestamp": ble_device.last_seen,
+        "mac": ble_device.mac,
+        "name": ble_device.name,
+        "vendor": ble_device.vendor,
+        "rssi": ble_device.rssi,
+        "lat": lat,
+        "lon": lon,
+        "adv_type": ble_device.adv_type,
+    }))
+
+
+# ── Unified Batch Writer ─────────────────────────────────────────
+
+def db_batch_writer():
+    """
+    Single writer thread. Owns the only read-write DuckDB connection.
+    Drains state.write_queue, state.signal_queue, and state.alert_queue.
+    FIX #3: Checks state.shutdown for graceful exit.
+    FIX #7: Uses Queue.get(timeout=) instead of busy-polling.
+    """
+    con = duckdb.connect(CONFIG["db_path"])
+    signals_batch = []
+    alerts_batch = []
+    last_flush = time.time()
+
+    while not state.shutdown.is_set():
+        try:
+            # ── Drain legacy signal_queue directly into batch ─────
+            # FIX #4: Skip intermediate write_queue hop — less data loss risk
+            while not state.signal_queue.empty():
+                try:
+                    signals_batch.append(state.signal_queue.get_nowait())
+                except Empty:
+                    break
+
+            # ── Drain legacy alert_queue directly into batch ──────
+            while not state.alert_queue.empty():
+                try:
+                    alerts_batch.append(state.alert_queue.get_nowait())
+                except Empty:
+                    break
+
+            # ── Process write_queue (blocking with timeout) ───────
+            # FIX #7: Block up to 0.5s instead of sleep(0.1) spin
+            try:
+                wtype, data = state.write_queue.get(timeout=0.5)
+            except Empty:
+                wtype, data = None, None
+
+            while wtype is not None:
+                if wtype == "signal":
+                    signals_batch.append(data)
+                elif wtype == "alert":
+                    alerts_batch.append(data)
+                elif wtype == "authorize":
+                    _do_authorize(con, data)
+                elif wtype == "mission":
+                    con.execute("INSERT INTO mission_logs VALUES (now(), ?)", [data])
+                elif wtype == "countermeasure":
+                    con.execute(
+                        "INSERT INTO countermeasure_log VALUES (now(), ?, ?, ?)",
+                        [data["bssid"], data["action"], data["packets"]]
+                    )
+                elif wtype == "cleanup":
+                    _do_cleanup(con)
+                elif wtype == "chain":
+                    con.execute(
+                        "INSERT INTO chain_detections VALUES (now(), ?, ?, ?, ?)",
+                        [data["chain_type"], data["devices"],
+                         data["correlation_score"], data["details"]]
+                    )
+                elif wtype == "p2p":
+                    con.execute(
+                        "INSERT INTO p2p_sessions VALUES (now(), ?, ?, ?, ?)",
+                        [data["device_a"], data["device_b"],
+                         data["action_type"], data["duration_sec"]]
+                    )
+                elif wtype == "rule_hit":
+                    con.execute(
+                        "INSERT INTO rule_hits VALUES (now(), ?, ?, ?, ?, ?)",
+                        [data["rule_id"], data["rule_name"],
+                         data["bssid"], data["severity"], data["details"]]
+                    )
+                elif wtype == "track":
+                    con.execute(
+                        "INSERT INTO gps_track VALUES (?, ?, ?, ?, ?, ?)",
+                        [datetime.fromtimestamp(data.timestamp),
+                         data.lat, data.lon, data.alt,
+                         data.speed, data.heading]
+                    )
+                elif wtype == "ble":
+                    # FIX #2: data is now a dict (from queue_ble), not a BLEDevice
+                    con.execute(
+                        "INSERT INTO ble_devices VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        [datetime.fromtimestamp(data["timestamp"]),
+                         data["mac"], data["name"], data["vendor"],
+                         data["rssi"], data["lat"], data["lon"],
+                         data["adv_type"]]
+                    )
+
+                # Try to grab more without blocking
+                try:
+                    wtype, data = state.write_queue.get_nowait()
+                except Empty:
+                    break
+
+            # ── Flush signal batch ────────────────────────────────
+            now = time.time()
+            if signals_batch and (
+                len(signals_batch) >= CONFIG.get("db_batch_size", 50)
+                or now - last_flush >= CONFIG.get("db_batch_interval", 5)
+            ):
+                con.executemany(
+                    "INSERT INTO signals VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    [(
+                        datetime.fromtimestamp(s.timestamp), s.bssid, s.ssid, s.vendor,
+                        s.signal_dbm, s.dist_ft, s.jitter_ms, s.entropy, s.anomaly_type,
+                        s.lat, s.lon, s.channel, s.frequency, s.frame_type,
+                        s.he_capable, s.security, s.device_type
+                    ) for s in signals_batch]
+                )
+                signals_batch.clear()
+                last_flush = now
+
+            # ── Flush alert batch ─────────────────────────────────
+            if alerts_batch:
+                con.executemany(
+                    "INSERT INTO alerts VALUES (?,?,?,?,?)",
+                    [(
+                        datetime.fromtimestamp(a.timestamp), a.bssid,
+                        a.anomaly_type, a.severity, a.details
+                    ) for a in alerts_batch]
+                )
+                alerts_batch.clear()
+
+        except Exception as e:
+            logger.error(f"Batch writer error: {e}")
+            time.sleep(1)
+
+    # ── Graceful shutdown: flush remaining data ───────────────────
+    try:
+        if signals_batch:
+            con.executemany(
+                "INSERT INTO signals VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                [(
+                    datetime.fromtimestamp(s.timestamp), s.bssid, s.ssid, s.vendor,
+                    s.signal_dbm, s.dist_ft, s.jitter_ms, s.entropy, s.anomaly_type,
+                    s.lat, s.lon, s.channel, s.frequency, s.frame_type,
+                    s.he_capable, s.security, s.device_type
+                ) for s in signals_batch]
+            )
+        if alerts_batch:
+            con.executemany(
+                "INSERT INTO alerts VALUES (?,?,?,?,?)",
+                [(
+                    datetime.fromtimestamp(a.timestamp), a.bssid,
+                    a.anomaly_type, a.severity, a.details
+                ) for a in alerts_batch]
+            )
+        logger.info("Batch writer: flushed remaining data on shutdown")
+    except Exception as e:
+        logger.error(f"Batch writer shutdown flush error: {e}")
+    finally:
+        con.close()
+
+
+# ── Write helpers (called inside batch writer only) ───────────────
+
+def _do_authorize(con, data: dict):
+    """Authorize a device — insert into DB and update in-memory set."""
+    bssid = data["bssid"]
+    try:
+        # FIX #5: Use ON CONFLICT for DuckDB compatibility
+        con.execute(
+            """INSERT INTO authorized_devices (bssid, vendor, ssid, added_at)
+               VALUES (?, ?, ?, now())
+               ON CONFLICT (bssid) DO UPDATE SET
+                   vendor = EXCLUDED.vendor,
+                   ssid = EXCLUDED.ssid,
+                   added_at = EXCLUDED.added_at""",
+            [bssid, data.get("vendor", ""), data.get("ssid", "")]
+        )
+        state.authorized_devices.add(bssid)
+        logger.info(f"Authorized device: {bssid}")
+    except Exception as e:
+        logger.error(f"Authorize failed for {bssid}: {e}")
+
+
+def _do_cleanup(con):
+    """Delete data older than 24 hours."""
+    try:
+        con.execute("DELETE FROM signals WHERE timestamp < now() - interval '24 hours'")
+        con.execute("DELETE FROM alerts WHERE timestamp < now() - interval '24 hours'")
+        con.execute("DELETE FROM countermeasure_log WHERE timestamp < now() - interval '24 hours'")
+        con.execute("DELETE FROM chain_detections WHERE timestamp < now() - interval '24 hours'")
+        con.execute("DELETE FROM rule_hits WHERE timestamp < now() - interval '24 hours'")
+        con.execute("DELETE FROM gps_track WHERE timestamp < now() - interval '24 hours'")
+        con.execute("DELETE FROM ble_devices WHERE timestamp < now() - interval '24 hours'")
+        con.execute("DELETE FROM p2p_sessions WHERE timestamp < now() - interval '24 hours'")
+        logger.info("Cleanup: removed data older than 24h")
+    except Exception as e:
+        logger.error(f"Cleanup failed: {e}")
+
+
+# ── Memory Pruning ────────────────────────────────────────────────
+
+def memory_pruner():
+    """
+    Background thread that periodically prunes in-memory data structures
+    to prevent unbounded growth during long missions.
+    """
+    PRUNE_INTERVAL = 300   # every 5 minutes
+    MAX_DEVICE_AGE = 3600  # drop devices not seen in 1 hour
+    MAX_DEAUTH_AGE = 60    # deauth tracker window
+    MAX_PROBE_CLIENTS = 500
+
+    while not state.shutdown.is_set():
+        try:
+            state.shutdown.wait(PRUNE_INTERVAL)
+            if state.shutdown.is_set():
+                break
+
+            now = time.time()
+            pruned = 0
+
+            with state.lock:
+                # ── Prune device_history ──────────────────────────
+                stale = [
+                    b for b, d in state.device_history.items()
+                    if now - d.last_seen > MAX_DEVICE_AGE
+                ]
+                for b in stale:
+                    del state.device_history[b]
+                    pruned += 1
+
+                # ── Prune deauth_tracker ─────────────────────────
+                stale_deauth = [
+                    b for b, (cnt, ws) in state.deauth_tracker.items()
+                    if now - ws > MAX_DEAUTH_AGE
+                ]
+                for b in stale_deauth:
+                    del state.deauth_tracker[b]
+
+                # ── Prune probe_tracker (cap size) ───────────────
+                if len(state.probe_tracker) > MAX_PROBE_CLIENTS:
+                    excess = len(state.probe_tracker) - MAX_PROBE_CLIENTS
+                    keys = list(state.probe_tracker.keys())[:excess]
+                    for k in keys:
+                        del state.probe_tracker[k]
+
+                # ── Prune pmkid_attempts ─────────────────────────
+                stale_pmkid = [
+                    b for b in state.pmkid_attempts
+                    if b not in state.device_history
+                ]
+                for b in stale_pmkid:
+                    del state.pmkid_attempts[b]
+
+                # ── Prune p2p_sessions ───────────────────────────
+                stale_p2p = [
+                    k for k, v in state.p2p_sessions.items()
+                    if isinstance(v, dict) and now - v.get("last_seen", now) > MAX_DEVICE_AGE
+                ]
+                for k in stale_p2p:
+                    del state.p2p_sessions[k]
+
+                # ── Prune BLE devices ────────────────────────────
+                stale_ble = [
+                    m for m, d in state.ble_devices.items()
+                    if now - d.last_seen > MAX_DEVICE_AGE
+                ]
+                for m in stale_ble:
+                    del state.ble_devices[m]
+                    pruned += 1
+
+                # ── Prune attack_sources (keep only active) ──────
+                state.attack_sources = {
+                    b for b in state.attack_sources
+                    if b in state.device_history
+                }
+
+                # ── Prune alert cooldowns ────────────────────────
+                stale_cooldowns = [
+                    k for k, t in state._alert_cooldowns.items()
+                    if now - t > 300
+                ]
+                for k in stale_cooldowns:
+                    del state._alert_cooldowns[k]
+
+            if pruned:
+                logger.info(f"Memory pruner: removed {pruned} stale devices")
+
+        except Exception as e:
+            logger.error(f"Memory pruner error: {e}")

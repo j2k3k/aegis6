@@ -1,0 +1,270 @@
+"""
+Aegis-6 Data Models
+
+CRITICAL FIX: DeviceState field names are now canonical across the entire
+codebase. Previous names (signals, ssids, channels) caused silent
+AttributeError failures in wifi_handler, rules_engine, and routes.
+
+Canonical names:
+    signal_history  (was: signals)
+    ssids_probed    (was: ssids)
+    channels_seen   (was: channels)
+
+Also added missing fields referenced by wifi_handler, rules_engine,
+routes, and correlation: last_anomaly, last_ssid, channel_history,
+burst_log, device_type.
+
+TransmitEvent: added signal_dbm field (wifi_handler passes it).
+"""
+
+from dataclasses import dataclass, field
+from typing import Optional, Set, List, Dict, Tuple
+from collections import deque
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  Signal / Alert Records (DB-bound)
+# ═══════════════════════════════════════════════════════════════════
+
+@dataclass
+class SignalRecord:
+    timestamp: float
+    bssid: str
+    ssid: str
+    vendor: str
+    signal_dbm: int
+    dist_ft: float
+    jitter_ms: float
+    entropy: float
+    anomaly_type: str
+    lat: Optional[float]
+    lon: Optional[float]
+    channel: int
+    frequency: int
+    frame_type: str
+    he_capable: bool = False
+    security: str = "OPEN"
+    device_type: str = "WIFI"
+    mfp_capable: bool = False
+    is_randomized_mac: bool = False
+
+
+@dataclass
+class AlertRecord:
+    timestamp: float
+    bssid: str
+    anomaly_type: str
+    severity: str
+    details: str = ""
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  In-Memory Device State
+# ═══════════════════════════════════════════════════════════════════
+
+@dataclass
+class DeviceState:
+    """
+    Per-device state held in memory (state.device_history[bssid]).
+
+    Field names are canonical — every module uses these exact names:
+        signal_history, ssids_probed, channels_seen
+    """
+    first_seen: float
+    last_seen: float
+
+    # ── Signal tracking ──────────────────────────────────────────
+    times: deque = field(default_factory=lambda: deque(maxlen=200))
+    signal_history: deque = field(default_factory=lambda: deque(maxlen=200))
+
+    # ── Identity ─────────────────────────────────────────────────
+    ssids_probed: Set[str] = field(default_factory=set)
+    last_ssid: str = ""                # most recent SSID (for quick access)
+    vendor: str = "Unknown"
+    security: str = "OPEN"
+    he_capable: bool = False
+    mfp_capable: bool = False
+    device_type: str = "WIFI"          # "WIFI" or "BLE"
+
+    # ── Channel tracking ─────────────────────────────────────────
+    channels_seen: Set[int] = field(default_factory=set)
+    channel_history: list = field(default_factory=list)
+    # channel_history entries: (timestamp, channel_num)
+    # Used by rules_engine._eval_rapid_channel_hop
+
+    # ── Frame / traffic stats ────────────────────────────────────
+    frame_count: int = 0
+    data_bytes: deque = field(default_factory=lambda: deque(maxlen=500))
+    burst_frames: deque = field(default_factory=lambda: deque(maxlen=200))
+
+    # ── Burst exfiltration tracking ──────────────────────────────
+    burst_bytes: int = 0
+    burst_log: deque = field(default_factory=lambda: deque(maxlen=200))
+    # burst_log entries: (timestamp, byte_count)
+    # Used by rules_engine._eval_burst_exfil
+
+    # ── Anomaly state ────────────────────────────────────────────
+    last_anomaly: str = ""             # most recent anomaly tag
+    anomaly_score: float = 0.0
+
+    # ── Backward-compat aliases ──────────────────────────────────
+    # baseline.py and a few other places used the old short names.
+    # These properties let old code keep working without changes.
+
+    @property
+    def signals(self) -> deque:
+        return self.signal_history
+
+    @property
+    def ssids(self) -> Set[str]:
+        return self.ssids_probed
+
+    @property
+    def channels(self) -> Set[int]:
+        return self.channels_seen
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  BLE Device
+# ═══════════════════════════════════════════════════════════════════
+
+@dataclass
+class BLEDevice:
+    mac: str
+    name: str
+    rssi: int
+    vendor: str
+    first_seen: float
+    last_seen: float
+    adv_type: int = 0
+    scan_count: int = 1
+    is_rpa: bool = False
+    resolved_identity: str = ""       # IRK label if resolved
+    identity_address: str = ""        # Static identity address if known
+    rpa_resolve_count: int = 0
+    services: List[str] = field(default_factory=list)
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  Correlation / Chain Models
+# ═══════════════════════════════════════════════════════════════════
+
+@dataclass
+class TransmitEvent:
+    """
+    Single frame transmission event fed to the correlation engine.
+    FIX: added signal_dbm — wifi_handler.py passes it in every call.
+    """
+    timestamp: float
+    bssid: str
+    frame_size: int
+    channel: int
+    signal_dbm: int = -100
+
+
+@dataclass
+class P2PSession:
+    device_a: str
+    device_b: str
+    first_seen: float
+    last_seen: float
+    frame_count: int = 0
+    total_bytes: int = 0
+
+
+@dataclass
+class ChainCandidate:
+    devices: List[str]
+    correlation_score: float
+    first_detected: float
+    last_detected: float
+    event_count: int = 1
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  GPS
+# ═══════════════════════════════════════════════════════════════════
+
+@dataclass
+class GPSTrackPoint:
+    timestamp: float
+    lat: float
+    lon: float
+    alt: float = 0.0
+    speed: float = 0.0
+    heading: float = 0.0
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  MAC Fingerprinting (randomized MAC clustering)
+# ═══════════════════════════════════════════════════════════════════
+
+@dataclass
+class MACFingerprint:
+    supported_rates: Tuple = ()
+    ht_capabilities: Optional[bytes] = None
+    vht_capabilities: Optional[bytes] = None
+    he_capabilities: Optional[bytes] = None
+    vendor_ies: Tuple = ()
+
+    def similarity(self, other: "MACFingerprint") -> float:
+        """
+        Compare two fingerprints. Returns 0.0–1.0.
+        Used to cluster randomized MACs to physical devices.
+        """
+        score = 0.0
+        checks = 0
+        if self.supported_rates and other.supported_rates:
+            checks += 1
+            if self.supported_rates == other.supported_rates:
+                score += 1.0
+        if self.ht_capabilities is not None and other.ht_capabilities is not None:
+            checks += 1
+            if self.ht_capabilities == other.ht_capabilities:
+                score += 1.0
+        if self.vht_capabilities is not None and other.vht_capabilities is not None:
+            checks += 1
+            if self.vht_capabilities == other.vht_capabilities:
+                score += 1.0
+        if self.he_capabilities is not None and other.he_capabilities is not None:
+            checks += 1
+            if self.he_capabilities == other.he_capabilities:
+                score += 1.0
+        if self.vendor_ies and other.vendor_ies:
+            checks += 1
+            if self.vendor_ies == other.vendor_ies:
+                score += 1.0
+        return score / max(checks, 1)
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  Mission / Baseline Profiles
+# ═══════════════════════════════════════════════════════════════════
+
+@dataclass
+class MissionProfile:
+    name: str
+    description: str = ""
+    created_at: float = 0.0
+    channels_2g: List[int] = field(default_factory=lambda: [1, 6, 11])
+    channels_5g: List[int] = field(default_factory=list)
+    channels_6g: List[int] = field(default_factory=list)
+    enable_6g: bool = True
+    ble_enabled: bool = True
+    deauth_threshold: int = 50
+    burst_threshold: int = 55
+    jitter_threshold: float = 12.0
+    authorized_devices: List[str] = field(default_factory=list)
+    notes: str = ""
+
+
+@dataclass
+class BaselineDevice:
+    bssid: str
+    ssid: str
+    vendor: str
+    security: str
+    he_capable: bool
+    mfp_capable: bool
+    channels: List[int] = field(default_factory=list)
+    avg_signal: float = -100.0

@@ -1,0 +1,629 @@
+"""
+Aegis-6 Rule-Based Detection Engine
+Configurable, composable rules that evaluate device state and generate alerts.
+Each rule is a self-contained detection unit with conditions, severity, and cooldowns.
+"""
+
+import time
+import logging
+import threading
+import numpy as np
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Callable, Any, Tuple
+from enum import Enum
+from collections import defaultdict
+
+from config import CONFIG
+from models import AlertRecord, DeviceState
+from state import state
+
+logger = logging.getLogger("aegis6.rules")
+
+
+# ── Enums ─────────────────────────────────────────────────────────
+
+class Severity(Enum):
+    INFO = "INFO"
+    LOW = "LOW"
+    MEDIUM = "MEDIUM"
+    HIGH = "HIGH"
+    CRITICAL = "CRITICAL"
+
+
+class RuleCategory(Enum):
+    ROGUE_AP = "ROGUE_AP"
+    ATTACK = "ATTACK"
+    EXFILTRATION = "EXFILTRATION"
+    ANOMALY = "ANOMALY"
+    POLICY = "POLICY"
+    CHAIN = "CHAIN"
+    BLE = "BLE"
+
+
+# ── Rule Definition ───────────────────────────────────────────────
+
+@dataclass
+class Rule:
+    """A single detection rule."""
+    id: str
+    name: str
+    description: str
+    category: RuleCategory
+    severity: Severity
+    enabled: bool = True
+    cooldown_sec: float = 30.0
+    score_points: int = 0
+
+    # (bssid, dev, context) -> (triggered: bool, details: str)
+    evaluate: Callable[..., Tuple[bool, str]] = field(default=None, repr=False)
+
+    # Internal tracking — guarded by _lock for cross-thread safety
+    _last_fired: Dict[str, float] = field(default_factory=dict, repr=False)
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def can_fire(self, bssid: str) -> bool:
+        with self._lock:
+            last = self._last_fired.get(bssid, 0)
+        return (time.time() - last) >= self.cooldown_sec
+
+    def mark_fired(self, bssid: str):
+        with self._lock:
+            self._last_fired[bssid] = time.time()
+
+    def reset_cooldown(self):
+        with self._lock:
+            self._last_fired.clear()
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  Rule Evaluation Functions
+# ═══════════════════════════════════════════════════════════════════
+
+def _eval_ble_rpa_resolved(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """Alert when an RPA is resolved to a known identity."""
+    if ctx.get("device_type", "WIFI") != "BLE":
+        return False, ""
+
+    resolved = ctx.get("resolved_identity", "")
+    if resolved:
+        return True, f"RPA resolved to known identity: {resolved}"
+    return False, ""
+
+
+def _eval_evil_twin(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """Detect same SSID from different BSSID with mismatched security."""
+    ssid = ctx.get("ssid", "")
+    security = ctx.get("security", "OPEN")
+    if not ssid or ssid == "<hidden>":
+        return False, ""
+
+    # FIX #1: snapshot the set under lock to avoid iteration race
+    with state.lock:
+        known = set(state.ssid_bssid_map.get(ssid, set()))
+
+    for known_bssid, known_sec in known:
+        if known_bssid != bssid:
+            if known_sec != security:
+                return True, f"SSID '{ssid}' seen on {bssid} ({security}) vs {known_bssid} ({known_sec})"
+            else:
+                return True, f"SSID '{ssid}' on multiple BSSIDs: {bssid}, {known_bssid}"
+    return False, ""
+
+
+def _eval_deauth_flood(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """Detect deauthentication flood attacks."""
+    with state.lock:
+        info = state.deauth_tracker.get(bssid)
+    if not info:
+        return False, ""
+
+    count, window_start = info
+    elapsed = time.time() - window_start
+
+    if elapsed <= CONFIG["deauth_window"] and count > CONFIG["deauth_threshold"]:
+        rate = count / max(elapsed, 0.1)
+        return True, f"{count} deauths in {elapsed:.1f}s ({rate:.0f}/s)"
+    return False, ""
+
+
+def _eval_karma_attack(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """Detect Karma/MANA attacks — AP responding to many different SSIDs."""
+    if not dev:
+        return False, ""
+    ssid_count = len(dev.ssids_probed)
+    if ssid_count > 5:
+        return True, f"AP responding to {ssid_count} different SSIDs"
+    return False, ""
+
+
+def _eval_signal_anomaly(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """Detect sudden RSSI variance indicating spoofing or rapid movement."""
+    if not dev or len(dev.signal_history) < 5:
+        return False, ""
+
+    # FIX #2: numpy imported at top level
+    recent = list(dev.signal_history)[-10:]
+    variance = float(np.var(recent))
+
+    if variance > 150:
+        return True, f"Signal variance {variance:.0f} (last 10 readings: {recent[-3:]})"
+    return False, ""
+
+
+def _eval_burst_exfil(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """Detect high-entropy burst traffic suggesting encrypted exfiltration."""
+    if not dev:
+        return False, ""
+
+    now = time.time()
+    if not hasattr(dev, 'burst_bytes'):
+        return False, ""
+
+    recent_bytes = sum(b for t, b in getattr(dev, 'burst_log', []) if now - t < 5)
+    if recent_bytes > CONFIG.get("burst_threshold", 55) * 1000:
+        return True, f"{recent_bytes / 1000:.0f}KB burst in 5s window"
+    return False, ""
+
+
+def _eval_pmkid_harvest(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """Detect PMKID credential harvesting via repeated EAPOL exchanges."""
+    with state.lock:
+        attempts = state.pmkid_attempts.get(bssid, 0)
+    if attempts > 3:
+        return True, f"{attempts} EAPOL key exchanges detected"
+    return False, ""
+
+
+def _eval_unauthorized_device(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """Flag new devices not in the authorized list."""
+    if not dev:
+        return False, ""
+
+    with state.lock:
+        is_authorized = bssid in state.authorized_devices
+
+    if is_authorized:
+        return False, ""
+
+    age = time.time() - dev.first_seen
+    if age < 60:
+        vendor = ctx.get("vendor", "Unknown")
+        ssid = ctx.get("ssid", "")
+        return True, f"New unauthorized device: {vendor} SSID='{ssid}'"
+    return False, ""
+
+
+def _eval_hidden_ssid(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """Flag devices broadcasting hidden SSIDs."""
+    ssid = ctx.get("ssid", "")
+    if ssid == "" or ssid == "<hidden>":
+        if dev and len(dev.signal_history) > 3:
+            return True, f"Persistent hidden SSID from {bssid}"
+    return False, ""
+
+
+def _eval_open_network(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """Policy: flag open (unencrypted) networks."""
+    security = ctx.get("security", "OPEN")
+    if security == "OPEN":
+        ssid = ctx.get("ssid", "")
+        if ssid and ssid != "<hidden>":
+            return True, f"Open network '{ssid}' detected"
+    return False, ""
+
+
+def _eval_wep_network(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """Policy: flag WEP networks (trivially crackable)."""
+    security = ctx.get("security", "OPEN")
+    if "WEP" in security:
+        ssid = ctx.get("ssid", "")
+        return True, f"WEP network '{ssid}' — trivially crackable"
+    return False, ""
+
+
+def _eval_rapid_channel_hop(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """Detect device rapidly switching channels — potential scanner/attacker."""
+    if not dev or not hasattr(dev, 'channel_history'):
+        return False, ""
+
+    ch_hist = getattr(dev, 'channel_history', [])
+    if len(ch_hist) < 5:
+        return False, ""
+
+    recent = ch_hist[-10:]
+    unique_channels = len(set(ch for _, ch in recent))
+    time_span = recent[-1][0] - recent[0][0] if len(recent) > 1 else 999
+
+    if unique_channels >= 5 and time_span < 10:
+        return True, f"{unique_channels} channels in {time_span:.1f}s"
+    return False, ""
+
+
+def _eval_chain_correlation(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """Check if device is part of a detected timing-correlated chain."""
+    if not state.correlation_engine:
+        return False, ""
+
+    with state.lock:
+        chains = getattr(state, 'detected_chains', [])
+
+    for chain in chains:
+        if bssid in chain.get('devices', []):
+            score = chain.get('correlation_score', 0)
+            return True, f"Part of {len(chain['devices'])}-device chain (r={score:.2f})"
+    return False, ""
+
+
+def _eval_p2p_activity(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """Flag devices involved in WiFi Direct P2P sessions."""
+    with state.lock:
+        peers = state.p2p_graph.get(bssid, set())
+
+    if len(peers) >= 3:
+        return True, f"P2P connections to {len(peers)} devices: {', '.join(list(peers)[:3])}"
+    return False, ""
+
+
+def _eval_distributed_burst(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """Check if device is part of a distributed burst pattern."""
+    if not state.burst_detector:
+        return False, ""
+
+    result = state.burst_detector.check_device(bssid)
+    if result and result.get('triggered'):
+        total = result.get('total_bytes', 0)
+        devices = result.get('device_count', 0)
+        return True, f"Distributed burst: {total / 1000:.0f}KB across {devices} devices"
+    return False, ""
+
+
+def _eval_ble_rssi_anomaly(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """Detect BLE devices with rapidly changing RSSI (relay/replay)."""
+    if ctx.get("device_type", "WIFI") != "BLE":
+        return False, ""
+
+    if not dev or len(dev.signal_history) < 5:
+        return False, ""
+
+    # FIX #2: numpy imported at top level
+    recent = list(dev.signal_history)[-8:]
+    variance = float(np.var(recent))
+
+    if variance > 200:
+        return True, f"BLE RSSI variance {variance:.0f}"
+    return False, ""
+
+
+def _eval_ble_mac_randomization(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """Detect potential BLE MAC randomization patterns."""
+    if ctx.get("device_type", "WIFI") != "BLE":
+        return False, ""
+
+    try:
+        first_octet = int(bssid.split(":")[0], 16)
+        if first_octet & 0x02:  # Locally administered bit
+            age = time.time() - dev.first_seen if dev else 0
+            if dev and age < 30:
+                return True, f"Locally-administered BLE MAC, age {age:.0f}s"
+    except (ValueError, IndexError):
+        pass
+    return False, ""
+
+
+# ── Rule Registry ─────────────────────────────────────────────────
+
+DEFAULT_RULES: List[Rule] = [
+    Rule(
+        id="BLE_RPA_RESOLVED", name="BLE RPA Identity Resolved",
+        description="BLE device with randomized address resolved to known identity via IRK",
+        category=RuleCategory.BLE, severity=Severity.INFO,
+        cooldown_sec=300, score_points=3,
+        evaluate=_eval_ble_rpa_resolved,
+    ),
+    # Rogue AP detection
+    Rule(
+        id="EVIL_TWIN", name="Evil Twin Detection",
+        description="Same SSID from different BSSID with security mismatch",
+        category=RuleCategory.ROGUE_AP, severity=Severity.CRITICAL,
+        cooldown_sec=60, score_points=30,
+        evaluate=_eval_evil_twin,
+    ),
+    Rule(
+        id="KARMA_ATTACK", name="Karma/MANA Attack",
+        description="AP responding to multiple unique SSIDs",
+        category=RuleCategory.ROGUE_AP, severity=Severity.HIGH,
+        cooldown_sec=60, score_points=25,
+        evaluate=_eval_karma_attack,
+    ),
+    Rule(
+        id="HIDDEN_SSID", name="Hidden SSID Broadcaster",
+        description="Persistent hidden SSID broadcast",
+        category=RuleCategory.ROGUE_AP, severity=Severity.LOW,
+        cooldown_sec=120, score_points=5,
+        evaluate=_eval_hidden_ssid,
+    ),
+
+    # Attack detection
+    Rule(
+        id="DEAUTH_FLOOD", name="Deauthentication Flood",
+        description="High rate of deauth frames indicating DoS attack",
+        category=RuleCategory.ATTACK, severity=Severity.CRITICAL,
+        cooldown_sec=15, score_points=35,
+        evaluate=_eval_deauth_flood,
+    ),
+    Rule(
+        id="PMKID_HARVEST", name="PMKID Credential Harvest",
+        description="Repeated EAPOL key exchanges suggesting credential capture",
+        category=RuleCategory.ATTACK, severity=Severity.HIGH,
+        cooldown_sec=60, score_points=25,
+        evaluate=_eval_pmkid_harvest,
+    ),
+
+    # Exfiltration detection
+    Rule(
+        id="BURST_EXFIL", name="Burst Data Exfiltration",
+        description="High-entropy burst traffic from single device",
+        category=RuleCategory.EXFILTRATION, severity=Severity.HIGH,
+        cooldown_sec=30, score_points=20,
+        evaluate=_eval_burst_exfil,
+    ),
+    Rule(
+        id="DISTRIBUTED_BURST", name="Distributed Burst Exfil",
+        description="Coordinated burst traffic across multiple devices",
+        category=RuleCategory.EXFILTRATION, severity=Severity.CRITICAL,
+        cooldown_sec=30, score_points=30,
+        evaluate=_eval_distributed_burst,
+    ),
+
+    # Anomaly detection
+    Rule(
+        id="SIGNAL_ANOMALY", name="Signal Strength Anomaly",
+        description="Sudden RSSI variance suggesting spoofing or movement",
+        category=RuleCategory.ANOMALY, severity=Severity.MEDIUM,
+        cooldown_sec=60, score_points=10,
+        evaluate=_eval_signal_anomaly,
+    ),
+    Rule(
+        id="RAPID_CHANNEL_HOP", name="Rapid Channel Hopping",
+        description="Device switching channels rapidly — potential scanner",
+        category=RuleCategory.ANOMALY, severity=Severity.MEDIUM,
+        cooldown_sec=60, score_points=15,
+        evaluate=_eval_rapid_channel_hop,
+    ),
+    Rule(
+        id="UNAUTHORIZED", name="Unauthorized Device",
+        description="New device not in authorized list",
+        category=RuleCategory.ANOMALY, severity=Severity.LOW,
+        cooldown_sec=300, score_points=10,
+        evaluate=_eval_unauthorized_device,
+    ),
+
+    # Policy violations
+    Rule(
+        id="OPEN_NETWORK", name="Open Network Detected",
+        description="Unencrypted network in monitored area",
+        category=RuleCategory.POLICY, severity=Severity.MEDIUM,
+        cooldown_sec=300, score_points=10,
+        evaluate=_eval_open_network,
+    ),
+    Rule(
+        id="WEP_NETWORK", name="WEP Network Detected",
+        description="WEP-encrypted network (trivially crackable)",
+        category=RuleCategory.POLICY, severity=Severity.HIGH,
+        cooldown_sec=300, score_points=15,
+        evaluate=_eval_wep_network,
+    ),
+
+    # Chain detection
+    Rule(
+        id="CHAIN_CORRELATION", name="Timing Chain Correlation",
+        description="Device is part of a timing-correlated exfil chain",
+        category=RuleCategory.CHAIN, severity=Severity.CRITICAL,
+        cooldown_sec=60, score_points=30,
+        evaluate=_eval_chain_correlation,
+    ),
+    Rule(
+        id="P2P_ACTIVITY", name="WiFi Direct P2P Activity",
+        description="Device in P2P sessions with multiple peers",
+        category=RuleCategory.CHAIN, severity=Severity.HIGH,
+        cooldown_sec=120, score_points=20,
+        evaluate=_eval_p2p_activity,
+    ),
+
+    # BLE rules
+    Rule(
+        id="BLE_RSSI_ANOMALY", name="BLE RSSI Anomaly",
+        description="BLE device with rapidly changing signal strength",
+        category=RuleCategory.BLE, severity=Severity.MEDIUM,
+        cooldown_sec=60, score_points=10,
+        evaluate=_eval_ble_rssi_anomaly,
+    ),
+    Rule(
+        id="BLE_MAC_RANDOM", name="BLE MAC Randomization",
+        description="New BLE device with locally-administered MAC",
+        category=RuleCategory.BLE, severity=Severity.LOW,
+        cooldown_sec=120, score_points=5,
+        evaluate=_eval_ble_mac_randomization,
+    ),
+]
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  Rules Engine
+# ═══════════════════════════════════════════════════════════════════
+
+class RulesEngine:
+    """
+    Evaluates all enabled rules against a device and generates alerts.
+    Thread-safe — call evaluate_device() from any thread.
+    """
+
+    def __init__(self, rules: Optional[List[Rule]] = None):
+        self.rules = {r.id: r for r in (rules or DEFAULT_RULES)}
+        self._stats = defaultdict(int)
+        logger.info(f"Rules engine initialized with {len(self.rules)} rules "
+                     f"({sum(1 for r in self.rules.values() if r.enabled)} enabled)")
+
+    def evaluate_device(self, bssid: str, context: Optional[dict] = None) -> List[dict]:
+        """
+        Run all enabled rules against a device.
+        Returns list of triggered rule results with details.
+        """
+        ctx = context or {}
+        triggered = []
+
+        with state.lock:
+            dev = state.device_history.get(bssid)
+
+        for rule in self.rules.values():
+            if not rule.enabled:
+                continue
+            if not rule.can_fire(bssid):
+                continue
+            if rule.evaluate is None:
+                continue
+
+            try:
+                fired, details = rule.evaluate(bssid, dev, ctx)
+            except Exception as e:
+                logger.debug(f"Rule {rule.id} error for {bssid}: {e}")
+                continue
+
+            if fired:
+                rule.mark_fired(bssid)
+                self._stats[rule.id] += 1
+
+                result = {
+                    "rule_id": rule.id,
+                    "rule_name": rule.name,
+                    "category": rule.category.value,
+                    "severity": rule.severity.value,
+                    "score_points": rule.score_points,
+                    "details": details,
+                    "bssid": bssid,
+                    "timestamp": time.time(),
+                }
+                triggered.append(result)
+
+                alert = AlertRecord(
+                    timestamp=time.time(),
+                    bssid=bssid,
+                    anomaly_type=rule.id,
+                    severity=rule.severity.value,
+                    details=f"[{rule.name}] {details}",
+                )
+                state.alert_queue.put(alert)
+
+                logger.info(f"RULE {rule.id} [{rule.severity.value}] {bssid}: {details}")
+
+        return triggered
+
+    def evaluate_all_devices(self) -> List[dict]:
+        """Run rules against all tracked devices."""
+        all_triggered = []
+
+        with state.lock:
+            bssids = list(state.device_history.keys())
+
+        for bssid in bssids:
+            if bssid.startswith("deauth_"):
+                continue
+
+            with state.lock:
+                dev = state.device_history.get(bssid)
+            if not dev:
+                continue
+
+            # FIX #3: fall back to dev.ssids if ssids_probed is empty
+            # so AP-broadcast SSIDs still feed EVIL_TWIN, OPEN_NETWORK, etc.
+            ssid = ""
+            if hasattr(dev, 'ssids_probed') and dev.ssids_probed:
+                ssid = next(iter(dev.ssids_probed))
+            elif hasattr(dev, 'ssids') and dev.ssids:
+                ssid = next(iter(dev.ssids))
+
+            ctx = {
+                "ssid": ssid,
+                "security": getattr(dev, 'security', 'OPEN'),
+                "vendor": getattr(dev, 'vendor', 'Unknown'),
+                "device_type": getattr(dev, 'device_type', 'WIFI'),
+            }
+
+            results = self.evaluate_device(bssid, ctx)
+            all_triggered.extend(results)
+
+        return all_triggered
+
+    def evaluation_loop(self, interval: float = 5.0):
+        """
+        Background thread target. Periodically evaluates all rules
+        against all devices to catch slow-developing threats.
+        """
+        logger.info(f"Rules evaluation loop started (interval={interval}s)")
+        while not state.shutdown.is_set():
+            try:
+                triggered = self.evaluate_all_devices()
+                if triggered:
+                    logger.info(f"Periodic scan: {len(triggered)} rules triggered")
+            except Exception as e:
+                logger.error(f"Rules evaluation error: {e}")
+            state.shutdown.wait(interval)
+
+    # ── Rule Management ───────────────────────────────────────────
+
+    def enable_rule(self, rule_id: str):
+        if rule_id in self.rules:
+            self.rules[rule_id].enabled = True
+            logger.info(f"Rule {rule_id} enabled")
+
+    def disable_rule(self, rule_id: str):
+        if rule_id in self.rules:
+            self.rules[rule_id].enabled = False
+            logger.info(f"Rule {rule_id} disabled")
+
+    def set_severity(self, rule_id: str, severity: Severity):
+        if rule_id in self.rules:
+            self.rules[rule_id].severity = severity
+
+    def set_cooldown(self, rule_id: str, seconds: float):
+        if rule_id in self.rules:
+            self.rules[rule_id].cooldown_sec = seconds
+
+    def add_rule(self, rule: Rule):
+        self.rules[rule.id] = rule
+        logger.info(f"Added custom rule: {rule.id}")
+
+    def remove_rule(self, rule_id: str):
+        if rule_id in self.rules:
+            del self.rules[rule_id]
+            logger.info(f"Removed rule: {rule_id}")
+
+    def get_stats(self) -> Dict[str, Any]:
+        """Return rule trigger statistics."""
+        return {
+            "total_rules": len(self.rules),
+            "enabled_rules": sum(1 for r in self.rules.values() if r.enabled),
+            "trigger_counts": dict(self._stats),
+            "rules": [
+                {
+                    "id": r.id,
+                    "name": r.name,
+                    "category": r.category.value,
+                    "severity": r.severity.value,
+                    "enabled": r.enabled,
+                    "cooldown_sec": r.cooldown_sec,
+                    "score_points": r.score_points,
+                    "triggers": self._stats.get(r.id, 0),
+                }
+                for r in self.rules.values()
+            ],
+        }
+
+    def get_rules_by_category(self, category: RuleCategory) -> List[Rule]:
+        return [r for r in self.rules.values() if r.category == category]
+
+    def reset_cooldowns(self):
+        """Reset all cooldown timers."""
+        for rule in self.rules.values():
+            rule.reset_cooldown()
+        logger.info("All rule cooldowns reset")

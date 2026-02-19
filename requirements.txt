@@ -1,0 +1,27 @@
+# ── Core (required) ──────────────────────────────────────────
+flask>=3.0
+duckdb>=0.9
+numpy>=1.24
+pyyaml>=6.0
+
+# ── Production web server ───────────────────────────────────
+waitress>=2.1
+
+# ── Notifications (webhook delivery) ────────────────────────
+requests>=2.28
+
+# ── WiFi capture (Linux only — requires root) ───────────────
+scapy>=2.5
+
+# ── BLE scanning ────────────────────────────────────────────
+bleak>=0.21
+
+# ── GPS (optional — install what matches your setup) ────────
+# For gpsd backend:
+#   pip install gps
+# For direct serial NMEA (GlobalSat BU-353N, u-blox, etc.):
+pyserial>=3.5
+pynmea2>=1.18
+
+# ── Audio alerts (optional) ─────────────────────────────────
+# playsound>=1.3

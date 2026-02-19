@@ -1,0 +1,210 @@
+"""
+Aegis-6 System Control — thin action layer.
+Detection/start logic lives in hardware_detect.py.
+This file keeps: stop ops, OUI download, system status, PCAP capture.
+
+"""
+
+import os
+import time
+import subprocess
+import logging
+
+from config import CONFIG
+from state import state
+from oui import load_oui_database
+from hardware_detect import (
+    detect_wifi_adapters,
+    detect_ble_interfaces,
+    detect_gps_device,
+    get_hardware_status,
+    get_active_antenna,
+)
+
+logger = logging.getLogger("aegis6.system")
+
+OUI_URL = "https://standards-oui.ieee.org/oui/oui.txt"
+
+
+# ── Lazy requests import (matches notifications.py pattern) ───────
+_requests = None
+
+def _get_requests():
+    global _requests
+    if _requests is None:
+        try:
+            import requests
+            _requests = requests
+        except ImportError:
+            logger.warning("requests not installed — OUI download disabled")
+    return _requests
+
+
+# ── Stop Monitor Mode ────────────────────────────────────────────
+
+def stop_monitor_mode(iface=None, phy=None, is_6g=False):
+    """Restore interface to managed mode."""
+    iface = iface or (CONFIG.get("wifi_interface_6g") if is_6g
+                       else CONFIG.get("wifi_interface"))
+    if not iface:
+        return False, "No interface configured"
+    try:
+        for cmd in [["ip", "link", "set", iface, "down"],
+                    ["iw", iface, "set", "type", "managed"],
+                    ["ip", "link", "set", iface, "up"]]:
+            subprocess.run(cmd, capture_output=True, timeout=5)
+        if is_6g:
+            state.monitor_mode_6g_active = False
+        else:
+            state.monitor_mode_active = False
+        return True, f"Managed mode restored on {iface}"
+    except subprocess.TimeoutExpired:
+        return False, "Command timed out"
+    except FileNotFoundError:
+        return False, "iw/ip not found — install iw and iproute2"
+    except Exception as e:
+        return False, str(e)
+
+
+# ── Stop BLE ──────────────────────────────────────────────────────
+
+def stop_ble(iface=None):
+    """Deactivate BLE interface."""
+    iface = iface or CONFIG.get("ble_interface", "hci0")
+    state.ble_active = False
+    try:
+        subprocess.run(["hciconfig", iface, "down"],
+                       capture_output=True, timeout=5)
+        return True, f"BLE stopped on {iface}"
+    except Exception as e:
+        return False, str(e)
+
+
+# ── OUI Download ──────────────────────────────────────────────────
+
+def download_oui_database():
+    """Download latest IEEE OUI database and reload."""
+    requests = _get_requests()
+    if not requests:
+        return False, "requests library not installed (pip install requests)"
+
+    try:
+        resp = requests.get(OUI_URL, timeout=60, stream=True)
+        resp.raise_for_status()
+        with open(CONFIG["oui_path"], "wb") as f:
+            for chunk in resp.iter_content(chunk_size=8192):
+                f.write(chunk)
+        load_oui_database()
+        return True, f"Loaded {len(state.oui_db)} vendors"
+    except requests.ConnectionError:
+        return False, "No network connection"
+    except Exception as e:
+        return False, str(e)
+
+
+# ── System Status (dashboard endpoint) ───────────────────────────
+
+def get_system_status():
+    """
+    Aggregate system status for the dashboard.
+    Returns all fields the dashboard update() loop expects.
+    """
+    import time as _time
+
+    hw = get_hardware_status()
+
+    uptime_sec = _time.time() - getattr(state, "start_time", _time.time())
+    hours, rem = divmod(int(uptime_sec), 3600)
+    mins, secs = divmod(rem, 60)
+    uptime_str = f"{hours:02d}:{mins:02d}" if hours < 100 else f"{hours}h"
+
+    with state.lock:
+        wifi_count = sum(
+            1 for k in state.device_history
+            if not k.startswith("deauth_")
+        )
+        ble_count = len(getattr(state, "ble_devices", {}))
+        chain_count = len(getattr(state, "reported_chains", {}))
+        alert_count = len(getattr(state, "recent_alerts", []))
+        channel = getattr(state, "current_channel", "-")
+        gps = state.gps_cache.copy() if hasattr(state, "gps_cache") else {}
+
+    rules_triggered = 0
+    if state.rules_engine:
+        try:
+            stats = state.rules_engine.get_rules_status()
+            rules_triggered = sum(stats.get("trigger_counts", {}).values())
+        except Exception:
+            pass
+
+    return {
+        # ── Counts (stat grid) ──
+        "wifi_count": wifi_count,
+        "ble_count": ble_count,
+        "chain_count": chain_count,
+        "rules_triggered": rules_triggered,
+        "alert_count": alert_count,
+        "uptime": uptime_str,
+
+        # ── System state ──
+        "monitor_mode": getattr(state, "monitor_mode_active", False),
+        "monitor_mode_6g": getattr(state, "monitor_mode_6g_active", False),
+        "ble_active": getattr(state, "ble_active", False),
+        "countermeasures": getattr(state, "countermeasures_active", False),
+        "channel": channel,
+        "gps": gps,
+        "pcap_active": getattr(state, "pcap_active", False),
+
+        # ── Config info ──
+        "wifi_interface": CONFIG.get("wifi_interface", ""),
+        "wifi_interface_6g": CONFIG.get("wifi_interface_6g", ""),
+
+        # ── Hardware (for settings modal) ──
+        "wifi_adapters": hw.get("wifi_adapters", []),
+        "ble_interfaces": hw.get("ble_interfaces", []),
+        "antenna": hw.get("antenna", {}),
+        "mission": getattr(state, "active_mission", None),
+    }
+
+
+# ── PCAP Capture ──────────────────────────────────────────────────
+
+def start_pcap_capture(filename=None):
+    """Start packet capture to file."""
+    if getattr(state, "pcap_active", False):
+        return False, "PCAP capture already running"
+
+    if not filename:
+        ts = time.strftime("%Y%m%d_%H%M%S")
+        filename = f"aegis6_{ts}.pcap"
+
+    filepath = os.path.join(CONFIG.get("pcap_dir", "captures"), filename)
+    os.makedirs(os.path.dirname(filepath), exist_ok=True)
+
+    try:
+        from scapy.all import PcapWriter
+        state.pcap_writer = PcapWriter(filepath, append=True, sync=True)
+        state.pcap_active = True
+        state.pcap_file = filepath
+        logger.info(f"PCAP capture started: {filepath}")
+        return True, filepath
+    except Exception as e:
+        return False, str(e)
+
+
+def stop_pcap_capture():
+    """Stop packet capture."""
+    if not getattr(state, "pcap_active", False):
+        return False, "No capture running"
+
+    try:
+        if hasattr(state, "pcap_writer") and state.pcap_writer:
+            state.pcap_writer.close()
+            state.pcap_writer = None
+        state.pcap_active = False
+        filepath = getattr(state, "pcap_file", "")
+        state.pcap_file = None
+        logger.info(f"PCAP capture stopped: {filepath}")
+        return True, filepath
+    except Exception as e:
+        return False, str(e)
