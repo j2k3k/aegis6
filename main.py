@@ -60,7 +60,7 @@ def _signal_handler(signum, frame):
 
 def patch_main_shutdown():
     """
-    Add this to the shutdown sequence in main.py, 
+    Add this to the shutdown sequence in main.py,
     before state.shutdown.set() or in _signal_handler:
     """
     # Stop btrpa live scanner if running
@@ -114,43 +114,53 @@ def _safe_thread_target(name, target):
 
 
 # ══════════════════════════════════════════════════════════════════
-#  Web Server
+#  Web Server (Flask-SocketIO)
 # ══════════════════════════════════════════════════════════════════
 
 _web_server = None
+_socketio_instance = None
 
 
 def start_web_server():
-    """Start web server in current thread. Blocks until shutdown."""
-    global _web_server
+    """Start web server with SocketIO support. Blocks until shutdown."""
+    global _web_server, _socketio_instance
 
     try:
-        from web import create_app
+        from web import create_app, socketio
+        from web.events import start_emitter
     except ImportError as e:
         logger.error(f"Cannot start web server: {e}")
         return
 
     app = create_app()
+    _socketio_instance = socketio
+
     host = CONFIG.get("web_host", "0.0.0.0")
     port = CONFIG.get("web_port", 5000)
 
-    try:
-        from waitress import create_server
-        _web_server = create_server(app, host=host, port=port, threads=4)
-        logger.info(f"Dashboard (Waitress): http://{host}:{port}")
-        _web_server.run()
-    except ImportError:
-        logger.warning(
-            "Waitress not installed — using Flask dev server. "
-            "Install with: pip install waitress"
-        )
-        logger.info(f"Dashboard (dev): http://{host}:{port}")
-        app.run(host=host, port=port, threaded=True, use_reloader=False)
+    # Start the SocketIO background emitter thread
+    start_emitter(socketio)
+
+    # Flask-SocketIO handles its own server (uses simple-websocket or gevent)
+    logger.info(f"Dashboard (SocketIO): http://{host}:{port}")
+    socketio.run(
+        app,
+        host=host,
+        port=port,
+        debug=False,
+        use_reloader=False,
+        allow_unsafe_werkzeug=True,
+    )
 
 
 def stop_web_server():
-    """Stop the web server if it's a Waitress server."""
-    global _web_server
+    """Stop the web server."""
+    global _web_server, _socketio_instance
+    if _socketio_instance is not None:
+        try:
+            _socketio_instance.stop()
+        except Exception:
+            pass
     if _web_server is not None:
         try:
             _web_server.close()

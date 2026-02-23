@@ -23,8 +23,11 @@ from hardware_detect import (
 
 logger = logging.getLogger("aegis6.system")
 
-OUI_URL = "https://standards-oui.ieee.org/oui/oui.txt"
-
+OUI_URLS = [
+    "https://standards-oui.ieee.org/oui/oui.txt",
+    "https://linuxnet.ca/ieee/oui.txt",
+    "https://raw.githubusercontent.com/wireshark/wireshark/master/manuf",
+]
 
 # ── Lazy requests import (matches notifications.py pattern) ───────
 _requests = None
@@ -83,24 +86,34 @@ def stop_ble(iface=None):
 # ── OUI Download ──────────────────────────────────────────────────
 
 def download_oui_database():
-    """Download latest IEEE OUI database and reload."""
+    """Download latest IEEE OUI database and reload. Tries multiple mirrors."""
     requests = _get_requests()
     if not requests:
         return False, "requests library not installed (pip install requests)"
 
-    try:
-        resp = requests.get(OUI_URL, timeout=60, stream=True)
-        resp.raise_for_status()
-        with open(CONFIG["oui_path"], "wb") as f:
-            for chunk in resp.iter_content(chunk_size=8192):
-                f.write(chunk)
-        load_oui_database()
-        return True, f"Loaded {len(state.oui_db)} vendors"
-    except requests.ConnectionError:
-        return False, "No network connection"
-    except Exception as e:
-        return False, str(e)
+    headers = {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                       "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    }
 
+    errors = []
+    for url in OUI_URLS:
+        try:
+            logger.info(f"Trying OUI download: {url}")
+            resp = requests.get(url, timeout=60, stream=True, headers=headers)
+            resp.raise_for_status()
+            with open(CONFIG["oui_path"], "wb") as f:
+                for chunk in resp.iter_content(chunk_size=8192):
+                    f.write(chunk)
+            load_oui_database()
+            return True, f"Loaded {len(state.oui_db)} vendors from {url.split('/')[2]}"
+        except requests.ConnectionError:
+            errors.append(f"{url}: no connection")
+        except Exception as e:
+            errors.append(f"{url}: {e}")
+            continue
+
+    return False, f"All sources failed: {'; '.join(errors)}"
 
 # ── System Status (dashboard endpoint) ───────────────────────────
 
