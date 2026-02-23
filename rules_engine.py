@@ -619,6 +619,19 @@ class RulesEngine:
             ],
         }
 
+    def get_rules_status(self):
+        """Alias for get_stats() - used by API route."""
+        return self.get_stats()
+
+    def toggle_rule(self, rule_id: str) -> dict:
+        """Toggle a rule on/off and return its new state."""
+        if rule_id not in self.rules:
+            return {"error": f"Rule {rule_id} not found"}
+        rule = self.rules[rule_id]
+        rule.enabled = not rule.enabled
+        logger.info(f"Rule {rule_id} toggled to {'enabled' if rule.enabled else 'disabled'}")
+        return {"id": rule_id, "enabled": rule.enabled}
+
     def get_rules_by_category(self, category: RuleCategory) -> List[Rule]:
         return [r for r in self.rules.values() if r.category == category]
 
