@@ -199,6 +199,7 @@ def start_pcap_capture(filename=None):
         state.pcap_writer = PcapWriter(filepath, append=True, sync=True)
         state.pcap_active = True
         state.pcap_file = filepath
+        state.pcap_start_time = time.time()          # ← NEW: track start
         logger.info(f"PCAP capture started: {filepath}")
         return True, filepath
     except Exception as e:
@@ -217,7 +218,44 @@ def stop_pcap_capture():
         state.pcap_active = False
         filepath = getattr(state, "pcap_file", "")
         state.pcap_file = None
+        state.pcap_start_time = 0.0
         logger.info(f"PCAP capture stopped: {filepath}")
         return True, filepath
     except Exception as e:
         return False, str(e)
+
+
+def check_pcap_rotation():
+    """
+    Check if the active PCAP file needs rotation (size or duration).
+    Called periodically from packet_handler. Returns True if rotated.
+    """
+    if not getattr(state, "pcap_active", False) or not state.pcap_file:
+        return False
+
+    max_mb = CONFIG.get("pcap_max_size_mb", 100)
+    max_sec = CONFIG.get("pcap_max_duration_sec", 3600)
+    rotated = False
+
+    # Check duration
+    elapsed = time.time() - getattr(state, "pcap_start_time", 0)
+    if max_sec > 0 and elapsed >= max_sec:
+        rotated = True
+
+    # Check file size
+    if not rotated and max_mb > 0:
+        try:
+            size_mb = os.path.getsize(state.pcap_file) / (1024 * 1024)
+            if size_mb >= max_mb:
+                rotated = True
+        except OSError:
+            pass
+
+    if rotated:
+        old_file = state.pcap_file
+        logger.info(f"PCAP rotation triggered (elapsed={elapsed:.0f}s): {old_file}")
+        stop_pcap_capture()
+        # Start new capture with fresh timestamp
+        start_pcap_capture()
+
+    return rotated

@@ -135,6 +135,36 @@ def _eval_karma_attack(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, s
         return True, f"AP responding to {ssid_count} different SSIDs"
     return False, ""
 
+def _eval_shared_probe_ssid(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """
+    Detect multiple devices probing for the same unknown/non-existent SSID.
+    This indicates devices searching for each other's mesh network.
+    """
+    with state.lock:
+        # Check if this device probes for SSIDs that others also probe for
+        probed = state.probe_tracker.get(bssid, set())
+        if not probed:
+            return False, ""
+
+        suspicious_ssids = []
+        for ssid in probed:
+            clients_probing = state.shared_probe_ssids.get(ssid, set())
+            if len(clients_probing) < 3:
+                continue
+            # Is this SSID actually broadcast by any known AP?
+            known_aps = state.ssid_bssid_map.get(ssid, set())
+            if not known_aps:
+                # Unknown SSID probed by 3+ devices = mesh discovery
+                suspicious_ssids.append((ssid, len(clients_probing)))
+
+    if suspicious_ssids:
+        worst = max(suspicious_ssids, key=lambda x: x[1])
+        ssid_name, count = worst
+        return True, (
+            f"'{ssid_name}' probed by {count} devices but no AP broadcasts it "
+            f"— possible mesh network discovery"
+        )
+    return False, ""
 
 def _eval_signal_anomaly(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
     """Detect sudden RSSI variance indicating spoofing or rapid movement."""
@@ -194,13 +224,49 @@ def _eval_unauthorized_device(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[
 
 
 def _eval_hidden_ssid(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
-    """Flag devices broadcasting hidden SSIDs."""
+    """
+    Enhanced hidden SSID detection.
+    Escalates severity when multiple hidden SSIDs cluster by timing/proximity.
+    """
     ssid = ctx.get("ssid", "")
-    if ssid == "" or ssid == "<hidden>":
-        if dev and len(dev.signal_history) > 3:
-            return True, f"Persistent hidden SSID from {bssid}"
-    return False, ""
+    if ssid not in ("", "<hidden>", "<HIDDEN>"):
+        return False, ""
 
+    if not dev or len(dev.signal_history) < 3:
+        return False, ""
+
+    # Count how many OTHER hidden SSID devices exist nearby (similar RSSI range)
+    my_rssi = dev.signal_history[-1] if dev.signal_history else -100
+    hidden_neighbors = 0
+    timing_correlated = 0
+
+    with state.lock:
+        for other_bssid, other_ssid in state.hidden_ssid_map.items():
+            if other_bssid == bssid:
+                continue
+            other_dev = state.device_history.get(other_bssid)
+            if not other_dev or len(other_dev.signal_history) < 2:
+                continue
+
+            # Proximity check: RSSI within 15 dBm = likely same area
+            other_rssi = other_dev.signal_history[-1] if other_dev.signal_history else -100
+            if abs(my_rssi - other_rssi) < 15:
+                hidden_neighbors += 1
+
+            # Timing check: appeared within 60s of each other
+            if abs(dev.first_seen - other_dev.first_seen) < 60:
+                timing_correlated += 1
+
+    # Escalate based on cluster size
+    if hidden_neighbors >= 3 and timing_correlated >= 2:
+        return True, (
+            f"Hidden SSID cluster: {hidden_neighbors + 1} hidden APs in proximity, "
+            f"{timing_correlated + 1} appeared within 60s — possible rogue mesh"
+        )
+    elif hidden_neighbors >= 2:
+        return True, f"Hidden SSID with {hidden_neighbors} nearby hidden APs"
+    else:
+        return True, f"Persistent hidden SSID from {bssid}"
 
 def _eval_open_network(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
     """Policy: flag open (unencrypted) networks."""
@@ -238,6 +304,108 @@ def _eval_rapid_channel_hop(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bo
         return True, f"{unique_channels} channels in {time_span:.1f}s"
     return False, ""
 
+def _eval_rogue_mesh(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """
+    Composite rule: detect rogue WiFi 6 mesh networks.
+    Triggers when multiple indicators converge:
+    - Hidden SSID broadcasting
+    - HE (WiFi 6) capable
+    - Timing-correlated with other hidden devices
+    - Not in authorized device list
+    - Optional: shared fingerprint cluster
+    """
+    if not dev:
+        return False, ""
+
+    # Must be WiFi 6 capable — we're looking for HE mesh
+    he_capable = ctx.get("he_capable", False) or getattr(dev, 'he_capable', False)
+
+    # Must be broadcasting hidden SSID or have no known SSID
+    ssid = ctx.get("ssid", "")
+    is_hidden = ssid in ("", "<hidden>", "<HIDDEN>")
+    if not is_hidden:
+        # Also check if the device is in the hidden_ssid_map
+        with state.lock:
+            is_hidden = bssid in state.hidden_ssid_map
+
+    # Must not be authorized
+    with state.lock:
+        is_authorized = bssid in state.authorized_devices
+
+    if is_authorized:
+        return False, ""
+
+    # Score-based detection: accumulate evidence
+    score = 0
+    evidence = []
+
+    if is_hidden:
+        score += 25
+        evidence.append("hidden SSID")
+
+    if he_capable:
+        score += 20
+        evidence.append("WiFi 6 (HE)")
+
+    # Check timing correlation with other devices
+    with state.lock:
+        chains = getattr(state, 'detected_chains', [])
+    in_chain = False
+    chain_size = 0
+    for chain in chains:
+        if bssid in chain.get('devices', []):
+            in_chain = True
+            chain_size = len(chain['devices'])
+            corr = chain.get('correlation_score', 0)
+            score += 30
+            evidence.append(f"in {chain_size}-device chain (r={corr:.2f})")
+            break
+
+    # Check if part of a fingerprint cluster with other hidden devices
+    with state.lock:
+        for cluster_id, members in state.mac_clusters.items():
+            if bssid in members:
+                # How many cluster members are also hidden?
+                hidden_in_cluster = 0
+                for m in members:
+                    if m in state.hidden_ssid_map or m == bssid:
+                        hidden_in_cluster += 1
+                if hidden_in_cluster >= 2:
+                    score += 25
+                    evidence.append(f"fingerprint cluster ({hidden_in_cluster} hidden)")
+                break
+
+    # Check for unassociated data activity (relay behavior)
+    with state.lock:
+        is_data_only = bssid in state.unassociated_data_devices
+    if is_data_only:
+        score += 20
+        evidence.append("unassociated data relay")
+
+    # Check for WDS/4-addr frames (mesh indicator)
+    wds_peers = getattr(dev, 'wds_peers', set()) if dev else set()
+    if wds_peers:
+        score += 30
+        evidence.append(f"WDS/4-addr frames to {len(wds_peers)} peers")
+
+    # Count nearby hidden HE devices
+    hidden_he_nearby = 0
+    with state.lock:
+        for other_bssid in state.hidden_ssid_map:
+            if other_bssid == bssid:
+                continue
+            other_dev = state.device_history.get(other_bssid)
+            if other_dev and getattr(other_dev, 'he_capable', False):
+                hidden_he_nearby += 1
+    if hidden_he_nearby >= 2:
+        score += 15
+        evidence.append(f"{hidden_he_nearby} other hidden WiFi 6 APs nearby")
+
+    # Threshold: need strong convergence of indicators
+    if score >= 50:
+        return True, f"Rogue mesh indicators (score={score}): {', '.join(evidence)}"
+
+    return False, ""
 
 def _eval_chain_correlation(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
     """Check if device is part of a detected timing-correlated chain."""
@@ -253,7 +421,6 @@ def _eval_chain_correlation(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bo
             return True, f"Part of {len(chain['devices'])}-device chain (r={score:.2f})"
     return False, ""
 
-
 def _eval_p2p_activity(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
     """Flag devices involved in WiFi Direct P2P sessions."""
     with state.lock:
@@ -263,6 +430,25 @@ def _eval_p2p_activity(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, s
         return True, f"P2P connections to {len(peers)} devices: {', '.join(list(peers)[:3])}"
     return False, ""
 
+def _eval_unassociated_data(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """
+    Flag devices that send data frames but never associate to any known AP.
+    Relay nodes in a rogue mesh may operate this way.
+    """
+    with state.lock:
+        if bssid not in state.unassociated_data_devices:
+            return False, ""
+        first_data = state.data_only_devices.get(bssid, 0)
+
+    # Only fire if we've been watching for at least 30s (avoid false positives on startup)
+    age = time.time() - first_data
+    if age < 30:
+        return False, ""
+
+    vendor = ctx.get("vendor", "Unknown")
+    he = ctx.get("he_capable", False)
+    extra = " (WiFi 6)" if he else ""
+    return True, f"Data-only device{extra}: {vendor}, no AP association after {age:.0f}s"
 
 def _eval_distributed_burst(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
     """Check if device is part of a distributed burst pattern."""
@@ -337,9 +523,9 @@ DEFAULT_RULES: List[Rule] = [
     ),
     Rule(
         id="HIDDEN_SSID", name="Hidden SSID Broadcaster",
-        description="Persistent hidden SSID broadcast",
-        category=RuleCategory.ROGUE_AP, severity=Severity.LOW,
-        cooldown_sec=120, score_points=5,
+        description="Hidden SSID broadcast — escalates when clustered",
+        category=RuleCategory.ROGUE_AP, severity=Severity.MEDIUM,  # was LOW
+        cooldown_sec=60, score_points=10,  # was 5
         evaluate=_eval_hidden_ssid,
     ),
 
@@ -429,7 +615,32 @@ DEFAULT_RULES: List[Rule] = [
         cooldown_sec=120, score_points=20,
         evaluate=_eval_p2p_activity,
     ),
+    # Rogue mesh detection (#3)
+    Rule(
+        id="ROGUE_MESH", name="Rogue WiFi 6 Mesh Network",
+        description="Convergence of indicators suggesting a hidden rogue mesh",
+        category=RuleCategory.CHAIN, severity=Severity.CRITICAL,
+        cooldown_sec=120, score_points=50,
+        evaluate=_eval_rogue_mesh,
+    ),
 
+    # Shared probe SSID (#7)
+    Rule(
+        id="SHARED_PROBE_SSID", name="Shared Probe for Unknown SSID",
+        description="Multiple devices probing for same non-existent SSID",
+        category=RuleCategory.ROGUE_AP, severity=Severity.HIGH,
+        cooldown_sec=120, score_points=25,
+        evaluate=_eval_shared_probe_ssid,
+    ),
+
+    # Unassociated data device (#4/#5)
+    Rule(
+        id="UNASSOCIATED_DATA", name="Unassociated Data Device",
+        description="Device sending data without associating to any known AP",
+        category=RuleCategory.ANOMALY, severity=Severity.HIGH,
+        cooldown_sec=120, score_points=20,
+        evaluate=_eval_unassociated_data,
+    ),
     # BLE rules
     Rule(
         id="BLE_RSSI_ANOMALY", name="BLE RSSI Anomaly",

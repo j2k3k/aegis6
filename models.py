@@ -122,7 +122,8 @@ class DeviceState:
     @property
     def channels(self) -> Set[int]:
         return self.channels_seen
-
+    
+    wds_peers: Set[str] = field(default_factory=set)  # WDS/4-addr frame peers (mesh indicator)
 
 # ═══════════════════════════════════════════════════════════════════
 #  BLE Device

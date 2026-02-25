@@ -1,7 +1,10 @@
 """
-Aegis-6 Baseline Scanning (#10)
+Aegis-6 Baseline Scanning
 Capture a snapshot of the current RF environment and compare
 future scans against it to highlight changes.
+
+FIX: Uses canonical DeviceState field names (ssids_probed, channels_seen,
+     signal_history) instead of backward-compat aliases.
 """
 
 import os
@@ -49,6 +52,36 @@ def list_baselines() -> List[dict]:
     return results
 
 
+def _get_device_ssid(dev) -> str:
+    """Get best SSID from a device using canonical fields."""
+    if hasattr(dev, "last_ssid") and dev.last_ssid:
+        return dev.last_ssid
+    if dev.ssids_probed:
+        return next(iter(dev.ssids_probed))
+    return ""
+
+
+def _get_device_avg_signal(dev) -> float:
+    """Get average of last 20 signal readings using canonical field."""
+    if dev.signal_history:
+        return float(np.mean(list(dev.signal_history)[-20:]))
+    return -100.0
+
+
+def _snapshot_device(bssid: str, dev) -> dict:
+    """Build a serializable dict from a DeviceState using canonical fields."""
+    return {
+        "bssid": bssid,
+        "ssid": _get_device_ssid(dev),
+        "vendor": dev.vendor,
+        "security": dev.security,
+        "he_capable": dev.he_capable,
+        "mfp_capable": dev.mfp_capable,
+        "channels": sorted(dev.channels_seen),
+        "avg_signal": _get_device_avg_signal(dev),
+    }
+
+
 def capture_baseline(name: str) -> bool:
     """Snapshot current devices as a baseline."""
     devices = {}
@@ -56,17 +89,7 @@ def capture_baseline(name: str) -> bool:
         for bssid, dev in state.device_history.items():
             if bssid.startswith("deauth_"):
                 continue
-            devices[bssid] = {
-                "bssid": bssid,
-                "ssid": list(dev.ssids)[0] if dev.ssids else "",
-                "vendor": dev.vendor,
-                "security": dev.security,
-                "he_capable": dev.he_capable,
-                "mfp_capable": dev.mfp_capable,
-                "channels": sorted(dev.channels),
-                "avg_signal": float(np.mean(list(dev.signals)[-20:]))
-                              if dev.signals else -100.0,
-            }
+            devices[bssid] = _snapshot_device(bssid, dev)
 
     if not devices:
         logger.warning("No devices to baseline")
@@ -133,17 +156,7 @@ def compare_to_baseline() -> Dict:
         for bssid, dev in state.device_history.items():
             if bssid.startswith("deauth_"):
                 continue
-            current_devs[bssid] = {
-                "bssid": bssid,
-                "ssid": list(dev.ssids)[0] if dev.ssids else "",
-                "vendor": dev.vendor,
-                "security": dev.security,
-                "he_capable": dev.he_capable,
-                "mfp_capable": dev.mfp_capable,
-                "channels": sorted(dev.channels),
-                "avg_signal": float(np.mean(list(dev.signals)[-20:]))
-                              if dev.signals else -100.0,
-            }
+            current_devs[bssid] = _snapshot_device(bssid, dev)
 
     # New devices (in current, not in baseline)
     new_devices = []

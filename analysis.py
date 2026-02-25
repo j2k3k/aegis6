@@ -21,6 +21,37 @@ from models import DeviceState, AlertRecord, MACFingerprint
 
 logger = logging.getLogger("aegis6.analysis")
 
+# ── 6 GHz Channel Table (UNII-5 through UNII-8) ─────────────────
+
+CHANNELS_6GHZ = [
+    # UNII-5: 1-93 (step 4)
+    1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 45, 49, 53, 57, 61, 65, 69, 73, 77, 81, 85, 89, 93,
+    # UNII-6: 97-113 (step 4)
+    97, 101, 105, 109, 113,
+    # UNII-7: 117-149 (step 4)
+    117, 121, 125, 129, 133, 137, 141, 145, 149,
+    # UNII-8: 153-233 (step 4)
+    153, 157, 161, 165, 169, 173, 177, 181, 185, 189, 193, 197,
+    201, 205, 209, 213, 217, 221, 225, 229, 233,
+]
+
+CHANNELS_5GHZ = [36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112,
+                 116, 120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161, 165]
+
+CHANNELS_2G = list(range(1, 14))
+
+ALL_CHANNELS = CHANNELS_2G + CHANNELS_5GHZ + CHANNELS_6GHZ
+
+
+def get_discovery_channels(band: str = "all") -> list:
+    """Return channel list for a discovery sweep."""
+    if band == "6ghz":
+        return CHANNELS_6GHZ
+    elif band == "5ghz":
+        return CHANNELS_5GHZ
+    elif band == "2ghz":
+        return CHANNELS_2G
+    return ALL_CHANNELS
 
 # ── Frequency / Distance ─────────────────────────────────────────
 
@@ -409,3 +440,63 @@ def track_bss_color(bssid: str, color: int):
                     f"Color {color} shared by {state.bss_colors[color]}",
                     cooldown=120.0,
                 )
+
+# ── Discovery Scan (#5/#6) ────────────────────────────────────────
+
+def run_discovery_scan(interface: str = None, band: str = "all",
+                       dwell_ms: int = 150):
+    """
+    Full-spectrum discovery sweep across all channels (including 6 GHz).
+    Dwells briefly on each channel to catch hidden/quiet devices.
+    Called periodically and on-demand via API.
+    """
+    from analysis import get_discovery_channels
+
+    if not interface:
+        interface = CONFIG.get("wifi_interface", "wlan0")
+
+    channels = get_discovery_channels(band)
+    logger.info(f"Discovery scan: {len(channels)} channels ({band}), "
+                f"dwell={dwell_ms}ms on {interface}")
+
+    state.last_discovery_scan = time.time()
+    original_channel = state.current_channel
+
+    for ch in channels:
+        if state.shutdown.is_set():
+            break
+
+        try:
+            # Set channel via iw (Linux)
+            import subprocess
+            freq = get_frequency_from_channel(ch)
+            # Use iw to set frequency directly (works for 6 GHz)
+            result = subprocess.run(
+                ["iw", "dev", interface, "set", "freq", str(freq)],
+                capture_output=True, timeout=2,
+            )
+            if result.returncode != 0:
+                # Fallback to channel number
+                subprocess.run(
+                    ["iw", "dev", interface, "set", "channel", str(ch)],
+                    capture_output=True, timeout=2,
+                )
+            state.current_channel = ch
+            time.sleep(dwell_ms / 1000.0)
+        except Exception as e:
+            logger.debug(f"Discovery scan: failed to set channel {ch}: {e}")
+            continue
+
+    # Restore original channel
+    try:
+        import subprocess
+        subprocess.run(
+            ["iw", "dev", interface, "set", "channel", str(original_channel)],
+            capture_output=True, timeout=2,
+        )
+        state.current_channel = original_channel
+    except Exception:
+        pass
+
+    logger.info(f"Discovery scan complete: swept {len(channels)} channels")
+    return {"channels_scanned": len(channels), "band": band}

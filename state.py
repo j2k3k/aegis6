@@ -81,6 +81,7 @@ class GlobalState:
         self.pcap_writer = None
         self.pcap_active: bool = False
         self.pcap_file: Optional[str] = None
+        self.pcap_start_time: float = 0.0
 
         # ── Countermeasures ──────────────────────────────────────
         self.countermeasures_active: bool = False
@@ -96,12 +97,10 @@ class GlobalState:
         self.active_mission = None
 
         # ── GPS track log ────────────────────────────────────────
-        # FIX #2: Bounded deque instead of unbounded list.
         # 17,280 = 24h at 5s intervals. Keeps ~24h of track data.
         self.gps_track: deque = deque(maxlen=20000)
 
         # ── Recent alerts (in-memory ring for dashboard + risk scoring)
-        # FIX #1: Use deque(maxlen=) for atomic bounded append.
         # No manual trim needed — deque auto-evicts from the left.
         self.recent_alerts: deque = deque(maxlen=500)
 
@@ -118,8 +117,20 @@ class GlobalState:
 
         # ── BLE RPA Resolution ───────────────────────────────────
         self.btrpa_bridge = None  # Initialized in main.py via btrpa_bridge.BtrpaBridge
-        # FIX #3: Bounded deque — no manual trim needed, thread-safe append.
         self.rpa_resolve_log: deque = deque(maxlen=100)
+
+        # ── Association tracking (#4) ────────────────────────────
+        self.association_map: Dict[str, str] = {}          # client_mac → AP bssid
+        self.unassociated_data_devices: Set[str] = set()   # data-frame-only devices
+        self.data_only_devices: Dict[str, float] = {}      # bssid → first_seen timestamp
+
+        # ── Shared probe SSID tracking (#7) ──────────────────────
+        self.shared_probe_ssids: Dict[str, Set[str]] = defaultdict(set)  # ssid → {client_macs}
+
+        # ── Discovery scan control (#5/#6) ───────────────────────
+        self.discovery_scan_requested: bool = False
+        self.last_discovery_scan: float = 0.0
+        self.discovery_scan_interval: float = 300.0  # 5 min default
 
     # ── Alert helper ─────────────────────────────────────────────
 

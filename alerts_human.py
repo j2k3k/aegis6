@@ -302,6 +302,70 @@ ALERT_INFO = {
         ),
         "action": "Verify with IT if the change was intentional.",
     },
+    "ROGUE_MESH": {
+        "title": "🔴 Rogue WiFi 6 Mesh Network Detected",
+        "icon": "🔴",
+        "summary": (
+            "Multiple indicators converge to suggest a hidden WiFi 6 mesh "
+            "network is operating in the area — devices with hidden SSIDs, "
+            "HE capabilities, correlated timing, and no association to known APs."
+        ),
+        "what_it_means": (
+            "A set of rogue devices appears to be running a covert mesh network "
+            "using WiFi 6 features. They communicate via hidden SSIDs and may use "
+            "WDS/4-address frames or WiFi Direct to relay data between each other. "
+            "This is a sophisticated exfiltration or surveillance infrastructure."
+        ),
+        "action": (
+            "1. IMMEDIATE: Map all devices in the mesh using signal strength triangulation.\n"
+            "2. Start PCAP capture on the channels where mesh devices operate.\n"
+            "3. Use directional antenna to locate physical devices.\n"
+            "4. Check for WDS/4-addr frames to map the mesh topology.\n"
+            "5. Cross-reference MAC fingerprint clusters to identify device hardware.\n"
+            "6. Consider enabling countermeasures to disrupt the mesh.\n"
+            "7. Preserve evidence for incident response."
+        ),
+    },
+    "SHARED_PROBE_SSID": {
+        "title": "Mesh Discovery Probing Detected",
+        "icon": "🟠",
+        "summary": (
+            "Multiple devices are probing for the same SSID that no access "
+            "point broadcasts — they may be searching for each other."
+        ),
+        "what_it_means": (
+            "When rogue mesh devices boot up, they probe for their shared "
+            "hidden SSID to find peers. Seeing 3+ devices probe for the same "
+            "unknown SSID is a strong indicator of coordinated infrastructure."
+        ),
+        "action": (
+            "1. Note the SSID name — it may appear random or follow a pattern.\n"
+            "2. Identify all devices probing for it.\n"
+            "3. Check if any of them are WiFi 6 capable.\n"
+            "4. Monitor for a hidden AP to appear with that SSID.\n"
+            "5. Cross-reference with MAC fingerprint clusters."
+        ),
+    },
+    "UNASSOCIATED_DATA": {
+        "title": "Unassociated Data Relay Device",
+        "icon": "🟠",
+        "summary": (
+            "A device is sending data frames without ever associating to "
+            "any known access point in the area."
+        ),
+        "what_it_means": (
+            "Normal WiFi devices associate to an AP before sending data. "
+            "A device that skips this step may be a relay node in a rogue "
+            "mesh, operating in ad-hoc or WDS mode to forward traffic "
+            "between other rogue devices."
+        ),
+        "action": (
+            "1. Identify the device's vendor and hardware via MAC lookup.\n"
+            "2. Check if it appears in any chain or mesh detection alerts.\n"
+            "3. Locate physically using signal strength.\n"
+            "4. Capture its traffic for analysis."
+        ),
+    },
 }
 
 # Fallback for unknown types

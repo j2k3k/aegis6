@@ -17,6 +17,8 @@ from state import state
 
 logger = logging.getLogger("aegis6.hardware")
 
+IS_WINDOWS = os.name == "nt"
+
 
 # ═══════════════════════════════════════════════════════════════════
 #  Known Hardware Databases
@@ -184,15 +186,16 @@ ANTENNA_PROFILES = {
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  Low-Level Helpers
+#  Low-Level Helpers (Linux only)
 # ═══════════════════════════════════════════════════════════════════
 
 def _get_usb_id(iface_name: str) -> tuple:
     """Get USB vendor:product ID for a network interface."""
+    if IS_WINDOWS:
+        return "", ""
     try:
         device_path = f"/sys/class/net/{iface_name}/device"
         real_path = os.path.realpath(device_path)
-        # Walk up to find the USB device
         path = real_path
         for _ in range(10):
             vid_path = os.path.join(path, "idVendor")
@@ -211,6 +214,8 @@ def _get_usb_id(iface_name: str) -> tuple:
 
 def _get_driver(iface_name: str) -> str:
     """Get kernel driver name for an interface."""
+    if IS_WINDOWS:
+        return ""
     try:
         link = os.readlink(f"/sys/class/net/{iface_name}/device/driver")
         return os.path.basename(link)
@@ -220,12 +225,13 @@ def _get_driver(iface_name: str) -> str:
 
 def _get_phy_for_iface(iface_name: str) -> str:
     """Get PHY name (e.g. 'phy0') for a wireless interface."""
+    if IS_WINDOWS:
+        return ""
     try:
         phy_path = f"/sys/class/net/{iface_name}/phy80211/name"
         if os.path.exists(phy_path):
             with open(phy_path) as f:
                 return f.read().strip()
-        # Fallback: parse iw dev output
         r = subprocess.run(["iw", "dev", iface_name, "info"],
                            capture_output=True, text=True, timeout=5)
         for line in r.stdout.splitlines():
@@ -239,6 +245,8 @@ def _get_phy_for_iface(iface_name: str) -> str:
 
 def _get_iface_mode(iface_name: str) -> str:
     """Get current mode of interface (managed/monitor/etc)."""
+    if IS_WINDOWS:
+        return "unknown"
     try:
         r = subprocess.run(["iw", "dev", iface_name, "info"],
                            capture_output=True, text=True, timeout=5)
@@ -252,6 +260,8 @@ def _get_iface_mode(iface_name: str) -> str:
 
 def _get_iface_mac(iface_name: str) -> str:
     """Get MAC address for an interface."""
+    if IS_WINDOWS:
+        return ""
     try:
         r = subprocess.run(["iw", "dev", iface_name, "info"],
                            capture_output=True, text=True, timeout=5)
@@ -265,6 +275,8 @@ def _get_iface_mac(iface_name: str) -> str:
 
 def _supports_monitor(iface_name: str) -> bool:
     """Check if interface supports monitor mode."""
+    if IS_WINDOWS:
+        return False
     try:
         phy = _get_phy_for_iface(iface_name)
         if phy:
@@ -278,6 +290,8 @@ def _supports_monitor(iface_name: str) -> bool:
 
 def _supports_6ghz(iface_name: str) -> bool:
     """Check if the interface's PHY supports 6GHz frequencies."""
+    if IS_WINDOWS:
+        return False
     try:
         phy = _get_phy_for_iface(iface_name)
         if phy:
@@ -299,6 +313,9 @@ def detect_wifi_adapters() -> List[Dict]:
     Tries USB ID matching first, falls back to driver-based matching.
     Returns list of dicts sorted by recommendation score.
     """
+    if IS_WINDOWS:
+        return []
+
     adapters = []
     try:
         net_dir = "/sys/class/net"
@@ -387,7 +404,7 @@ def detect_wifi_adapters() -> List[Dict]:
             adapters.append(adapter)
 
     except FileNotFoundError:
-        logger.warning("sysfs net directory not found")
+        logger.debug("sysfs net directory not found — expected on non-Linux")
     except Exception as e:
         logger.debug(f"WiFi adapter detection error: {e}")
 
@@ -401,6 +418,9 @@ def detect_wifi_adapters() -> List[Dict]:
 
 def detect_ble_interfaces() -> List[Dict]:
     """Detect BLE (HCI) interfaces with status."""
+    if IS_WINDOWS:
+        return []
+
     interfaces = []
     try:
         r = subprocess.run(["hciconfig"], capture_output=True, text=True, timeout=5)
@@ -455,6 +475,9 @@ def detect_gps_device() -> Dict:
         "method": "",
     }
 
+    if IS_WINDOWS:
+        return result
+
     # Method 1: Check gpsd
     try:
         r = subprocess.run(["gpspipe", "-w", "-n", "1"],
@@ -472,7 +495,6 @@ def detect_gps_device() -> Dict:
     try:
         r = subprocess.run(["lsusb"], capture_output=True, text=True, timeout=5)
         for line in r.stdout.splitlines():
-            # Extract vid:pid
             m = re.search(r"ID\s+([0-9a-f]{4}):([0-9a-f]{4})", line, re.I)
             if m:
                 vid, pid = m.group(1), m.group(2)
@@ -511,6 +533,9 @@ def start_monitor_mode(iface=None, phy=None, is_6g=False) -> tuple:
     Tries iw first, falls back to airmon-ng.
     Returns (success: bool, message: str).
     """
+    if IS_WINDOWS:
+        return False, "Monitor mode not supported on Windows"
+
     iface = iface or (CONFIG.get("wifi_interface_6g") if is_6g
                        else CONFIG.get("wifi_interface"))
     phy = phy or (CONFIG.get("wifi_phy_6g") if is_6g
@@ -554,9 +579,7 @@ def start_monitor_mode(iface=None, phy=None, is_6g=False) -> tuple:
         r = subprocess.run(["airmon-ng", "start", iface],
                            capture_output=True, text=True, timeout=15)
         if r.returncode == 0:
-            # airmon-ng may rename interface (e.g. wlan0 → wlan0mon)
             new_iface = iface + "mon"
-            # Check if renamed interface exists
             if os.path.exists(f"/sys/class/net/{new_iface}"):
                 if is_6g:
                     CONFIG["wifi_interface_6g"] = new_iface
@@ -566,7 +589,6 @@ def start_monitor_mode(iface=None, phy=None, is_6g=False) -> tuple:
                     state.monitor_mode_active = True
                 return True, f"Monitor mode active on {new_iface} (airmon-ng)"
             else:
-                # Interface kept same name
                 if is_6g:
                     state.monitor_mode_6g_active = True
                 else:
@@ -585,6 +607,9 @@ def start_monitor_mode(iface=None, phy=None, is_6g=False) -> tuple:
 
 def start_ble(iface=None) -> tuple:
     """Activate BLE interface. Returns (success, message)."""
+    if IS_WINDOWS:
+        return False, "BLE hardware control not supported on Windows"
+
     iface = iface or CONFIG.get("ble_interface", "hci0")
     try:
         subprocess.run(["hciconfig", iface, "up"],
@@ -696,6 +721,13 @@ def run_auto_setup() -> Dict:
     logger.info("Hardware auto-detection starting...")
     logger.info("=" * 50)
 
+    if IS_WINDOWS:
+        changes.append("Windows: hardware auto-detection skipped")
+        CONFIG["setup_complete"] = True
+        save_config(CONFIG)
+        state.hw_status = get_hardware_status()
+        return {"changes": changes, "ready": False}
+
     # ── WiFi Adapters ────────────────────────────────────────
     adapters = detect_wifi_adapters()
 
@@ -780,7 +812,6 @@ def run_auto_setup() -> Dict:
         "ready": bool(adapters),
     }
 
-    # Store for dashboard
     state.hw_status = get_hardware_status()
 
     logger.info("=" * 50)
@@ -795,7 +826,6 @@ def run_auto_setup() -> Dict:
 #  Backward-Compat Aliases
 # ═══════════════════════════════════════════════════════════════════
 
-# Old names used by routes.py / system_control.py
 auto_start_monitor = start_monitor_mode
 auto_start_ble = start_ble
 list_wifi_interfaces = lambda: [a["interface"] for a in detect_wifi_adapters()]

@@ -260,7 +260,7 @@ def register_routes(app):
     def api_generate_report():
         from reports import generate_report
         try:
-            data = request.json or {}
+            data = request.get_json(silent=True) or {}
             path = generate_report(
                 title=data.get("title"),
                 notes=data.get("notes", ""),
@@ -509,6 +509,61 @@ def register_routes(app):
         with state.lock:
             return jsonify(dict(state.service_status))
         
+    @app.route("/api/scan/discovery", methods=["POST"])
+    def trigger_discovery_scan():
+        """Trigger a manual full-spectrum discovery scan."""
+        band = request.json.get("band", "all") if request.is_json else "all"
+        dwell = request.json.get("dwell_ms", 200) if request.is_json else 200
+
+        # Validate band
+        if band not in ("all", "2ghz", "5ghz", "6ghz"):
+            return jsonify({"error": "Invalid band. Use: all, 2ghz, 5ghz, 6ghz"}), 400
+
+        # Signal the discovery scan thread
+        state.discovery_scan_requested = True
+
+        return jsonify({
+            "status": "queued",
+            "band": band,
+            "last_scan": state.last_discovery_scan,
+        })
+
+    @app.route("/api/scan/discovery/status", methods=["GET"])
+    def discovery_scan_status():
+        """Get discovery scan status."""
+        import time
+        return jsonify({
+            "last_scan": state.last_discovery_scan,
+            "seconds_ago": time.time() - state.last_discovery_scan if state.last_discovery_scan else None,
+            "interval": getattr(state, 'discovery_scan_interval', 300),
+            "pending": state.discovery_scan_requested,
+        })
+
+    @app.route("/api/mesh/status", methods=["GET"])
+    def mesh_detection_status():
+        """Get current rogue mesh detection status — clusters, shared probes, unassociated."""
+        with state.lock:
+            hidden_he_count = sum(
+                1 for b in state.hidden_ssid_map
+                if state.device_history.get(b) and
+                getattr(state.device_history.get(b), 'he_capable', False)
+            )
+            clusters = {k: list(v) for k, v in state.mac_clusters.items() if len(v) >= 2}
+            shared = {
+                ssid: list(macs)
+                for ssid, macs in state.shared_probe_ssids.items()
+                if len(macs) >= 3 and ssid not in state.ssid_bssid_map
+            }
+            unassoc = list(state.unassociated_data_devices)
+
+        return jsonify({
+            "hidden_wifi6_aps": hidden_he_count,
+            "fingerprint_clusters": clusters,
+            "shared_probe_ssids": shared,
+            "unassociated_data_devices": unassoc,
+            "detected_chains": list(state.detected_chains),
+        })
+            
 # ── btrpa-scan Live Scanner + GUI ────────────────────────────────
     # Add these routes inside register_routes(app), alongside existing btrpa routes
 

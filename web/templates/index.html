@@ -424,6 +424,23 @@
           </div>
           <div class="text-muted text-xs mt-4" id="oui-status"></div>
         </div>
+        <div class="card">
+          <h3>Discovery Scan</h3>
+          <p class="text-muted text-xs">
+            Full-spectrum sweep including 6 GHz. Catches hidden/quiet devices
+            that adaptive channel dwell may miss.
+          </p>
+          <div class="control-row mt-8">
+            <select id="discovery-band">
+              <option value="all">All Bands</option>
+              <option value="6ghz">6 GHz Only</option>
+              <option value="5ghz">5 GHz Only</option>
+              <option value="2ghz">2.4 GHz Only</option>
+            </select>
+            <button class="btn btn-sm" onclick="triggerDiscoveryScan()">Scan Now</button>
+          </div>
+          <p id="discovery-status" class="text-muted text-xs mt-4">—</p>
+        </div>
       </div>
     </div>
   </div>

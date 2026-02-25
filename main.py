@@ -58,6 +58,7 @@ def _signal_handler(signum, frame):
     logger.info(f"\n{sig_name} received — shutting down gracefully...")
     state.shutdown.set()
 
+
 def patch_main_shutdown():
     """
     Add this to the shutdown sequence in main.py,
@@ -68,6 +69,7 @@ def patch_main_shutdown():
     if bridge and bridge.live_scanner.running:
         logger.info("Stopping btrpa live scanner...")
         bridge.stop_live_scanner()
+
 
 # ══════════════════════════════════════════════════════════════════
 #  Thread Monitor
@@ -169,6 +171,39 @@ def stop_web_server():
 
 
 # ══════════════════════════════════════════════════════════════════
+#  Discovery Scan Loop (#6)
+# ══════════════════════════════════════════════════════════════════
+
+def _discovery_scan_loop():
+    """Periodic full-spectrum discovery scan including 6 GHz."""
+    # Wait for initial startup to complete
+    time.sleep(30)
+
+    while not state.shutdown.is_set():
+        interval = getattr(state, 'discovery_scan_interval', 300)
+
+        # Check if manual scan requested via API
+        if state.discovery_scan_requested:
+            state.discovery_scan_requested = False
+            try:
+                from wifi_handler import run_discovery_scan
+                run_discovery_scan(band="all", dwell_ms=200)
+            except Exception as e:
+                logger.error(f"Manual discovery scan failed: {e}")
+
+        # Periodic auto-scan
+        elapsed = time.time() - state.last_discovery_scan
+        if elapsed >= interval:
+            try:
+                from wifi_handler import run_discovery_scan
+                run_discovery_scan(band="all", dwell_ms=100)
+            except Exception as e:
+                logger.error(f"Periodic discovery scan failed: {e}")
+
+        state.shutdown.wait(timeout=30)  # Check every 30s
+
+
+# ══════════════════════════════════════════════════════════════════
 #  Main
 # ══════════════════════════════════════════════════════════════════
 
@@ -182,7 +217,7 @@ def main():
 
     logger.info("=" * 60)
     logger.info("  Aegis-6 Enterprise — WiFi6 + BLE Threat Detection")
-    logger.info("  Rules Engine + Chain Detection")
+    logger.info("  Rules Engine + Chain Detection + Mesh Detection")
     logger.info("=" * 60)
 
     # ── Initialize service status tracker ────────────────────────
@@ -191,9 +226,7 @@ def main():
 
     # ── Platform-aware privilege check ───────────────────────────
     if IS_WINDOWS:
-        # On Windows we can't do raw sockets for WiFi sniffing,
-        # but the dashboard and analysis features still work.
-        IS_ROOT = True  # No equivalent check; user gets warned below
+        IS_ROOT = True
         logger.warning(
             "Running on Windows — WiFi monitor mode, BLE scanning, "
             "and GPS serial access are unavailable. "
@@ -270,9 +303,7 @@ def main():
             "reason": str(e),
         }
 
-    # ── Initialize btrpa-scan bridge ────────────────────────────────
-    # Always try to init — it handles graceful fallback internally.
-    # This replaces the old rpa_resolver / IRKManager init.
+    # ── Initialize btrpa-scan bridge ─────────────────────────────
     try:
         from btrpa_bridge import BtrpaBridge
         state.btrpa_bridge = BtrpaBridge()
@@ -291,10 +322,8 @@ def main():
                 ),
             }
         else:
-            # Bridge loaded but btrpa-scan not found on disk
             script_found = state.btrpa_bridge.live_scanner._find_script() is not None
             if script_found:
-                # Script exists but module didn't load (maybe missing deps)
                 logger.info("btrpa-scan found but module didn't load — "
                             "check btrpa-scan dependencies")
                 state.service_status["btrpa-scan"] = {
@@ -446,6 +475,24 @@ def main():
         t.start()
         _tracked_threads.append((name, t))
         logger.info(f"  ▸ {name}")
+
+    # ── Discovery scan thread (#6) ───────────────────────────────
+    if not IS_WINDOWS and IS_ROOT:
+        discovery_thread = threading.Thread(
+            target=_discovery_scan_loop,
+            name="DiscoveryScan",
+            daemon=True,
+        )
+        discovery_thread.start()
+        _tracked_threads.append(("DiscoveryScan", discovery_thread))
+        scan_interval = getattr(state, 'discovery_scan_interval', 300)
+        logger.info(f"  ▸ DiscoveryScan (interval: {scan_interval}s, includes 6 GHz)")
+    else:
+        reason = "Windows" if IS_WINDOWS else "Not root"
+        state.service_status["DiscoveryScan"] = {
+            "status": "unavailable",
+            "reason": f"Discovery scan unavailable: {reason}",
+        }
 
     # ── Start thread monitor ─────────────────────────────────────
     mon = threading.Thread(target=_thread_monitor, daemon=True, name="ThreadMonitor")

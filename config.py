@@ -113,6 +113,15 @@ DEFAULTS = {
 
     # Antenna Gain
     "antenna_gain_dbi": 5.0,
+    
+    # Discovery scan
+    "discovery_scan_interval": 300,    # seconds between auto-scans
+    "discovery_scan_dwell_ms": 100,    # dwell per channel on auto-scan
+
+    # Mesh detection
+    "rogue_mesh_score_threshold": 50,  # minimum score to trigger ROGUE_MESH
+    "shared_probe_min_devices": 3,     # min devices probing same SSID to alert
+    "unassociated_data_min_age": 30,   # seconds before flagging unassociated device
 }
 
 

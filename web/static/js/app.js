@@ -731,11 +731,21 @@ async function auth(bssid) {
 }
 
 async function downloadPcap() {
-  window.location.href = "/api/pcap/download";
+  window.location.href = "/api/export/pcap";
 }
 
 async function generateReport() {
-  window.location.href = "/api/export/report";
+  try {
+    const r = await fetch("/api/reports/generate", { method: "POST" });
+    const data = await r.json();
+    if (data.path) {
+      alert("Report saved: " + data.path);
+    } else {
+      alert("Report error: " + (data.error || "unknown"));
+    }
+  } catch (e) {
+    alert("Report failed: " + e.message);
+  }
 }
 
 // ── Hardware tab ──
@@ -793,6 +803,34 @@ async function setAntenna(profileId) {
   loadHardware();
 }
 
+async function triggerDiscoveryScan() {
+  const band = document.getElementById("discovery-band").value;
+  const status = document.getElementById("discovery-status");
+  status.textContent = "Scanning...";
+
+  try {
+    const r = await safeFetch("/api/scan/discovery", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ band, dwell_ms: 200 }),
+    });
+    status.textContent = r.status === "queued"
+      ? "Discovery scan queued — check alerts for new devices."
+      : "Failed to queue scan.";
+  } catch (e) {
+    status.textContent = "Error: " + e.message;
+  }
+
+  // Poll for completion
+  setTimeout(async () => {
+    try {
+      const s = await safeFetch("/api/scan/discovery/status");
+      if (s && s.seconds_ago !== null) {
+        status.textContent = `Last scan: ${Math.round(s.seconds_ago)}s ago`;
+      }
+    } catch {}
+  }, 10000);
+}
 
 // ═══════════════════════════════════════════════════════════
 //  SIDEBAR SECTIONS

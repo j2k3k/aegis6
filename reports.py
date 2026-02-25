@@ -1,6 +1,9 @@
 """
-Aegis-6 Report Generation (#11)
+Aegis-6 Report Generation
 Generates HTML mission reports that can be saved or printed to PDF.
+
+FIX: Uses canonical DeviceState field names (ssids_probed, channels_seen)
+     instead of backward-compat aliases (ssids, channels).
 """
 
 import os
@@ -47,14 +50,22 @@ def generate_report(title: str = None, notes: str = "") -> str:
         for bssid, dev in state.device_history.items():
             if bssid.startswith("deauth_"):
                 continue
+
+            # Canonical: prefer last_ssid, fall back to ssids_probed
+            ssid = ""
+            if hasattr(dev, "last_ssid") and dev.last_ssid:
+                ssid = dev.last_ssid
+            elif dev.ssids_probed:
+                ssid = next(iter(dev.ssids_probed))
+
             devices.append({
                 "bssid": bssid,
-                "ssid": list(dev.ssids)[0] if dev.ssids else "",
+                "ssid": ssid,
                 "vendor": dev.vendor,
                 "security": dev.security,
                 "he_capable": dev.he_capable,
                 "mfp_capable": dev.mfp_capable,
-                "channels": sorted(dev.channels),
+                "channels": sorted(dev.channels_seen),
                 "frame_count": dev.frame_count,
             })
 

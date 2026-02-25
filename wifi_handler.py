@@ -5,6 +5,7 @@ Processes all 802.11 frame types with rules engine integration.
 
 import time
 import logging
+import subprocess
 import numpy as np
 import scapy.all as scapy
 from scapy.layers.dot11 import (
@@ -22,14 +23,19 @@ from analysis import (
     get_frequency_from_channel, calculate_distance, calculate_entropy,
     parse_security, parse_he_capabilities, parse_twt_info, parse_he_operation,
     get_ssid, analyze_timing, check_deauth_flood, track_bss_color,
+    extract_mac_fingerprint, cluster_mac, check_exfil_pattern,
+    get_discovery_channels,
 )
 from countermeasures import execute_countermeasure
 from correlation import p2p_detector
+from system_control import check_pcap_rotation
+
+# Module-level counter for throttling rotation checks
+_pcap_pkt_count = 0
 
 logger = logging.getLogger("aegis6.wifi")
 
 IGNORE_AUTHORIZED = False
-
 
 # ── Beacon Handler ────────────────────────────────────────────────
 
@@ -58,7 +64,7 @@ def handle_beacon(pkt):
     twt_info = parse_twt_info(pkt)
     he_op = parse_he_operation(pkt)
 
-    # ── FIX #5: Full device state update on EVERY beacon ──────────
+    # ── Full device state update on EVERY beacon ──────────────────
     with state.lock:
         if bssid in state.device_history:
             dev = state.device_history[bssid]
@@ -74,13 +80,10 @@ def handle_beacon(pkt):
             dev.security = security
             dev.vendor = vendor
             dev.he_capable = he_capable
-            # Extended fields (added by models.py fix)
-            if hasattr(dev, 'last_ssid'):
-                dev.last_ssid = ssid if ssid and ssid != "<HIDDEN>" else dev.last_ssid
-            if hasattr(dev, 'channel_history'):
-                dev.channel_history.append((timestamp, channel))
-            if hasattr(dev, 'device_type'):
-                dev.device_type = "WIFI"
+            # Canonical fields — no hasattr guards needed
+            dev.last_ssid = ssid if ssid and ssid != "<HIDDEN>" else dev.last_ssid
+            dev.channel_history.append((timestamp, channel))
+            dev.device_type = "WIFI"
             # WiFi 6 fields
             if twt_info:
                 dev.twt_info = twt_info
@@ -99,12 +102,9 @@ def handle_beacon(pkt):
             dev.security = security
             dev.vendor = vendor
             dev.he_capable = he_capable
-            if hasattr(dev, 'last_ssid'):
-                dev.last_ssid = ssid if ssid and ssid != "<HIDDEN>" else ""
-            if hasattr(dev, 'channel_history'):
-                dev.channel_history.append((timestamp, channel))
-            if hasattr(dev, 'device_type'):
-                dev.device_type = "WIFI"
+            dev.last_ssid = ssid if ssid and ssid != "<HIDDEN>" else ""
+            dev.channel_history.append((timestamp, channel))
+            dev.device_type = "WIFI"
             if twt_info:
                 dev.twt_info = twt_info
             if he_op.get("bss_color") is not None:
@@ -119,16 +119,15 @@ def handle_beacon(pkt):
         if ssid == "<HIDDEN>":
             state.hidden_ssid_map[bssid] = ""
 
-    # Track BSS color (FIX: function takes 2 args, not 3)
+    # Track BSS color
     if he_op.get("bss_color") is not None:
         track_bss_color(bssid, he_op["bss_color"])
 
     # Timing analysis (needed for jitter value in SignalRecord)
     jitter, timing_anomaly = analyze_timing(bssid, timestamp)
 
-    # ── FIX #6: Removed legacy check_evil_twin, check_signal_anomaly,
-    # check_twt_anomaly calls. Rules engine handles all detection now.
-    # Only timing_anomaly remains for the SignalRecord anomaly field. ──
+    # Rules engine handles all detection now.
+    # Only timing_anomaly remains for the SignalRecord anomaly field.
     anomaly = timing_anomaly or "STABLE"
 
     gps = get_gps()
@@ -181,7 +180,7 @@ def handle_beacon(pkt):
     if triggered:
         with state.lock:
             d = state.device_history.get(bssid)
-            if d and hasattr(d, 'last_anomaly'):
+            if d:
                 d.last_anomaly = triggered[0]["rule_id"]
 
 
@@ -198,6 +197,16 @@ def handle_probe_request(pkt):
     if ssid and ssid != "<HIDDEN>":
         with state.lock:
             state.probe_tracker[client_mac].add(ssid)
+            # #7: Track shared probe SSIDs for mesh discovery detection
+            state.shared_probe_ssids[ssid].add(client_mac)
+
+    # #1: MAC fingerprinting for randomized MAC clustering
+    try:
+        fp = extract_mac_fingerprint(pkt)
+        if fp.supported_rates or fp.he_capabilities:
+            cluster_mac(client_mac, fp)
+    except Exception as e:
+        logger.debug(f"Fingerprint extraction failed for {client_mac}: {e}")
 
     # Correlation engine
     if state.correlation_engine:
@@ -231,17 +240,25 @@ def handle_probe_response(pkt):
     timestamp = float(pkt.time)
 
     with state.lock:
+        # #8: De-cloak hidden SSIDs from probe responses
         if bssid in state.hidden_ssid_map and ssid != "<HIDDEN>":
             state.hidden_ssid_map[bssid] = ssid
+            logger.info(f"Hidden SSID de-cloaked: {bssid} → '{ssid}'")
 
-        # Track SSIDs on this BSSID for karma detection by rules engine
+        # Track SSIDs on this BSSID for karma detection
         dev = state.device_history.get(bssid)
         if dev and ssid and ssid != "<HIDDEN>":
             dev.ssids.add(ssid)
 
-    # FIX #6: Removed legacy check_karma_attack + direct alert.
-    # Rules engine _eval_karma_attack reads dev.ssids (populated above).
-    # Still trigger countermeasure if rules engine detects karma.
+    # #1: MAC fingerprinting on probe responses (AP-side fingerprint)
+    try:
+        fp = extract_mac_fingerprint(pkt)
+        if fp.supported_rates or fp.he_capabilities:
+            cluster_mac(bssid, fp)
+    except Exception as e:
+        logger.debug(f"Fingerprint extraction failed for {bssid}: {e}")
+
+    # Rules engine evaluation
     if state.rules_engine:
         ctx = {"ssid": ssid, "security": "", "vendor": get_vendor(bssid), "device_type": "WIFI"}
         triggered = state.rules_engine.evaluate_device(bssid, ctx)
@@ -329,15 +346,41 @@ def handle_action_frame(pkt):
 # ── Data Frame Handler ───────────────────────────────────────────
 
 def handle_data_frame(pkt):
+    """Process data frames — feeds rules engine, correlation, and exfil detection."""
     if not pkt.haslayer(Dot11):
         return
 
-    bssid = pkt.addr3 or pkt.addr2 or pkt.addr1
+    src = pkt.addr2
+    dst = pkt.addr1
+    bssid = pkt.addr3 or src or dst
     if not bssid:
         return
 
     timestamp = float(pkt.time)
     frame_size = len(pkt)
+    signal_dbm = pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else -100
+
+    # #4: Track unassociated data devices
+    if src and src != "ff:ff:ff:ff:ff:ff":
+        with state.lock:
+            if src not in state.association_map and src not in state.authorized_devices:
+                if src not in state.data_only_devices:
+                    state.data_only_devices[src] = timestamp
+                state.unassociated_data_devices.add(src)
+
+    # #8: WDS/4-addr frame detection for mesh indicators
+    if pkt.haslayer(Dot11):
+        fc = pkt[Dot11].FCfield
+        to_ds = fc & 0x1
+        from_ds = fc & 0x2
+        if to_ds and from_ds:
+            # WDS/4-addr frame — strong mesh indicator
+            wds_src = getattr(pkt[Dot11], 'addr4', None)
+            if wds_src:
+                with state.lock:
+                    dev = state.device_history.get(src)
+                    if dev:
+                        dev.wds_peers.add(wds_src)
 
     # Burst detector
     if state.burst_detector:
@@ -347,31 +390,130 @@ def handle_data_frame(pkt):
     if state.correlation_engine:
         event = TransmitEvent(
             timestamp=timestamp, bssid=bssid,
-            signal_dbm=pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else -100,
+            signal_dbm=signal_dbm,
             frame_size=frame_size, channel=state.current_channel,
         )
         state.correlation_engine.add_event(event)
 
-    # High-entropy exfiltration check
-    if hasattr(pkt, 'load') and len(pkt.load) > 50:
-        entropy = calculate_entropy(pkt.load)
-        if entropy > 7.5:
-            jitter, timing_anom = analyze_timing(bssid, timestamp)
-            if timing_anom == "BURST_EXFIL":
-                alert = AlertRecord(
-                    timestamp=timestamp, bssid=bssid,
-                    anomaly_type="HIGH_ENTROPY_EXFIL",
-                    severity="HIGH", details=f"Entropy:{entropy:.2f}",
-                )
-                state.alert_queue.put(alert)
+    exfil_type = check_exfil_pattern(bssid, timestamp, frame_size)
+    if exfil_type:
+        alert = AlertRecord(
+            timestamp=timestamp, bssid=bssid,
+            anomaly_type=exfil_type, severity="HIGH",
+            details=f"Traffic pattern: {exfil_type}, frame_size={frame_size}",
+        )
+        state.alert_queue.put(alert)
+
+    # #5: Feed rules engine from data frames
+    if state.rules_engine:
+        vendor = get_vendor(bssid)
+        with state.lock:
+            dev = state.device_history.get(bssid)
+            he = dev.he_capable if dev else False
+            ssid = dev.last_ssid if dev else ""
+        ctx = {
+            "ssid": ssid,
+            "security": "",
+            "vendor": vendor,
+            "device_type": "WIFI",
+            "he_capable": he,
+            "signal_dbm": signal_dbm,
+            "channel": state.current_channel,
+            "frame_type": "DATA",
+        }
+        triggered = state.rules_engine.evaluate_device(bssid, ctx)
+        for t in triggered:
+            if t["severity"] in ("CRITICAL", "HIGH"):
+                rule_id = t.get("rule_id", "")
+                if "MESH" in rule_id or "CHAIN" in rule_id:
+                    execute_countermeasure(bssid, rule_id)
+
+
+# ── Association Frame Handler (#4) ────────────────────────────────
+
+def handle_association(pkt):
+    """Track client ↔ AP associations. Handles assoc req/resp and reassoc."""
+    if not pkt.haslayer(Dot11):
+        return
+
+    subtype = pkt.subtype
+    timestamp = float(pkt.time)
+
+    if subtype in (0, 2):
+        # Association/reassociation REQUEST: addr1=AP, addr2=client
+        client_mac = pkt.addr2
+        ap_bssid = pkt.addr1
+    elif subtype in (1, 3):
+        # Association/reassociation RESPONSE: addr1=client, addr2=AP
+        client_mac = pkt.addr1
+        ap_bssid = pkt.addr2
+    else:
+        return
+
+    if not client_mac or not ap_bssid:
+        return
+
+    # #8: Extract SSID from association frames (de-cloaks hidden SSIDs)
+    ssid = get_ssid(pkt)
+
+    with state.lock:
+        if subtype in (1, 3):
+            # Successful association response — record the mapping
+            state.association_map[client_mac] = ap_bssid
+            # Remove from unassociated set if present
+            state.unassociated_data_devices.discard(client_mac)
+            state.data_only_devices.pop(client_mac, None)
+
+        # #8: De-cloak hidden SSID from assoc/reassoc frames
+        if ssid and ssid != "<HIDDEN>" and ap_bssid in state.hidden_ssid_map:
+            old = state.hidden_ssid_map[ap_bssid]
+            state.hidden_ssid_map[ap_bssid] = ssid
+            if old != ssid:
+                logger.info(f"Hidden SSID de-cloaked via assoc: {ap_bssid} → '{ssid}'")
+
+    # #1: Fingerprint from association frames too (client capabilities)
+    try:
+        fp = extract_mac_fingerprint(pkt)
+        if fp.supported_rates or fp.he_capabilities:
+            mac_to_fp = client_mac if subtype in (0, 2) else ap_bssid
+            cluster_mac(mac_to_fp, fp)
+    except Exception:
+        pass
+
+
+def handle_auth(pkt):
+    """Track authentication frames for association awareness."""
+    if not pkt.haslayer(Dot11):
+        return
+
+    src = pkt.addr2
+    bssid = pkt.addr3
+    if not src or not bssid:
+        return
+
+    timestamp = float(pkt.time)
+    # Feed correlation engine — auth frames are meaningful timing events
+    if state.correlation_engine:
+        event = TransmitEvent(
+            timestamp=timestamp, bssid=src,
+            signal_dbm=pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else -100,
+            frame_size=len(pkt), channel=state.current_channel,
+        )
+        state.correlation_engine.add_event(event)
 
 
 # ── Main Packet Dispatcher ───────────────────────────────────────
 
 def packet_handler(pkt):
+    global _pcap_pkt_count
     try:
         if state.pcap_active and state.pcap_writer:
             state.pcap_writer.write(pkt)
+            # Check rotation every ~1000 packets (not every packet)
+            _pcap_pkt_count += 1
+            if _pcap_pkt_count >= 1000:
+                _pcap_pkt_count = 0
+                check_pcap_rotation()
 
         if pkt.haslayer(Dot11Beacon):
             handle_beacon(pkt)
@@ -381,13 +523,18 @@ def packet_handler(pkt):
             handle_probe_response(pkt)
         elif pkt.haslayer(Dot11Deauth) or pkt.haslayer(Dot11Disas):
             handle_deauth(pkt)
-        elif pkt.haslayer(scapy.EAPOL):
-            handle_eapol(pkt)
         elif pkt.haslayer(Dot11):
-            if pkt.type == 0 and pkt.subtype == 13:
-                handle_action_frame(pkt)
-            elif pkt.type == 2:
+            if pkt.type == 0:  # Management
+                if pkt.subtype in (0, 1, 2, 3):
+                    handle_association(pkt)
+                elif pkt.subtype == 11:
+                    handle_auth(pkt)
+                elif pkt.subtype == 13:
+                    handle_action_frame(pkt)
+            elif pkt.type == 2:  # Data
                 handle_data_frame(pkt)
+                if pkt.haslayer(scapy.EAPOL):
+                    handle_eapol(pkt)
     except Exception as e:
         logger.debug(f"Packet error: {e}")
 
@@ -425,7 +572,6 @@ def channel_hopper():
     while not state.shutdown.is_set():
         ch = all_channels[idx % len(all_channels)]
         try:
-            import subprocess
             subprocess.run(
                 ["iw", "dev", iface, "set", "channel", str(ch)],
                 capture_output=True, timeout=2,
@@ -491,7 +637,6 @@ def channel_hopper_6g():
     while not state.shutdown.is_set():
         ch = channels_6g[idx % len(channels_6g)]
         try:
-            import subprocess
             subprocess.run(
                 ["iw", "dev", iface, "set", "channel", str(ch)],
                 capture_output=True, timeout=2,
@@ -502,3 +647,59 @@ def channel_hopper_6g():
 
         state.shutdown.wait(base_dwell)
         idx += 1
+
+
+# ── Discovery Scan (#5/#6) ────────────────────────────────────────
+
+def run_discovery_scan(interface: str = None, band: str = "all",
+                       dwell_ms: int = 150):
+    """
+    Full-spectrum discovery sweep across all channels (including 6 GHz).
+    Dwells briefly on each channel to catch hidden/quiet devices.
+    Called periodically and on-demand via API.
+    """
+    if not interface:
+        interface = CONFIG.get("wifi_interface", "wlan0")
+
+    channels = get_discovery_channels(band)
+    logger.info(f"Discovery scan: {len(channels)} channels ({band}), "
+                f"dwell={dwell_ms}ms on {interface}")
+
+    state.last_discovery_scan = time.time()
+    original_channel = state.current_channel
+
+    for ch in channels:
+        if state.shutdown.is_set():
+            break
+
+        try:
+            freq = get_frequency_from_channel(ch)
+            # Use iw to set frequency directly (works for 6 GHz)
+            result = subprocess.run(
+                ["iw", "dev", interface, "set", "freq", str(freq)],
+                capture_output=True, timeout=2,
+            )
+            if result.returncode != 0:
+                # Fallback to channel number
+                subprocess.run(
+                    ["iw", "dev", interface, "set", "channel", str(ch)],
+                    capture_output=True, timeout=2,
+                )
+            state.current_channel = ch
+            time.sleep(dwell_ms / 1000.0)
+        except Exception as e:
+            logger.debug(f"Discovery scan: failed to set channel {ch}: {e}")
+            continue
+
+    # Restore original channel
+    try:
+        subprocess.run(
+            ["iw", "dev", interface, "set", "channel", str(original_channel)],
+            capture_output=True, timeout=2,
+        )
+        state.current_channel = original_channel
+    except Exception:
+        pass
+
+    logger.info(f"Discovery scan complete: swept {len(channels)} channels")
+    return {"channels_scanned": len(channels), "band": band}
