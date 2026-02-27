@@ -120,49 +120,41 @@ def _safe_thread_target(name, target):
 # ══════════════════════════════════════════════════════════════════
 
 _web_server = None
-_socketio_instance = None
 
 
 def start_web_server():
-    """Start web server with SocketIO support. Blocks until shutdown."""
-    global _web_server, _socketio_instance
+    """Start web server with SSE support. Blocks until shutdown."""
+    global _web_server
 
     try:
-        from web import create_app, socketio
+        from web import create_app
         from web.events import start_emitter
     except ImportError as e:
         logger.error(f"Cannot start web server: {e}")
         return
 
     app = create_app()
-    _socketio_instance = socketio
 
     host = CONFIG.get("web_host", "0.0.0.0")
     port = CONFIG.get("web_port", 5000)
 
-    # Start the SocketIO background emitter thread
-    start_emitter(socketio)
+    # Start the SSE background emitter thread
+    start_emitter()
 
-    # Flask-SocketIO handles its own server (uses simple-websocket or gevent)
-    logger.info(f"Dashboard (SocketIO): http://{host}:{port}")
-    socketio.run(
-        app,
-        host=host,
-        port=port,
-        debug=False,
-        use_reloader=False,
-        allow_unsafe_werkzeug=True,
-    )
+    # Use Waitress if available (production), else Flask dev server
+    try:
+        from waitress import create_server
+        logger.info(f"Dashboard (Waitress+SSE): http://{host}:{port}")
+        _web_server = create_server(app, host=host, port=port)
+        _web_server.run()
+    except ImportError:
+        logger.info(f"Dashboard (Flask+SSE): http://{host}:{port}")
+        app.run(host=host, port=port, debug=False, use_reloader=False, threaded=True)
 
 
 def stop_web_server():
     """Stop the web server."""
-    global _web_server, _socketio_instance
-    if _socketio_instance is not None:
-        try:
-            _socketio_instance.stop()
-        except Exception:
-            pass
+    global _web_server
     if _web_server is not None:
         try:
             _web_server.close()

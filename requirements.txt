@@ -1,12 +1,8 @@
 # ── Core (required) ──────────────────────────────────────────
 flask>=3.0
-flask-socketio>=5.3
 duckdb>=0.9
 numpy>=1.24
 pyyaml>=6.0
-
-# ── WebSocket transport ─────────────────────────────────────
-simple-websocket>=1.0
 
 # ── Production web server ───────────────────────────────────
 waitress>=2.1

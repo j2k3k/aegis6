@@ -1,6 +1,6 @@
 /* ═══════════════════════════════════════════════════════════
    Aegis-6 Dashboard — app.js
-   Real-time updates via Flask-SocketIO
+   Real-time updates via Server-Sent Events (SSE)
    ═══════════════════════════════════════════════════════════ */
 
 // ── State ──
@@ -20,18 +20,58 @@ let radarUrl = null,
 const chartData = { labels: [], rssi: [], jitter: [] };
 let chartCtx;
 
-// ── SocketIO Connection ──
-const socket = io({ transports: ["polling"] });
+// ── SSE Connection ──
+let evtSource = null;
 
-socket.on("connect", () => {
-  setDot("ws-dot", true);
-  console.log("[Aegis-6] WebSocket connected");
-});
+function connectSSE() {
+  if (evtSource) {
+    evtSource.close();
+  }
+  evtSource = new EventSource("/api/stream");
 
-socket.on("disconnect", () => {
-  setDot("ws-dot", false);
-  console.log("[Aegis-6] WebSocket disconnected");
-});
+  evtSource.onopen = () => {
+    setDot("ws-dot", true);
+    console.log("[Aegis-6] SSE connected");
+  };
+
+  evtSource.onerror = (e) => {
+    setDot("ws-dot", false);
+    console.warn("[Aegis-6] SSE error — reconnecting...");
+    if (evtSource.readyState === EventSource.CLOSED) {
+      setTimeout(connectSSE, 3000);
+    }
+  };
+
+  evtSource.addEventListener("status", (e) => {
+    handleStatus(JSON.parse(e.data));
+  });
+
+  evtSource.addEventListener("devices", (e) => {
+    handleDevices(JSON.parse(e.data));
+  });
+
+  evtSource.addEventListener("ble_devices", (e) => {
+    handleBLE(JSON.parse(e.data));
+  });
+
+  evtSource.addEventListener("alerts", (e) => {
+    handleAlerts(JSON.parse(e.data));
+  });
+
+  evtSource.addEventListener("signals", (e) => {
+    handleSignals(JSON.parse(e.data));
+  });
+
+  evtSource.addEventListener("probes", (e) => {
+    handleProbes(JSON.parse(e.data));
+  });
+
+  evtSource.addEventListener("services", (e) => {
+    handleServices(JSON.parse(e.data));
+  });
+}
+
+connectSSE();
 
 // ═══════════════════════════════════════════════════════════
 //  HELPERS
@@ -42,7 +82,7 @@ function $(id) {
 
 function setDot(id, on) {
   const el = $(id);
-  if (el) el.className = "dot " + (on ? "dot-on" : "dot-off");
+  if (el) el.className = "dot " + (on ? "dot-green" : "dot-red");
 }
 
 function escapeHtml(s) {
@@ -93,11 +133,11 @@ function alertClass(type) {
 }
 
 // ═══════════════════════════════════════════════════════════
-//  SOCKETIO EVENT HANDLERS
+//  SSE EVENT HANDLERS
 // ═══════════════════════════════════════════════════════════
 
 // ── System Status ──
-socket.on("status", (stats) => {
+function handleStatus(stats) {
   if (!stats) return;
   $("wifi-count").textContent = stats.wifi_count || 0;
   $("ble-count").textContent = stats.ble_count || 0;
@@ -107,11 +147,9 @@ socket.on("status", (stats) => {
   $("uptime").textContent = stats.uptime || "--";
   $("ch-disp").textContent = stats.channel || "-";
 
-  // Alert card glow
   const ac = $("alert-card");
   if (ac) ac.classList.toggle("has-alerts", (stats.alert_count || 0) > 0);
 
-  // Nav status pills
   setDot("mon-dot", stats.monitor_mode);
   setDot("ble-dot", stats.ble_active);
   setDot("sidebar-mon-dot", stats.monitor_mode);
@@ -119,7 +157,6 @@ socket.on("status", (stats) => {
   $("sys-mon").textContent = stats.monitor_mode ? "ON" : "OFF";
   $("sys-ble").textContent = stats.ble_active ? "ON" : "OFF";
 
-  // GPS
   if (stats.gps) {
     const mode = stats.gps.mode;
     const label = mode >= 2 ? "3D Fix" : mode === 1 ? "2D" : "No Fix";
@@ -127,12 +164,11 @@ socket.on("status", (stats) => {
     setDot("gps-dot", mode >= 2);
   }
 
-  // Countermeasures
   $("sys-cm").textContent = stats.countermeasures ? "ACTIVE" : "OFF";
-});
+}
 
 // ── WiFi Devices ──
-socket.on("devices", (devices) => {
+function handleDevices(devices) {
   if (!devices) return;
   const tbody = $("wifi-data");
   const empty = $("wifi-empty");
@@ -181,10 +217,10 @@ socket.on("devices", (devices) => {
         "</td></tr>",
     )
     .join("");
-});
+}
 
 // ── BLE Devices ──
-socket.on("ble_devices", (devs) => {
+function handleBLE(devs) {
   if (!devs) return;
   const tbody = $("ble-data");
   const empty = $("ble-empty");
@@ -228,10 +264,10 @@ socket.on("ble_devices", (devs) => {
       );
     })
     .join("");
-});
+}
 
 // ── Alerts ──
-socket.on("alerts", (alerts) => {
+function handleAlerts(alerts) {
   if (!alerts) return;
   const el = $("alert-list");
   if (!alerts.length) {
@@ -260,10 +296,10 @@ socket.on("alerts", (alerts) => {
         "</div>",
     )
     .join("");
-});
+}
 
 // ── Signals (chart) ──
-socket.on("signals", (data) => {
+function handleSignals(data) {
   if (!data) return;
   chartData.labels = data.slice(0, 50).map((s) => {
     const t = s.timestamp || "";
@@ -272,10 +308,10 @@ socket.on("signals", (data) => {
   chartData.rssi = data.slice(0, 50).map((s) => s.signal_dbm || -100);
   chartData.jitter = data.slice(0, 50).map((s) => s.jitter_ms || 0);
   if ($("tab-chart").classList.contains("active")) drawChart();
-});
+}
 
 // ── Probes ──
-socket.on("probes", (probes) => {
+function handleProbes(probes) {
   if (!probes) return;
   const el = $("probe-list");
   if (!probes.length) {
@@ -294,15 +330,15 @@ socket.on("probes", (probes) => {
         "</span></div>",
     )
     .join("");
-});
+}
 
 // ── Services ──
-socket.on("services", (svcData) => {
+function handleServices(svcData) {
   renderServiceStatus(svcData);
-});
+}
 
-// ── Rules (on-demand) ──
-socket.on("rules_data", (data) => {
+// ── Rules (on-demand via REST) ──
+function handleRules(data) {
   if (!data) return;
   rulesCache = data.rules || [];
   $("rules-total").textContent = data.total_rules;
@@ -313,7 +349,7 @@ socket.on("rules_data", (data) => {
   );
   $("rules-triggers").textContent = total;
   renderRules();
-});
+}
 
 // ═══════════════════════════════════════════════════════════
 //  SERVICE STATUS RENDERER
@@ -325,7 +361,6 @@ function renderServiceStatus(svcData) {
   const banner = $("svc-banner");
   const entries = Object.entries(svcData);
 
-  // Sidebar panel
   if (!entries.length) {
     panel.innerHTML =
       '<div class="text-muted text-sm" style="padding:4px 0">✓ All systems operational</div>';
@@ -351,7 +386,6 @@ function renderServiceStatus(svcData) {
       .join("");
   }
 
-  // Banner
   if (svcBannerDismissed) return;
   const down = entries.filter(([, v]) =>
     ["down", "crashed", "dead"].includes(v.status),
@@ -423,7 +457,6 @@ function drawChart() {
   const minR = Math.min(...chartData.rssi, -100);
   const maxJ = Math.max(...chartData.jitter, 20);
 
-  // Grid
   chartCtx.strokeStyle = "#263354";
   chartCtx.lineWidth = 1;
   for (let i = 0; i <= 4; i++) {
@@ -434,7 +467,6 @@ function drawChart() {
     chartCtx.stroke();
   }
 
-  // RSSI line
   chartCtx.strokeStyle = "#6366f1";
   chartCtx.lineWidth = 2;
   chartCtx.beginPath();
@@ -445,7 +477,6 @@ function drawChart() {
   });
   chartCtx.stroke();
 
-  // Jitter line
   chartCtx.strokeStyle = "#ef4444";
   chartCtx.lineWidth = 2;
   chartCtx.beginPath();
@@ -456,7 +487,6 @@ function drawChart() {
   });
   chartCtx.stroke();
 
-  // Labels
   chartCtx.fillStyle = "#7c8db0";
   chartCtx.font = "10px sans-serif";
   chartCtx.fillText("RSSI (dBm)", pad, pad - 8);
@@ -508,9 +538,10 @@ function mapToggleAlerts() {
 // ═══════════════════════════════════════════════════════════
 //  RULES MODAL
 // ═══════════════════════════════════════════════════════════
-function openRulesModal() {
+async function openRulesModal() {
   $("rules-modal").classList.add("show");
-  socket.emit("request_rules");
+  const data = await safeFetch("/api/rules");
+  if (data) handleRules(data);
 }
 function closeRulesModal() {
   $("rules-modal").classList.remove("show");
@@ -982,7 +1013,6 @@ async function loadHardware() {
     const hw = await safeFetch("/api/hardware/status");
     if (!hw) return;
 
-    // Adapters
     let aHtml = "";
     (hw.wifi_adapters || []).forEach((a) => {
       aHtml +=
@@ -1004,7 +1034,6 @@ async function loadHardware() {
     $("hw-adapters").innerHTML =
       aHtml || '<div class="text-muted">No adapters detected</div>';
 
-    // Antenna
     const profiles = hw.antenna_profiles || [];
     let antHtml = "";
     profiles.forEach((p) => {
@@ -1038,7 +1067,6 @@ async function loadHardware() {
       $("ant-status").textContent =
         active.name + " (" + active.gain_dbi + "dBi)";
 
-    // GPS
     const gps = hw.gps || {};
     $("hw-gps").innerHTML =
       '<div class="text-sm"><b>Backend:</b> ' +
@@ -1079,7 +1107,6 @@ async function triggerDiscoveryScan() {
     status.textContent = "Error: " + e.message;
   }
 
-  // Poll for completion
   setTimeout(async () => {
     try {
       const s = await safeFetch("/api/scan/discovery/status");
@@ -1114,7 +1141,6 @@ function toggleTheme() {
   const current = html.getAttribute("data-theme") || "dark";
   const next = current === "dark" ? "light" : "dark";
   html.setAttribute("data-theme", next);
-  // Swap icon
   const icon = $("theme-icon");
   if (icon) {
     const use = icon.querySelector("use");
@@ -1132,7 +1158,6 @@ function toggleMobileSidebar() {
   if (overlay) overlay.classList.toggle("show");
 }
 
-// Close dropdown on outside click
 document.addEventListener("click", (e) => {
   if (!e.target.closest(".dropdown")) {
     document
@@ -1157,7 +1182,6 @@ async function checkRadarAvailable() {
       const frame = $("radar-frame");
       if (frame && !frame.src) frame.src = radarUrl;
     } else {
-      // Show button but indicate off
       btn.style.display = "";
       btn.textContent = "BLE Radar (off)";
       radarAvailable = false;
@@ -1172,8 +1196,7 @@ async function checkRadarAvailable() {
 }
 
 // ═══════════════════════════════════════════════════════════
-//  MAP PERIODIC UPDATE (still fetch-based since GPS data
-//  doesn't change fast enough to warrant WebSocket push)
+//  MAP PERIODIC UPDATE
 // ═══════════════════════════════════════════════════════════
 setInterval(() => {
   if ($("tab-map").classList.contains("active")) updateMapTrack();
@@ -1185,7 +1208,6 @@ setInterval(() => {
 initChart();
 checkRadarAvailable();
 
-// Initial GPS modal check
 safeFetch("/api/hardware/status")
   .then((hw) => {
     // No blocking GPS modal in the new design
