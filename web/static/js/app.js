@@ -7,16 +7,21 @@
 let recording = false;
 let currentRuleFilter = "ALL";
 let rulesCache = [];
-let mapInst = null, trackLine = null, trackPoints = [];
-let showAlertMarkers = true, alertLayerGroup = null;
-let wizardStep = 1, wizardHW = null;
+let mapInst = null,
+  trackLine = null,
+  trackPoints = [];
+let showAlertMarkers = true,
+  alertLayerGroup = null;
+let wizardStep = 1,
+  wizardHW = null;
 let svcBannerDismissed = false;
-let radarUrl = null, radarAvailable = false;
+let radarUrl = null,
+  radarAvailable = false;
 const chartData = { labels: [], rssi: [], jitter: [] };
 let chartCtx;
 
 // ── SocketIO Connection ──
-const socket = io({ transports: ["websocket", "polling"] });
+const socket = io({ transports: ["polling"] });
 
 socket.on("connect", () => {
   setDot("ws-dot", true);
@@ -31,7 +36,9 @@ socket.on("disconnect", () => {
 // ═══════════════════════════════════════════════════════════
 //  HELPERS
 // ═══════════════════════════════════════════════════════════
-function $(id) { return document.getElementById(id); }
+function $(id) {
+  return document.getElementById(id);
+}
 
 function setDot(id, on) {
   const el = $(id);
@@ -48,7 +55,9 @@ async function safeFetch(url, opts) {
     const r = await fetch(url, opts);
     if (!r.ok) return null;
     return await r.json();
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 function statusTag(type, he, devType) {
@@ -57,7 +66,11 @@ function statusTag(type, he, devType) {
   if (he) html += '<span class="wifi6">WiFi 6</span> ';
   if (!type || type === "STABLE") {
     html += '<span class="tag tag-success">STABLE</span>';
-  } else if (type.includes("EVIL") || type.includes("KARMA") || type.includes("DEAUTH")) {
+  } else if (
+    type.includes("EVIL") ||
+    type.includes("KARMA") ||
+    type.includes("DEAUTH")
+  ) {
     html += '<span class="tag tag-danger">' + escapeHtml(type) + "</span>";
   } else if (type.includes("CHAIN") || type.includes("BURST")) {
     html += '<span class="tag tag-chain">' + escapeHtml(type) + "</span>";
@@ -70,10 +83,14 @@ function statusTag(type, he, devType) {
 function alertClass(type) {
   if (!type) return "";
   if (type.includes("CHAIN") || type.includes("P2P")) return "chain";
-  if (type.includes("EVIL") || type.includes("KARMA") || type.includes("DEAUTH")) return "";
+  if (
+    type.includes("EVIL") ||
+    type.includes("KARMA") ||
+    type.includes("DEAUTH")
+  )
+    return "";
   return "warn";
 }
-
 
 // ═══════════════════════════════════════════════════════════
 //  SOCKETIO EVENT HANDLERS
@@ -127,21 +144,43 @@ socket.on("devices", (devices) => {
   }
   empty.classList.remove("show");
 
-  tbody.innerHTML = devices.map((d) =>
-    "<tr>" +
-    '<td class="mono">' + escapeHtml(d.bssid) + "</td>" +
-    "<td>" + escapeHtml(d.ssid || "") + "</td>" +
-    "<td>" + escapeHtml(d.vendor) + "</td>" +
-    "<td>" + d.signal_dbm + "</td>" +
-    "<td>" + (d.dist_ft ? d.dist_ft.toFixed(1) : "--") + "</td>" +
-    "<td>" + d.channel + "</td>" +
-    "<td>" + escapeHtml(d.security || "") + "</td>" +
-    "<td>" + statusTag(d.anomaly_type || "STABLE", d.he_capable, "WIFI") + "</td>" +
-    "<td>" + (d.authorized
-      ? '<span class="tag tag-success">AUTH</span>'
-      : '<button class="btn btn-sm btn-ghost" onclick="auth(\'' + d.bssid + '\')">AUTH</button>') +
-    "</td></tr>"
-  ).join("");
+  tbody.innerHTML = devices
+    .map(
+      (d) =>
+        "<tr>" +
+        '<td class="mono">' +
+        escapeHtml(d.bssid) +
+        "</td>" +
+        "<td>" +
+        escapeHtml(d.ssid || "") +
+        "</td>" +
+        "<td>" +
+        escapeHtml(d.vendor) +
+        "</td>" +
+        "<td>" +
+        d.signal_dbm +
+        "</td>" +
+        "<td>" +
+        (d.dist_ft ? d.dist_ft.toFixed(1) : "--") +
+        "</td>" +
+        "<td>" +
+        d.channel +
+        "</td>" +
+        "<td>" +
+        escapeHtml(d.security || "") +
+        "</td>" +
+        "<td>" +
+        statusTag(d.anomaly_type || "STABLE", d.he_capable, "WIFI") +
+        "</td>" +
+        "<td>" +
+        (d.authorized
+          ? '<span class="tag tag-success">AUTH</span>'
+          : '<button class="btn btn-sm btn-ghost" onclick="auth(\'' +
+            d.bssid +
+            "')\">AUTH</button>") +
+        "</td></tr>",
+    )
+    .join("");
 });
 
 // ── BLE Devices ──
@@ -157,19 +196,38 @@ socket.on("ble_devices", (devs) => {
   }
   empty.classList.remove("show");
 
-  tbody.innerHTML = devs.map((d) => {
-    const dist = d.distance_m ? d.distance_m.toFixed(1) + "m" : "--";
-    const rpa = d.resolved_identity
-      ? '<span class="tag tag-success" title="' + escapeHtml(d.resolved_identity) + '">IRK</span> '
-      : "";
-    return "<tr>" +
-      '<td class="mono">' + escapeHtml(d.mac) + "</td>" +
-      "<td>" + escapeHtml(d.name || "--") + "</td>" +
-      "<td>" + escapeHtml(d.vendor || "") + "</td>" +
-      "<td>" + d.rssi + "</td>" +
-      "<td>" + dist + "</td>" +
-      "<td>" + rpa + statusTag("BLE", false, "BLE") + "</td></tr>";
-  }).join("");
+  tbody.innerHTML = devs
+    .map((d) => {
+      const dist = d.distance_m ? d.distance_m.toFixed(1) + "m" : "--";
+      const rpa = d.resolved_identity
+        ? '<span class="tag tag-success" title="' +
+          escapeHtml(d.resolved_identity) +
+          '">IRK</span> '
+        : "";
+      return (
+        "<tr>" +
+        '<td class="mono">' +
+        escapeHtml(d.mac) +
+        "</td>" +
+        "<td>" +
+        escapeHtml(d.name || "--") +
+        "</td>" +
+        "<td>" +
+        escapeHtml(d.vendor || "") +
+        "</td>" +
+        "<td>" +
+        d.rssi +
+        "</td>" +
+        "<td>" +
+        dist +
+        "</td>" +
+        "<td>" +
+        rpa +
+        statusTag("BLE", false, "BLE") +
+        "</td></tr>"
+      );
+    })
+    .join("");
 });
 
 // ── Alerts ──
@@ -180,14 +238,28 @@ socket.on("alerts", (alerts) => {
     el.innerHTML = '<div class="empty-state-sm">No alerts</div>';
     return;
   }
-  el.innerHTML = alerts.slice(0, 30).map((a) =>
-    '<div class="alert-item ' + alertClass(a.anomaly_type) + '">' +
-    '<div class="time">' + escapeHtml(a.timestamp) + "</div>" +
-    "<b>" + escapeHtml(a.anomaly_type) + "</b><br>" +
-    '<small class="mono">' + escapeHtml(a.bssid) + "</small>" +
-    (a.details ? '<br><span class="text-muted">' + escapeHtml(a.details) + "</span>" : "") +
-    "</div>"
-  ).join("");
+  el.innerHTML = alerts
+    .slice(0, 30)
+    .map(
+      (a) =>
+        '<div class="alert-item ' +
+        alertClass(a.anomaly_type) +
+        '">' +
+        '<div class="time">' +
+        escapeHtml(a.timestamp) +
+        "</div>" +
+        "<b>" +
+        escapeHtml(a.anomaly_type) +
+        "</b><br>" +
+        '<small class="mono">' +
+        escapeHtml(a.bssid) +
+        "</small>" +
+        (a.details
+          ? '<br><span class="text-muted">' + escapeHtml(a.details) + "</span>"
+          : "") +
+        "</div>",
+    )
+    .join("");
 });
 
 // ── Signals (chart) ──
@@ -210,11 +282,18 @@ socket.on("probes", (probes) => {
     el.innerHTML = '<div class="empty-state-sm">No probes</div>';
     return;
   }
-  el.innerHTML = probes.map((p) =>
-    '<div style="margin-bottom:6px">' +
-    '<span class="mono">' + escapeHtml(p.client) + "</span><br>" +
-    '<span class="text-muted">' + p.ssids.map(escapeHtml).join(", ") + "</span></div>"
-  ).join("");
+  el.innerHTML = probes
+    .map(
+      (p) =>
+        '<div style="margin-bottom:6px">' +
+        '<span class="mono">' +
+        escapeHtml(p.client) +
+        "</span><br>" +
+        '<span class="text-muted">' +
+        p.ssids.map(escapeHtml).join(", ") +
+        "</span></div>",
+    )
+    .join("");
 });
 
 // ── Services ──
@@ -228,11 +307,13 @@ socket.on("rules_data", (data) => {
   rulesCache = data.rules || [];
   $("rules-total").textContent = data.total_rules;
   $("rules-active").textContent = data.enabled_rules;
-  const total = Object.values(data.trigger_counts || {}).reduce((a, b) => a + b, 0);
+  const total = Object.values(data.trigger_counts || {}).reduce(
+    (a, b) => a + b,
+    0,
+  );
   $("rules-triggers").textContent = total;
   renderRules();
 });
-
 
 // ═══════════════════════════════════════════════════════════
 //  SERVICE STATUS RENDERER
@@ -246,29 +327,51 @@ function renderServiceStatus(svcData) {
 
   // Sidebar panel
   if (!entries.length) {
-    panel.innerHTML = '<div class="text-muted text-sm" style="padding:4px 0">✓ All systems operational</div>';
+    panel.innerHTML =
+      '<div class="text-muted text-sm" style="padding:4px 0">✓ All systems operational</div>';
   } else {
-    panel.innerHTML = entries.map(([name, info]) => {
-      const st = info.status || "unknown";
-      return '<div class="svc-row">' +
-        '<span class="svc-dot ' + st + '"></span>' +
-        '<span class="svc-name">' + escapeHtml(name) + '</span>' +
-        '<span class="svc-badge ' + st + '">' + st + '</span></div>';
-    }).join("");
+    panel.innerHTML = entries
+      .map(([name, info]) => {
+        const st = info.status || "unknown";
+        return (
+          '<div class="svc-row">' +
+          '<span class="svc-dot ' +
+          st +
+          '"></span>' +
+          '<span class="svc-name">' +
+          escapeHtml(name) +
+          "</span>" +
+          '<span class="svc-badge ' +
+          st +
+          '">' +
+          st +
+          "</span></div>"
+        );
+      })
+      .join("");
   }
 
   // Banner
   if (svcBannerDismissed) return;
-  const down = entries.filter(([, v]) => ["down", "crashed", "dead"].includes(v.status));
-  const degraded = entries.filter(([, v]) => ["degraded", "unavailable"].includes(v.status));
+  const down = entries.filter(([, v]) =>
+    ["down", "crashed", "dead"].includes(v.status),
+  );
+  const degraded = entries.filter(([, v]) =>
+    ["degraded", "unavailable"].includes(v.status),
+  );
 
   if (down.length > 0) {
     banner.className = "svc-banner error";
-    $("svc-banner-title").textContent = down.length + " subsystem" + (down.length > 1 ? "s" : "") + " down";
+    $("svc-banner-title").textContent =
+      down.length + " subsystem" + (down.length > 1 ? "s" : "") + " down";
     $("svc-banner-detail").textContent = down.map(([n]) => n).join(", ");
   } else if (degraded.length > 0) {
     banner.className = "svc-banner warn";
-    $("svc-banner-title").textContent = degraded.length + " subsystem" + (degraded.length > 1 ? "s" : "") + " limited";
+    $("svc-banner-title").textContent =
+      degraded.length +
+      " subsystem" +
+      (degraded.length > 1 ? "s" : "") +
+      " limited";
     $("svc-banner-detail").textContent = degraded.map(([n]) => n).join(", ");
   } else {
     banner.className = "svc-banner";
@@ -280,13 +383,16 @@ function dismissBanner() {
   $("svc-banner").style.display = "none";
 }
 
-
 // ═══════════════════════════════════════════════════════════
 //  TABS
 // ═══════════════════════════════════════════════════════════
 function showTab(name, btnEl) {
-  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
-  document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+  document
+    .querySelectorAll(".tab-panel")
+    .forEach((p) => p.classList.remove("active"));
+  document
+    .querySelectorAll(".tab-btn")
+    .forEach((b) => b.classList.remove("active"));
   const panel = $("tab-" + name);
   if (panel) panel.classList.add("active");
   if (btnEl) btnEl.classList.add("active");
@@ -295,7 +401,6 @@ function showTab(name, btnEl) {
   if (name === "map") initMap();
   if (name === "hw") loadHardware();
 }
-
 
 // ═══════════════════════════════════════════════════════════
 //  CHART
@@ -311,7 +416,9 @@ function drawChart() {
   const h = (c.height = c.parentElement.offsetHeight - 16);
   chartCtx.clearRect(0, 0, w, h);
 
-  const pad = 40, gw = w - pad * 2, gh = h - pad * 2;
+  const pad = 40,
+    gw = w - pad * 2,
+    gh = h - pad * 2;
   const maxR = Math.max(...chartData.rssi, -30);
   const minR = Math.min(...chartData.rssi, -100);
   const maxJ = Math.max(...chartData.jitter, 20);
@@ -356,7 +463,6 @@ function drawChart() {
   chartCtx.fillText("Jitter (ms)", w - pad - 60, pad - 8);
 }
 
-
 // ═══════════════════════════════════════════════════════════
 //  MAP
 // ═══════════════════════════════════════════════════════════
@@ -383,7 +489,8 @@ async function updateMapTrack() {
 }
 
 function mapCenterGPS() {
-  if (trackPoints.length) mapInst.setView(trackPoints[trackPoints.length - 1], 17);
+  if (trackPoints.length)
+    mapInst.setView(trackPoints[trackPoints.length - 1], 17);
 }
 function mapClearTrack() {
   trackPoints = [];
@@ -392,10 +499,11 @@ function mapClearTrack() {
 function mapToggleAlerts() {
   showAlertMarkers = !showAlertMarkers;
   if (alertLayerGroup) {
-    showAlertMarkers ? alertLayerGroup.addTo(mapInst) : alertLayerGroup.remove();
+    showAlertMarkers
+      ? alertLayerGroup.addTo(mapInst)
+      : alertLayerGroup.remove();
   }
 }
-
 
 // ═══════════════════════════════════════════════════════════
 //  RULES MODAL
@@ -404,45 +512,76 @@ function openRulesModal() {
   $("rules-modal").classList.add("show");
   socket.emit("request_rules");
 }
-function closeRulesModal() { $("rules-modal").classList.remove("show"); }
+function closeRulesModal() {
+  $("rules-modal").classList.remove("show");
+}
 
 function filterRules(cat, evt) {
   currentRuleFilter = cat;
-  document.querySelectorAll(".cat-btn").forEach((b) => b.classList.remove("active"));
+  document
+    .querySelectorAll(".cat-btn")
+    .forEach((b) => b.classList.remove("active"));
   if (evt && evt.target) evt.target.classList.add("active");
   renderRules();
 }
 
 function renderRules() {
-  const filtered = currentRuleFilter === "ALL"
-    ? rulesCache
-    : rulesCache.filter((r) => r.category === currentRuleFilter);
+  const filtered =
+    currentRuleFilter === "ALL"
+      ? rulesCache
+      : rulesCache.filter((r) => r.category === currentRuleFilter);
   const el = $("rules-list");
 
   if (!filtered.length) {
-    el.innerHTML = '<div class="empty-state-sm">No rules in this category</div>';
+    el.innerHTML =
+      '<div class="empty-state-sm">No rules in this category</div>';
     return;
   }
 
-  el.innerHTML = filtered.map((r) =>
-    '<div class="rule-item' + (r.enabled ? "" : " disabled") + '">' +
-    '<div class="rule-info">' +
-    '<div class="rule-name">' + escapeHtml(r.name) + "</div>" +
-    '<div class="rule-meta">' +
-    '<span class="sev-badge sev-' + r.severity + '">' + r.severity + "</span>" +
-    "<span>" + r.category + "</span>" +
-    "<span>" + r.score_points + "pts</span>" +
-    "<span>CD:" + r.cooldown_sec + "s</span>" +
-    '<span style="color:var(--accent)">×' + r.triggers + "</span>" +
-    "</div></div>" +
-    '<div><button class="btn btn-sm ' + (r.enabled ? "btn-accent" : "btn-ghost") +
-    "\" onclick=\"toggleRule('" + r.id + "')\">" + (r.enabled ? "ON" : "OFF") +
-    "</button></div></div>"
-  ).join("");
+  el.innerHTML = filtered
+    .map(
+      (r) =>
+        '<div class="rule-item' +
+        (r.enabled ? "" : " disabled") +
+        '">' +
+        '<div class="rule-info">' +
+        '<div class="rule-name">' +
+        escapeHtml(r.name) +
+        "</div>" +
+        '<div class="rule-meta">' +
+        '<span class="sev-badge sev-' +
+        r.severity +
+        '">' +
+        r.severity +
+        "</span>" +
+        "<span>" +
+        r.category +
+        "</span>" +
+        "<span>" +
+        r.score_points +
+        "pts</span>" +
+        "<span>CD:" +
+        r.cooldown_sec +
+        "s</span>" +
+        '<span style="color:var(--accent)">×' +
+        r.triggers +
+        "</span>" +
+        "</div></div>" +
+        '<div><button class="btn btn-sm ' +
+        (r.enabled ? "btn-accent" : "btn-ghost") +
+        '" onclick="toggleRule(\'' +
+        r.id +
+        "')\">" +
+        (r.enabled ? "ON" : "OFF") +
+        "</button></div></div>",
+    )
+    .join("");
 }
 
 async function toggleRule(ruleId) {
-  const res = await safeFetch("/api/rules/" + ruleId + "/toggle", { method: "POST" });
+  const res = await safeFetch("/api/rules/" + ruleId + "/toggle", {
+    method: "POST",
+  });
   if (!res) return;
   const rule = rulesCache.find((r) => r.id === ruleId);
   if (rule) rule.enabled = res.enabled;
@@ -454,7 +593,6 @@ async function resetRuleCooldowns() {
   await fetch("/api/rules/reset_cooldowns", { method: "POST" });
 }
 
-
 // ═══════════════════════════════════════════════════════════
 //  CHAINS MODAL
 // ═══════════════════════════════════════════════════════════
@@ -462,7 +600,9 @@ function openChainsModal() {
   $("chains-modal").classList.add("show");
   loadChains();
 }
-function closeChainsModal() { $("chains-modal").classList.remove("show"); }
+function closeChainsModal() {
+  $("chains-modal").classList.remove("show");
+}
 
 async function loadChains() {
   const data = await safeFetch("/api/chains");
@@ -471,15 +611,25 @@ async function loadChains() {
     el.innerHTML = '<div class="empty-state-sm">No chains detected</div>';
     return;
   }
-  el.innerHTML = data.map((c) =>
-    '<div class="chain-item"><div><b>' + escapeHtml(c.type) +
-    '</b> <span class="tag tag-chain">' + c.score.toFixed(2) + "</span></div>" +
-    '<div class="devices">' + escapeHtml(c.devices) + "</div>" +
-    '<div class="text-muted" style="margin-top:4px">Events: ' + c.count +
-    " | First: " + escapeHtml(c.first) + "</div></div>"
-  ).join("");
+  el.innerHTML = data
+    .map(
+      (c) =>
+        '<div class="chain-item"><div><b>' +
+        escapeHtml(c.type) +
+        '</b> <span class="tag tag-chain">' +
+        c.score.toFixed(2) +
+        "</span></div>" +
+        '<div class="devices">' +
+        escapeHtml(c.devices) +
+        "</div>" +
+        '<div class="text-muted" style="margin-top:4px">Events: ' +
+        c.count +
+        " | First: " +
+        escapeHtml(c.first) +
+        "</div></div>",
+    )
+    .join("");
 }
-
 
 // ═══════════════════════════════════════════════════════════
 //  SETTINGS MODAL
@@ -489,21 +639,42 @@ function openSettings() {
   loadSettingsData();
   loadOUIStatus();
 }
-function closeSettings() { $("settings-modal").classList.remove("show"); }
+function closeSettings() {
+  $("settings-modal").classList.remove("show");
+}
 
 async function loadSettingsData() {
   const hw = await safeFetch("/api/hardware/wifi");
   if (hw) {
-    $("wifi-iface-select").innerHTML = hw.map((a) =>
-      '<option value="' + a.interface + '">' + a.interface +
-      " (" + a.driver + ")" + (a.wifi6e ? " 6GHz" : "") + "</option>"
-    ).join("");
+    $("wifi-iface-select").innerHTML = hw
+      .map(
+        (a) =>
+          '<option value="' +
+          a.interface +
+          '">' +
+          a.interface +
+          " (" +
+          a.driver +
+          ")" +
+          (a.wifi6e ? " 6GHz" : "") +
+          "</option>",
+      )
+      .join("");
   }
   const ble = await safeFetch("/api/hardware/ble");
   if (ble) {
-    $("ble-iface-select").innerHTML = ble.map((b) =>
-      '<option value="' + b.name + '">' + b.name + " (" + b.address + ")</option>"
-    ).join("");
+    $("ble-iface-select").innerHTML = ble
+      .map(
+        (b) =>
+          '<option value="' +
+          b.name +
+          '">' +
+          b.name +
+          " (" +
+          b.address +
+          ")</option>",
+      )
+      .join("");
   }
 }
 
@@ -541,8 +712,14 @@ async function loadOUIStatus() {
   try {
     const data = await safeFetch("/api/system/oui/status");
     if (data && data.found) {
-      $("oui-info").innerHTML = data.loaded + " vendors loaded — " +
-        "<b>" + data.modified + "</b> (" + data.size_kb + " KB)";
+      $("oui-info").innerHTML =
+        data.loaded +
+        " vendors loaded — " +
+        "<b>" +
+        data.modified +
+        "</b> (" +
+        data.size_kb +
+        " KB)";
       $("oui-load-btn").style.display = "inline-block";
     } else {
       $("oui-info").textContent = "No oui.txt — download below";
@@ -567,7 +744,6 @@ async function downloadOUI() {
   loadOUIStatus();
 }
 
-
 // ═══════════════════════════════════════════════════════════
 //  WIZARD
 // ═══════════════════════════════════════════════════════════
@@ -575,21 +751,28 @@ async function openWizard() {
   $("wizard-modal").classList.add("show");
   wizardStep = 1;
   updateWizardProgress();
-  document.querySelectorAll(".wizard-step").forEach((s) => s.classList.remove("active"));
+  document
+    .querySelectorAll(".wizard-step")
+    .forEach((s) => s.classList.remove("active"));
   $("wiz-step-1").classList.add("active");
   try {
     wizardHW = await safeFetch("/api/hardware/status");
     renderWizardHW();
   } catch (e) {
-    $("wiz-hw-list").innerHTML = '<div class="text-muted">Detection failed</div>';
+    $("wiz-hw-list").innerHTML =
+      '<div class="text-muted">Detection failed</div>';
   }
 }
-function closeWizard() { $("wizard-modal").classList.remove("show"); }
+function closeWizard() {
+  $("wizard-modal").classList.remove("show");
+}
 
 function wizardNext(step) {
   wizardStep = step;
   updateWizardProgress();
-  document.querySelectorAll(".wizard-step").forEach((s) => s.classList.remove("active"));
+  document
+    .querySelectorAll(".wizard-step")
+    .forEach((s) => s.classList.remove("active"));
   $("wiz-step-" + step).classList.add("active");
   if (step === 2) renderWizardAntenna();
   if (step === 3) renderWizardSummary();
@@ -598,7 +781,10 @@ function wizardNext(step) {
 function updateWizardProgress() {
   for (let i = 1; i <= 3; i++) {
     const el = $("wiz-p" + i);
-    el.className = "step" + (i < wizardStep ? " done" : "") + (i === wizardStep ? " current" : "");
+    el.className =
+      "step" +
+      (i < wizardStep ? " done" : "") +
+      (i === wizardStep ? " current" : "");
   }
 }
 
@@ -607,32 +793,62 @@ function renderWizardHW() {
   let html = "";
   (wizardHW.wifi_adapters || []).forEach((a) => {
     const ok = a.supports_monitor;
-    html += '<div class="wizard-hw-item"><span>📡 ' + a.interface +
-      ' <span class="text-muted">(' + a.driver + ")" + (a.wifi6e ? " 6GHz" : "") + "</span></span>" +
-      '<span class="tag ' + (ok ? "tag-success" : "tag-warn") + '">' +
-      (ok ? "✓ Monitor" : "⚠ No Monitor") + "</span></div>";
+    html +=
+      '<div class="wizard-hw-item"><span>📡 ' +
+      a.interface +
+      ' <span class="text-muted">(' +
+      a.driver +
+      ")" +
+      (a.wifi6e ? " 6GHz" : "") +
+      "</span></span>" +
+      '<span class="tag ' +
+      (ok ? "tag-success" : "tag-warn") +
+      '">' +
+      (ok ? "✓ Monitor" : "⚠ No Monitor") +
+      "</span></div>";
   });
   (wizardHW.ble_interfaces || []).forEach((b) => {
-    html += '<div class="wizard-hw-item"><span>📡 ' + b.name +
-      ' <span class="text-muted">(' + b.address + ")</span></span>" +
-      '<span class="tag ' + (b.status === "up" ? "tag-success" : "tag-warn") + '">' +
-      (b.status === "up" ? "✓ UP" : "⚠ DOWN") + "</span></div>";
+    html +=
+      '<div class="wizard-hw-item"><span>📡 ' +
+      b.name +
+      ' <span class="text-muted">(' +
+      b.address +
+      ")</span></span>" +
+      '<span class="tag ' +
+      (b.status === "up" ? "tag-success" : "tag-warn") +
+      '">' +
+      (b.status === "up" ? "✓ UP" : "⚠ DOWN") +
+      "</span></div>";
   });
-  $("wiz-hw-list").innerHTML = html || '<div class="text-muted">No hardware detected</div>';
+  $("wiz-hw-list").innerHTML =
+    html || '<div class="text-muted">No hardware detected</div>';
 }
 
 async function renderWizardAntenna() {
   try {
     const profiles = await safeFetch("/api/antenna/profiles");
     if (!profiles) return;
-    $("wiz-ant-list").innerHTML = profiles.map((p) =>
-      '<div class="ant-profile' + (p.active ? " active" : "") +
-      "\" onclick=\"wizSetAnt('" + p.id + "')\">" +
-      "<div><div class='ant-name'>" + escapeHtml(p.name) + "</div>" +
-      "<div class='ant-meta'>" + p.type + " | " + p.gain_dbi + " dBi</div></div>" +
-      "<div>" + (p.active ? '<span class="tag tag-success">SELECTED</span>' : "") +
-      "</div></div>"
-    ).join("");
+    $("wiz-ant-list").innerHTML = profiles
+      .map(
+        (p) =>
+          '<div class="ant-profile' +
+          (p.active ? " active" : "") +
+          '" onclick="wizSetAnt(\'' +
+          p.id +
+          "')\">" +
+          "<div><div class='ant-name'>" +
+          escapeHtml(p.name) +
+          "</div>" +
+          "<div class='ant-meta'>" +
+          p.type +
+          " | " +
+          p.gain_dbi +
+          " dBi</div></div>" +
+          "<div>" +
+          (p.active ? '<span class="tag tag-success">SELECTED</span>' : "") +
+          "</div></div>",
+      )
+      .join("");
   } catch {}
 }
 
@@ -649,8 +865,12 @@ function renderWizardSummary() {
   if (!wizardHW) return;
   const rec = wizardHW.recommendations || {};
   let html = "<b>Auto-configuration will:</b><br>";
-  html += "• Enable monitor mode on <b>" + (rec.primary_wifi || "best adapter") + "</b><br>";
-  if (rec.secondary_wifi) html += "• Enable 6GHz on <b>" + rec.secondary_wifi + "</b><br>";
+  html +=
+    "• Enable monitor mode on <b>" +
+    (rec.primary_wifi || "best adapter") +
+    "</b><br>";
+  if (rec.secondary_wifi)
+    html += "• Enable 6GHz on <b>" + rec.secondary_wifi + "</b><br>";
   if (rec.ble) html += "• Activate BLE on <b>" + rec.ble + "</b><br>";
   html += "• Start channel hopping and packet capture<br>";
   html += "• Begin GPS tracking (if available)";
@@ -667,27 +887,35 @@ async function wizardAutoSetup() {
     let html = '<div style="margin-top:8px">';
     (res.steps || []).forEach((s) => {
       const ok = s.status === "ok";
-      html += '<div class="text-sm" style="margin-bottom:4px">' +
-        (ok ? '<span style="color:var(--success)">✓</span>' : '<span style="color:var(--danger)">✗</span>') +
-        " " + escapeHtml(s.message) + "</div>";
+      html +=
+        '<div class="text-sm" style="margin-bottom:4px">' +
+        (ok
+          ? '<span style="color:var(--success)">✓</span>'
+          : '<span style="color:var(--danger)">✗</span>') +
+        " " +
+        escapeHtml(s.message) +
+        "</div>";
     });
     if (res.success) {
-      html += '<div class="mt-16" style="color:var(--success);font-weight:600">✓ Setup complete!</div>';
-      html += '<div class="mt-8" style="text-align:right"><button class="btn" onclick="closeWizard()">Close</button></div>';
+      html +=
+        '<div class="mt-16" style="color:var(--success);font-weight:600">✓ Setup complete!</div>';
+      html +=
+        '<div class="mt-8" style="text-align:right"><button class="btn" onclick="closeWizard()">Close</button></div>';
     } else {
-      html += '<div class="mt-16" style="color:var(--warn)">⚠ Partial setup — check hardware</div>';
+      html +=
+        '<div class="mt-16" style="color:var(--warn)">⚠ Partial setup — check hardware</div>';
       btn.disabled = false;
       btn.textContent = "⚡ Retry";
     }
     html += "</div>";
     $("wiz-result").innerHTML = html;
   } catch (e) {
-    $("wiz-result").innerHTML = '<div style="color:var(--danger)">Error: ' + e.message + "</div>";
+    $("wiz-result").innerHTML =
+      '<div style="color:var(--danger)">Error: ' + e.message + "</div>";
     btn.disabled = false;
     btn.textContent = "⚡ Retry";
   }
 }
-
 
 // ═══════════════════════════════════════════════════════════
 //  CONTROLS
@@ -757,38 +985,67 @@ async function loadHardware() {
     // Adapters
     let aHtml = "";
     (hw.wifi_adapters || []).forEach((a) => {
-      aHtml += '<div class="hw-card">' +
+      aHtml +=
+        '<div class="hw-card">' +
         '<div style="display:flex;justify-content:space-between;align-items:center">' +
-        "<b>" + escapeHtml(a.interface) + "</b>" +
-        '<span class="tag ' + (a.supports_monitor ? "tag-success" : "tag-warn") + '">' +
-        (a.supports_monitor ? "Monitor OK" : "No Monitor") + "</span></div>" +
-        '<div class="text-muted text-xs mt-4">Driver: ' + escapeHtml(a.driver) +
-        (a.wifi6e ? " | 6GHz capable" : "") + "</div></div>";
+        "<b>" +
+        escapeHtml(a.interface) +
+        "</b>" +
+        '<span class="tag ' +
+        (a.supports_monitor ? "tag-success" : "tag-warn") +
+        '">' +
+        (a.supports_monitor ? "Monitor OK" : "No Monitor") +
+        "</span></div>" +
+        '<div class="text-muted text-xs mt-4">Driver: ' +
+        escapeHtml(a.driver) +
+        (a.wifi6e ? " | 6GHz capable" : "") +
+        "</div></div>";
     });
-    $("hw-adapters").innerHTML = aHtml || '<div class="text-muted">No adapters detected</div>';
+    $("hw-adapters").innerHTML =
+      aHtml || '<div class="text-muted">No adapters detected</div>';
 
     // Antenna
     const profiles = hw.antenna_profiles || [];
     let antHtml = "";
     profiles.forEach((p) => {
-      antHtml += '<div class="ant-profile' + (p.active ? " active" : "") +
-        "\" onclick=\"setAntenna('" + p.id + "')\">" +
-        "<div><div class='ant-name'>" + escapeHtml(p.name) + "</div>" +
-        "<div class='ant-meta'>" + p.type + " | " + p.gain_dbi + " dBi | Jitter: " + p.jitter_threshold + "</div></div>" +
-        "<div>" + (p.active ? '<span class="tag tag-success">ACTIVE</span>' : '<span class="tag tag-info">Select</span>') +
+      antHtml +=
+        '<div class="ant-profile' +
+        (p.active ? " active" : "") +
+        '" onclick="setAntenna(\'' +
+        p.id +
+        "')\">" +
+        "<div><div class='ant-name'>" +
+        escapeHtml(p.name) +
+        "</div>" +
+        "<div class='ant-meta'>" +
+        p.type +
+        " | " +
+        p.gain_dbi +
+        " dBi | Jitter: " +
+        p.jitter_threshold +
+        "</div></div>" +
+        "<div>" +
+        (p.active
+          ? '<span class="tag tag-success">ACTIVE</span>'
+          : '<span class="tag tag-info">Select</span>') +
         "</div></div>";
     });
-    $("hw-antenna").innerHTML = antHtml || '<div class="text-muted">No profiles</div>';
+    $("hw-antenna").innerHTML =
+      antHtml || '<div class="text-muted">No profiles</div>';
 
     const active = profiles.find((p) => p.active);
-    if (active) $("ant-status").textContent = active.name + " (" + active.gain_dbi + "dBi)";
+    if (active)
+      $("ant-status").textContent =
+        active.name + " (" + active.gain_dbi + "dBi)";
 
     // GPS
     const gps = hw.gps || {};
     $("hw-gps").innerHTML =
-      '<div class="text-sm"><b>Backend:</b> ' + (gps.backend || "none") +
+      '<div class="text-sm"><b>Backend:</b> ' +
+      (gps.backend || "none") +
       (gps.device ? " | <b>Device:</b> " + gps.device : "") +
-      (gps.baud_rate ? " | <b>Baud:</b> " + gps.baud_rate : "") + "</div>";
+      (gps.baud_rate ? " | <b>Baud:</b> " + gps.baud_rate : "") +
+      "</div>";
   } catch (e) {
     console.error("Hardware load error:", e);
   }
@@ -814,9 +1071,10 @@ async function triggerDiscoveryScan() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ band, dwell_ms: 200 }),
     });
-    status.textContent = r.status === "queued"
-      ? "Discovery scan queued — check alerts for new devices."
-      : "Failed to queue scan.";
+    status.textContent =
+      r.status === "queued"
+        ? "Discovery scan queued — check alerts for new devices."
+        : "Failed to queue scan.";
   } catch (e) {
     status.textContent = "Error: " + e.message;
   }
@@ -839,7 +1097,6 @@ function toggleSection(name) {
   const section = $("sidebar-" + name);
   if (section) section.classList.toggle("collapsed");
 }
-
 
 // ═══════════════════════════════════════════════════════════
 //  DROPDOWN
@@ -878,10 +1135,11 @@ function toggleMobileSidebar() {
 // Close dropdown on outside click
 document.addEventListener("click", (e) => {
   if (!e.target.closest(".dropdown")) {
-    document.querySelectorAll(".dropdown-menu").forEach((m) => m.classList.remove("show"));
+    document
+      .querySelectorAll(".dropdown-menu")
+      .forEach((m) => m.classList.remove("show"));
   }
 });
-
 
 // ═══════════════════════════════════════════════════════════
 //  RADAR
@@ -906,10 +1164,12 @@ async function checkRadarAvailable() {
     }
   } catch {
     const btn = $("radar-tab-btn");
-    if (btn) { btn.style.display = ""; btn.textContent = "BLE Radar (off)"; }
+    if (btn) {
+      btn.style.display = "";
+      btn.textContent = "BLE Radar (off)";
+    }
   }
 }
-
 
 // ═══════════════════════════════════════════════════════════
 //  MAP PERIODIC UPDATE (still fetch-based since GPS data
@@ -919,7 +1179,6 @@ setInterval(() => {
   if ($("tab-map").classList.contains("active")) updateMapTrack();
 }, 5000);
 
-
 // ═══════════════════════════════════════════════════════════
 //  INIT
 // ═══════════════════════════════════════════════════════════
@@ -927,6 +1186,8 @@ initChart();
 checkRadarAvailable();
 
 // Initial GPS modal check
-safeFetch("/api/hardware/status").then((hw) => {
-  // No blocking GPS modal in the new design
-}).catch(() => {});
+safeFetch("/api/hardware/status")
+  .then((hw) => {
+    // No blocking GPS modal in the new design
+  })
+  .catch(() => {});

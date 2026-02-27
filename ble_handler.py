@@ -215,8 +215,8 @@ def _fallback_hci_scanner():
 
     try:
         iface = CONFIG["ble_interface"]
-        subprocess.run(["hciconfig", iface, "up"],
-                        capture_output=True, timeout=5)
+        idx = re.sub(r"[^0-9]", "", iface) or "0"
+        subprocess.run(["btmgmt", "--index", idx, "power", "on"], capture_output=True, timeout=5)
 
         scan_proc = subprocess.Popen(
             ["hcitool", "-i", iface, "lescan", "--duplicates"],

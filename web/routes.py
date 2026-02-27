@@ -132,6 +132,44 @@ def register_routes(app):
         with state.lock:
             return jsonify(state.gps_cache.copy())
 
+    @app.route('/api/gps_track')
+    def api_gps_track():
+        """Return GPS track points for map polyline."""
+        # Prefer in-memory track (always fresh, no DB query)
+        if state.gps_track:
+            return jsonify([
+                {
+                    "lat": tp.lat,
+                    "lon": tp.lon,
+                    "alt": tp.alt,
+                    "speed": tp.speed,
+                    "heading": tp.heading,
+                    "timestamp": tp.timestamp,
+                }
+                for tp in list(state.gps_track)
+            ])
+
+        # Fallback: read from DB (covers restart with existing track data)
+        try:
+            con = get_read_connection()
+            try:
+                rows = con.execute(
+                    "SELECT timestamp, lat, lon, alt, speed, heading "
+                    "FROM gps_track ORDER BY timestamp DESC LIMIT 500"
+                ).fetchall()
+                return jsonify([
+                    {
+                        "lat": r[1], "lon": r[2], "alt": r[3],
+                        "speed": r[4], "heading": r[5],
+                        "timestamp": str(r[0]),
+                    }
+                    for r in reversed(rows)
+                ])
+            finally:
+                con.close()
+        except Exception:
+            return jsonify([])
+
     @app.route('/api/p2p_sessions')
     def api_p2p_sessions():
         con = get_read_connection()
@@ -230,7 +268,7 @@ def register_routes(app):
         from system_control import download_oui_database
         ok, msg = download_oui_database()
         return jsonify({"status": "ok" if ok else "error", "message": msg})
-    
+
     @app.route('/api/system/oui/status')
     def api_oui_status():
         path = CONFIG["oui_path"]
@@ -502,13 +540,13 @@ def register_routes(app):
         if result is None:
             return jsonify({"error": "btrpa-scan not found or failed"}), 500
         return jsonify(result)
-    
+
     @app.route('/api/system/services')
     def api_service_status():
         """Return status of all subsystems for the dashboard."""
         with state.lock:
             return jsonify(dict(state.service_status))
-        
+
     @app.route("/api/scan/discovery", methods=["POST"])
     def trigger_discovery_scan():
         """Trigger a manual full-spectrum discovery scan."""
@@ -563,7 +601,7 @@ def register_routes(app):
             "unassociated_data_devices": unassoc,
             "detected_chains": list(state.detected_chains),
         })
-            
+
 # ── btrpa-scan Live Scanner + GUI ────────────────────────────────
     # Add these routes inside register_routes(app), alongside existing btrpa routes
 

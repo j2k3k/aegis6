@@ -5,12 +5,12 @@ monitor mode start, BLE start, GPS detection, antenna profiles,
 and the auto-setup wizard.
 """
 
+import glob
+import logging
 import os
 import re
-import glob
 import subprocess
-import logging
-from typing import List, Dict, Optional
+from typing import Dict, List, Optional
 
 from config import CONFIG, save_config
 from state import state
@@ -189,6 +189,7 @@ ANTENNA_PROFILES = {
 #  Low-Level Helpers (Linux only)
 # ═══════════════════════════════════════════════════════════════════
 
+
 def _get_usb_id(iface_name: str) -> tuple:
     """Get USB vendor:product ID for a network interface."""
     if IS_WINDOWS:
@@ -232,8 +233,9 @@ def _get_phy_for_iface(iface_name: str) -> str:
         if os.path.exists(phy_path):
             with open(phy_path) as f:
                 return f.read().strip()
-        r = subprocess.run(["iw", "dev", iface_name, "info"],
-                           capture_output=True, text=True, timeout=5)
+        r = subprocess.run(
+            ["iw", "dev", iface_name, "info"], capture_output=True, text=True, timeout=5
+        )
         for line in r.stdout.splitlines():
             if "wiphy" in line:
                 idx = line.strip().split()[-1]
@@ -248,8 +250,9 @@ def _get_iface_mode(iface_name: str) -> str:
     if IS_WINDOWS:
         return "unknown"
     try:
-        r = subprocess.run(["iw", "dev", iface_name, "info"],
-                           capture_output=True, text=True, timeout=5)
+        r = subprocess.run(
+            ["iw", "dev", iface_name, "info"], capture_output=True, text=True, timeout=5
+        )
         for line in r.stdout.splitlines():
             if "type" in line:
                 return line.strip().split()[-1]
@@ -263,8 +266,9 @@ def _get_iface_mac(iface_name: str) -> str:
     if IS_WINDOWS:
         return ""
     try:
-        r = subprocess.run(["iw", "dev", iface_name, "info"],
-                           capture_output=True, text=True, timeout=5)
+        r = subprocess.run(
+            ["iw", "dev", iface_name, "info"], capture_output=True, text=True, timeout=5
+        )
         for line in r.stdout.splitlines():
             if "addr" in line:
                 return line.strip().split()[-1]
@@ -280,8 +284,9 @@ def _supports_monitor(iface_name: str) -> bool:
     try:
         phy = _get_phy_for_iface(iface_name)
         if phy:
-            r = subprocess.run(["iw", phy, "info"],
-                               capture_output=True, text=True, timeout=5)
+            r = subprocess.run(
+                ["iw", phy, "info"], capture_output=True, text=True, timeout=5
+            )
             return "monitor" in r.stdout.lower()
     except Exception:
         pass
@@ -295,8 +300,9 @@ def _supports_6ghz(iface_name: str) -> bool:
     try:
         phy = _get_phy_for_iface(iface_name)
         if phy:
-            r = subprocess.run(["iw", phy, "info"],
-                               capture_output=True, text=True, timeout=5)
+            r = subprocess.run(
+                ["iw", phy, "info"], capture_output=True, text=True, timeout=5
+            )
             return "5955" in r.stdout or "6 GHz" in r.stdout
     except Exception:
         pass
@@ -306,6 +312,7 @@ def _supports_6ghz(iface_name: str) -> bool:
 # ═══════════════════════════════════════════════════════════════════
 #  WiFi Adapter Detection
 # ═══════════════════════════════════════════════════════════════════
+
 
 def detect_wifi_adapters() -> List[Dict]:
     """
@@ -416,54 +423,76 @@ def detect_wifi_adapters() -> List[Dict]:
 #  BLE Detection
 # ═══════════════════════════════════════════════════════════════════
 
+
 def detect_ble_interfaces() -> List[Dict]:
-    """Detect BLE (HCI) interfaces with status."""
+    """Detect available BLE interfaces using btmgmt (hciconfig-free)."""
     if IS_WINDOWS:
         return []
 
     interfaces = []
     try:
-        r = subprocess.run(["hciconfig"], capture_output=True, text=True, timeout=5)
+        r = subprocess.run(
+            ["btmgmt", "info"], capture_output=True, text=True, timeout=5
+        )
         current = None
         for line in r.stdout.splitlines():
-            if line and not line.startswith("\t") and ":" in line:
+            m = re.match(r"^(hci\d+):", line)
+            if m:
                 if current:
                     interfaces.append(current)
-                name = line.split(":")[0]
                 current = {
-                    "name": name,
+                    "name": m.group(1),
                     "mac": "",
                     "status": "down",
                     "status_label": "Down",
                     "status_color": "red",
                 }
             elif current:
-                if "BD Address" in line:
+                if "addr" in line.lower():
                     parts = line.strip().split()
                     for i, p in enumerate(parts):
-                        if p == "Address:" and i + 1 < len(parts):
+                        if p.lower() in ("addr", "address:") and i + 1 < len(parts):
                             current["mac"] = parts[i + 1]
-                if "UP RUNNING" in line:
+                if "powered: yes" in line.lower():
                     current["status"] = "up"
                     current["status_label"] = "Up & Running ✓"
                     current["status_color"] = "green"
-                elif "DOWN" in line and current["status"] != "up":
-                    current["status"] = "down"
-                    current["status_label"] = "Down"
-                    current["status_color"] = "red"
-
         if current:
             interfaces.append(current)
+
     except FileNotFoundError:
-        logger.debug("hciconfig not found — bluez not installed")
-    except Exception as e:
-        logger.debug(f"BLE detection error: {e}")
+        pass
+    # Always fall back to /sys if btmgmt found nothing
+    if not interfaces:
+        logger.debug("btmgmt returned no interfaces — using /sys fallback")
+        try:
+            for hci_path in sorted(glob.glob("/sys/class/bluetooth/hci*")):
+                name = os.path.basename(hci_path)
+                addr_file = os.path.join(hci_path, "address")
+                mac = ""
+                try:
+                    with open(addr_file) as f:
+                        mac = f.read().strip()
+                except Exception:
+                    pass
+                interfaces.append(
+                    {
+                        "name": name,
+                        "mac": mac,
+                        "status": "up",
+                        "status_label": "Up & Running ✓",
+                        "status_color": "green",
+                    }
+                )
+        except Exception as e:
+            logger.debug(f"BLE detection error: {e}")
     return interfaces
 
 
 # ═══════════════════════════════════════════════════════════════════
 #  GPS Detection
 # ═══════════════════════════════════════════════════════════════════
+
 
 def detect_gps_device() -> Dict:
     """Detect connected GPS receiver (BU-353N, u-blox, etc.)."""
@@ -480,8 +509,9 @@ def detect_gps_device() -> Dict:
 
     # Method 1: Check gpsd
     try:
-        r = subprocess.run(["gpspipe", "-w", "-n", "1"],
-                           capture_output=True, text=True, timeout=5)
+        r = subprocess.run(
+            ["gpspipe", "-w", "-n", "1"], capture_output=True, text=True, timeout=5
+        )
         if r.returncode == 0 and r.stdout.strip():
             result["found"] = True
             result["backend"] = "gpsd"
@@ -527,6 +557,7 @@ def detect_gps_device() -> Dict:
 #  Monitor Mode Start (merged: 6GHz param + airmon fallback)
 # ═══════════════════════════════════════════════════════════════════
 
+
 def start_monitor_mode(iface=None, phy=None, is_6g=False) -> tuple:
     """
     Put interface into monitor mode.
@@ -536,17 +567,18 @@ def start_monitor_mode(iface=None, phy=None, is_6g=False) -> tuple:
     if IS_WINDOWS:
         return False, "Monitor mode not supported on Windows"
 
-    iface = iface or (CONFIG.get("wifi_interface_6g") if is_6g
-                       else CONFIG.get("wifi_interface"))
-    phy = phy or (CONFIG.get("wifi_phy_6g") if is_6g
-                   else CONFIG.get("wifi_phy"))
+    iface = iface or (
+        CONFIG.get("wifi_interface_6g") if is_6g else CONFIG.get("wifi_interface")
+    )
+    phy = phy or (CONFIG.get("wifi_phy_6g") if is_6g else CONFIG.get("wifi_phy"))
     if not iface:
         return False, f"No {'6GHz ' if is_6g else ''}interface configured"
 
     # Already in monitor?
     try:
-        r = subprocess.run(["iw", "dev", iface, "info"],
-                           capture_output=True, text=True, timeout=5)
+        r = subprocess.run(
+            ["iw", "dev", iface, "info"], capture_output=True, text=True, timeout=5
+        )
         if "monitor" in r.stdout.lower():
             if is_6g:
                 state.monitor_mode_6g_active = True
@@ -558,9 +590,11 @@ def start_monitor_mode(iface=None, phy=None, is_6g=False) -> tuple:
 
     # Method 1: iw (preferred)
     try:
-        for cmd in [["ip", "link", "set", iface, "down"],
-                    ["iw", iface, "set", "monitor", "none"],
-                    ["ip", "link", "set", iface, "up"]]:
+        for cmd in [
+            ["ip", "link", "set", iface, "down"],
+            ["iw", iface, "set", "monitor", "none"],
+            ["ip", "link", "set", iface, "up"],
+        ]:
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
             if r.returncode != 0:
                 raise RuntimeError(f"{' '.join(cmd)}: {r.stderr.strip()}")
@@ -576,8 +610,9 @@ def start_monitor_mode(iface=None, phy=None, is_6g=False) -> tuple:
 
     # Method 2: airmon-ng fallback
     try:
-        r = subprocess.run(["airmon-ng", "start", iface],
-                           capture_output=True, text=True, timeout=15)
+        r = subprocess.run(
+            ["airmon-ng", "start", iface], capture_output=True, text=True, timeout=15
+        )
         if r.returncode == 0:
             new_iface = iface + "mon"
             if os.path.exists(f"/sys/class/net/{new_iface}"):
@@ -605,20 +640,40 @@ def start_monitor_mode(iface=None, phy=None, is_6g=False) -> tuple:
 #  BLE Start
 # ═══════════════════════════════════════════════════════════════════
 
+
 def start_ble(iface=None) -> tuple:
-    """Activate BLE interface. Returns (success, message)."""
+    """Activate BLE interface using btmgmt (hciconfig-free)."""
     if IS_WINDOWS:
         return False, "BLE hardware control not supported on Windows"
 
     iface = iface or CONFIG.get("ble_interface", "hci0")
+    idx = re.sub(r"[^0-9]", "", iface) or "0"
+
+    # Try btmgmt first
     try:
-        subprocess.run(["hciconfig", iface, "up"],
-                       capture_output=True, timeout=5)
+        r = subprocess.run(
+            ["btmgmt", "--index", idx, "power", "on"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
         state.ble_active = True
-        logger.info(f"BLE: {iface} activated")
+        logger.info(f"BLE: {iface} activated via btmgmt")
         return True, f"BLE active on {iface}"
     except FileNotFoundError:
-        return False, "hciconfig not found — install bluez"
+        pass
+    except Exception as e:
+        logger.debug(f"btmgmt power on failed: {e}")
+
+    # Fall back to bluetoothctl
+    try:
+        script = f"select {iface}\npower on\nquit\n"
+        r = subprocess.run(
+            ["bluetoothctl"], input=script, capture_output=True, text=True, timeout=8
+        )
+        state.ble_active = True
+        logger.info(f"BLE: {iface} activated via bluetoothctl")
+        return True, f"BLE active on {iface}"
     except Exception as e:
         return False, str(e)
 
@@ -627,13 +682,16 @@ def start_ble(iface=None) -> tuple:
 #  Antenna Management
 # ═══════════════════════════════════════════════════════════════════
 
+
 def set_antenna_profile(profile_id: str, custom_gain: float = None) -> dict:
     """Switch antenna profile and update config."""
     profile = ANTENNA_PROFILES.get(profile_id)
     if not profile:
         return {"error": f"Unknown profile: {profile_id}"}
 
-    gain = custom_gain if (profile_id == "custom" and custom_gain) else profile["gain_dbi"]
+    gain = (
+        custom_gain if (profile_id == "custom" and custom_gain) else profile["gain_dbi"]
+    )
 
     CONFIG["antenna_profile"] = profile_id
     CONFIG["antenna_gain_dbi"] = gain
@@ -671,6 +729,7 @@ def get_active_antenna() -> dict:
 # ═══════════════════════════════════════════════════════════════════
 #  Full Hardware Status
 # ═══════════════════════════════════════════════════════════════════
+
 
 def get_hardware_status() -> Dict:
     """Full hardware status for dashboard / setup wizard."""
@@ -710,6 +769,7 @@ def get_hardware_status() -> Dict:
 #  Setup Wizard — First Run Auto-Config
 # ═══════════════════════════════════════════════════════════════════
 
+
 def run_auto_setup() -> Dict:
     """
     Auto-detect hardware and apply best config.
@@ -726,7 +786,10 @@ def run_auto_setup() -> Dict:
         CONFIG["setup_complete"] = True
         save_config(CONFIG)
         state.hw_status = get_hardware_status()
-        return {"changes": changes, "ready": False}
+        return {
+            "success": False,
+            "steps": [{"status": "warn", "message": c} for c in changes],
+        }
 
     # ── WiFi Adapters ────────────────────────────────────────
     adapters = detect_wifi_adapters()
@@ -736,22 +799,24 @@ def run_auto_setup() -> Dict:
         changes.append("⚠ No WiFi adapters detected")
     else:
         for a in adapters:
-            logger.info(f"  WiFi: {a['interface']} ({a['phy']}) — "
-                        f"{a.get('chipset_name', 'unknown')} [{a['mode']}]"
-                        f"{' ★ WiFi 6E' if a['wifi6e'] else ''}")
+            logger.info(
+                f"  WiFi: {a['interface']} ({a['phy']}) — "
+                f"{a.get('chipset_name', 'unknown')} [{a['mode']}]"
+                f"{' ★ WiFi 6E' if a['wifi6e'] else ''}"
+            )
 
         # Pick primary: prefer WiFi 6E + monitor-capable
         wifi6e = [a for a in adapters if a["wifi6e"] and a["supports_monitor"]]
         other = [a for a in adapters if not a["wifi6e"] and a["supports_monitor"]]
 
-        primary = (wifi6e[0] if wifi6e else
-                   other[0] if other else
-                   adapters[0])
+        primary = wifi6e[0] if wifi6e else other[0] if other else adapters[0]
 
         CONFIG["wifi_interface"] = primary["interface"]
         CONFIG["wifi_phy"] = primary["phy"]
-        changes.append(f"Primary WiFi: {primary['interface']} "
-                       f"({primary.get('chipset_name', 'unknown')})")
+        changes.append(
+            f"Primary WiFi: {primary['interface']} "
+            f"({primary.get('chipset_name', 'unknown')})"
+        )
 
         # Dedicated 6GHz if we have a second WiFi 6E adapter
         if len(wifi6e) >= 2:
@@ -807,19 +872,25 @@ def run_auto_setup() -> Dict:
     CONFIG["setup_complete"] = True
     save_config(CONFIG)
 
-    status = {
-        "changes": changes,
-        "ready": bool(adapters),
-    }
+    # Build steps list matching frontend expectations
+    steps = []
+    for c in changes:
+        steps.append({
+            "status": "warn" if c.startswith("⚠") else "ok",
+            "message": c,
+        })
 
     state.hw_status = get_hardware_status()
 
     logger.info("=" * 50)
-    if status["ready"]:
+    if adapters:
         logger.info("Hardware detection complete — all systems ready")
     logger.info("=" * 50)
 
-    return status
+    return {
+        "success": bool(adapters),
+        "steps": steps,
+    }
 
 
 # ═══════════════════════════════════════════════════════════════════
