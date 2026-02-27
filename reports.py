@@ -4,6 +4,8 @@ Generates HTML mission reports that can be saved or printed to PDF.
 
 FIX: Uses canonical DeviceState field names (ssids_probed, channels_seen)
      instead of backward-compat aliases (ssids, channels).
+UPDATE: Reads from mission_notes table instead of mission_logs.
+        Includes operator name in note rendering.
 """
 
 import os
@@ -86,9 +88,17 @@ def generate_report(title: str = None, notes: str = "") -> str:
             "icon": info["icon"],
         })
 
-    # Mission notes from DB
-    note_rows = db_read("SELECT * FROM mission_logs ORDER BY timestamp DESC")
-    mission_notes = [{"timestamp": str(r[0]), "note": r[1]} for r in note_rows]
+    # Mission notes from DB — reads from mission_notes (not mission_logs)
+    note_rows = db_read(
+        "SELECT timestamp, operator, note, mission FROM mission_notes "
+        "WHERE deleted = false ORDER BY timestamp DESC"
+    )
+    mission_notes = [{
+        "timestamp": str(r[0]),
+        "operator": r[1],
+        "note": r[2],
+        "mission": r[3],
+    } for r in note_rows]
 
     # GPS track
     gps_points = []
@@ -189,10 +199,11 @@ def _build_report_html(**kw) -> str:
             <td>{a['timestamp']}</td>
         </tr>"""
 
-    # Notes
+    # Notes — now includes operator name
     note_items = ""
     for n in kw["mission_notes"]:
-        note_items += f"<li><strong>{n['timestamp']}</strong>: {n['note']}</li>"
+        operator_tag = f" ({n['operator']})" if n.get('operator') else ""
+        note_items += f"<li><strong>{n['timestamp']}</strong>{operator_tag}: {n['note']}</li>"
 
     sc = kw["sev_counts"]
 
