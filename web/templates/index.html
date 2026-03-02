@@ -192,12 +192,6 @@
         </div>
       </div>
 
-      <!-- Mission Note -->
-      <div class="note-bar">
-        <input type="text" id="note-input" placeholder="Mission note...">
-        <button class="btn btn-sm" onclick="saveNote()">Save</button>
-      </div>
-
       <!-- Tab Bar -->
       <div class="tab-bar">
         <button class="tab-btn active" onclick="showTab('wifi',this)">WiFi</button>
@@ -206,6 +200,7 @@
         <button class="tab-btn" onclick="showTab('map',this)">Map</button>
         <button class="tab-btn" id="radar-tab-btn" onclick="showTab('radar',this)" style="display:none">BLE Radar</button>
         <button class="tab-btn" onclick="showTab('hw',this)">Hardware</button>
+        <button class="tab-btn" onclick="showTab('notes',this)">Notes</button>
       </div>
 
       <!-- WiFi Tab -->
@@ -289,6 +284,31 @@
         <div id="hw-antenna"></div>
         <h3 class="section-title mt-16">GPS</h3>
         <div id="hw-gps" class="hw-card"><div class="text-muted text-sm">Loading...</div></div>
+      </div>
+      
+      <!-- Notes Tab -->
+      <div id="tab-notes" class="tab-panel">
+        <div class="notes-header">
+          <div class="operator-row">
+            <label class="text-muted text-sm">Operator:</label>
+            <input type="text" id="operator-name" placeholder="Your name"
+                   onchange="setOperatorName(this.value)" class="input-sm" style="width:200px">
+          </div>
+          <div class="note-compose" style="display:flex;gap:8px;margin-top:8px">
+            <textarea id="note-input" rows="2" placeholder="Add mission note..."
+                      style="flex:1;background:var(--bg2);border:1px solid var(--border);color:var(--text);padding:6px 10px;border-radius:var(--radius-sm);font-size:0.8rem;font-family:var(--font);resize:vertical"></textarea>
+            <button class="btn btn-sm" onclick="saveNote()" style="align-self:flex-end">Save Note</button>
+          </div>
+          <label class="text-muted text-xs" style="display:flex;align-items:center;gap:4px;margin-top:8px">
+            <input type="checkbox" id="show-deleted" onchange="toggleDeletedNotes()">
+            Show deleted notes
+          </label>
+        </div>
+        <div id="notes-list" class="notes-list" style="margin-top:12px"></div>
+        <div class="empty-state" id="notes-empty">
+          <div>No mission notes yet</div>
+          <div class="empty-hint">Notes appear in generated reports</div>
+        </div>
       </div>
     </main>
 

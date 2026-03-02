@@ -238,6 +238,16 @@ function escapeHtml(s) {
 // Alias for template literals in notes
 const esc = escapeHtml;
 
+function toggleDropdown(id) {
+  const menu = $(id);
+  if (!menu) return;
+  // Close all other dropdowns first
+  document.querySelectorAll(".dropdown-menu").forEach((m) => {
+    if (m.id !== id) m.classList.remove("show");
+  });
+  menu.classList.toggle("show");
+}
+
 async function safeFetch(url, opts) {
   try {
     const r = await fetch(url, opts);
@@ -662,7 +672,19 @@ async function saveNote() {
 async function deleteNote(id) {
   const showDeleted = $("show-deleted") && $("show-deleted").checked;
   const url = showDeleted ? "/api/notes/" + id + "?purge=true" : "/api/notes/" + id;
-  await safeFetch(url, { method: "DELETE" });
+  const res = await safeFetch(url, { method: "DELETE" });
+  if (!res) return;
+
+  // Immediate local update
+  if (showDeleted) {
+    // Purge — remove entirely
+    notesCache = notesCache.filter((n) => n.id !== id);
+  } else {
+    // Soft delete — mark deleted locally
+    const note = notesCache.find((n) => n.id === id);
+    if (note) note.deleted = true;
+  }
+  renderNotes();
 }
 
 function toggleDeletedNotes() {
