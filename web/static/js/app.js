@@ -852,6 +852,216 @@ setInterval(() => {
 }, 5000);
 
 // ═══════════════════════════════════════════════════════════
+//  MISSING FUNCTIONS — add these to app.js
+//  (anywhere before the INIT section at the bottom)
+// ═══════════════════════════════════════════════════════════
+
+// ── Dropdown Toggle (Tools menu) ─────────────────────────
+function toggleDropdown(id) {
+  const menu = $(id);
+  if (!menu) return;
+  document.querySelectorAll(".dropdown-menu").forEach((m) => {
+    if (m.id !== id) m.classList.remove("show");
+  });
+  menu.classList.toggle("show");
+}
+
+// ── PCAP Recording ───────────────────────────────────────
+async function togglePcap() {
+  const btn = $("pcap-btn");
+  if (!btn) return;
+
+  if (recording) {
+    await safeFetch("/api/pcap/stop", { method: "POST" });
+    recording = false;
+    btn.classList.remove("recording");
+    btn.innerHTML = '<svg class="icon icon-sm"><use href="#i-rec"/></svg> REC';
+  } else {
+    const res = await safeFetch("/api/pcap/start", { method: "POST" });
+    if (res && res.status === "recording") {
+      recording = true;
+      btn.classList.add("recording");
+      btn.innerHTML = '<svg class="icon icon-sm"><use href="#i-stop"/></svg> STOP';
+    }
+  }
+}
+
+// ── Generate Report ──────────────────────────────────────
+async function generateReport() {
+  const res = await safeFetch("/api/reports/generate", { method: "POST" });
+  if (res && res.status === "ok") {
+    window.open("/api/reports/latest", "_blank");
+  } else {
+    alert((res && res.error) || "Report generation failed");
+  }
+}
+
+// ── Download PCAP ────────────────────────────────────────
+function downloadPcap() {
+  window.location.href = "/api/export/pcap";
+}
+
+// ── Toggle Auth Filter ───────────────────────────────────
+let authFilterActive = false;
+
+function toggleAuthFilter() {
+  authFilterActive = !authFilterActive;
+  // Re-render WiFi table filtering authorized devices
+  // The SSE devices event handler will respect this flag
+}
+
+// ── Setup Wizard ─────────────────────────────────────────
+function openWizard() {
+  $("wizard-modal").classList.add("show");
+  wizardStep = 1;
+  updateWizardStep();
+  detectHardware();
+}
+
+function closeWizard() {
+  $("wizard-modal").classList.remove("show");
+}
+
+function updateWizardStep() {
+  document.querySelectorAll(".wizard-step").forEach((s) => s.classList.remove("active"));
+  const step = document.querySelector('.wizard-step[data-step="' + wizardStep + '"]');
+  if (step) step.classList.add("active");
+
+  document.querySelectorAll(".wizard-progress .step").forEach((s, i) => {
+    s.classList.remove("done", "current");
+    if (i + 1 < wizardStep) s.classList.add("done");
+    if (i + 1 === wizardStep) s.classList.add("current");
+  });
+}
+
+function wizardNext() {
+  wizardStep++;
+  updateWizardStep();
+}
+
+function wizardPrev() {
+  if (wizardStep > 1) wizardStep--;
+  updateWizardStep();
+}
+
+async function detectHardware() {
+  const el = $("wizard-hw-list");
+  if (!el) return;
+  el.innerHTML = '<div class="text-muted text-sm">Detecting...</div>';
+  const data = await safeFetch("/api/setup/detect");
+  if (!data) {
+    el.innerHTML = '<div class="text-muted text-sm">Detection failed</div>';
+    return;
+  }
+  wizardHW = data;
+  let html = "";
+  if (data.wifi && data.wifi.length) {
+    data.wifi.forEach((a) => {
+      html +=
+        '<div class="wizard-hw-item"><span>' +
+        escapeHtml(a.interface) + " — " + escapeHtml(a.driver) +
+        (a.wifi6e ? " (WiFi 6E)" : "") +
+        "</span><span class='tag tag-success'>Found</span></div>";
+    });
+  } else {
+    html += '<div class="wizard-hw-item"><span>No WiFi adapters</span><span class="tag tag-warn">Missing</span></div>';
+  }
+  if (data.ble && data.ble.length) {
+    data.ble.forEach((b) => {
+      html +=
+        '<div class="wizard-hw-item"><span>' +
+        escapeHtml(b.name) + " — " + escapeHtml(b.address) +
+        "</span><span class='tag tag-success'>Found</span></div>";
+    });
+  } else {
+    html += '<div class="wizard-hw-item"><span>No BLE adapters</span><span class="tag tag-warn">Missing</span></div>';
+  }
+  if (data.gps) {
+    html += '<div class="wizard-hw-item"><span>GPS: ' + escapeHtml(data.gps.device || "detected") +
+      "</span><span class='tag tag-success'>Found</span></div>";
+  }
+  el.innerHTML = html;
+}
+
+// ── Hardware Tab ─────────────────────────────────────────
+async function loadHardware() {
+  const adapters = $("hw-adapters");
+  const antenna = $("hw-antenna");
+  const gps = $("hw-gps");
+
+  // WiFi adapters
+  const wifi = await safeFetch("/api/hardware/wifi");
+  if (wifi && wifi.length) {
+    adapters.innerHTML = wifi
+      .map(
+        (a) =>
+          '<div class="hw-card"><b>' + escapeHtml(a.interface) +
+          "</b> — " + escapeHtml(a.driver) +
+          (a.wifi6e ? ' <span class="wifi6">WiFi 6E</span>' : "") +
+          '<br><span class="text-muted text-xs">PHY: ' + escapeHtml(a.phy || "—") +
+          " | MAC: " + escapeHtml(a.mac || "—") + "</span></div>",
+      )
+      .join("");
+  } else {
+    adapters.innerHTML = '<div class="text-muted text-sm">No WiFi adapters detected</div>';
+  }
+
+  // Antenna profiles
+  const ant = await safeFetch("/api/hardware/antenna");
+  if (ant && ant.profiles) {
+    antenna.innerHTML = ant.profiles
+      .map(
+        (p) =>
+          '<div class="ant-profile' + (p.active ? " active" : "") +
+          '" onclick="setAntenna(\'' + escapeHtml(p.name) + "')\">" +
+          '<div><span class="ant-name">' + escapeHtml(p.name) +
+          '</span><br><span class="ant-meta">' + p.gain_dbi +
+          " dBi — " + escapeHtml(p.type) + "</span></div>" +
+          (p.active ? '<span class="tag tag-success">Active</span>' : "") +
+          "</div>",
+      )
+      .join("");
+  } else {
+    antenna.innerHTML = '<div class="text-muted text-sm">No antenna profiles</div>';
+  }
+
+  // GPS
+  const gpsData = await safeFetch("/api/hardware/gps");
+  if (gpsData) {
+    gps.innerHTML =
+      "<b>Device:</b> " + escapeHtml(gpsData.device || "—") +
+      "<br><b>Mode:</b> " + (gpsData.mode || "—") +
+      "<br><b>Satellites:</b> " + (gpsData.satellites || "—");
+  }
+}
+
+async function setAntenna(name) {
+  await safeFetch("/api/hardware/antenna/set", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+  loadHardware();
+}
+
+// ── Radar helpers ────────────────────────────────────────
+function radarFullscreen() {
+  const frame = $("radar-frame");
+  if (frame && frame.requestFullscreen) frame.requestFullscreen();
+}
+
+function radarStartTargeted() {
+  const target = $("radar-target");
+  if (!target || !target.value.trim()) return;
+  const mac = target.value.trim();
+  safeFetch("/api/btrpa/target", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mac }),
+  });
+}
+
+// ═══════════════════════════════════════════════════════════
 //  INIT
 // ═══════════════════════════════════════════════════════════
 connectSSE();

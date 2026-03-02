@@ -451,6 +451,17 @@ def register_routes(app):
     def api_list_reports():
         from reports import list_reports
         return jsonify(list_reports())
+    
+    @app.route('/api/reports/latest')
+    def api_latest_report():
+        from reports import list_reports
+        reports = list_reports()
+        if not reports:
+            return jsonify({"error": "No reports available"}), 404
+        latest = reports[0]  # Already sorted newest-first
+        reports_dir = os.path.abspath(CONFIG["reports_dir"])
+        filepath = os.path.join(reports_dir, latest["filename"])
+        return send_file(filepath, mimetype="text/html")
 
     # ── Actions (all writes via queue) ────────────────────────────
 
