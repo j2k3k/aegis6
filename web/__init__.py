@@ -1,6 +1,6 @@
 """
 Aegis-6 Web Application Factory
-Flask + SSE for real-time dashboard updates.
+Flask + Server-Sent Events for real-time dashboard updates.
 """
 import os
 import logging

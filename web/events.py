@@ -1,20 +1,27 @@
 """
-Aegis-6 SocketIO Events
-Background emitter thread pushes real-time data to all connected clients.
-Replaces the 2.5s polling loop in the old dashboard JS.
+Aegis-6 Server-Sent Events (SSE)
+Background emitter thread pushes real-time data to all connected clients
+via the /api/stream endpoint. Replaces the old SocketIO emitter.
 """
+import json
 import time
 import logging
 import threading
-from flask_socketio import SocketIO, emit
+from queue import Queue, Empty
+
+from flask import Response, request
 
 from state import state
 from system_control import get_system_status
-from database import get_read_connection
+from database import get_read_connection, db_read
 from oui import get_vendor
 from risk_scoring import score_all_devices
 
 logger = logging.getLogger("aegis6.events")
+
+# ── Per-client SSE queues ─────────────────────────────────────────
+_clients: list = []       # List of Queue objects, one per connected client
+_clients_lock = threading.Lock()
 
 # How often to push each data type (seconds)
 INTERVALS = {
@@ -30,65 +37,69 @@ INTERVALS = {
 }
 
 
-def register_events(sio: SocketIO):
-    """Register SocketIO connection handlers."""
+# ── SSE helpers ───────────────────────────────────────────────────
 
-    @sio.on("connect")
-    def handle_connect():
-        logger.debug("Client connected via WebSocket")
-        # Send initial data burst on connect
-        _emit_status(sio)
-        _emit_devices(sio)
-        _emit_ble(sio)
-        _emit_alerts(sio)
-        _emit_services(sio)
-        _emit_notes(sio)
-
-    @sio.on("disconnect")
-    def handle_disconnect():
-        logger.debug("Client disconnected")
-
-    @sio.on("request_rules")
-    def handle_request_rules():
-        """Client requests rules data (on-demand, not pushed)."""
-        if state.rules_engine:
-            emit("rules_data", state.rules_engine.get_rules_status())
-
-    @sio.on("request_chains")
-    def handle_request_chains():
-        """Client requests chain detection data."""
-        _emit_chains(sio, broadcast=False)
-
-    @sio.on("request_signals")
-    def handle_request_signals():
-        """Client requests chart signal data."""
-        _emit_signals(sio, broadcast=False)
-
-    @sio.on("request_notes")
-    def handle_request_notes():
-        """Client requests notes refresh."""
-        _emit_notes(sio, broadcast=False)
-
-    @sio.on("agent_chat")
-    def handle_agent_chat(data):
-        """Client sends chat message to agent via SocketIO."""
-        if not state.agent or not state.agent.available:
-            emit("agent_reply", {"error": "Agent not available"})
-            return
-        message = data.get("message", "").strip()
-        if not message:
-            return
-        reply = state.agent.chat(message)
-        emit("agent_reply", {"reply": reply, "timestamp": time.time()})
+def _broadcast(event: str, data):
+    """Send an SSE event to all connected clients."""
+    msg = f"event: {event}\ndata: {json.dumps(data, default=str)}\n\n"
+    dead = []
+    with _clients_lock:
+        for q in _clients:
+            try:
+                q.put_nowait(msg)
+            except Exception:
+                dead.append(q)
+        for q in dead:
+            _clients.remove(q)
 
 
-def start_emitter(sio: SocketIO):
+def register_sse(app):
+    """Register the /api/stream SSE endpoint on the Flask app."""
+
+    @app.route("/api/stream")
+    def sse_stream():
+        q = Queue(maxsize=100)
+        with _clients_lock:
+            _clients.append(q)
+
+        def generate():
+            try:
+                # Send initial burst
+                yield f"event: status\ndata: {json.dumps(get_system_status(), default=str)}\n\n"
+                while True:
+                    try:
+                        msg = q.get(timeout=30)
+                        yield msg
+                    except Empty:
+                        # Send keepalive comment to prevent timeout
+                        yield ": keepalive\n\n"
+            except GeneratorExit:
+                pass
+            finally:
+                with _clients_lock:
+                    if q in _clients:
+                        _clients.remove(q)
+
+        return Response(
+            generate(),
+            mimetype="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+                "Connection": "keep-alive",
+            },
+        )
+
+
+# ── Background Emitter Thread ─────────────────────────────────────
+
+def start_emitter():
     """
     Start the background emitter thread.
-    Call this after the app is fully initialized.
+    Called from main.py after app creation — no args needed (SSE).
     """
     def _emitter_loop():
-        logger.info("SocketIO emitter thread started")
+        logger.info("SSE emitter thread started")
         last = {k: 0.0 for k in INTERVALS}
 
         while not state.shutdown.is_set():
@@ -96,39 +107,39 @@ def start_emitter(sio: SocketIO):
                 now = time.time()
 
                 if now - last["status"] >= INTERVALS["status"]:
-                    _emit_status(sio)
+                    _emit_status()
                     last["status"] = now
 
                 if now - last["devices"] >= INTERVALS["devices"]:
-                    _emit_devices(sio)
+                    _emit_devices()
                     last["devices"] = now
 
                 if now - last["ble"] >= INTERVALS["ble"]:
-                    _emit_ble(sio)
+                    _emit_ble()
                     last["ble"] = now
 
                 if now - last["alerts"] >= INTERVALS["alerts"]:
-                    _emit_alerts(sio)
+                    _emit_alerts()
                     last["alerts"] = now
 
                 if now - last["signals"] >= INTERVALS["signals"]:
-                    _emit_signals(sio)
+                    _emit_signals()
                     last["signals"] = now
 
                 if now - last["probes"] >= INTERVALS["probes"]:
-                    _emit_probes(sio)
+                    _emit_probes()
                     last["probes"] = now
 
                 if now - last["services"] >= INTERVALS["services"]:
-                    _emit_services(sio)
+                    _emit_services()
                     last["services"] = now
 
                 if now - last["notes"] >= INTERVALS["notes"]:
-                    _emit_notes(sio)
+                    _emit_notes()
                     last["notes"] = now
 
                 if now - last["agent_findings"] >= INTERVALS["agent_findings"]:
-                    _emit_agent_findings(sio)
+                    _emit_agent_findings()
                     last["agent_findings"] = now
 
             except Exception as e:
@@ -136,9 +147,9 @@ def start_emitter(sio: SocketIO):
 
             state.shutdown.wait(0.5)
 
-        logger.info("SocketIO emitter thread stopped")
+        logger.info("SSE emitter thread stopped")
 
-    t = threading.Thread(target=_emitter_loop, daemon=True, name="SocketIO-Emitter")
+    t = threading.Thread(target=_emitter_loop, daemon=True, name="SSE-Emitter")
     t.start()
     return t
 
@@ -147,16 +158,16 @@ def start_emitter(sio: SocketIO):
 #  Individual emitters
 # ═══════════════════════════════════════════════════════════════════
 
-def _emit_status(sio: SocketIO):
+def _emit_status():
     """Push system status (counts, uptime, monitor state)."""
     try:
         data = get_system_status()
-        sio.emit("status", data)
+        _broadcast("status", data)
     except Exception as e:
         logger.debug(f"Status emit error: {e}")
 
 
-def _emit_devices(sio: SocketIO):
+def _emit_devices():
     """Push WiFi device table."""
     try:
         now = time.time()
@@ -188,14 +199,13 @@ def _emit_devices(sio: SocketIO):
                     "age": round(now - getattr(dev, "last_seen", now)),
                 })
 
-        # Sort by last_seen descending
         devices.sort(key=lambda d: d["last_seen"], reverse=True)
-        sio.emit("devices", devices)
+        _broadcast("devices", devices)
     except Exception as e:
         logger.debug(f"Device emit error: {e}")
 
 
-def _emit_ble(sio: SocketIO):
+def _emit_ble():
     """Push BLE device table."""
     try:
         devs = []
@@ -211,58 +221,48 @@ def _emit_ble(sio: SocketIO):
                     "resolved_identity": getattr(d, "resolved_identity", None),
                     "identity_address": getattr(d, "identity_address", None),
                 })
-        sio.emit("ble_devices", devs)
+        _broadcast("ble_devices", devs)
     except Exception as e:
         logger.debug(f"BLE emit error: {e}")
 
 
-def _emit_alerts(sio: SocketIO):
+def _emit_alerts():
     """Push recent alerts."""
     try:
         con = get_read_connection()
-        try:
-            rows = con.execute(
-                "SELECT timestamp, bssid, anomaly_type, severity, details "
-                "FROM alerts ORDER BY timestamp DESC LIMIT 30"
-            ).fetchall()
-            alerts = [{
-                "timestamp": str(r[0]), "bssid": r[1],
-                "anomaly_type": r[2], "severity": r[3],
-                "details": r[4],
-            } for r in rows]
-        finally:
-            con.close()
-        sio.emit("alerts", alerts)
+        rows = con.execute(
+            "SELECT timestamp, bssid, anomaly_type, severity, details "
+            "FROM alerts ORDER BY timestamp DESC LIMIT 30"
+        ).fetchall()
+        alerts = [{
+            "timestamp": str(r[0]), "bssid": r[1],
+            "anomaly_type": r[2], "severity": r[3],
+            "details": r[4],
+        } for r in rows]
+        _broadcast("alerts", alerts)
     except Exception as e:
         logger.debug(f"Alert emit error: {e}")
 
 
-def _emit_signals(sio: SocketIO, broadcast=True):
+def _emit_signals():
     """Push signal chart data."""
     try:
         con = get_read_connection()
-        try:
-            rows = con.execute(
-                "SELECT timestamp, signal_dbm, jitter_ms "
-                "FROM signals ORDER BY timestamp DESC LIMIT 100"
-            ).fetchall()
-            data = [{
-                "timestamp": str(r[0]),
-                "signal_dbm": r[1],
-                "jitter_ms": r[2],
-            } for r in rows]
-        finally:
-            con.close()
-
-        if broadcast:
-            sio.emit("signals", data)
-        else:
-            emit("signals", data)
+        rows = con.execute(
+            "SELECT timestamp, signal_dbm, jitter_ms "
+            "FROM signals ORDER BY timestamp DESC LIMIT 100"
+        ).fetchall()
+        data = [{
+            "timestamp": str(r[0]),
+            "signal_dbm": r[1],
+            "jitter_ms": r[2],
+        } for r in rows]
+        _broadcast("signals", data)
     except Exception as e:
         logger.debug(f"Signal emit error: {e}")
 
 
-def _emit_probes(sio: SocketIO):
+def _emit_probes():
     """Push probe request data."""
     try:
         probes = []
@@ -272,12 +272,12 @@ def _emit_probes(sio: SocketIO):
                     "client": client,
                     "ssids": list(ssids)[:10],
                 })
-        sio.emit("probes", probes)
+        _broadcast("probes", probes)
     except Exception as e:
         logger.debug(f"Probe emit error: {e}")
 
 
-def _emit_chains(sio: SocketIO, broadcast=True):
+def _emit_chains():
     """Push chain detection data."""
     try:
         chains = []
@@ -285,55 +285,44 @@ def _emit_chains(sio: SocketIO, broadcast=True):
             raw = state.correlation_engine.get_chains()
             if raw:
                 chains = raw
-        if broadcast:
-            sio.emit("chains", chains)
-        else:
-            emit("chains", chains)
+        _broadcast("chains", chains)
     except Exception as e:
         logger.debug(f"Chain emit error: {e}")
 
 
-def _emit_services(sio: SocketIO):
+def _emit_services():
     """Push service health status."""
     try:
         with state.lock:
             data = dict(state.service_status)
-        sio.emit("services", data)
+        _broadcast("services", data)
     except Exception as e:
         logger.debug(f"Service emit error: {e}")
 
 
-def _emit_notes(sio: SocketIO, broadcast=True):
-    """Push mission notes."""
+def _emit_notes():
+    """Push mission notes (non-deleted, most recent 50)."""
     try:
-        con = get_read_connection()
-        try:
-            rows = con.execute(
-                "SELECT id, timestamp, operator, note, deleted, mission "
-                "FROM mission_notes WHERE deleted = false "
-                "ORDER BY timestamp DESC LIMIT 50"
-            ).fetchall()
-            data = [{
-                "id": r[0], "timestamp": str(r[1]), "operator": r[2],
-                "note": r[3], "deleted": r[4], "mission": r[5],
-            } for r in rows]
-        finally:
-            con.close()
-        if broadcast:
-            sio.emit("notes_data", data)
-        else:
-            emit("notes_data", data)
+        rows = db_read(
+            "SELECT id, timestamp, operator, note, deleted, mission "
+            "FROM mission_notes WHERE deleted = false "
+            "ORDER BY timestamp DESC LIMIT 50"
+        )
+        data = [{
+            "id": r[0], "timestamp": str(r[1]), "operator": r[2],
+            "note": r[3], "deleted": r[4], "mission": r[5],
+        } for r in rows]
+        _broadcast("notes_data", data)
     except Exception as e:
         logger.debug(f"Notes emit error: {e}")
 
 
-def _emit_agent_findings(sio: SocketIO):
-    """Push agent findings if agent is active."""
-    if not state.agent:
-        return
+def _emit_agent_findings():
+    """Push AI agent findings if agent is active."""
     try:
-        findings = state.agent.get_findings(10)
-        if findings:
-            sio.emit("agent_findings", findings)
+        agent = getattr(state, "agent", None)
+        if agent and agent.available:
+            findings = agent.get_findings(limit=20)
+            _broadcast("agent_findings", findings)
     except Exception as e:
         logger.debug(f"Agent findings emit error: {e}")

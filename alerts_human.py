@@ -366,6 +366,22 @@ ALERT_INFO = {
             "4. Capture its traffic for analysis."
         ),
     },
+    "AGENT_FINDING": {
+        "title": "AI Agent Finding",
+        "icon": "🤖",
+        "summary": "The AI analyst identified a pattern worth investigating.",
+        "what_it_means": (
+            "The Aegis Analyst (LLM-based) reviewed the current RF environment "
+            "and flagged something that the rule-based engine may not catch. "
+            "This could be a subtle pattern, unusual device combination, or "
+            "timing correlation."
+        ),
+        "action": (
+            "1. Open the Analyst panel to review the full analysis.\n"
+            "2. Investigate the flagged device(s).\n"
+            "3. Use your judgment — AI findings are advisory, not definitive."
+        ),
+    },
 }
 
 # Fallback for unknown types

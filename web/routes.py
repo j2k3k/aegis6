@@ -5,12 +5,13 @@ All DB reads use read_only connections. All writes go through state.write_queue.
 import os
 import csv
 import time
+import uuid
 import logging
 from datetime import datetime
 from flask import jsonify, request, send_file
 from config import CONFIG
 from state import state
-from database import get_read_connection
+from database import get_read_connection, db_read
 from oui import get_vendor
 from risk_scoring import score_all_devices, get_top_risks
 from system_control import (
@@ -41,8 +42,6 @@ def register_routes(app):
                 if bssid.startswith("deauth_"):
                     continue
 
-                # FIX #1: Return a single SSID string, not a set.
-                # Prefer last_ssid, fall back to first entry in ssids_probed.
                 ssid = ""
                 if hasattr(dev, 'last_ssid') and dev.last_ssid:
                     ssid = dev.last_ssid
@@ -134,22 +133,15 @@ def register_routes(app):
 
     @app.route('/api/gps_track')
     def api_gps_track():
-        """Return GPS track points for map polyline."""
-        # Prefer in-memory track (always fresh, no DB query)
         if state.gps_track:
             return jsonify([
                 {
-                    "lat": tp.lat,
-                    "lon": tp.lon,
-                    "alt": tp.alt,
-                    "speed": tp.speed,
-                    "heading": tp.heading,
+                    "lat": tp.lat, "lon": tp.lon, "alt": tp.alt,
+                    "speed": tp.speed, "heading": tp.heading,
                     "timestamp": tp.timestamp,
                 }
                 for tp in list(state.gps_track)
             ])
-
-        # Fallback: read from DB (covers restart with existing track data)
         try:
             con = get_read_connection()
             try:
@@ -237,11 +229,10 @@ def register_routes(app):
 
     @app.route('/api/chains')
     def api_chains():
-        # Also pull richer data from chain_candidates where available.
         chains = []
         with state.lock:
             for key in state.reported_chains:
-                devices = list(key)  # key is a tuple of BSSIDs
+                devices = list(key)
                 cand = state.chain_candidates.get(key)
                 if cand:
                     chains.append({
@@ -260,6 +251,154 @@ def register_routes(app):
                         "first": "",
                     })
         return jsonify(chains)
+
+    # ── Mission Notes (CRUD) ──────────────────────────────────────
+
+    @app.route('/api/notes', methods=['GET'])
+    def api_notes_list():
+        """List mission notes. ?all=true includes soft-deleted."""
+        show_all = request.args.get('all', 'false').lower() == 'true'
+        query = (
+            "SELECT id, timestamp, operator, note, deleted, mission "
+            "FROM mission_notes ORDER BY timestamp DESC"
+        )
+        if not show_all:
+            query = (
+                "SELECT id, timestamp, operator, note, deleted, mission "
+                "FROM mission_notes WHERE deleted = false ORDER BY timestamp DESC"
+            )
+        try:
+            rows = db_read(query)
+            return jsonify([{
+                "id": r[0], "timestamp": str(r[1]), "operator": r[2],
+                "note": r[3], "deleted": r[4], "mission": r[5],
+            } for r in rows])
+        except Exception as e:
+            logger.error(f"Notes list error: {e}")
+            return jsonify([])
+
+    @app.route('/api/notes', methods=['POST'])
+    def api_notes_create():
+        """Create a new mission note."""
+        data = request.get_json(silent=True) or {}
+        note_text = data.get('note', '').strip()
+        if not note_text:
+            return jsonify({"error": "note required"}), 400
+
+        operator = data.get('operator', '') or getattr(state, 'operator_name', '')
+        mission = ''
+        if state.active_mission:
+            mission = state.active_mission.name
+
+        note_id = uuid.uuid4().hex[:8]
+        state.write_queue.put(("note_create", {
+            "id": note_id,
+            "timestamp": datetime.now(),
+            "operator": operator,
+            "note": note_text,
+            "mission": mission,
+        }))
+        return jsonify({"status": "created", "id": note_id})
+
+    @app.route('/api/notes/<note_id>', methods=['PUT'])
+    def api_notes_update(note_id):
+        """Edit an existing note's text."""
+        data = request.get_json(silent=True) or {}
+        note_text = data.get('note', '').strip()
+        if not note_text:
+            return jsonify({"error": "note required"}), 400
+
+        state.write_queue.put(("note_update", {
+            "id": note_id,
+            "note": note_text,
+        }))
+        return jsonify({"status": "updated", "id": note_id})
+
+    @app.route('/api/notes/<note_id>', methods=['DELETE'])
+    def api_notes_delete(note_id):
+        """Soft-delete a note. ?purge=true for hard delete."""
+        purge = request.args.get('purge', 'false').lower() == 'true'
+        if purge:
+            state.write_queue.put(("note_purge", {"id": note_id}))
+        else:
+            state.write_queue.put(("note_delete", {"id": note_id}))
+        return jsonify({"status": "deleted", "id": note_id})
+
+    @app.route('/api/notes/<note_id>/restore', methods=['POST'])
+    def api_notes_restore(note_id):
+        """Restore a soft-deleted note."""
+        state.write_queue.put(("note_restore", {"id": note_id}))
+        return jsonify({"status": "restored", "id": note_id})
+
+    # ── Operator Identity ─────────────────────────────────────────
+
+    @app.route('/api/auth/whoami')
+    def api_whoami():
+        """Return current operator name. Future: auth provider integration."""
+        return jsonify({
+            "operator": getattr(state, 'operator_name', ''),
+            "auth_provider": CONFIG.get("auth_provider", ""),
+        })
+
+    @app.route('/api/auth/set_operator', methods=['POST'])
+    def api_set_operator():
+        """Set operator name (standalone mode, no auth provider)."""
+        data = request.get_json(silent=True) or {}
+        name = data.get('name', '').strip()
+        state.operator_name = name
+        return jsonify({"status": "ok", "operator": name})
+
+    # ── AI Agent ──────────────────────────────────────────────────
+
+    @app.route('/api/agent/status')
+    def agent_status():
+        agent = getattr(state, 'agent', None)
+        if not agent:
+            return jsonify({
+                "enabled": False, "available": False,
+                "reason": state.service_status.get("Agent", {}).get("reason", "Not configured"),
+            })
+        cfg = CONFIG.get("agent", {})
+        return jsonify({
+            "enabled": True,
+            "available": agent.available,
+            "provider": cfg.get("provider"),
+            "model": cfg.get("model"),
+            "auto_review": cfg.get("auto_review", False),
+        })
+
+    @app.route('/api/agent/chat', methods=['POST'])
+    def agent_chat():
+        agent = getattr(state, 'agent', None)
+        if not agent or not agent.available:
+            return jsonify({"error": "Agent not available"}), 503
+        message = (request.json or {}).get('message', '').strip()
+        if not message:
+            return jsonify({"error": "message required"}), 400
+        reply = agent.chat(message)
+        return jsonify({"reply": reply, "timestamp": time.time()})
+
+    @app.route('/api/agent/findings')
+    def agent_findings():
+        agent = getattr(state, 'agent', None)
+        if not agent:
+            return jsonify([])
+        limit = request.args.get('limit', 20, type=int)
+        return jsonify(agent.get_findings(limit))
+
+    @app.route('/api/agent/history')
+    def agent_history():
+        agent = getattr(state, 'agent', None)
+        if not agent:
+            return jsonify([])
+        return jsonify(agent.get_chat_history())
+
+    @app.route('/api/agent/clear', methods=['POST'])
+    def agent_clear():
+        agent = getattr(state, 'agent', None)
+        if agent:
+            agent.clear_history()
+        return jsonify({"status": "ok"})
 
     # ── OUI Download ──────────────────────────────────────────────
 
@@ -330,11 +469,23 @@ def register_routes(app):
 
     @app.route('/api/mission_log', methods=['POST'])
     def save_mission_log():
+        """Legacy endpoint — redirects to new notes system."""
         note = request.json.get('note', '') if request.json else ''
         if not note:
             return jsonify({"error": "note required"}), 400
+        # Write to both legacy and new system for backward compat
         state.write_queue.put(("mission", note))
-        return jsonify({"status": "saved"})
+        note_id = uuid.uuid4().hex[:8]
+        operator = getattr(state, 'operator_name', '')
+        mission = state.active_mission.name if state.active_mission else ''
+        state.write_queue.put(("note_create", {
+            "id": note_id,
+            "timestamp": datetime.now(),
+            "operator": operator,
+            "note": note,
+            "mission": mission,
+        }))
+        return jsonify({"status": "saved", "id": note_id})
 
     @app.route('/api/cleanup', methods=['POST'])
     def cleanup():
@@ -384,8 +535,6 @@ def register_routes(app):
 
     @app.route('/api/export/pcap')
     def export_pcap():
-        # Use absolute path — CONFIG["pcap_dir"] is relative to project root,
-        # not to web/, so resolve it against the project base directory.
         pcap_dir = os.path.abspath(CONFIG.get("pcap_dir", "captures"))
         if os.path.exists(pcap_dir):
             pcaps = sorted(
@@ -529,7 +678,6 @@ def register_routes(app):
 
     @app.route('/api/btrpa/scan', methods=['POST'])
     def api_btrpa_scan():
-        """Launch a dedicated btrpa-scan subprocess for on-demand BLE scanning."""
         bridge = getattr(state, 'btrpa_bridge', None)
         if not bridge:
             return jsonify({"error": "btrpa-scan bridge not enabled"}), 400
@@ -543,33 +691,22 @@ def register_routes(app):
 
     @app.route('/api/system/services')
     def api_service_status():
-        """Return status of all subsystems for the dashboard."""
         with state.lock:
             return jsonify(dict(state.service_status))
 
     @app.route("/api/scan/discovery", methods=["POST"])
     def trigger_discovery_scan():
-        """Trigger a manual full-spectrum discovery scan."""
         band = request.json.get("band", "all") if request.is_json else "all"
-        dwell = request.json.get("dwell_ms", 200) if request.is_json else 200
-
-        # Validate band
         if band not in ("all", "2ghz", "5ghz", "6ghz"):
             return jsonify({"error": "Invalid band. Use: all, 2ghz, 5ghz, 6ghz"}), 400
-
-        # Signal the discovery scan thread
         state.discovery_scan_requested = True
-
         return jsonify({
-            "status": "queued",
-            "band": band,
+            "status": "queued", "band": band,
             "last_scan": state.last_discovery_scan,
         })
 
     @app.route("/api/scan/discovery/status", methods=["GET"])
     def discovery_scan_status():
-        """Get discovery scan status."""
-        import time
         return jsonify({
             "last_scan": state.last_discovery_scan,
             "seconds_ago": time.time() - state.last_discovery_scan if state.last_discovery_scan else None,
@@ -579,7 +716,6 @@ def register_routes(app):
 
     @app.route("/api/mesh/status", methods=["GET"])
     def mesh_detection_status():
-        """Get current rogue mesh detection status — clusters, shared probes, unassociated."""
         with state.lock:
             hidden_he_count = sum(
                 1 for b in state.hidden_ssid_map
@@ -593,7 +729,6 @@ def register_routes(app):
                 if len(macs) >= 3 and ssid not in state.ssid_bssid_map
             }
             unassoc = list(state.unassociated_data_devices)
-
         return jsonify({
             "hidden_wifi6_aps": hidden_he_count,
             "fingerprint_clusters": clusters,
@@ -602,36 +737,25 @@ def register_routes(app):
             "detected_chains": list(state.detected_chains),
         })
 
-# ── btrpa-scan Live Scanner + GUI ────────────────────────────────
-    # Add these routes inside register_routes(app), alongside existing btrpa routes
+    # ── btrpa-scan Live Scanner + GUI ─────────────────────────────
 
     @app.route('/api/btrpa/live/start', methods=['POST'])
     def api_btrpa_live_start():
-        """Start the btrpa-scan live scanner with GUI radar/map."""
         bridge = getattr(state, 'btrpa_bridge', None)
         if not bridge:
             return jsonify({"error": "btrpa-scan bridge not enabled"}), 400
-
         if bridge.live_scanner.running:
             return jsonify({
                 "status": "already_running",
                 "gui_url": bridge.live_scanner.gui_url,
             })
-
         data = request.get_json() or {}
-        irk = data.get("irk")
-        target_mac = data.get("target_mac")
-
-        if bridge.live_scanner.start(irk_hex=irk, target_mac=target_mac):
-            return jsonify({
-                "status": "started",
-                "gui_url": bridge.live_scanner.gui_url,
-            })
+        if bridge.live_scanner.start(irk_hex=data.get("irk"), target_mac=data.get("target_mac")):
+            return jsonify({"status": "started", "gui_url": bridge.live_scanner.gui_url})
         return jsonify({"error": "Failed to start btrpa live scanner"}), 500
 
     @app.route('/api/btrpa/live/stop', methods=['POST'])
     def api_btrpa_live_stop():
-        """Stop the btrpa-scan live scanner."""
         bridge = getattr(state, 'btrpa_bridge', None)
         if not bridge:
             return jsonify({"error": "btrpa-scan bridge not enabled"}), 400
@@ -640,7 +764,6 @@ def register_routes(app):
 
     @app.route('/api/btrpa/live/status')
     def api_btrpa_live_status():
-        """Get live scanner status including GUI URL."""
         bridge = getattr(state, 'btrpa_bridge', None)
         if not bridge:
             return jsonify({"available": False, "reason": "bridge not initialized"})
@@ -648,7 +771,6 @@ def register_routes(app):
 
     @app.route('/api/btrpa/live/devices')
     def api_btrpa_live_devices():
-        """Get raw device data from the btrpa-scan live scanner."""
         bridge = getattr(state, 'btrpa_bridge', None)
         if not bridge:
             return jsonify([])
@@ -656,14 +778,9 @@ def register_routes(app):
 
     @app.route('/api/btrpa/gui_url')
     def api_btrpa_gui_url():
-        """
-        Return the btrpa-scan GUI URL for iframe embedding.
-        The dashboard uses this to show/hide the BLE Radar tab.
-        """
         bridge = getattr(state, 'btrpa_bridge', None)
         if not bridge:
             return jsonify({"available": False})
-
         running = bridge.live_scanner.running
         return jsonify({
             "available": running,

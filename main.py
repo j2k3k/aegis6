@@ -59,18 +59,6 @@ def _signal_handler(signum, frame):
     state.shutdown.set()
 
 
-def patch_main_shutdown():
-    """
-    Add this to the shutdown sequence in main.py,
-    before state.shutdown.set() or in _signal_handler:
-    """
-    # Stop btrpa live scanner if running
-    bridge = getattr(state, 'btrpa_bridge', None)
-    if bridge and bridge.live_scanner.running:
-        logger.info("Stopping btrpa live scanner...")
-        bridge.stop_live_scanner()
-
-
 # ══════════════════════════════════════════════════════════════════
 #  Thread Monitor
 # ══════════════════════════════════════════════════════════════════
@@ -116,7 +104,7 @@ def _safe_thread_target(name, target):
 
 
 # ══════════════════════════════════════════════════════════════════
-#  Web Server (Flask-SocketIO)
+#  Web Server (SSE)
 # ══════════════════════════════════════════════════════════════════
 
 _web_server = None
@@ -289,55 +277,44 @@ def main():
                 f"Antenna: {hw.get('antenna', {}).get('name', '?')}"
             )
     except Exception as e:
-        logger.warning(f"Hardware detection failed (continuing with defaults): {e}")
-        state.service_status["HardwareDetect"] = {
-            "status": "down",
+        logger.warning(f"Hardware detection failed (using defaults): {e}")
+        state.service_status["Hardware"] = {
+            "status": "degraded",
             "reason": str(e),
         }
 
-    # ── Initialize btrpa-scan bridge ─────────────────────────────
+    # ── Initialize btrpa-scan bridge (optional) ──────────────────
     try:
         from btrpa_bridge import BtrpaBridge
-        state.btrpa_bridge = BtrpaBridge()
+        bridge = BtrpaBridge()
+        state.btrpa_bridge = bridge
+        irk_count = len(bridge.irk_store)
+        if irk_count:
+            logger.info(f"btrpa-scan bridge: {irk_count} IRKs loaded")
+        else:
+            logger.info("btrpa-scan bridge ready (no IRKs yet)")
 
-        if state.btrpa_bridge.available:
-            irk_count = len(state.btrpa_bridge.irks)
-            is_primary = state.btrpa_bridge.is_primary
+        state.service_status["btrpa-scan"] = {
+            "status": "running",
+            "reason": f"{irk_count} IRKs loaded",
+        }
+
+        # Check if btrpa-scan itself is installed
+        if not bridge._find_script():
             logger.info(
-                f"btrpa-scan bridge: {irk_count} known IRKs, "
-                f"resolution active, primary={'yes' if is_primary else 'no'}"
+                "btrpa-scan not installed — IRK management works, "
+                "live scanner/GUI unavailable. "
+                "Install for enhanced BLE: "
+                "git clone https://github.com/HackingDave/btrpa-scan.git"
             )
             state.service_status["btrpa-scan"] = {
-                "status": "running",
-                "reason": f"{irk_count} IRKs loaded" + (
-                    ", primary BLE scanner" if is_primary else ""
-                ),
+                "status": "unavailable",
+                "reason": "Not installed. Provides BLE radar/map, RPA resolution, "
+                          "and proximity alerts.",
+                "install_hint": "git clone https://github.com/HackingDave/btrpa-scan.git && "
+                                "pip install -r btrpa-scan/requirements.txt",
+                "install_url": "https://github.com/HackingDave/btrpa-scan",
             }
-        else:
-            script_found = state.btrpa_bridge.live_scanner._find_script() is not None
-            if script_found:
-                logger.info("btrpa-scan found but module didn't load — "
-                            "check btrpa-scan dependencies")
-                state.service_status["btrpa-scan"] = {
-                    "status": "degraded",
-                    "reason": "Script found but module failed to load. "
-                              "Run: pip install -r btrpa-scan/requirements.txt",
-                    "install_hint": "pip install -r btrpa-scan/requirements.txt",
-                }
-            else:
-                logger.info(
-                    "btrpa-scan not installed — BLE RPA resolution and "
-                    "radar/map features unavailable. Install for enhanced BLE: "
-                    "git clone https://github.com/HackingDave/btrpa-scan.git"
-                )
-                state.service_status["btrpa-scan"] = {
-                    "status": "unavailable",
-                    "reason": "Not installed. Provides BLE radar/map, RPA resolution, "
-                              "and proximity alerts.",
-                    "install_hint": "git clone https://github.com/HackingDave/btrpa-scan.git && "
-                                    "pip install -r btrpa-scan/requirements.txt",
-                    "install_url": "https://github.com/HackingDave/btrpa-scan",
-                }
     except ImportError:
         logger.warning("btrpa_bridge module not found — RPA features disabled")
         state.btrpa_bridge = None
@@ -377,6 +354,37 @@ def main():
             "status": "down",
             "reason": str(e),
         }
+
+    # ── Initialize AI Agent (optional — btrpa pattern) ───────────
+    try:
+        agent_cfg = CONFIG.get("agent", {})
+        if agent_cfg.get("enabled"):
+            from agent import AegisAgent
+            state.agent = AegisAgent()
+            if state.agent.available:
+                logger.info("AI Agent (Aegis Analyst) initialized")
+            else:
+                logger.warning("AI Agent enabled but client unavailable — check API key")
+                state.service_status["Agent"] = {
+                    "status": "down",
+                    "reason": "Client init failed. Check api_key and provider.",
+                }
+        else:
+            state.service_status["Agent"] = {
+                "status": "unavailable",
+                "reason": "AI Agent disabled. Set agent.enabled: true in aegis6.yaml",
+            }
+    except ImportError:
+        logger.info("AI Agent not available (pip install openai)")
+        state.agent = None
+        state.service_status["Agent"] = {
+            "status": "unavailable",
+            "reason": "pip install openai",
+        }
+    except Exception as e:
+        logger.error(f"Agent init error: {e}")
+        state.agent = None
+        state.service_status["Agent"] = {"status": "down", "reason": str(e)}
 
     # ── Register notification callback ───────────────────────────
     try:
@@ -460,6 +468,16 @@ def main():
     if state.rules_engine:
         thread_defs.append(("RulesEngine", state.rules_engine.evaluation_loop))
 
+    # -- AI Agent background reviewer (optional) --
+    if getattr(state, 'agent', None) and state.agent.available:
+        agent_cfg = CONFIG.get("agent", {})
+        if agent_cfg.get("auto_review"):
+            try:
+                from agent import agent_reviewer
+                thread_defs.append(("AgentReviewer", agent_reviewer))
+            except ImportError:
+                logger.warning("Agent reviewer import failed")
+
     # ── Launch threads ───────────────────────────────────────────
     for name, target in thread_defs:
         wrapped = _safe_thread_target(name, target)
@@ -514,8 +532,10 @@ def main():
     except KeyboardInterrupt:
         state.shutdown.set()
 
+    # Stop btrpa live scanner if running
     bridge = getattr(state, 'btrpa_bridge', None)
-    if bridge and bridge.live_scanner.running:
+    if bridge and hasattr(bridge, 'live_scanner') and bridge.live_scanner.running:
+        logger.info("Stopping btrpa live scanner...")
         bridge.stop_live_scanner()
 
     # ── Graceful shutdown ────────────────────────────────────────

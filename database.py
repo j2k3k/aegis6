@@ -43,6 +43,14 @@ def init_db():
             severity VARCHAR, details VARCHAR
         );
         CREATE TABLE IF NOT EXISTS mission_logs (timestamp TIMESTAMP, note TEXT);
+        CREATE TABLE IF NOT EXISTS mission_notes (
+            id          VARCHAR PRIMARY KEY,
+            timestamp   TIMESTAMP NOT NULL,
+            operator    VARCHAR DEFAULT '',
+            note        TEXT NOT NULL,
+            deleted     BOOLEAN DEFAULT false,
+            mission     VARCHAR DEFAULT ''
+        );
         CREATE TABLE IF NOT EXISTS countermeasure_log (
             timestamp TIMESTAMP, target_bssid VARCHAR, action VARCHAR, packets_sent INTEGER
         );
@@ -68,7 +76,22 @@ def init_db():
         CREATE INDEX IF NOT EXISTS idx_ble_mac ON ble_devices(mac);
         CREATE INDEX IF NOT EXISTS idx_gps_ts ON gps_track(timestamp);
         CREATE INDEX IF NOT EXISTS idx_rule_hits_ts ON rule_hits(timestamp);
+        CREATE INDEX IF NOT EXISTS idx_notes_ts ON mission_notes(timestamp);
     """)
+
+    # ── Migrate legacy mission_logs → mission_notes (one-time) ────
+    try:
+        old_count = con.execute("SELECT count(*) FROM mission_logs").fetchone()[0]
+        new_count = con.execute("SELECT count(*) FROM mission_notes").fetchone()[0]
+        if old_count > 0 and new_count == 0:
+            con.execute("""
+                INSERT INTO mission_notes (id, timestamp, operator, note, deleted, mission)
+                SELECT substr(md5(random()::text), 1, 8), timestamp, '', note, false, ''
+                FROM mission_logs
+            """)
+            logger.info(f"Migrated {old_count} notes from mission_logs → mission_notes")
+    except Exception:
+        pass  # mission_logs might not exist on fresh install
 
     # Load authorized devices into in-memory set
     rows = con.execute("SELECT bssid FROM authorized_devices").fetchall()
@@ -192,6 +215,7 @@ def db_batch_writer():
                 elif wtype == "authorize":
                     _do_authorize(con, data)
                 elif wtype == "mission":
+                    # Legacy compat — old callers still use this
                     con.execute("INSERT INTO mission_logs VALUES (now(), ?)", [data])
                 elif wtype == "countermeasure":
                     con.execute(
@@ -234,6 +258,39 @@ def db_batch_writer():
                          data["rssi"], data["lat"], data["lon"],
                          data["adv_type"]]
                     )
+
+                # ── Mission Notes handlers ────────────────────────
+                elif wtype == "note_create":
+                    con.execute(
+                        "INSERT INTO mission_notes "
+                        "(id, timestamp, operator, note, deleted, mission) "
+                        "VALUES (?, now(), ?, ?, false, ?)",
+                        [data["id"], data["operator"],
+                         data["note"], data["mission"]]
+                    )
+                elif wtype == "note_update":
+                    con.execute(
+                        "UPDATE mission_notes SET note = ? WHERE id = ?",
+                        [data["note"], data["id"]]
+                    )
+                elif wtype == "note_delete":
+                    con.execute(
+                        "UPDATE mission_notes SET deleted = true WHERE id = ?",
+                        [data["id"]]
+                    )
+                elif wtype == "note_restore":
+                    con.execute(
+                        "UPDATE mission_notes SET deleted = false WHERE id = ?",
+                        [data["id"]]
+                    )
+                elif wtype == "note_purge":
+                    con.execute(
+                        "DELETE FROM mission_notes WHERE id = ?",
+                        [data["id"]]
+                    )
+
+                else:
+                    logger.warning(f"Unknown write type: {wtype}")
 
                 # Try to grab more without blocking
                 try:
@@ -324,7 +381,7 @@ def _do_authorize(con, data: dict):
 
 
 def _do_cleanup(con):
-    """Delete data older than 24 hours."""
+    """Delete data older than 24 hours (except mission_notes which use soft-delete)."""
     try:
         con.execute("DELETE FROM signals WHERE timestamp < now() - interval '24 hours'")
         con.execute("DELETE FROM alerts WHERE timestamp < now() - interval '24 hours'")
@@ -334,6 +391,11 @@ def _do_cleanup(con):
         con.execute("DELETE FROM gps_track WHERE timestamp < now() - interval '24 hours'")
         con.execute("DELETE FROM ble_devices WHERE timestamp < now() - interval '24 hours'")
         con.execute("DELETE FROM p2p_sessions WHERE timestamp < now() - interval '24 hours'")
+        # Purge soft-deleted notes older than 30 days
+        con.execute(
+            "DELETE FROM mission_notes "
+            "WHERE deleted = true AND timestamp < now() - interval '30 days'"
+        )
         logger.info("Cleanup: removed data older than 24h")
     except Exception as e:
         logger.error(f"Cleanup failed: {e}")
@@ -377,55 +439,35 @@ def memory_pruner():
                 ]
                 for b in stale_deauth:
                     del state.deauth_tracker[b]
+                    pruned += 1
 
-                # ── Prune probe_tracker (cap size) ───────────────
+                # ── Prune probe_tracker ──────────────────────────
                 if len(state.probe_tracker) > MAX_PROBE_CLIENTS:
                     excess = len(state.probe_tracker) - MAX_PROBE_CLIENTS
-                    keys = list(state.probe_tracker.keys())[:excess]
-                    for k in keys:
-                        del state.probe_tracker[k]
-
-                # ── Prune pmkid_attempts ─────────────────────────
-                stale_pmkid = [
-                    b for b in state.pmkid_attempts
-                    if b not in state.device_history
-                ]
-                for b in stale_pmkid:
-                    del state.pmkid_attempts[b]
+                    for key in list(state.probe_tracker.keys())[:excess]:
+                        del state.probe_tracker[key]
+                    pruned += excess
 
                 # ── Prune p2p_sessions ───────────────────────────
                 stale_p2p = [
                     k for k, v in state.p2p_sessions.items()
-                    if isinstance(v, dict) and now - v.get("last_seen", now) > MAX_DEVICE_AGE
+                    if hasattr(v, 'last_seen') and now - v.last_seen > MAX_DEVICE_AGE
                 ]
                 for k in stale_p2p:
                     del state.p2p_sessions[k]
+                    pruned += 1
 
                 # ── Prune BLE devices ────────────────────────────
                 stale_ble = [
-                    m for m, d in state.ble_devices.items()
+                    mac for mac, d in state.ble_devices.items()
                     if now - d.last_seen > MAX_DEVICE_AGE
                 ]
-                for m in stale_ble:
-                    del state.ble_devices[m]
+                for mac in stale_ble:
+                    del state.ble_devices[mac]
                     pruned += 1
 
-                # ── Prune attack_sources (keep only active) ──────
-                state.attack_sources = {
-                    b for b in state.attack_sources
-                    if b in state.device_history
-                }
-
-                # ── Prune alert cooldowns ────────────────────────
-                stale_cooldowns = [
-                    k for k, t in state._alert_cooldowns.items()
-                    if now - t > 300
-                ]
-                for k in stale_cooldowns:
-                    del state._alert_cooldowns[k]
-
             if pruned:
-                logger.info(f"Memory pruner: removed {pruned} stale devices")
+                logger.debug(f"Memory pruner: removed {pruned} stale entries")
 
         except Exception as e:
             logger.error(f"Memory pruner error: {e}")

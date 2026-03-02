@@ -188,6 +188,7 @@ aegis6/
 ├── countermeasures.py   # Active response (deauth, CSA)
 ├── notifications.py     # Webhook delivery (ntfy/Slack/Discord)
 ├── alerts_human.py      # Human-readable alert descriptions
+├── agent.py             # AI Agent (optional, LLM-powered analyst)
 ├── analysis.py          # Evil twin + signal analysis
 ├── reports.py           # HTML report generation
 ├── hardware_detect.py   # Hardware auto-detection + monitor mode
@@ -223,8 +224,116 @@ All endpoints are under `http://localhost:5000/api/`.
 | `/api/export/pcap` | GET | Download latest PCAP |
 | `/api/export/csv` | GET | Export signals as CSV |
 | `/api/reports/generate` | POST | Generate HTML report |
+| `/api/notes` | GET/POST | Mission notes (CRUD) |
+| `/api/notes/<id>` | DELETE | Soft-delete / purge note |
+| `/api/notes/<id>/restore` | POST | Restore soft-deleted note |
+| `/api/auth/whoami` | GET | Operator identity |
+| `/api/auth/set_operator` | POST | Set operator name |
+| `/api/agent/status` | GET | AI Agent status |
+| `/api/agent/chat` | POST | Chat with AI Analyst |
+| `/api/agent/findings` | GET | Agent findings |
+| `/api/agent/history` | GET | Chat history |
+| `/api/agent/clear` | POST | Clear chat history |
+---
+
+## Mission Notes
+
+The Notes tab provides structured mission logging with operator attribution, soft-delete, and full history tracking. Notes are included in generated reports.
+
+### Features
+
+- **Operator name** — manual entry now, future Authentik/Keycloak integration
+- **Soft delete** — deleted notes are hidden from reports but recoverable
+- **Hard purge** — permanently remove notes when "Show deleted" is checked
+- **Mission tagging** — notes auto-tag with the active mission profile name
+- **SSE push** — notes update in real-time across all connected dashboards
+
+### API
+
+| Endpoint | Method | Description |
+|----------|--------|-------------|
+| `/api/notes` | GET | List notes (`?all=true` includes deleted) |
+| `/api/notes` | POST | Create note `{note, operator?}` |
+| `/api/notes/<id>` | DELETE | Soft-delete (`?purge=true` for hard delete) |
+| `/api/notes/<id>/restore` | POST | Restore a soft-deleted note |
+| `/api/auth/whoami` | GET | Current operator name |
+| `/api/auth/set_operator` | POST | Set operator name `{name}` |
 
 ---
+
+## AI Agent (Aegis Analyst)
+
+An optional LLM-powered RF security analyst that provides interactive chat and background anomaly detection. Follows the btrpa-scan pattern — completely optional with graceful degradation.
+
+### Quick Start
+
+1. Install the optional dependency:
+   ```bash
+   pip install openai
+   ```
+
+2. Add to `aegis6.yaml`:
+   ```yaml
+   agent:
+     enabled: true
+     provider: "openai"       # openai | ollama | litellm
+     api_key: "sk-..."        # or env: AEGIS_AGENT_API_KEY
+     model: "gpt-4o-mini"
+     base_url: ""             # for ollama: http://localhost:11434/v1
+   ```
+
+3. Restart Aegis-6. The 🤖 Analyst button appears in the tab bar.
+
+### Configuration
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `agent.enabled` | `false` | Master toggle |
+| `agent.provider` | `"openai"` | LLM provider |
+| `agent.api_key` | `""` | API key (or `AEGIS_AGENT_API_KEY` env var) |
+| `agent.model` | `"gpt-4o-mini"` | Model name |
+| `agent.base_url` | `""` | Custom endpoint (required for Ollama) |
+| `agent.temperature` | `0.3` | Response temperature |
+| `agent.max_tokens` | `1024` | Max response tokens |
+| `agent.system_prompt` | `""` | Override default system prompt |
+| `agent.auto_review` | `true` | Periodically review device state |
+| `agent.review_interval` | `60` | Seconds between background reviews |
+| `agent.alert_on_findings` | `true` | Emit findings as dashboard alerts |
+| `agent.agent_alert_severity` | `"MEDIUM"` | Default severity for agent alerts |
+| `agent.include_devices` | `true` | Feed device data to LLM context |
+| `agent.include_alerts` | `true` | Feed alert data to LLM context |
+| `agent.include_rules` | `true` | Feed rules status to LLM context |
+| `agent.max_context_devices` | `50` | Max devices in context |
+| `agent.max_context_alerts` | `30` | Max alerts in context |
+
+### How It Works
+
+- **Chat**: Operators ask questions about the RF environment via the slide-out Analyst panel. The agent receives current device state, alerts, and rules as context.
+- **Background review**: When `auto_review` is enabled, the agent periodically analyzes the environment and emits findings as `AGENT_FINDING` alerts (🤖 badge in the alert feed).
+- **Zero footprint when disabled**: No button, no panel, no JS loaded, no API calls. The app works identically without it.
+
+### API
+
+| Endpoint | Method | Description |
+|----------|--------|-------------|
+| `/api/agent/status` | GET | Agent status and config |
+| `/api/agent/chat` | POST | Send message `{message}` |
+| `/api/agent/findings` | GET | Background findings (`?limit=20`) |
+| `/api/agent/history` | GET | Chat history |
+| `/api/agent/clear` | POST | Clear chat history |
+
+### Using with Ollama (Local LLM)
+
+```yaml
+agent:
+  enabled: true
+  provider: "openai"
+  api_key: "ollama"
+  model: "llama3.1"
+  base_url: "http://localhost:11434/v1"
+```
+
+The agent uses the OpenAI-compatible client, so any provider with an OpenAI-compatible API works (Ollama, LiteLLM, vLLM, etc.).
 
 ## License
 

@@ -119,6 +119,10 @@ class GlobalState:
         self.btrpa_bridge = None  # Initialized in main.py via btrpa_bridge.BtrpaBridge
         self.rpa_resolve_log: deque = deque(maxlen=100)
 
+        # ── Operator / Auth ──────────────────────────────────────
+        self.operator_name: str = ""   # Set from UI or auth service
+        self.agent = None              # AegisAgent instance (None if disabled)
+
         # ── Association tracking (#4) ────────────────────────────
         self.association_map: Dict[str, str] = {}          # client_mac → AP bssid
         self.unassociated_data_devices: Set[str] = set()   # data-frame-only devices

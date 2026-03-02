@@ -7,6 +7,7 @@
 let recording = false;
 let currentRuleFilter = "ALL";
 let rulesCache = [];
+let notesCache = [];
 let mapInst = null,
   trackLine = null,
   trackPoints = [];
@@ -21,57 +22,202 @@ const chartData = { labels: [], rssi: [], jitter: [] };
 let chartCtx;
 
 // ── SSE Connection ──
-let evtSource = null;
+let es = null;
 
 function connectSSE() {
-  if (evtSource) {
-    evtSource.close();
-  }
-  evtSource = new EventSource("/api/stream");
+  es = new EventSource("/api/stream");
 
-  evtSource.onopen = () => {
+  es.onopen = () => {
     setDot("ws-dot", true);
     console.log("[Aegis-6] SSE connected");
   };
 
-  evtSource.onerror = (e) => {
+  es.onerror = () => {
     setDot("ws-dot", false);
-    console.warn("[Aegis-6] SSE error — reconnecting...");
-    if (evtSource.readyState === EventSource.CLOSED) {
-      setTimeout(connectSSE, 3000);
-    }
+    console.log("[Aegis-6] SSE error — reconnecting...");
   };
 
-  evtSource.addEventListener("status", (e) => {
-    handleStatus(JSON.parse(e.data));
+  // ── System Status ──
+  es.addEventListener("status", (e) => {
+    const stats = JSON.parse(e.data);
+    if (!stats) return;
+    $("wifi-count").textContent = stats.wifi_count || 0;
+    $("ble-count").textContent = stats.ble_count || 0;
+    $("chain-count").textContent = stats.chain_count || 0;
+    $("rules-count").textContent = stats.rules_triggered || 0;
+    $("alert-count").textContent = stats.alert_count || 0;
+    $("uptime").textContent = stats.uptime || "--";
+    $("ch-disp").textContent = stats.channel || "-";
+
+    const ac = $("alert-card");
+    if (ac) ac.classList.toggle("has-alerts", (stats.alert_count || 0) > 0);
+
+    setDot("mon-dot", stats.monitor_mode);
+    setDot("ble-dot", stats.ble_active);
+    setDot("sidebar-mon-dot", stats.monitor_mode);
+    setDot("sidebar-ble-dot", stats.ble_active);
+    $("sys-mon").textContent = stats.monitor_mode ? "ON" : "OFF";
+    $("sys-ble").textContent = stats.ble_active ? "ON" : "OFF";
+
+    if (stats.gps) {
+      const mode = stats.gps.mode;
+      const label = mode >= 2 ? "3D Fix" : mode === 1 ? "2D" : "No Fix";
+      $("gps-status").textContent = label;
+      setDot("gps-dot", mode >= 2);
+    }
+
+    $("sys-cm").textContent = stats.countermeasures ? "ACTIVE" : "OFF";
   });
 
-  evtSource.addEventListener("devices", (e) => {
-    handleDevices(JSON.parse(e.data));
+  // ── WiFi Devices ──
+  es.addEventListener("devices", (e) => {
+    const devices = JSON.parse(e.data);
+    if (!devices) return;
+    const tbody = $("wifi-data");
+    const empty = $("wifi-empty");
+
+    if (!devices.length) {
+      tbody.innerHTML = "";
+      empty.classList.add("show");
+      return;
+    }
+    empty.classList.remove("show");
+
+    tbody.innerHTML = devices
+      .map(
+        (d) =>
+          "<tr>" +
+          '<td class="mono">' + escapeHtml(d.bssid) + "</td>" +
+          "<td>" + escapeHtml(d.ssid || "") + "</td>" +
+          "<td>" + escapeHtml(d.vendor) + "</td>" +
+          "<td>" + d.signal_dbm + "</td>" +
+          "<td>" + (d.dist_ft ? d.dist_ft.toFixed(1) : "--") + "</td>" +
+          "<td>" + d.channel + "</td>" +
+          "<td>" + escapeHtml(d.security || "") + "</td>" +
+          "<td>" + statusTag(d.anomaly_type || "STABLE", d.he_capable, "WIFI") + "</td>" +
+          "<td>" +
+          (d.authorized
+            ? '<span class="tag tag-success">AUTH</span>'
+            : '<button class="btn btn-sm btn-ghost" onclick="auth(\'' +
+              d.bssid + "')\">AUTH</button>") +
+          "</td></tr>",
+      )
+      .join("");
   });
 
-  evtSource.addEventListener("ble_devices", (e) => {
-    handleBLE(JSON.parse(e.data));
+  // ── BLE Devices ──
+  es.addEventListener("ble_devices", (e) => {
+    const devs = JSON.parse(e.data);
+    if (!devs) return;
+    const tbody = $("ble-data");
+    const empty = $("ble-empty");
+
+    if (!devs.length) {
+      tbody.innerHTML = "";
+      empty.classList.add("show");
+      return;
+    }
+    empty.classList.remove("show");
+
+    tbody.innerHTML = devs
+      .map((d) => {
+        const dist = d.distance_m ? d.distance_m.toFixed(1) + "m" : "--";
+        const rpa = d.resolved_identity
+          ? '<span class="tag tag-success" title="' +
+            escapeHtml(d.resolved_identity) + '">IRK</span> '
+          : "";
+        return (
+          "<tr>" +
+          '<td class="mono">' + escapeHtml(d.mac) + "</td>" +
+          "<td>" + escapeHtml(d.name || "--") + "</td>" +
+          "<td>" + escapeHtml(d.vendor || "") + "</td>" +
+          "<td>" + d.rssi + "</td>" +
+          "<td>" + dist + "</td>" +
+          "<td>" + rpa + statusTag("BLE", false, "BLE") + "</td></tr>"
+        );
+      })
+      .join("");
   });
 
-  evtSource.addEventListener("alerts", (e) => {
-    handleAlerts(JSON.parse(e.data));
+  // ── Alerts ──
+  es.addEventListener("alerts", (e) => {
+    const alerts = JSON.parse(e.data);
+    if (!alerts) return;
+    const el = $("alert-list");
+    if (!alerts.length) {
+      el.innerHTML = '<div class="empty-state-sm">No alerts</div>';
+      return;
+    }
+    el.innerHTML = alerts
+      .slice(0, 30)
+      .map(
+        (a) =>
+          '<div class="alert-item ' + alertClass(a.anomaly_type) + '">' +
+          '<div class="time">' + escapeHtml(a.timestamp) + "</div>" +
+          "<b>" + escapeHtml(a.anomaly_type) + "</b><br>" +
+          '<small class="mono">' + escapeHtml(a.bssid) + "</small>" +
+          (a.details
+            ? '<br><span class="text-muted">' + escapeHtml(a.details) + "</span>"
+            : "") +
+          "</div>",
+      )
+      .join("");
   });
 
-  evtSource.addEventListener("signals", (e) => {
-    handleSignals(JSON.parse(e.data));
+  // ── Signals (chart) ──
+  es.addEventListener("signals", (e) => {
+    const data = JSON.parse(e.data);
+    if (!data) return;
+    chartData.labels = data.slice(0, 50).map((s) => {
+      const t = s.timestamp || "";
+      return t.split(" ").pop() || "";
+    });
+    chartData.rssi = data.slice(0, 50).map((s) => s.signal_dbm || -100);
+    chartData.jitter = data.slice(0, 50).map((s) => s.jitter_ms || 0);
+    if ($("tab-chart").classList.contains("active")) drawChart();
   });
 
-  evtSource.addEventListener("probes", (e) => {
-    handleProbes(JSON.parse(e.data));
+  // ── Probes ──
+  es.addEventListener("probes", (e) => {
+    const probes = JSON.parse(e.data);
+    if (!probes) return;
+    const el = $("probe-list");
+    if (!probes.length) {
+      el.innerHTML = '<div class="empty-state-sm">No probes</div>';
+      return;
+    }
+    el.innerHTML = probes
+      .map(
+        (p) =>
+          '<div style="margin-bottom:6px">' +
+          '<span class="mono">' + escapeHtml(p.client) + "</span><br>" +
+          '<span class="text-muted">' +
+          p.ssids.map(escapeHtml).join(", ") +
+          "</span></div>",
+      )
+      .join("");
   });
 
-  evtSource.addEventListener("services", (e) => {
-    handleServices(JSON.parse(e.data));
+  // ── Services ──
+  es.addEventListener("services", (e) => {
+    const svcData = JSON.parse(e.data);
+    renderServiceStatus(svcData);
+  });
+
+  // ── Notes ──
+  es.addEventListener("notes_data", (e) => {
+    notesCache = JSON.parse(e.data);
+    renderNotes();
+  });
+
+  // ── Agent Findings ──
+  es.addEventListener("agent_findings", (e) => {
+    const findings = JSON.parse(e.data);
+    if (findings && findings.length) {
+      renderAgentFindings(findings);
+    }
   });
 }
-
-connectSSE();
 
 // ═══════════════════════════════════════════════════════════
 //  HELPERS
@@ -82,13 +228,15 @@ function $(id) {
 
 function setDot(id, on) {
   const el = $(id);
-  if (el) el.className = "dot " + (on ? "dot-green" : "dot-red");
+  if (el) el.className = "dot " + (on ? "dot-on" : "dot-off");
 }
 
 function escapeHtml(s) {
   if (!s) return "";
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
+// Alias for template literals in notes
+const esc = escapeHtml;
 
 async function safeFetch(url, opts) {
   try {
@@ -107,9 +255,7 @@ function statusTag(type, he, devType) {
   if (!type || type === "STABLE") {
     html += '<span class="tag tag-success">STABLE</span>';
   } else if (
-    type.includes("EVIL") ||
-    type.includes("KARMA") ||
-    type.includes("DEAUTH")
+    type.includes("EVIL") || type.includes("KARMA") || type.includes("DEAUTH")
   ) {
     html += '<span class="tag tag-danger">' + escapeHtml(type) + "</span>";
   } else if (type.includes("CHAIN") || type.includes("BURST")) {
@@ -123,232 +269,8 @@ function statusTag(type, he, devType) {
 function alertClass(type) {
   if (!type) return "";
   if (type.includes("CHAIN") || type.includes("P2P")) return "chain";
-  if (
-    type.includes("EVIL") ||
-    type.includes("KARMA") ||
-    type.includes("DEAUTH")
-  )
-    return "";
+  if (type.includes("EVIL") || type.includes("KARMA") || type.includes("DEAUTH")) return "";
   return "warn";
-}
-
-// ═══════════════════════════════════════════════════════════
-//  SSE EVENT HANDLERS
-// ═══════════════════════════════════════════════════════════
-
-// ── System Status ──
-function handleStatus(stats) {
-  if (!stats) return;
-  $("wifi-count").textContent = stats.wifi_count || 0;
-  $("ble-count").textContent = stats.ble_count || 0;
-  $("chain-count").textContent = stats.chain_count || 0;
-  $("rules-count").textContent = stats.rules_triggered || 0;
-  $("alert-count").textContent = stats.alert_count || 0;
-  $("uptime").textContent = stats.uptime || "--";
-  $("ch-disp").textContent = stats.channel || "-";
-
-  const ac = $("alert-card");
-  if (ac) ac.classList.toggle("has-alerts", (stats.alert_count || 0) > 0);
-
-  setDot("mon-dot", stats.monitor_mode);
-  setDot("ble-dot", stats.ble_active);
-  setDot("sidebar-mon-dot", stats.monitor_mode);
-  setDot("sidebar-ble-dot", stats.ble_active);
-  $("sys-mon").textContent = stats.monitor_mode ? "ON" : "OFF";
-  $("sys-ble").textContent = stats.ble_active ? "ON" : "OFF";
-
-  if (stats.gps) {
-    const mode = stats.gps.mode;
-    const label = mode >= 2 ? "3D Fix" : mode === 1 ? "2D" : "No Fix";
-    $("gps-status").textContent = label;
-    setDot("gps-dot", mode >= 2);
-  }
-
-  $("sys-cm").textContent = stats.countermeasures ? "ACTIVE" : "OFF";
-}
-
-// ── WiFi Devices ──
-function handleDevices(devices) {
-  if (!devices) return;
-  const tbody = $("wifi-data");
-  const empty = $("wifi-empty");
-
-  if (!devices.length) {
-    tbody.innerHTML = "";
-    empty.classList.add("show");
-    return;
-  }
-  empty.classList.remove("show");
-
-  tbody.innerHTML = devices
-    .map(
-      (d) =>
-        "<tr>" +
-        '<td class="mono">' +
-        escapeHtml(d.bssid) +
-        "</td>" +
-        "<td>" +
-        escapeHtml(d.ssid || "") +
-        "</td>" +
-        "<td>" +
-        escapeHtml(d.vendor) +
-        "</td>" +
-        "<td>" +
-        d.signal_dbm +
-        "</td>" +
-        "<td>" +
-        (d.dist_ft ? d.dist_ft.toFixed(1) : "--") +
-        "</td>" +
-        "<td>" +
-        d.channel +
-        "</td>" +
-        "<td>" +
-        escapeHtml(d.security || "") +
-        "</td>" +
-        "<td>" +
-        statusTag(d.anomaly_type || "STABLE", d.he_capable, "WIFI") +
-        "</td>" +
-        "<td>" +
-        (d.authorized
-          ? '<span class="tag tag-success">AUTH</span>'
-          : '<button class="btn btn-sm btn-ghost" onclick="auth(\'' +
-            d.bssid +
-            "')\">AUTH</button>") +
-        "</td></tr>",
-    )
-    .join("");
-}
-
-// ── BLE Devices ──
-function handleBLE(devs) {
-  if (!devs) return;
-  const tbody = $("ble-data");
-  const empty = $("ble-empty");
-
-  if (!devs.length) {
-    tbody.innerHTML = "";
-    empty.classList.add("show");
-    return;
-  }
-  empty.classList.remove("show");
-
-  tbody.innerHTML = devs
-    .map((d) => {
-      const dist = d.distance_m ? d.distance_m.toFixed(1) + "m" : "--";
-      const rpa = d.resolved_identity
-        ? '<span class="tag tag-success" title="' +
-          escapeHtml(d.resolved_identity) +
-          '">IRK</span> '
-        : "";
-      return (
-        "<tr>" +
-        '<td class="mono">' +
-        escapeHtml(d.mac) +
-        "</td>" +
-        "<td>" +
-        escapeHtml(d.name || "--") +
-        "</td>" +
-        "<td>" +
-        escapeHtml(d.vendor || "") +
-        "</td>" +
-        "<td>" +
-        d.rssi +
-        "</td>" +
-        "<td>" +
-        dist +
-        "</td>" +
-        "<td>" +
-        rpa +
-        statusTag("BLE", false, "BLE") +
-        "</td></tr>"
-      );
-    })
-    .join("");
-}
-
-// ── Alerts ──
-function handleAlerts(alerts) {
-  if (!alerts) return;
-  const el = $("alert-list");
-  if (!alerts.length) {
-    el.innerHTML = '<div class="empty-state-sm">No alerts</div>';
-    return;
-  }
-  el.innerHTML = alerts
-    .slice(0, 30)
-    .map(
-      (a) =>
-        '<div class="alert-item ' +
-        alertClass(a.anomaly_type) +
-        '">' +
-        '<div class="time">' +
-        escapeHtml(a.timestamp) +
-        "</div>" +
-        "<b>" +
-        escapeHtml(a.anomaly_type) +
-        "</b><br>" +
-        '<small class="mono">' +
-        escapeHtml(a.bssid) +
-        "</small>" +
-        (a.details
-          ? '<br><span class="text-muted">' + escapeHtml(a.details) + "</span>"
-          : "") +
-        "</div>",
-    )
-    .join("");
-}
-
-// ── Signals (chart) ──
-function handleSignals(data) {
-  if (!data) return;
-  chartData.labels = data.slice(0, 50).map((s) => {
-    const t = s.timestamp || "";
-    return t.split(" ").pop() || "";
-  });
-  chartData.rssi = data.slice(0, 50).map((s) => s.signal_dbm || -100);
-  chartData.jitter = data.slice(0, 50).map((s) => s.jitter_ms || 0);
-  if ($("tab-chart").classList.contains("active")) drawChart();
-}
-
-// ── Probes ──
-function handleProbes(probes) {
-  if (!probes) return;
-  const el = $("probe-list");
-  if (!probes.length) {
-    el.innerHTML = '<div class="empty-state-sm">No probes</div>';
-    return;
-  }
-  el.innerHTML = probes
-    .map(
-      (p) =>
-        '<div style="margin-bottom:6px">' +
-        '<span class="mono">' +
-        escapeHtml(p.client) +
-        "</span><br>" +
-        '<span class="text-muted">' +
-        p.ssids.map(escapeHtml).join(", ") +
-        "</span></div>",
-    )
-    .join("");
-}
-
-// ── Services ──
-function handleServices(svcData) {
-  renderServiceStatus(svcData);
-}
-
-// ── Rules (on-demand via REST) ──
-function handleRules(data) {
-  if (!data) return;
-  rulesCache = data.rules || [];
-  $("rules-total").textContent = data.total_rules;
-  $("rules-active").textContent = data.enabled_rules;
-  const total = Object.values(data.trigger_counts || {}).reduce(
-    (a, b) => a + b,
-    0,
-  );
-  $("rules-triggers").textContent = total;
-  renderRules();
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -370,17 +292,9 @@ function renderServiceStatus(svcData) {
         const st = info.status || "unknown";
         return (
           '<div class="svc-row">' +
-          '<span class="svc-dot ' +
-          st +
-          '"></span>' +
-          '<span class="svc-name">' +
-          escapeHtml(name) +
-          "</span>" +
-          '<span class="svc-badge ' +
-          st +
-          '">' +
-          st +
-          "</span></div>"
+          '<span class="svc-dot ' + st + '"></span>' +
+          '<span class="svc-name">' + escapeHtml(name) + "</span>" +
+          '<span class="svc-badge ' + st + '">' + st + "</span></div>"
         );
       })
       .join("");
@@ -402,10 +316,7 @@ function renderServiceStatus(svcData) {
   } else if (degraded.length > 0) {
     banner.className = "svc-banner warn";
     $("svc-banner-title").textContent =
-      degraded.length +
-      " subsystem" +
-      (degraded.length > 1 ? "s" : "") +
-      " limited";
+      degraded.length + " subsystem" + (degraded.length > 1 ? "s" : "") + " limited";
     $("svc-banner-detail").textContent = degraded.map(([n]) => n).join(", ");
   } else {
     banner.className = "svc-banner";
@@ -421,12 +332,8 @@ function dismissBanner() {
 //  TABS
 // ═══════════════════════════════════════════════════════════
 function showTab(name, btnEl) {
-  document
-    .querySelectorAll(".tab-panel")
-    .forEach((p) => p.classList.remove("active"));
-  document
-    .querySelectorAll(".tab-btn")
-    .forEach((b) => b.classList.remove("active"));
+  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+  document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
   const panel = $("tab-" + name);
   if (panel) panel.classList.add("active");
   if (btnEl) btnEl.classList.add("active");
@@ -450,9 +357,7 @@ function drawChart() {
   const h = (c.height = c.parentElement.offsetHeight - 16);
   chartCtx.clearRect(0, 0, w, h);
 
-  const pad = 40,
-    gw = w - pad * 2,
-    gh = h - pad * 2;
+  const pad = 40, gw = w - pad * 2, gh = h - pad * 2;
   const maxR = Math.max(...chartData.rssi, -30);
   const minR = Math.min(...chartData.rssi, -100);
   const maxJ = Math.max(...chartData.jitter, 20);
@@ -519,8 +424,7 @@ async function updateMapTrack() {
 }
 
 function mapCenterGPS() {
-  if (trackPoints.length)
-    mapInst.setView(trackPoints[trackPoints.length - 1], 17);
+  if (trackPoints.length) mapInst.setView(trackPoints[trackPoints.length - 1], 17);
 }
 function mapClearTrack() {
   trackPoints = [];
@@ -529,29 +433,35 @@ function mapClearTrack() {
 function mapToggleAlerts() {
   showAlertMarkers = !showAlertMarkers;
   if (alertLayerGroup) {
-    showAlertMarkers
-      ? alertLayerGroup.addTo(mapInst)
-      : alertLayerGroup.remove();
+    showAlertMarkers ? alertLayerGroup.addTo(mapInst) : alertLayerGroup.remove();
   }
 }
 
 // ═══════════════════════════════════════════════════════════
-//  RULES MODAL
+//  RULES MODAL (fetch-based, SSE is server→client only)
 // ═══════════════════════════════════════════════════════════
-async function openRulesModal() {
+function openRulesModal() {
   $("rules-modal").classList.add("show");
-  const data = await safeFetch("/api/rules");
-  if (data) handleRules(data);
+  loadRules();
 }
 function closeRulesModal() {
   $("rules-modal").classList.remove("show");
 }
 
+async function loadRules() {
+  const data = await safeFetch("/api/rules");
+  if (!data) return;
+  rulesCache = data.rules || [];
+  $("rules-total").textContent = data.total_rules;
+  $("rules-active").textContent = data.enabled_rules;
+  const total = Object.values(data.trigger_counts || {}).reduce((a, b) => a + b, 0);
+  $("rules-triggers").textContent = total;
+  renderRules();
+}
+
 function filterRules(cat, evt) {
   currentRuleFilter = cat;
-  document
-    .querySelectorAll(".cat-btn")
-    .forEach((b) => b.classList.remove("active"));
+  document.querySelectorAll(".cat-btn").forEach((b) => b.classList.remove("active"));
   if (evt && evt.target) evt.target.classList.add("active");
   renderRules();
 }
@@ -564,45 +474,23 @@ function renderRules() {
   const el = $("rules-list");
 
   if (!filtered.length) {
-    el.innerHTML =
-      '<div class="empty-state-sm">No rules in this category</div>';
+    el.innerHTML = '<div class="empty-state-sm">No rules in this category</div>';
     return;
   }
 
   el.innerHTML = filtered
     .map(
       (r) =>
-        '<div class="rule-item' +
-        (r.enabled ? "" : " disabled") +
-        '">' +
-        '<div class="rule-info">' +
-        '<div class="rule-name">' +
-        escapeHtml(r.name) +
+        '<div class="rule-item' + (r.enabled ? "" : " disabled") + '">' +
+        '<div class="rule-header">' +
+        '<span class="rule-name">' + escapeHtml(r.name) + "</span>" +
+        '<span class="tag tag-' + r.severity.toLowerCase() + '">' + r.severity + "</span>" +
         "</div>" +
-        '<div class="rule-meta">' +
-        '<span class="sev-badge sev-' +
-        r.severity +
-        '">' +
-        r.severity +
-        "</span>" +
-        "<span>" +
-        r.category +
-        "</span>" +
-        "<span>" +
-        r.score_points +
-        "pts</span>" +
-        "<span>CD:" +
-        r.cooldown_sec +
-        "s</span>" +
-        '<span style="color:var(--accent)">×' +
-        r.triggers +
-        "</span>" +
-        "</div></div>" +
-        '<div><button class="btn btn-sm ' +
-        (r.enabled ? "btn-accent" : "btn-ghost") +
-        '" onclick="toggleRule(\'' +
-        r.id +
-        "')\">" +
+        '<div class="rule-desc">' + escapeHtml(r.description) + "</div>" +
+        '<div class="rule-footer">' +
+        '<span class="text-muted">Triggers: ' + (r.trigger_count || 0) + "</span>" +
+        '<button class="btn btn-sm ' + (r.enabled ? "btn-accent" : "btn-ghost") +
+        '" onclick="toggleRule(\'' + r.id + "')\">" +
         (r.enabled ? "ON" : "OFF") +
         "</button></div></div>",
     )
@@ -610,9 +498,7 @@ function renderRules() {
 }
 
 async function toggleRule(ruleId) {
-  const res = await safeFetch("/api/rules/" + ruleId + "/toggle", {
-    method: "POST",
-  });
+  const res = await safeFetch("/api/rules/" + ruleId + "/toggle", { method: "POST" });
   if (!res) return;
   const rule = rulesCache.find((r) => r.id === ruleId);
   if (rule) rule.enabled = res.enabled;
@@ -645,19 +531,11 @@ async function loadChains() {
   el.innerHTML = data
     .map(
       (c) =>
-        '<div class="chain-item"><div><b>' +
-        escapeHtml(c.type) +
-        '</b> <span class="tag tag-chain">' +
-        c.score.toFixed(2) +
-        "</span></div>" +
-        '<div class="devices">' +
-        escapeHtml(c.devices) +
-        "</div>" +
+        '<div class="chain-item"><div><b>' + escapeHtml(c.type) +
+        '</b> <span class="tag tag-chain">' + c.score.toFixed(2) + "</span></div>" +
+        '<div class="devices">' + escapeHtml(c.devices) + "</div>" +
         '<div class="text-muted" style="margin-top:4px">Events: ' +
-        c.count +
-        " | First: " +
-        escapeHtml(c.first) +
-        "</div></div>",
+        c.count + " | First: " + escapeHtml(c.first) + "</div></div>",
     )
     .join("");
 }
@@ -680,15 +558,9 @@ async function loadSettingsData() {
     $("wifi-iface-select").innerHTML = hw
       .map(
         (a) =>
-          '<option value="' +
-          a.interface +
-          '">' +
-          a.interface +
-          " (" +
-          a.driver +
-          ")" +
-          (a.wifi6e ? " 6GHz" : "") +
-          "</option>",
+          '<option value="' + a.interface + '">' +
+          a.interface + " (" + a.driver + ")" +
+          (a.wifi6e ? " 6GHz" : "") + "</option>",
       )
       .join("");
   }
@@ -697,13 +569,8 @@ async function loadSettingsData() {
     $("ble-iface-select").innerHTML = ble
       .map(
         (b) =>
-          '<option value="' +
-          b.name +
-          '">' +
-          b.name +
-          " (" +
-          b.address +
-          ")</option>",
+          '<option value="' + b.name + '">' +
+          b.name + " (" + b.address + ")</option>",
       )
       .join("");
   }
@@ -744,13 +611,7 @@ async function loadOUIStatus() {
     const data = await safeFetch("/api/system/oui/status");
     if (data && data.found) {
       $("oui-info").innerHTML =
-        data.loaded +
-        " vendors loaded — " +
-        "<b>" +
-        data.modified +
-        "</b> (" +
-        data.size_kb +
-        " KB)";
+        data.loaded + " vendors loaded — <b>" + data.modified + "</b> (" + data.size_kb + " KB)";
       $("oui-load-btn").style.display = "inline-block";
     } else {
       $("oui-info").textContent = "No oui.txt — download below";
@@ -776,361 +637,125 @@ async function downloadOUI() {
 }
 
 // ═══════════════════════════════════════════════════════════
-//  WIZARD
+//  ACTIONS
 // ═══════════════════════════════════════════════════════════
-async function openWizard() {
-  $("wizard-modal").classList.add("show");
-  wizardStep = 1;
-  updateWizardProgress();
-  document
-    .querySelectorAll(".wizard-step")
-    .forEach((s) => s.classList.remove("active"));
-  $("wiz-step-1").classList.add("active");
-  try {
-    wizardHW = await safeFetch("/api/hardware/status");
-    renderWizardHW();
-  } catch (e) {
-    $("wiz-hw-list").innerHTML =
-      '<div class="text-muted">Detection failed</div>';
-  }
-}
-function closeWizard() {
-  $("wizard-modal").classList.remove("show");
-}
-
-function wizardNext(step) {
-  wizardStep = step;
-  updateWizardProgress();
-  document
-    .querySelectorAll(".wizard-step")
-    .forEach((s) => s.classList.remove("active"));
-  $("wiz-step-" + step).classList.add("active");
-  if (step === 2) renderWizardAntenna();
-  if (step === 3) renderWizardSummary();
-}
-
-function updateWizardProgress() {
-  for (let i = 1; i <= 3; i++) {
-    const el = $("wiz-p" + i);
-    el.className =
-      "step" +
-      (i < wizardStep ? " done" : "") +
-      (i === wizardStep ? " current" : "");
-  }
-}
-
-function renderWizardHW() {
-  if (!wizardHW) return;
-  let html = "";
-  (wizardHW.wifi_adapters || []).forEach((a) => {
-    const ok = a.supports_monitor;
-    html +=
-      '<div class="wizard-hw-item"><span>📡 ' +
-      a.interface +
-      ' <span class="text-muted">(' +
-      a.driver +
-      ")" +
-      (a.wifi6e ? " 6GHz" : "") +
-      "</span></span>" +
-      '<span class="tag ' +
-      (ok ? "tag-success" : "tag-warn") +
-      '">' +
-      (ok ? "✓ Monitor" : "⚠ No Monitor") +
-      "</span></div>";
-  });
-  (wizardHW.ble_interfaces || []).forEach((b) => {
-    html +=
-      '<div class="wizard-hw-item"><span>📡 ' +
-      b.name +
-      ' <span class="text-muted">(' +
-      b.address +
-      ")</span></span>" +
-      '<span class="tag ' +
-      (b.status === "up" ? "tag-success" : "tag-warn") +
-      '">' +
-      (b.status === "up" ? "✓ UP" : "⚠ DOWN") +
-      "</span></div>";
-  });
-  $("wiz-hw-list").innerHTML =
-    html || '<div class="text-muted">No hardware detected</div>';
-}
-
-async function renderWizardAntenna() {
-  try {
-    const profiles = await safeFetch("/api/antenna/profiles");
-    if (!profiles) return;
-    $("wiz-ant-list").innerHTML = profiles
-      .map(
-        (p) =>
-          '<div class="ant-profile' +
-          (p.active ? " active" : "") +
-          '" onclick="wizSetAnt(\'' +
-          p.id +
-          "')\">" +
-          "<div><div class='ant-name'>" +
-          escapeHtml(p.name) +
-          "</div>" +
-          "<div class='ant-meta'>" +
-          p.type +
-          " | " +
-          p.gain_dbi +
-          " dBi</div></div>" +
-          "<div>" +
-          (p.active ? '<span class="tag tag-success">SELECTED</span>' : "") +
-          "</div></div>",
-      )
-      .join("");
-  } catch {}
-}
-
-async function wizSetAnt(id) {
-  await safeFetch("/api/antenna/set", {
+async function auth(bssid) {
+  await safeFetch("/api/authorize", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ profile: id }),
+    body: JSON.stringify({ bssid }),
   });
-  renderWizardAntenna();
 }
 
-function renderWizardSummary() {
-  if (!wizardHW) return;
-  const rec = wizardHW.recommendations || {};
-  let html = "<b>Auto-configuration will:</b><br>";
-  html +=
-    "• Enable monitor mode on <b>" +
-    (rec.primary_wifi || "best adapter") +
-    "</b><br>";
-  if (rec.secondary_wifi)
-    html += "• Enable 6GHz on <b>" + rec.secondary_wifi + "</b><br>";
-  if (rec.ble) html += "• Activate BLE on <b>" + rec.ble + "</b><br>";
-  html += "• Start channel hopping and packet capture<br>";
-  html += "• Begin GPS tracking (if available)";
-  $("wiz-summary").innerHTML = html;
-  $("wiz-result").innerHTML = "";
-}
-
-async function wizardAutoSetup() {
-  const btn = $("wiz-go-btn");
-  btn.disabled = true;
-  btn.textContent = "Configuring...";
-  try {
-    const res = await safeFetch("/api/hardware/auto_setup", { method: "POST" });
-    let html = '<div style="margin-top:8px">';
-    (res.steps || []).forEach((s) => {
-      const ok = s.status === "ok";
-      html +=
-        '<div class="text-sm" style="margin-bottom:4px">' +
-        (ok
-          ? '<span style="color:var(--success)">✓</span>'
-          : '<span style="color:var(--danger)">✗</span>') +
-        " " +
-        escapeHtml(s.message) +
-        "</div>";
-    });
-    if (res.success) {
-      html +=
-        '<div class="mt-16" style="color:var(--success);font-weight:600">✓ Setup complete!</div>';
-      html +=
-        '<div class="mt-8" style="text-align:right"><button class="btn" onclick="closeWizard()">Close</button></div>';
-    } else {
-      html +=
-        '<div class="mt-16" style="color:var(--warn)">⚠ Partial setup — check hardware</div>';
-      btn.disabled = false;
-      btn.textContent = "⚡ Retry";
-    }
-    html += "</div>";
-    $("wiz-result").innerHTML = html;
-  } catch (e) {
-    $("wiz-result").innerHTML =
-      '<div style="color:var(--danger)">Error: ' + e.message + "</div>";
-    btn.disabled = false;
-    btn.textContent = "⚡ Retry";
-  }
-}
-
-// ═══════════════════════════════════════════════════════════
-//  CONTROLS
-// ═══════════════════════════════════════════════════════════
 async function saveNote() {
-  const n = $("note-input").value;
-  if (!n) return;
-  await fetch("/api/mission_log", {
+  const text = $("note-input").value.trim();
+  if (!text) return;
+  const operator = $("operator-name") ? $("operator-name").value : getOperatorName();
+  await safeFetch("/api/notes", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ note: n }),
+    body: JSON.stringify({ note: text, operator }),
   });
   $("note-input").value = "";
 }
 
-async function togglePcap() {
-  recording = !recording;
-  const btn = $("pcap-btn");
-  if (recording) {
-    await fetch("/api/pcap/start", { method: "POST" });
-    btn.className = "btn btn-sm btn-rec recording";
-    btn.innerHTML = "⏹ STOP";
-  } else {
-    await fetch("/api/pcap/stop", { method: "POST" });
-    btn.className = "btn btn-sm btn-rec";
-    btn.innerHTML = "⏺ REC";
-  }
+async function deleteNote(id) {
+  const showDeleted = $("show-deleted") && $("show-deleted").checked;
+  const url = showDeleted ? "/api/notes/" + id + "?purge=true" : "/api/notes/" + id;
+  await safeFetch(url, { method: "DELETE" });
 }
 
-async function toggleAuthFilter() {
-  const r = await safeFetch("/api/auth_filter/toggle", { method: "POST" });
-  if (r) alert("Auth filter: " + (r.ignore_authorized ? "ON" : "OFF"));
-}
-
-async function auth(bssid) {
-  await fetch("/api/authorize", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ bssid: bssid }),
-  });
-}
-
-async function downloadPcap() {
-  window.location.href = "/api/export/pcap";
-}
-
-async function generateReport() {
-  try {
-    const r = await fetch("/api/reports/generate", { method: "POST" });
-    const data = await r.json();
-    if (data.path) {
-      alert("Report saved: " + data.path);
-    } else {
-      alert("Report error: " + (data.error || "unknown"));
-    }
-  } catch (e) {
-    alert("Report failed: " + e.message);
-  }
-}
-
-// ── Hardware tab ──
-async function loadHardware() {
-  try {
-    const hw = await safeFetch("/api/hardware/status");
-    if (!hw) return;
-
-    let aHtml = "";
-    (hw.wifi_adapters || []).forEach((a) => {
-      aHtml +=
-        '<div class="hw-card">' +
-        '<div style="display:flex;justify-content:space-between;align-items:center">' +
-        "<b>" +
-        escapeHtml(a.interface) +
-        "</b>" +
-        '<span class="tag ' +
-        (a.supports_monitor ? "tag-success" : "tag-warn") +
-        '">' +
-        (a.supports_monitor ? "Monitor OK" : "No Monitor") +
-        "</span></div>" +
-        '<div class="text-muted text-xs mt-4">Driver: ' +
-        escapeHtml(a.driver) +
-        (a.wifi6e ? " | 6GHz capable" : "") +
-        "</div></div>";
+function toggleDeletedNotes() {
+  const showDeleted = $("show-deleted") && $("show-deleted").checked;
+  if (showDeleted) {
+    safeFetch("/api/notes?all=true").then((data) => {
+      notesCache = data || [];
+      renderNotes();
     });
-    $("hw-adapters").innerHTML =
-      aHtml || '<div class="text-muted">No adapters detected</div>';
+  }
+  // Otherwise SSE will push the non-deleted set automatically
+}
 
-    const profiles = hw.antenna_profiles || [];
-    let antHtml = "";
-    profiles.forEach((p) => {
-      antHtml +=
-        '<div class="ant-profile' +
-        (p.active ? " active" : "") +
-        '" onclick="setAntenna(\'' +
-        p.id +
-        "')\">" +
-        "<div><div class='ant-name'>" +
-        escapeHtml(p.name) +
+// ═══════════════════════════════════════════════════════════
+//  NOTES RENDERER
+// ═══════════════════════════════════════════════════════════
+function renderNotes() {
+  const el = $("notes-list");
+  const empty = $("notes-empty");
+  if (!el) return;
+
+  const showDeleted = $("show-deleted") && $("show-deleted").checked;
+  const visible = showDeleted ? notesCache : notesCache.filter((n) => !n.deleted);
+
+  if (!visible.length) {
+    el.innerHTML = "";
+    if (empty) empty.style.display = "";
+    return;
+  }
+  if (empty) empty.style.display = "none";
+
+  el.innerHTML = visible
+    .map(
+      (n) =>
+        '<div class="note-card' + (n.deleted ? " note-deleted" : "") + '">' +
+        '<div class="note-meta">' +
+        '<span class="note-time">' + new Date(n.timestamp).toLocaleString() + "</span>" +
+        (n.operator ? '<span class="note-operator">&middot; ' + esc(n.operator) + "</span>" : "") +
+        (n.mission ? '<span class="note-mission">&middot; ' + esc(n.mission) + "</span>" : "") +
         "</div>" +
-        "<div class='ant-meta'>" +
-        p.type +
-        " | " +
-        p.gain_dbi +
-        " dBi | Jitter: " +
-        p.jitter_threshold +
-        "</div></div>" +
-        "<div>" +
-        (p.active
-          ? '<span class="tag tag-success">ACTIVE</span>'
-          : '<span class="tag tag-info">Select</span>') +
-        "</div></div>";
-    });
-    $("hw-antenna").innerHTML =
-      antHtml || '<div class="text-muted">No profiles</div>';
-
-    const active = profiles.find((p) => p.active);
-    if (active)
-      $("ant-status").textContent =
-        active.name + " (" + active.gain_dbi + "dBi)";
-
-    const gps = hw.gps || {};
-    $("hw-gps").innerHTML =
-      '<div class="text-sm"><b>Backend:</b> ' +
-      (gps.backend || "none") +
-      (gps.device ? " | <b>Device:</b> " + gps.device : "") +
-      (gps.baud_rate ? " | <b>Baud:</b> " + gps.baud_rate : "") +
-      "</div>";
-  } catch (e) {
-    console.error("Hardware load error:", e);
-  }
+        '<div class="note-text">' + esc(n.note) + "</div>" +
+        '<button class="btn-icon note-delete" onclick="deleteNote(\'' +
+        n.id + '\')" title="' +
+        (n.deleted ? "Purge permanently" : "Delete (hide from reports)") + '">' +
+        (n.deleted ? "&#x1F5D1;" : "&#x2715;") +
+        "</button></div>",
+    )
+    .join("");
 }
 
-async function setAntenna(profileId) {
-  await safeFetch("/api/antenna/set", {
+// ═══════════════════════════════════════════════════════════
+//  AGENT FINDINGS RENDERER
+// ═══════════════════════════════════════════════════════════
+function renderAgentFindings(findings) {
+  // Placeholder — render into agent panel when frontend is built
+  console.log("[Aegis-6] Agent findings:", findings.length);
+}
+
+// ═══════════════════════════════════════════════════════════
+//  OPERATOR NAME
+// ═══════════════════════════════════════════════════════════
+function getOperatorName() {
+  return localStorage.getItem("aegis6_operator") || "";
+}
+function setOperatorName(name) {
+  localStorage.setItem("aegis6_operator", name);
+  // Also push to server
+  safeFetch("/api/auth/set_operator", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ profile: profileId }),
+    body: JSON.stringify({ name }),
   });
-  loadHardware();
 }
 
+// ═══════════════════════════════════════════════════════════
+//  DISCOVERY SCAN
+// ═══════════════════════════════════════════════════════════
 async function triggerDiscoveryScan() {
-  const band = document.getElementById("discovery-band").value;
-  const status = document.getElementById("discovery-status");
-  status.textContent = "Scanning...";
+  const band = $("discovery-band") ? $("discovery-band").value : "all";
+  const status = $("discovery-status");
+  if (status) status.textContent = "Scanning...";
 
-  try {
-    const r = await safeFetch("/api/scan/discovery", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ band, dwell_ms: 200 }),
-    });
+  const r = await safeFetch("/api/scan/discovery", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ band, dwell_ms: 200 }),
+  });
+  if (status) {
     status.textContent =
-      r.status === "queued"
+      r && r.status === "queued"
         ? "Discovery scan queued — check alerts for new devices."
         : "Failed to queue scan.";
-  } catch (e) {
-    status.textContent = "Error: " + e.message;
   }
-
-  setTimeout(async () => {
-    try {
-      const s = await safeFetch("/api/scan/discovery/status");
-      if (s && s.seconds_ago !== null) {
-        status.textContent = `Last scan: ${Math.round(s.seconds_ago)}s ago`;
-      }
-    } catch {}
-  }, 10000);
-}
-
-// ═══════════════════════════════════════════════════════════
-//  SIDEBAR SECTIONS
-// ═══════════════════════════════════════════════════════════
-function toggleSection(name) {
-  const section = $("sidebar-" + name);
-  if (section) section.classList.toggle("collapsed");
-}
-
-// ═══════════════════════════════════════════════════════════
-//  DROPDOWN
-// ═══════════════════════════════════════════════════════════
-function toggleDropdown(id) {
-  const menu = $(id);
-  menu.classList.toggle("show");
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -1138,8 +763,7 @@ function toggleDropdown(id) {
 // ═══════════════════════════════════════════════════════════
 function toggleTheme() {
   const html = document.documentElement;
-  const current = html.getAttribute("data-theme") || "dark";
-  const next = current === "dark" ? "light" : "dark";
+  const next = html.getAttribute("data-theme") === "dark" ? "light" : "dark";
   html.setAttribute("data-theme", next);
   const icon = $("theme-icon");
   if (icon) {
@@ -1158,11 +782,14 @@ function toggleMobileSidebar() {
   if (overlay) overlay.classList.toggle("show");
 }
 
+function toggleSection(name) {
+  const section = $("sidebar-" + name);
+  if (section) section.classList.toggle("collapsed");
+}
+
 document.addEventListener("click", (e) => {
   if (!e.target.closest(".dropdown")) {
-    document
-      .querySelectorAll(".dropdown-menu")
-      .forEach((m) => m.classList.remove("show"));
+    document.querySelectorAll(".dropdown-menu").forEach((m) => m.classList.remove("show"));
   }
 });
 
@@ -1199,17 +826,20 @@ async function checkRadarAvailable() {
 //  MAP PERIODIC UPDATE
 // ═══════════════════════════════════════════════════════════
 setInterval(() => {
-  if ($("tab-map").classList.contains("active")) updateMapTrack();
+  if ($("tab-map") && $("tab-map").classList.contains("active")) updateMapTrack();
 }, 5000);
 
 // ═══════════════════════════════════════════════════════════
 //  INIT
 // ═══════════════════════════════════════════════════════════
+connectSSE();
 initChart();
 checkRadarAvailable();
 
-safeFetch("/api/hardware/status")
-  .then((hw) => {
-    // No blocking GPS modal in the new design
-  })
-  .catch(() => {});
+// Init operator name from localStorage
+document.addEventListener("DOMContentLoaded", () => {
+  const nameInput = $("operator-name");
+  if (nameInput) nameInput.value = getOperatorName();
+});
+
+safeFetch("/api/hardware/status").then(() => {}).catch(() => {});
