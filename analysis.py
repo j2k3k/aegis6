@@ -11,7 +11,7 @@ import time
 import struct
 import logging
 import numpy as np
-from collections import defaultdict
+from collections import defaultdict, deque
 from typing import Tuple, Optional, List
 from scapy.layers.dot11 import Dot11Elt
 
@@ -108,8 +108,8 @@ def parse_he_capabilities(pkt) -> bool:
     return False
 
 
-def parse_he_operation(pkt) -> Optional[dict]:
-    """Parse HE Operation IE (Extension 36)."""
+def parse_he_operation(pkt) -> dict:
+    """Parse HE Operation IE (Extension 36). Returns empty dict if not found."""
     elt = pkt.getlayer(Dot11Elt, ID=255)
     while elt:
         if hasattr(elt, "info") and len(elt.info) > 1:
@@ -121,7 +121,7 @@ def parse_he_operation(pkt) -> Optional[dict]:
                     "bss_color": (elt.info[4] & 0x3F) if len(elt.info) > 4 else 0,
                 }
         elt = elt.payload.getlayer(Dot11Elt, ID=255)
-    return None
+    return {}
 
 
 def parse_twt_info(pkt) -> Optional[dict]:
@@ -209,10 +209,11 @@ def get_ssid(pkt) -> str:
     elt = pkt.getlayer(Dot11Elt, ID=0)
     if elt and hasattr(elt, "info"):
         try:
-            return elt.info.decode("utf-8", errors="replace")
+            ssid = elt.info.decode("utf-8", errors="replace")
+            return ssid if ssid else "<HIDDEN>"
         except Exception:
-            return "<hidden>"
-    return "<hidden>"
+            return "<HIDDEN>"
+    return "<HIDDEN>"
 
 
 # ── MAC Fingerprinting ───────────────────────────────────────────
@@ -427,76 +428,398 @@ def check_twt_anomaly(twt_info: Optional[dict]) -> bool:
     return twt_info.get("negotiation_type", 0) == 3
 
 
+# ── AirSnitch Attack Detection ────────────────────────────────────
+
+_SEQ_ANOMALY_WINDOW = 120  # seconds — only count anomalies within this window
+
+
+def update_seq_tracker(src_mac: str, seq: int, rssi: int,
+                       timestamp: float) -> dict:
+    """
+    Centralized SN/RSSI tracker update. Called ONCE per frame before
+    any detector that reads the tracker. Returns the tracker dict
+    with updated anomaly counts.
+
+    Uses time-windowed deques so anomaly counts naturally decay:
+    only events within the last _SEQ_ANOMALY_WINDOW seconds are counted.
+    This prevents legitimate roaming events from permanently flagging
+    a device.
+    """
+    with state.lock:
+        tracker = state.mac_seq_tracker.get(src_mac)
+        if not tracker:
+            state.mac_seq_tracker[src_mac] = {
+                "last_seq": seq, "last_rssi": rssi,
+                "last_time": timestamp,
+                "anomalies": 0, "rssi_jumps": 0,
+                # Time-windowed event logs for decay
+                "sn_anomaly_times": deque(maxlen=200),
+                "rssi_jump_times": deque(maxlen=200),
+            }
+            return state.mac_seq_tracker[src_mac]
+
+        last_seq = tracker["last_seq"]
+        last_rssi = tracker["last_rssi"]
+
+        # Ensure deques exist (backward compat with old tracker entries)
+        if "sn_anomaly_times" not in tracker:
+            tracker["sn_anomaly_times"] = deque(maxlen=200)
+        if "rssi_jump_times" not in tracker:
+            tracker["rssi_jump_times"] = deque(maxlen=200)
+
+        # Sequence number backward jump detection
+        if last_seq >= 0:
+            gap = (seq - last_seq) % 4096
+            if gap > 2048:  # backward jump (more than half SN space)
+                tracker["sn_anomaly_times"].append(timestamp)
+
+        # RSSI jump detection (>15 dBm between consecutive frames)
+        if rssi and last_rssi and last_rssi != -100 and rssi != -100:
+            rssi_delta = abs(rssi - last_rssi)
+            if rssi_delta > 15:
+                tracker["rssi_jump_times"].append(timestamp)
+
+        # Recompute windowed counts (only events in last N seconds)
+        cutoff = timestamp - _SEQ_ANOMALY_WINDOW
+        tracker["anomalies"] = sum(
+            1 for t in tracker["sn_anomaly_times"] if t > cutoff
+        )
+        tracker["rssi_jumps"] = sum(
+            1 for t in tracker["rssi_jump_times"] if t > cutoff
+        )
+
+        # Update state for next frame
+        tracker["last_seq"] = seq
+        tracker["last_rssi"] = rssi
+        tracker["last_time"] = timestamp
+
+        return tracker
+
+
+def check_gtk_abuse(bssid: str, addr1: str, addr2: str, addr3: str,
+                    key_id: int, seq: int, rssi: int,
+                    from_ds: bool, to_ds: bool, is_protected: bool) -> Optional[str]:
+    """
+    Detect GTK abuse: attacker uses GTK to send broadcast frames that
+    mimic AP-originated traffic but come from a different physical location.
+
+    Indicators: FromDS=1, ToDS=0, addr1=broadcast, CCMP key_id=1|2,
+    with RSSI mismatch from AP baseline or SN discontinuity.
+    """
+    if not (from_ds and not to_ds and is_protected):
+        return None
+    if not addr1 or addr1.lower() != "ff:ff:ff:ff:ff:ff":
+        return None
+    if key_id not in (1, 2):
+        return None
+
+    ap_bssid = addr2  # claimed BSSID
+    now = time.time()
+    reasons = []
+
+    with state.lock:
+        # Track broadcast rate per AP BSSID
+        state.ap_broadcast_rate[ap_bssid].append(now)
+
+        # Rate anomaly: check if broadcast rate exceeds 3x rolling average
+        rate_history = state.ap_broadcast_rate[ap_bssid]
+        recent_count = sum(1 for t in rate_history if now - t < 5)
+        older_count = sum(1 for t in rate_history if 5 <= now - t < 30)
+        avg_rate_per_5s = older_count / 5.0 if older_count > 0 else 2.0
+        if recent_count > max(avg_rate_per_5s * 3, 10):
+            reasons.append(f"broadcast burst: {recent_count} frames in 5s (baseline ~{avg_rate_per_5s:.1f}/5s)")
+
+        # RSSI mismatch from AP baseline
+        # Only add to baseline if RSSI is within range — prevents attacker poisoning
+        rssi_history = list(state.ap_rssi_baseline[ap_bssid])
+        if len(rssi_history) >= 10:
+            avg_rssi = float(np.mean(rssi_history))
+            if abs(rssi - avg_rssi) > 15:
+                reasons.append(f"RSSI mismatch: frame={rssi}dBm, AP baseline={avg_rssi:.0f}dBm")
+            else:
+                state.ap_rssi_baseline[ap_bssid].append(rssi)
+        else:
+            # Bootstrap phase: accept all values until we have enough samples
+            state.ap_rssi_baseline[ap_bssid].append(rssi)
+
+        # Sequence number discontinuity in AP broadcast stream
+        sn_history = state.ap_broadcast_baseline[ap_bssid]
+        if sn_history:
+            last_sn = sn_history[-1][1]
+            gap = (seq - last_sn) % 4096
+            if gap > 2048:  # backward jump
+                reasons.append(f"SN discontinuity: seq={seq}, last={last_sn}, gap={gap}")
+        sn_history.append((now, seq))
+
+        # Address 3 anomaly: unfamiliar SA in broadcast frame
+        if addr3 and addr3.lower() != ap_bssid.lower():
+            dev = state.device_history.get(ap_bssid)
+            if dev:
+                # addr3 should typically be AP's own MAC or known upstream
+                known_sas = {ap_bssid.lower()}
+                for gw in state.known_gateways:
+                    known_sas.add(gw.lower())
+                if addr3.lower() not in known_sas:
+                    reasons.append(f"unexpected SA in broadcast: addr3={addr3}")
+
+    if reasons:
+        return f"GTK abuse indicators on {ap_bssid}: {'; '.join(reasons)}"
+    return None
+
+
+def check_port_stealing(src_mac: str, bssid: str, dest_mac: str,
+                        timestamp: float) -> Optional[str]:
+    """
+    Detect port stealing: attacker spoofs victim/gateway MAC on a different BSSID.
+
+    Indicators: same MAC on multiple BSSIDs, rapid ToDS bursts,
+    sequence number collisions from two physical transmitters.
+
+    NOTE: SN/RSSI tracking is handled by update_seq_tracker() — this
+    function only reads the tracker, never writes to it.
+    """
+    reasons = []
+
+    with state.lock:
+        # Track MAC → BSSID associations
+        state.mac_bssid_map[src_mac].add(bssid)
+        if len(state.mac_bssid_map[src_mac]) > 1:
+            bssids = set(state.mac_bssid_map[src_mac])  # snapshot for string formatting
+            reasons.append(
+                f"MAC {src_mac} on multiple BSSIDs: {bssids}"
+            )
+
+        # Rapid ToDS burst detection
+        state.tods_burst_tracker[src_mac].append(timestamp)
+        burst_window = state.tods_burst_tracker[src_mac]
+        recent_frames = sum(1 for t in burst_window if timestamp - t < 2.0)
+        if recent_frames > CONFIG.get("port_steal_burst_threshold", 100):
+            reasons.append(f"rapid ToDS burst: {recent_frames} frames in 2s")
+
+        # Read-only check on SN tracker (updated by update_seq_tracker)
+        tracker = state.mac_seq_tracker.get(src_mac, {})
+        anomalies = tracker.get("anomalies", 0)
+        if anomalies >= 3:
+            reasons.append(f"SN collisions: {anomalies} backward jumps")
+        rssi_jumps = tracker.get("rssi_jumps", 0)
+        if rssi_jumps >= 3:
+            reasons.append(f"RSSI oscillation: {rssi_jumps} jumps >15dBm")
+
+    if reasons:
+        return f"Port stealing indicators: {'; '.join(reasons)}"
+    return None
+
+
+def check_gateway_bounce(src_mac: str, dest_mac: str, bssid: str,
+                         from_ds: bool, to_ds: bool,
+                         timestamp: float, frame_size: int) -> Optional[str]:
+    """
+    Detect gateway bouncing: attacker sends ToDS frames to gateway MAC,
+    gateway routes to victim at L3, producing correlated ToDS↔FromDS pairs.
+
+    Indicators: time-correlated frame pairs through gateway with <5ms RTT.
+    """
+    with state.lock:
+        gateways = state.known_gateways
+        if not gateways:
+            return None
+
+        # Build lowered gateway set once per call instead of per-branch
+        gw_set = {g.lower() for g in gateways}
+
+        if to_ds and not from_ds:
+            # Client → AP: check if targeting gateway
+            if dest_mac and dest_mac.lower() in gw_set:
+                state.gateway_to_ds_events.append({
+                    "client": src_mac,
+                    "timestamp": timestamp,
+                    "frame_size": frame_size,
+                    "bssid": bssid,
+                })
+
+        elif from_ds and not to_ds:
+            # AP → Client: check if sourced from gateway
+            if dest_mac and src_mac:
+                # In FromDS: addr3=SA, addr1=DA(victim)
+                # We need to check if this correlates with a recent ToDS event
+                victim_mac = dest_mac  # addr1 in FromDS
+                gateway_sa = src_mac   # addr3 in FromDS (reusing param name)
+
+                if gateway_sa.lower() in gw_set:
+                    # Look for correlated ToDS events within 5ms
+                    # Scan in reverse (newest first) and break early when
+                    # events are too old — avoids scanning the full 1000-entry deque.
+                    correlations = 0
+                    correlation_window = CONFIG.get("gateway_bounce_correlation_window", 0.005)
+                    for evt in reversed(state.gateway_to_ds_events):
+                        time_delta = timestamp - evt["timestamp"]
+                        if time_delta > 1.0:
+                            break  # everything older is irrelevant
+                        if abs(time_delta) < correlation_window and evt["client"] != victim_mac:
+                            size_ratio = min(frame_size, evt["frame_size"]) / max(frame_size, evt["frame_size"], 1)
+                            if size_ratio > 0.8:
+                                correlations += 1
+
+                    if correlations >= 3:
+                        return (
+                            f"Gateway bounce pattern: {correlations} correlated "
+                            f"ToDS→FromDS pairs through gateway to {victim_mac}"
+                        )
+    return None
+
+
+def check_broadcast_reflection(src_mac: str, addr3: str,
+                               to_ds: bool, from_ds: bool,
+                               timestamp: float) -> Optional[str]:
+    """
+    Detect broadcast reflection: client sends ToDS=1 frame with
+    addr3=FF:FF:FF:FF:FF:FF, AP re-broadcasts to all clients.
+
+    This is the cleanest detection — almost never legitimate at high rates.
+    """
+    if not (to_ds and not from_ds):
+        return None
+    if not addr3 or addr3.lower() != "ff:ff:ff:ff:ff:ff":
+        return None
+
+    with state.lock:
+        state.broadcast_reflection_tracker[src_mac].append(timestamp)
+        recent = state.broadcast_reflection_tracker[src_mac]
+        # Count broadcasts in last 60 seconds
+        count = sum(1 for t in recent if timestamp - t < 60)
+
+    # Threshold: >10 per minute is highly anomalous
+    threshold = CONFIG.get("broadcast_reflection_threshold", 10)
+    if count > threshold:
+        return (
+            f"Broadcast reflection attack: {src_mac} sent {count} "
+            f"broadcast-dest data frames in 60s (threshold: {threshold})"
+        )
+    return None
+
+
+def check_mac_spoofing(src_mac: str) -> Optional[str]:
+    """
+    Detect MAC spoofing via sequence number analysis and RSSI fingerprinting.
+    Two physical devices sharing one MAC produce interleaved SN counters
+    with backward jumps and RSSI oscillation.
+
+    NOTE: SN/RSSI tracking is handled by update_seq_tracker() — this
+    function only reads the tracker, never writes to it.
+    """
+    with state.lock:
+        tracker = state.mac_seq_tracker.get(src_mac)
+        if not tracker:
+            return None
+
+        reasons = []
+
+        # Need sustained anomalies to trigger (avoid false positives)
+        sn_threshold = CONFIG.get("mac_spoof_sn_threshold", 5)
+        rssi_threshold = CONFIG.get("mac_spoof_rssi_threshold", 5)
+
+        sn_anomalies = tracker.get("anomalies", 0)
+        rssi_jumps = tracker.get("rssi_jumps", 0)
+
+        if sn_anomalies >= sn_threshold:
+            reasons.append(f"SN backward jumps: {sn_anomalies}")
+        if rssi_jumps >= rssi_threshold:
+            reasons.append(f"RSSI jumps >15dBm: {rssi_jumps}")
+
+        # Check cross-BSSID presence
+        bssid_count = len(state.mac_bssid_map.get(src_mac, set()))
+        if bssid_count > 1:
+            reasons.append(f"present on {bssid_count} BSSIDs simultaneously")
+
+    if len(reasons) >= 2:  # Need at least 2 independent indicators
+        return f"MAC spoofing detected ({src_mac}): {'; '.join(reasons)}"
+    return None
+
+
+def check_mesh_beacon(bssid: str, pkt) -> Optional[str]:
+    """
+    Detect unauthorized mesh networks via beacon IEs:
+    - Mesh Configuration (Element ID 113)
+    - Mesh ID (Element ID 114)
+    """
+    elt = pkt.getlayer(Dot11Elt)
+    mesh_config = False
+    mesh_id = None
+    mesh_id_hidden = False
+
+    while elt:
+        eid = elt.ID if hasattr(elt, "ID") else -1
+        info = elt.info if hasattr(elt, "info") else b""
+
+        if eid == 113:  # Mesh Configuration
+            mesh_config = True
+        elif eid == 114:  # Mesh ID
+            if len(info) == 0:
+                mesh_id_hidden = True
+                mesh_id = "(hidden)"
+            else:
+                mesh_id = info.decode('utf-8', errors='replace')
+
+        next_elt = elt.payload
+        elt = next_elt.getlayer(Dot11Elt) if hasattr(next_elt, 'getlayer') else None
+
+    if mesh_config:
+        with state.lock:
+            is_authorized = bssid in state.authorized_devices
+            state.mesh_beacons[bssid] = {
+                "mesh_config": True,
+                "mesh_id": mesh_id or "",
+                "hidden": mesh_id_hidden,
+            }
+
+        if not is_authorized:
+            hidden_str = " (hidden mesh ID)" if mesh_id_hidden else f" mesh_id='{mesh_id}'"
+            return f"802.11s mesh beacon from {bssid}{hidden_str}"
+    return None
+
+
+def check_mesh_action_frame(src_mac: str, dst_mac: str,
+                            category: int, timestamp: float) -> Optional[str]:
+    """
+    Detect mesh-specific action frames:
+    Category 13 = Mesh path selection (HWMP)
+    Category 14 = Multihop
+    Category 15 = Self-Protected (mesh peering)
+    """
+    if category not in (13, 14, 15):
+        return None
+
+    cat_names = {13: "Mesh Path Selection", 14: "Multihop", 15: "Self-Protected (Peering)"}
+
+    with state.lock:
+        state.mesh_action_sources[src_mac].add(category)
+        is_authorized = src_mac in state.authorized_devices
+
+    if not is_authorized:
+        return (
+            f"Mesh action frame from {src_mac}: "
+            f"Category {category} ({cat_names.get(category, 'Unknown')})"
+        )
+    return None
+
+
 def track_bss_color(bssid: str, color: int):
     """Track BSS color assignments; collisions may indicate spoofing."""
     if color == 0:
         return
+    collision_bssids = None
     with state.lock:
         state.bss_colors[color].add(bssid)
         if len(state.bss_colors[color]) > 1:
-            for b in state.bss_colors[color]:
-                state.emit_alert(
-                    "BSS_COLOR_COLLISION", b, "MEDIUM",
-                    f"Color {color} shared by {state.bss_colors[color]}",
-                    cooldown=120.0,
-                )
+            collision_bssids = set(state.bss_colors[color])  # snapshot
 
-# ── Discovery Scan (#5/#6) ────────────────────────────────────────
-
-def run_discovery_scan(interface: str = None, band: str = "all",
-                       dwell_ms: int = 150):
-    """
-    Full-spectrum discovery sweep across all channels (including 6 GHz).
-    Dwells briefly on each channel to catch hidden/quiet devices.
-    Called periodically and on-demand via API.
-    """
-    from analysis import get_discovery_channels
-
-    if not interface:
-        interface = CONFIG.get("wifi_interface", "wlan0")
-
-    channels = get_discovery_channels(band)
-    logger.info(f"Discovery scan: {len(channels)} channels ({band}), "
-                f"dwell={dwell_ms}ms on {interface}")
-
-    state.last_discovery_scan = time.time()
-    original_channel = state.current_channel
-
-    for ch in channels:
-        if state.shutdown.is_set():
-            break
-
-        try:
-            # Set channel via iw (Linux)
-            import subprocess
-            freq = get_frequency_from_channel(ch)
-            # Use iw to set frequency directly (works for 6 GHz)
-            result = subprocess.run(
-                ["iw", "dev", interface, "set", "freq", str(freq)],
-                capture_output=True, timeout=2,
+    # Emit alerts OUTSIDE the lock to avoid deadlock (emit_alert acquires state.lock)
+    if collision_bssids:
+        for b in collision_bssids:
+            state.emit_alert(
+                "BSS_COLOR_COLLISION", b, "MEDIUM",
+                f"Color {color} shared by {collision_bssids}",
+                cooldown=120.0,
             )
-            if result.returncode != 0:
-                # Fallback to channel number
-                subprocess.run(
-                    ["iw", "dev", interface, "set", "channel", str(ch)],
-                    capture_output=True, timeout=2,
-                )
-            state.current_channel = ch
-            time.sleep(dwell_ms / 1000.0)
-        except Exception as e:
-            logger.debug(f"Discovery scan: failed to set channel {ch}: {e}")
-            continue
 
-    # Restore original channel
-    try:
-        import subprocess
-        subprocess.run(
-            ["iw", "dev", interface, "set", "channel", str(original_channel)],
-            capture_output=True, timeout=2,
-        )
-        state.current_channel = original_channel
-    except Exception:
-        pass
-
-    logger.info(f"Discovery scan complete: swept {len(channels)} channels")
-    return {"channels_scanned": len(channels), "band": band}
+# NOTE: run_discovery_scan() lives in wifi_handler.py (single canonical location)

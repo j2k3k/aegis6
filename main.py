@@ -288,7 +288,7 @@ def main():
         from btrpa_bridge import BtrpaBridge
         bridge = BtrpaBridge()
         state.btrpa_bridge = bridge
-        irk_count = len(bridge.irk_store)
+        irk_count = len(bridge.irks)
         if irk_count:
             logger.info(f"btrpa-scan bridge: {irk_count} IRKs loaded")
         else:
@@ -354,6 +354,12 @@ def main():
             "status": "down",
             "reason": str(e),
         }
+
+    # ── Load known gateway MACs from config ───────────────────────
+    gw_macs = CONFIG.get("known_gateway_macs", [])
+    if gw_macs:
+        state.known_gateways = set(m.lower() for m in gw_macs)
+        logger.info(f"Loaded {len(state.known_gateways)} known gateway MACs")
 
     # ── Initialize AI Agent (optional — btrpa pattern) ───────────
     try:

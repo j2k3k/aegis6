@@ -111,7 +111,7 @@ class CorrelationEngine:
             for j in range(i + 1, len(bssids)):
                 a, b = vectors[bssids[i]], vectors[bssids[j]]
                 norm = np.linalg.norm(a) * np.linalg.norm(b)
-                if norm > 0:
+                if norm > 1e-10:
                     corr = float(np.dot(a, b) / norm)
                     if corr >= threshold:
                         correlations[(bssids[i], bssids[j])] = corr

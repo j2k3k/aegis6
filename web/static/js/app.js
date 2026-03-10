@@ -210,6 +210,27 @@ function connectSSE() {
     renderNotes();
   });
 
+  // ── P2P Sessions ──
+  es.addEventListener("p2p_sessions", (e) => {
+    const sessions = JSON.parse(e.data);
+    const el = $("p2p-list");
+    if (!el) return;
+    if (!sessions || !sessions.length) {
+      el.innerHTML = '<div class="text-muted text-sm" style="padding:4px 8px">No P2P sessions</div>';
+      return;
+    }
+    el.innerHTML = sessions
+      .map(
+        (s) =>
+          '<div style="padding:4px 8px;border-bottom:1px solid var(--border)">' +
+          '<span class="mono text-xs">' + escapeHtml(s.device_a) + "</span>" +
+          ' ↔ <span class="mono text-xs">' + escapeHtml(s.device_b) + "</span>" +
+          '<br><span class="text-muted text-xs">' + escapeHtml(s.action_type || "") +
+          (s.duration_sec ? " — " + s.duration_sec + "s" : "") + "</span></div>",
+      )
+      .join("");
+  });
+
   // ── Agent Findings ──
   es.addEventListener("agent_findings", (e) => {
     const findings = JSON.parse(e.data);
@@ -357,7 +378,9 @@ function showTab(name, btnEl) {
 //  CHART
 // ═══════════════════════════════════════════════════════════
 function initChart() {
-  chartCtx = $("chart").getContext("2d");
+  const canvas = $("chart");
+  if (!canvas) return;
+  chartCtx = canvas.getContext("2d");
 }
 
 function drawChart() {
@@ -649,6 +672,13 @@ async function downloadOUI() {
 // ═══════════════════════════════════════════════════════════
 //  ACTIONS
 // ═══════════════════════════════════════════════════════════
+async function clearOldData() {
+  const res = await safeFetch("/api/cleanup", { method: "POST" });
+  if (res && res.status === "ok") {
+    console.log("[Aegis-6] Old data cleared");
+  }
+}
+
 async function auth(bssid) {
   await safeFetch("/api/authorize", {
     method: "POST",
@@ -852,19 +882,8 @@ setInterval(() => {
 }, 5000);
 
 // ═══════════════════════════════════════════════════════════
-//  MISSING FUNCTIONS — add these to app.js
-//  (anywhere before the INIT section at the bottom)
+//  ADDITIONAL FUNCTIONS
 // ═══════════════════════════════════════════════════════════
-
-// ── Dropdown Toggle (Tools menu) ─────────────────────────
-function toggleDropdown(id) {
-  const menu = $(id);
-  if (!menu) return;
-  document.querySelectorAll(".dropdown-menu").forEach((m) => {
-    if (m.id !== id) m.classList.remove("show");
-  });
-  menu.classList.toggle("show");
-}
 
 // ── PCAP Recording ───────────────────────────────────────
 async function togglePcap() {
@@ -935,13 +954,77 @@ function updateWizardStep() {
 }
 
 function wizardNext() {
+  if (wizardStep >= 3) return;
   wizardStep++;
   updateWizardStep();
+  if (wizardStep === 2) loadWizardAntennas();
+  if (wizardStep === 3) loadWizardSummary();
 }
 
 function wizardPrev() {
   if (wizardStep > 1) wizardStep--;
   updateWizardStep();
+}
+
+async function loadWizardAntennas() {
+  const el = $("wizard-ant-list");
+  if (!el) return;
+  el.innerHTML = '<div class="text-muted text-sm">Loading antenna profiles...</div>';
+  const profiles = await safeFetch("/api/antenna/profiles");
+  if (!profiles || !profiles.length) {
+    el.innerHTML = '<div class="text-muted text-sm">No antenna profiles found. Default will be used.</div>';
+    return;
+  }
+  const active = await safeFetch("/api/antenna/active");
+  const activeName = active ? active.name : "";
+  let html = "";
+  profiles.forEach((p) => {
+    const sel = p.name === activeName ? " selected" : "";
+    html +=
+      '<div class="wizard-hw-item' + sel + '" onclick="selectAntenna(\'' +
+      escapeHtml(p.name) + '\')" style="cursor:pointer"><span>' +
+      escapeHtml(p.name) + " — " + escapeHtml(p.description || "") +
+      '</span><span class="tag ' + (sel ? "tag-success" : "tag-muted") + '">' +
+      (sel ? "Active" : "Select") + "</span></div>";
+  });
+  el.innerHTML = html;
+}
+
+async function selectAntenna(name) {
+  await safeFetch("/api/antenna/set", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ profile: name }) });
+  await loadWizardAntennas();
+}
+
+function loadWizardSummary() {
+  const el = $("wizard-summary");
+  if (!el) return;
+  let html = '<div class="text-sm">';
+  if (wizardHW) {
+    const wifiCount = wizardHW.wifi ? wizardHW.wifi.length : 0;
+    const bleCount = wizardHW.ble ? wizardHW.ble.length : 0;
+    const hasGps = wizardHW.gps ? "Yes" : "No";
+    html += "<p>WiFi adapters: <b>" + wifiCount + "</b></p>";
+    html += "<p>BLE adapters: <b>" + bleCount + "</b></p>";
+    html += "<p>GPS: <b>" + hasGps + "</b></p>";
+  }
+  html += "<p>Click <b>Configure</b> to auto-configure interfaces and start monitoring.</p></div>";
+  el.innerHTML = html;
+}
+
+async function wizardAutoSetup() {
+  const btn = $("wizard-go-btn");
+  const result = $("wizard-result");
+  if (btn) btn.disabled = true;
+  if (result) result.innerHTML = '<div class="text-muted text-sm">Configuring...</div>';
+  const data = await safeFetch("/api/hardware/auto_setup", { method: "POST" });
+  if (data && data.success !== false) {
+    if (result) result.innerHTML = '<div class="tag tag-success">Setup complete! Monitoring will begin shortly.</div>';
+    setTimeout(closeWizard, 2000);
+  } else {
+    const msg = data && data.error ? data.error : "Auto-setup failed";
+    if (result) result.innerHTML = '<div class="tag tag-warn">' + escapeHtml(msg) + "</div>";
+  }
+  if (btn) btn.disabled = false;
 }
 
 async function detectHardware() {
@@ -1007,17 +1090,19 @@ async function loadHardware() {
   }
 
   // Antenna profiles
-  const ant = await safeFetch("/api/hardware/antenna");
-  if (ant && ant.profiles) {
-    antenna.innerHTML = ant.profiles
+  const antProfiles = await safeFetch("/api/antenna/profiles");
+  if (antProfiles && antProfiles.length) {
+    const activeData = await safeFetch("/api/antenna/active");
+    const activeName = activeData ? activeData.name : "";
+    antenna.innerHTML = antProfiles
       .map(
         (p) =>
-          '<div class="ant-profile' + (p.active ? " active" : "") +
+          '<div class="ant-profile' + (p.name === activeName ? " active" : "") +
           '" onclick="setAntenna(\'' + escapeHtml(p.name) + "')\">" +
           '<div><span class="ant-name">' + escapeHtml(p.name) +
-          '</span><br><span class="ant-meta">' + p.gain_dbi +
-          " dBi — " + escapeHtml(p.type) + "</span></div>" +
-          (p.active ? '<span class="tag tag-success">Active</span>' : "") +
+          '</span><br><span class="ant-meta">' + (p.gain_dbi || "") +
+          " dBi — " + escapeHtml(p.type || p.description || "") + "</span></div>" +
+          (p.name === activeName ? '<span class="tag tag-success">Active</span>' : "") +
           "</div>",
       )
       .join("");
@@ -1036,10 +1121,10 @@ async function loadHardware() {
 }
 
 async function setAntenna(name) {
-  await safeFetch("/api/hardware/antenna/set", {
+  await safeFetch("/api/antenna/set", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name }),
+    body: JSON.stringify({ profile: name }),
   });
   loadHardware();
 }

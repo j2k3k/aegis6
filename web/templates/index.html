@@ -115,7 +115,7 @@
           <button onclick="openChainsModal()"><svg class="icon icon-sm"><use href="#i-link"/></svg> Chain Detection</button>
           <hr>
           <button onclick="toggleAuthFilter()">Toggle Auth Filter</button>
-          <button onclick="fetch('/api/cleanup')">Clear Old Data</button>
+          <button onclick="clearOldData()">Clear Old Data</button>
           <button onclick="location.href='/api/export/csv'">Export CSV</button>
           <button onclick="downloadPcap()">Download PCAP</button>
           <button onclick="generateReport()">Generate Report</button>
@@ -477,29 +477,29 @@
         <div class="step" id="wiz-p2"></div>
         <div class="step" id="wiz-p3"></div>
       </div>
-      <div class="wizard-step active" id="wiz-step-1">
+      <div class="wizard-step active" data-step="1">
         <h3>Hardware Detection</h3>
-        <div id="wiz-hw-list"><div class="text-muted text-sm">Detecting hardware...</div></div>
+        <div id="wizard-hw-list"><div class="text-muted text-sm">Detecting hardware...</div></div>
         <div class="mt-16" style="text-align:right">
-          <button class="btn" onclick="wizardNext(2)">Next &rarr;</button>
+          <button class="btn" onclick="wizardNext()">Next &rarr;</button>
         </div>
       </div>
-      <div class="wizard-step" id="wiz-step-2">
+      <div class="wizard-step" data-step="2">
         <h3>Antenna Profile</h3>
-        <div id="wiz-ant-list"></div>
+        <div id="wizard-ant-list"></div>
         <div class="mt-16" style="text-align:right">
-          <button class="btn btn-ghost" onclick="wizardNext(1)">&larr; Back</button>
-          <button class="btn" onclick="wizardNext(3)">Next &rarr;</button>
+          <button class="btn btn-ghost" onclick="wizardPrev()">&larr; Back</button>
+          <button class="btn" onclick="wizardNext()">Next &rarr;</button>
         </div>
       </div>
-      <div class="wizard-step" id="wiz-step-3">
+      <div class="wizard-step" data-step="3">
         <h3>Auto-Configure</h3>
-        <div id="wiz-summary"></div>
+        <div id="wizard-summary"></div>
         <div class="mt-16" style="text-align:right">
-          <button class="btn btn-ghost" onclick="wizardNext(2)">&larr; Back</button>
-          <button class="btn btn-accent" id="wiz-go-btn" onclick="wizardAutoSetup()">Configure</button>
+          <button class="btn btn-ghost" onclick="wizardPrev()">&larr; Back</button>
+          <button class="btn btn-accent" id="wizard-go-btn" onclick="wizardAutoSetup()">Configure</button>
         </div>
-        <div id="wiz-result"></div>
+        <div id="wizard-result"></div>
       </div>
     </div>
   </div>

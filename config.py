@@ -122,6 +122,15 @@ DEFAULTS = {
     "rogue_mesh_score_threshold": 50,  # minimum score to trigger ROGUE_MESH
     "shared_probe_min_devices": 3,     # min devices probing same SSID to alert
     "unassociated_data_min_age": 30,   # seconds before flagging unassociated device
+
+    # AirSnitch attack detection thresholds
+    "broadcast_reflection_threshold": 10,   # max broadcast-dest frames/min before alert
+    "mac_spoof_sn_threshold": 5,            # SN backward jumps to confirm spoofing
+    "mac_spoof_rssi_threshold": 5,          # RSSI jumps >15dBm to confirm spoofing
+    "gtk_abuse_rate_multiplier": 3.0,       # broadcast rate multiplier vs baseline
+    "port_steal_burst_threshold": 100,      # ToDS frames in 2s for port stealing
+    "gateway_bounce_correlation_window": 0.005,  # 5ms RTT for local bounce detection
+    "known_gateway_macs": [],               # manually configured gateway MACs
 }
 
 

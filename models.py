@@ -125,6 +125,16 @@ class DeviceState:
     
     wds_peers: Set[str] = field(default_factory=set)  # WDS/4-addr frame peers (mesh indicator)
 
+    # ── WiFi 6 fields ────────────────────────────────────────
+    twt_info: dict = field(default_factory=dict)
+    bss_color: int = 0
+
+    # NOTE: AirSnitch SN/RSSI/BSSID/broadcast/mesh tracking is done in
+    # centralized state dicts (state.mac_seq_tracker, state.mac_bssid_map,
+    # state.broadcast_reflection_tracker, state.mesh_beacons), NOT here.
+    # This avoids stale per-device fields and keeps trackers keyed by
+    # client MAC (addr2) rather than AP BSSID.
+
 # ═══════════════════════════════════════════════════════════════════
 #  BLE Device
 # ═══════════════════════════════════════════════════════════════════

@@ -119,6 +119,7 @@ def _try_serial_gps() -> bool:
     speed_kt = 0.0
     heading = 0.0
 
+    ser = None
     try:
         ser = serial.Serial(port, 9600, timeout=2)
 
@@ -181,7 +182,6 @@ def _try_serial_gps() -> bool:
                     state.gps_track.append(tp)
                     last_track = now
 
-        ser.close()
         return True
 
     except serial.SerialException as e:
@@ -190,6 +190,12 @@ def _try_serial_gps() -> bool:
     except Exception as e:
         logger.error(f"GPS serial fallback error: {e}")
         return False
+    finally:
+        if ser is not None:
+            try:
+                ser.close()
+            except Exception:
+                pass
 
 
 # ═══════════════════════════════════════════════════════════════════

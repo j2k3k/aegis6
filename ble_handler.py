@@ -13,6 +13,7 @@ https://github.com/HackingDave/btrpa-scan
 Install: pip install bleak
 """
 
+import re
 import time
 import asyncio
 import logging
@@ -268,12 +269,10 @@ def _fallback_hci_scanner():
                             mac = ":".join(f"{b:02X}" for b in reversed(addr_bytes))
                             data_len = pkt_data[offset + 8] if offset + 8 < len(pkt_data) else 0
                             rssi_offset = offset + 9 + data_len
-                            rssi = (pkt_data[rssi_offset] - 256
-                                    if rssi_offset < len(pkt_data)
-                                       and pkt_data[rssi_offset] > 127
-                                    else pkt_data[rssi_offset]
-                                    if rssi_offset < len(pkt_data)
-                                    else -100)
+                            if rssi_offset < len(pkt_data):
+                                rssi = pkt_data[rssi_offset] - 256 if pkt_data[rssi_offset] > 127 else pkt_data[rssi_offset]
+                            else:
+                                rssi = -100
 
                             gps = get_gps()
                             now = time.time()

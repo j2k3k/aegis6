@@ -325,6 +325,11 @@ def db_batch_writer():
                         a.anomaly_type, a.severity, a.details
                     ) for a in alerts_batch]
                 )
+                # Push to recent_alerts so rules engine dedup, gateway bounce
+                # escalation, and risk scoring can see real-time alerts
+                with state.lock:
+                    for a in alerts_batch:
+                        state.recent_alerts.append(a)
                 alerts_batch.clear()
 
         except Exception as e:
@@ -432,13 +437,14 @@ def memory_pruner():
                     del state.device_history[b]
                     pruned += 1
 
-                # ── Prune deauth_tracker ─────────────────────────
+                # ── Prune deauth entries from device_history ────
+                # check_deauth_flood() stores entries as "deauth_{bssid}"
                 stale_deauth = [
-                    b for b, (cnt, ws) in state.deauth_tracker.items()
-                    if now - ws > MAX_DEAUTH_AGE
+                    k for k, dev in state.device_history.items()
+                    if k.startswith("deauth_") and now - dev.last_seen > MAX_DEAUTH_AGE
                 ]
-                for b in stale_deauth:
-                    del state.deauth_tracker[b]
+                for k in stale_deauth:
+                    del state.device_history[k]
                     pruned += 1
 
                 # ── Prune probe_tracker ──────────────────────────
@@ -465,6 +471,86 @@ def memory_pruner():
                 for mac in stale_ble:
                     del state.ble_devices[mac]
                     pruned += 1
+
+                # ── Prune AirSnitch tracking state ────────────────
+                MAX_TRACKER_SIZE = 1000
+                MAX_TRACKER_AGE = 600  # 10 minutes
+
+                # mac_seq_tracker: prune stale entries
+                stale_seq = [
+                    mac for mac, t in state.mac_seq_tracker.items()
+                    if now - t.get("last_time", 0) > MAX_TRACKER_AGE
+                ]
+                for mac in stale_seq:
+                    del state.mac_seq_tracker[mac]
+                    pruned += 1
+
+                # mac_bssid_map: prune MACs no longer in device_history
+                stale_bssid_map = [
+                    mac for mac in state.mac_bssid_map
+                    if mac not in state.device_history
+                    and mac not in state.mac_seq_tracker
+                ]
+                for mac in stale_bssid_map[:200]:
+                    del state.mac_bssid_map[mac]
+                    pruned += 1
+
+                # tods_burst_tracker: prune old entries
+                stale_burst = [
+                    mac for mac, dq in state.tods_burst_tracker.items()
+                    if not dq or (now - max(dq) > MAX_DEAUTH_AGE)
+                ]
+                for mac in stale_burst:
+                    del state.tods_burst_tracker[mac]
+                    pruned += 1
+
+                # broadcast_reflection_tracker: prune old entries
+                stale_bcast = [
+                    mac for mac, dq in state.broadcast_reflection_tracker.items()
+                    if not dq or (now - max(dq) > MAX_DEAUTH_AGE)
+                ]
+                for mac in stale_bcast:
+                    del state.broadcast_reflection_tracker[mac]
+                    pruned += 1
+
+                # ap_broadcast_rate / ap_rssi_baseline / ap_broadcast_baseline:
+                # prune APs no longer tracked
+                for tracker_dict in (state.ap_broadcast_rate,
+                                     state.ap_rssi_baseline,
+                                     state.ap_broadcast_baseline):
+                    stale_ap = [
+                        b for b in tracker_dict
+                        if b not in state.device_history
+                    ]
+                    for b in stale_ap:
+                        del tracker_dict[b]
+                        pruned += 1
+
+                # mesh_beacons / mesh_action_sources: cap size
+                if len(state.mesh_beacons) > MAX_TRACKER_SIZE:
+                    excess = list(state.mesh_beacons.keys())[
+                        :len(state.mesh_beacons) - MAX_TRACKER_SIZE
+                    ]
+                    for k in excess:
+                        del state.mesh_beacons[k]
+                        pruned += 1
+
+                if len(state.mesh_action_sources) > MAX_TRACKER_SIZE:
+                    excess = list(state.mesh_action_sources.keys())[
+                        :len(state.mesh_action_sources) - MAX_TRACKER_SIZE
+                    ]
+                    for k in excess:
+                        del state.mesh_action_sources[k]
+                        pruned += 1
+
+                # gateway_to_ds_events: already a deque(maxlen=1000), self-pruning
+
+            # Prune wifi_handler alert throttle cache (outside state.lock)
+            try:
+                from wifi_handler import prune_airsnitch_throttle_cache
+                prune_airsnitch_throttle_cache(now)
+            except ImportError:
+                pass
 
             if pruned:
                 logger.debug(f"Memory pruner: removed {pruned} stale entries")

@@ -136,6 +136,30 @@ class GlobalState:
         self.last_discovery_scan: float = 0.0
         self.discovery_scan_interval: float = 300.0  # 5 min default
 
+        # ── AirSnitch attack detection state ─────────────────────
+        # MAC → set of BSSIDs (for port stealing: same MAC on multiple BSSIDs)
+        self.mac_bssid_map: Dict[str, Set[str]] = defaultdict(set)
+        # MAC → {"last_seq": int, "last_rssi": int, "last_time": float, "anomalies": int}
+        self.mac_seq_tracker: Dict[str, Dict] = {}
+        # BSSID → deque of (timestamp, seq_num) for AP broadcast SN stream
+        self.ap_broadcast_baseline: Dict[str, deque] = defaultdict(lambda: deque(maxlen=200))
+        # BSSID → deque of timestamps for AP broadcast frame rate baseline
+        self.ap_broadcast_rate: Dict[str, deque] = defaultdict(lambda: deque(maxlen=500))
+        # BSSID → deque of RSSI values for AP RSSI baseline
+        self.ap_rssi_baseline: Dict[str, deque] = defaultdict(lambda: deque(maxlen=100))
+        # Gateway bounce tracking: (client_mac, timestamp) → pending correlation
+        self.gateway_to_ds_events: deque = deque(maxlen=1000)
+        # client_mac → deque of timestamps for broadcast-dest data frames (ToDS=1, addr3=bcast)
+        self.broadcast_reflection_tracker: Dict[str, deque] = defaultdict(lambda: deque(maxlen=100))
+        # MAC → deque of (timestamp, frame_count) for rapid ToDS burst detection
+        self.tods_burst_tracker: Dict[str, deque] = defaultdict(lambda: deque(maxlen=500))
+        # Known gateway MACs (auto-detected from ARP or configured)
+        self.known_gateways: Set[str] = set()
+        # Mesh beacon detection: BSSID → {"mesh_config": bool, "mesh_id": str}
+        self.mesh_beacons: Dict[str, Dict] = {}
+        # Mesh action frame tracking: src_mac → set of category IDs seen
+        self.mesh_action_sources: Dict[str, Set[int]] = defaultdict(set)
+
     # ── Alert helper ─────────────────────────────────────────────
 
     def emit_alert(self, anomaly_type: str, bssid: str, severity: str,
@@ -154,16 +178,16 @@ class GlobalState:
                 return  # Still in cooldown
             self._alert_cooldowns[key] = now
 
-        alert = AlertRecord(
-            timestamp=now,
-            bssid=bssid,
-            anomaly_type=anomaly_type,
-            severity=severity,
-            details=details,
-        )
-        self.alert_queue.put(alert)
-        # FIX #1: deque(maxlen=500) auto-evicts — no manual trim.
-        self.recent_alerts.append(alert)
+            alert = AlertRecord(
+                timestamp=now,
+                bssid=bssid,
+                anomaly_type=anomaly_type,
+                severity=severity,
+                details=details,
+            )
+            self.alert_queue.put(alert)
+            # deque(maxlen=500) auto-evicts — no manual trim.
+            self.recent_alerts.append(alert)
 
         # ── Fire registered callbacks ────────────────────────
         for cb in self._alert_callbacks:

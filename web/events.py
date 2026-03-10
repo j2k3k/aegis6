@@ -13,7 +13,7 @@ from flask import Response, request
 
 from state import state
 from system_control import get_system_status
-from database import get_read_connection, db_read
+from database import db_read
 from oui import get_vendor
 from risk_scoring import score_all_devices
 
@@ -34,6 +34,7 @@ INTERVALS = {
     "services": 10.0,
     "notes": 10.0,
     "agent_findings": 15.0,
+    "p2p_sessions": 5.0,
 }
 
 
@@ -142,6 +143,10 @@ def start_emitter():
                     _emit_agent_findings()
                     last["agent_findings"] = now
 
+                if now - last["p2p_sessions"] >= INTERVALS["p2p_sessions"]:
+                    _emit_p2p_sessions()
+                    last["p2p_sessions"] = now
+
             except Exception as e:
                 logger.error(f"Emitter error: {e}")
 
@@ -229,11 +234,10 @@ def _emit_ble():
 def _emit_alerts():
     """Push recent alerts."""
     try:
-        con = get_read_connection()
-        rows = con.execute(
+        rows = db_read(
             "SELECT timestamp, bssid, anomaly_type, severity, details "
             "FROM alerts ORDER BY timestamp DESC LIMIT 30"
-        ).fetchall()
+        )
         alerts = [{
             "timestamp": str(r[0]), "bssid": r[1],
             "anomaly_type": r[2], "severity": r[3],
@@ -247,11 +251,10 @@ def _emit_alerts():
 def _emit_signals():
     """Push signal chart data."""
     try:
-        con = get_read_connection()
-        rows = con.execute(
+        rows = db_read(
             "SELECT timestamp, signal_dbm, jitter_ms "
             "FROM signals ORDER BY timestamp DESC LIMIT 100"
-        ).fetchall()
+        )
         data = [{
             "timestamp": str(r[0]),
             "signal_dbm": r[1],
@@ -326,3 +329,19 @@ def _emit_agent_findings():
             _broadcast("agent_findings", findings)
     except Exception as e:
         logger.debug(f"Agent findings emit error: {e}")
+
+
+def _emit_p2p_sessions():
+    """Push P2P session data."""
+    try:
+        rows = db_read(
+            "SELECT timestamp, device_a, device_b, action_type, duration_sec "
+            "FROM p2p_sessions ORDER BY timestamp DESC LIMIT 50"
+        )
+        sessions = [{
+            "timestamp": str(r[0]), "device_a": r[1], "device_b": r[2],
+            "action_type": r[3], "duration_sec": r[4],
+        } for r in rows]
+        _broadcast("p2p_sessions", sessions)
+    except Exception as e:
+        logger.debug(f"P2P sessions emit error: {e}")

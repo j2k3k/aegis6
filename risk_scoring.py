@@ -70,7 +70,7 @@ def _score_alerts(bssid: str) -> Tuple[int, str]:
     reasons = []
     with state.lock:
         for alert in state.recent_alerts:
-            if alert.bssid == bssid or bssid in alert.bssid:
+            if alert.bssid == bssid:
                 if alert.severity == "CRITICAL":
                     points += 30
                     reasons.append(f"CRITICAL: {alert.anomaly_type}")
@@ -82,6 +82,7 @@ def _score_alerts(bssid: str) -> Tuple[int, str]:
                     reasons.append(f"MEDIUM: {alert.anomaly_type}")
                 elif alert.severity == "LOW":
                     points += 3
+                    reasons.append(f"LOW: {alert.anomaly_type}")
     # Cap alert score at 50
     points = min(points, 50)
     reason = "; ".join(reasons[:3]) if reasons else ""
@@ -142,6 +143,87 @@ def _score_unauthorized(bssid: str) -> Tuple[int, str]:
     return 0, ""
 
 
+# ── AirSnitch Attack Scoring ─────────────────────────────────────
+
+def _score_mac_spoofing(bssid: str) -> Tuple[int, str]:
+    """Score based on SN/RSSI anomalies indicating MAC spoofing."""
+    with state.lock:
+        tracker = state.mac_seq_tracker.get(bssid)
+        if not tracker:
+            # Also check if this BSSID appears in mac_bssid_map values
+            for mac, bssids in state.mac_bssid_map.items():
+                if bssid in bssids:
+                    tracker = state.mac_seq_tracker.get(mac)
+                    if tracker:
+                        break
+        if not tracker:
+            return 0, ""
+
+        sn_count = tracker.get("anomalies", 0)
+        rssi_count = tracker.get("rssi_jumps", 0)
+
+    if sn_count >= 10 or rssi_count >= 10:
+        return 25, f"MAC spoofing: {sn_count} SN anomalies, {rssi_count} RSSI jumps"
+    if sn_count >= 5 or rssi_count >= 5:
+        return 15, f"Possible MAC spoofing: {sn_count} SN anomalies, {rssi_count} RSSI jumps"
+    return 0, ""
+
+
+def _score_port_stealing(bssid: str) -> Tuple[int, str]:
+    """Score based on MAC appearing on multiple BSSIDs."""
+    with state.lock:
+        # Direct check
+        bssid_set = state.mac_bssid_map.get(bssid, set())
+        if len(bssid_set) > 1:
+            return 20, f"Port stealing: MAC on {len(bssid_set)} BSSIDs"
+        # Indirect: check if any tracked MAC is associated with this BSSID
+        for mac, bssids in state.mac_bssid_map.items():
+            if bssid in bssids and len(bssids) > 1:
+                return 15, f"Port stealing: {mac} seen on {len(bssids)} BSSIDs including this one"
+    return 0, ""
+
+
+def _score_isolation_bypass(bssid: str) -> Tuple[int, str]:
+    """Score GTK abuse, broadcast reflection, gateway bounce indicators."""
+    points = 0
+    reasons = []
+
+    with state.lock:
+        # GTK abuse: elevated broadcast rate from this BSSID
+        rate_history = state.ap_broadcast_rate.get(bssid)
+        if rate_history:
+            now = time.time()
+            recent = sum(1 for t in rate_history if now - t < 10)
+            if recent > 30:
+                points += 20
+                reasons.append(f"GTK abuse: {recent} broadcast frames in 10s")
+
+        # Broadcast reflection
+        refl = state.broadcast_reflection_tracker.get(bssid)
+        if refl:
+            now = time.time()
+            recent = sum(1 for t in refl if now - t < 60)
+            if recent >= CONFIG.get("broadcast_reflection_threshold", 10):
+                points += 15
+                reasons.append(f"Broadcast reflection: {recent} ToDS→broadcast in 60s")
+
+    points = min(points, 30)
+    return points, "; ".join(reasons) if reasons else ""
+
+
+def _score_mesh_detection(bssid: str) -> Tuple[int, str]:
+    """Score mesh/WDS indicators (rogue mesh network)."""
+    with state.lock:
+        mesh = state.mesh_beacons.get(bssid)
+        if mesh:
+            return 20, f"Mesh beacon: ID={mesh.get('mesh_id', 'unknown')}"
+        # Check mesh action frames from this source
+        actions = state.mesh_action_sources.get(bssid, set())
+        if actions:
+            return 15, f"Mesh action frames: categories {actions}"
+    return 0, ""
+
+
 # ── Main Scoring Function ────────────────────────────────────────
 
 SCORE_FUNCTIONS = [
@@ -157,6 +239,10 @@ SCORE_FUNCTIONS_NO_DEV = [
     _score_alerts,
     _score_chain_involvement,
     _score_p2p,
+    _score_mac_spoofing,
+    _score_port_stealing,
+    _score_isolation_bypass,
+    _score_mesh_detection,
 ]
 
 

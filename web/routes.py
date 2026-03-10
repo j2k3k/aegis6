@@ -4,6 +4,7 @@ All DB reads use read_only connections. All writes go through state.write_queue.
 """
 import os
 import csv
+import math
 import time
 import uuid
 import logging
@@ -51,17 +52,28 @@ def register_routes(app):
                     except StopIteration:
                         pass
 
+                signal_dbm = list(dev.signal_history)[-1] if dev.signal_history else -100
+                # FSPL distance estimate (simplified for 2.4 GHz / 2437 MHz)
+                try:
+                    dist_m = 10 ** ((27.55 - 20 * math.log10(2437) + abs(signal_dbm)) / 20)
+                    dist_ft = round(dist_m * 3.281, 1)
+                except (ValueError, ZeroDivisionError):
+                    dist_ft = None
+
                 devices.append({
                     "bssid": bssid,
                     "ssid": ssid,
-                    "vendor": get_vendor(bssid),
-                    "signal_dbm": list(dev.signal_history)[-1] if dev.signal_history else -100,
+                    "vendor": dev.vendor or get_vendor(bssid),
+                    "signal_dbm": signal_dbm,
+                    "dist_ft": dist_ft,
                     "channel": list(dev.channels_seen)[-1] if dev.channels_seen else 0,
                     "first_seen": dev.first_seen,
                     "last_seen": dev.last_seen,
                     "anomaly_type": getattr(dev, 'last_anomaly', ''),
                     "authorized": bssid in state.authorized_devices,
                     "age_sec": round(now - dev.last_seen, 1),
+                    "he_capable": getattr(dev, 'he_capable', False),
+                    "security": getattr(dev, 'security', 'OPEN'),
                 })
         return jsonify(devices)
 
@@ -113,17 +125,23 @@ def register_routes(app):
     @app.route('/api/ble_devices')
     def api_ble_devices():
         with state.lock:
-            devs = [
-                {
+            devs = []
+            for d in state.ble_devices.values():
+                # BLE path-loss estimate: d = 10^((TX_POWER - RSSI) / (10 * n))
+                # Assume TX_POWER = -59 dBm (1m ref), n = 2.0
+                try:
+                    distance_m = round(10 ** ((-59 - d.rssi) / 20.0), 1)
+                except (ValueError, ZeroDivisionError):
+                    distance_m = None
+                devs.append({
                     "mac": d.mac, "name": d.name, "vendor": d.vendor,
-                    "rssi": d.rssi, "first_seen": d.first_seen,
+                    "rssi": d.rssi, "distance_m": distance_m,
+                    "first_seen": d.first_seen,
                     "last_seen": d.last_seen, "services": d.services[:5],
                     "is_rpa": d.is_rpa,
                     "resolved_identity": d.resolved_identity,
                     "identity_address": d.identity_address,
-                }
-                for d in state.ble_devices.values()
-            ]
+                })
         return jsonify(devs)
 
     @app.route('/api/gps_status')
@@ -529,8 +547,15 @@ def register_routes(app):
     @app.route('/api/export/csv')
     def export_csv():
         con = get_read_connection()
-        rows = con.execute("SELECT * FROM signals").fetchall()
-        cols = [d[0] for d in con.description]
+        try:
+            rows = con.execute("SELECT * FROM signals").fetchall()
+            if not con.description:
+                return jsonify({"error": "No signal data yet"}), 404
+            cols = [d[0] for d in con.description]
+        except Exception as e:
+            return jsonify({"error": f"Database query failed: {e}"}), 500
+        finally:
+            con.close()
 
         capture_dir = os.path.abspath(CONFIG["pcap_dir"])
         os.makedirs(capture_dir, exist_ok=True)
@@ -615,6 +640,16 @@ def register_routes(app):
     @app.route('/api/hardware/auto_setup', methods=['POST'])
     def api_auto_setup():
         return jsonify(run_auto_setup())
+
+    @app.route('/api/setup/detect')
+    def api_setup_detect():
+        """Wizard hardware detection — returns wifi, ble, gps in one call."""
+        result = {
+            "wifi": detect_wifi_adapters(),
+            "ble": detect_ble_interfaces(),
+            "gps": detect_gps_device(),
+        }
+        return jsonify(result)
 
     # ── Antenna Profiles ──────────────────────────────────────────
 
@@ -747,6 +782,75 @@ def register_routes(app):
             "unassociated_data_devices": unassoc,
             "detected_chains": list(state.detected_chains),
         })
+
+    # ── AirSnitch Attack State ───────────────────────────────────
+
+    @app.route('/api/airsnitch/gateways')
+    def api_airsnitch_gateways():
+        """Auto-detected and configured gateway MACs."""
+        with state.lock:
+            return jsonify({
+                "auto_detected": list(state.known_gateways),
+                "configured": CONFIG.get("known_gateway_macs", []),
+            })
+
+    @app.route('/api/airsnitch/mac_bssid_map')
+    def api_airsnitch_mac_bssid():
+        """MACs seen on multiple BSSIDs (port stealing indicator)."""
+        with state.lock:
+            multi = {
+                mac: list(bssids)
+                for mac, bssids in state.mac_bssid_map.items()
+                if len(bssids) > 1
+            }
+        return jsonify(multi)
+
+    @app.route('/api/airsnitch/seq_tracker')
+    def api_airsnitch_seq_tracker():
+        """SN/RSSI anomaly stats for tracked MACs."""
+        with state.lock:
+            result = []
+            for mac, tracker in state.mac_seq_tracker.items():
+                if tracker.get("anomalies", 0) > 0 or tracker.get("rssi_jumps", 0) > 0:
+                    result.append({
+                        "mac": mac,
+                        "sn_anomalies": tracker.get("anomalies", 0),
+                        "rssi_jumps": tracker.get("rssi_jumps", 0),
+                        "last_seq": tracker.get("last_seq", -1),
+                        "last_rssi": tracker.get("last_rssi", -100),
+                    })
+            result.sort(key=lambda r: r["sn_anomalies"] + r["rssi_jumps"], reverse=True)
+        return jsonify(result[:50])
+
+    @app.route('/api/airsnitch/mesh')
+    def api_airsnitch_mesh():
+        """Detected mesh beacons and action frame sources."""
+        with state.lock:
+            beacons = [
+                {"bssid": b, **info}
+                for b, info in state.mesh_beacons.items()
+            ]
+            actions = {
+                mac: list(cats)
+                for mac, cats in state.mesh_action_sources.items()
+            }
+        return jsonify({"mesh_beacons": beacons, "mesh_action_sources": actions})
+
+    @app.route('/api/airsnitch/broadcast_rates')
+    def api_airsnitch_broadcast():
+        """Current broadcast rates per AP (GTK abuse indicator)."""
+        now = time.time()
+        with state.lock:
+            rates = {}
+            for bssid, history in state.ap_broadcast_rate.items():
+                recent_10s = sum(1 for t in history if now - t < 10)
+                recent_60s = sum(1 for t in history if now - t < 60)
+                if recent_60s > 0:
+                    rates[bssid] = {
+                        "frames_10s": recent_10s,
+                        "frames_60s": recent_60s,
+                    }
+        return jsonify(rates)
 
     # ── btrpa-scan Live Scanner + GUI ─────────────────────────────
 

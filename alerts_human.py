@@ -366,6 +366,146 @@ ALERT_INFO = {
             "4. Capture its traffic for analysis."
         ),
     },
+    # ── AirSnitch Client Isolation Bypass Attacks ───────────────
+    "GTK_ABUSE": {
+        "title": "GTK Abuse — Client Isolation Bypass",
+        "icon": "🔴",
+        "summary": (
+            "A device is using the shared Group Temporal Key (GTK) to send "
+            "broadcast-encrypted frames that bypass AP-side client isolation, "
+            "delivering unicast payloads directly to victims over the air."
+        ),
+        "what_it_means": (
+            "802.11 does not cryptographically bind a client's MAC, encryption "
+            "keys, and IP address. An authenticated attacker can craft GTK-encrypted "
+            "frames (Key ID 1/2) with FromDS=1 and a broadcast destination that "
+            "never pass through the AP — so client isolation never fires. This "
+            "enables ARP spoofing, DNS hijacking, and traffic interception between "
+            "isolated clients (AirSnitch/NDSS 2026)."
+        ),
+        "action": (
+            "1. Check the RSSI of suspected frames vs. the AP's known signal baseline.\n"
+            "2. Look for sequence number gaps in the AP's broadcast SN stream.\n"
+            "3. The attacker must be an authenticated client — check association list.\n"
+            "4. Enable 802.11w (MFP) and consider WPA3-SAE to limit exposure.\n"
+            "5. Start PCAP capture for forensic analysis."
+        ),
+    },
+    "PORT_STEALING": {
+        "title": "Port Stealing Attack — CAM Table Poisoning",
+        "icon": "🔴",
+        "summary": (
+            "The same MAC address is appearing on multiple BSSIDs simultaneously, "
+            "with rapid frame bursts suggesting CAM table poisoning to redirect "
+            "another client's traffic."
+        ),
+        "what_it_means": (
+            "The attacker connects to a different BSSID (e.g., guest vs main, or "
+            "2.4GHz vs 5GHz) using a spoofed MAC — either the victim's or the "
+            "gateway's. The AP's internal bridge updates its CAM table, redirecting "
+            "the victim's downlink traffic to the attacker. The attacker must send "
+            "rapid frames (50-200+/s) to maintain the CAM association."
+        ),
+        "action": (
+            "1. Identify both BSSIDs where the MAC appears.\n"
+            "2. Compare RSSI values — two different signal strengths confirm two devices.\n"
+            "3. Check sequence numbers for interleaved counters.\n"
+            "4. The real device can be identified by its established SN counter pattern.\n"
+            "5. Block the spoofed MAC on the second BSSID."
+        ),
+    },
+    "GATEWAY_BOUNCE": {
+        "title": "Gateway Bounce — Layer 3 Isolation Bypass",
+        "icon": "🟠",
+        "summary": (
+            "Time-correlated frame pairs suggest a client is bouncing traffic "
+            "through the gateway to reach another isolated client at Layer 3."
+        ),
+        "what_it_means": (
+            "The attacker sends frames addressed to the gateway MAC (which passes "
+            "the AP's L2 client isolation check), but the encrypted IP payload "
+            "targets another local client. The gateway routes the packet back to "
+            "the victim at Layer 3. This produces sub-5ms correlated ToDS/FromDS "
+            "frame pairs between the attacker, gateway, and victim."
+        ),
+        "action": (
+            "1. Identify the client sending high-rate traffic to the gateway.\n"
+            "2. Check if another client is receiving correlated traffic from the gateway.\n"
+            "3. Enable AP-side 'Proxy ARP' or 'ARP isolation' to prevent local routing.\n"
+            "4. Consider network segmentation with VLANs per client.\n"
+            "5. This attack requires gateway ARP cache knowledge — check for unusual ARP requests."
+        ),
+    },
+    "BROADCAST_REFLECTION": {
+        "title": "Broadcast Reflection Attack",
+        "icon": "🔴",
+        "summary": (
+            "A client is sending data frames with a broadcast destination address "
+            "(addr3=FF:FF:FF:FF:FF:FF), which the AP re-broadcasts to all clients "
+            "via GTK encryption — bypassing client isolation."
+        ),
+        "what_it_means": (
+            "Client isolation typically exempts broadcast/multicast forwarding "
+            "(needed for DHCP, ARP, mDNS). The attacker exploits this by sending "
+            "ToDS=1 frames with addr3=broadcast. The AP re-broadcasts them to all "
+            "associated clients. This is the clearest AirSnitch attack signature — "
+            "clients almost never send broadcast-destination data frames at high rates."
+        ),
+        "action": (
+            "1. This has a near-zero false positive rate — investigate immediately.\n"
+            "2. Identify the sending client MAC.\n"
+            "3. Check if the AP is re-broadcasting (look for matching FromDS broadcast frames).\n"
+            "4. The sending client is the attacker — locate physically.\n"
+            "5. Consider disabling broadcast forwarding on the AP if operationally feasible."
+        ),
+    },
+    "MAC_SPOOFING": {
+        "title": "MAC Address Spoofing Detected",
+        "icon": "🔴",
+        "summary": (
+            "Two physical devices appear to be transmitting with the same MAC "
+            "address, as indicated by sequence number backward jumps and RSSI "
+            "oscillation between two distinct signal levels."
+        ),
+        "what_it_means": (
+            "The 802.11 sequence number is a 12-bit counter (0-4095) maintained "
+            "by the transmitter's firmware. Two devices sharing one MAC produce "
+            "interleaved, non-monotonic sequence numbers with frequent backward "
+            "jumps. Combined with RSSI jumps >15dBm (indicating different physical "
+            "positions), this confirms MAC spoofing with near-zero false positive rates."
+        ),
+        "action": (
+            "1. Compare RSSI values — the two signal levels correspond to two physical locations.\n"
+            "2. The original device has the established SN counter pattern.\n"
+            "3. Check which BSSIDs the MAC appears on.\n"
+            "4. Use directional antenna to locate both transmitters.\n"
+            "5. This often precedes port stealing or traffic interception attacks."
+        ),
+    },
+    "MESH_BEACON": {
+        "title": "Unauthorized 802.11s Mesh Network",
+        "icon": "🔴",
+        "summary": (
+            "An unauthorized device is broadcasting 802.11s mesh beacons "
+            "(Mesh Configuration IE 113 / Mesh ID IE 114) or sending mesh-specific "
+            "action frames (HWMP path selection, mesh peering)."
+        ),
+        "what_it_means": (
+            "802.11s mesh networks use distinctive beacon IEs and action frame "
+            "categories (13/14/15) that are never present in normal infrastructure "
+            "mode. A hidden mesh (Mesh ID length = 0) with Mesh Configuration "
+            "still present is especially suspicious. This indicates an unauthorized "
+            "mesh network that could be used for covert data relay."
+        ),
+        "action": (
+            "1. 4-address (WDS) data frames confirm active mesh data forwarding.\n"
+            "2. Mesh action frames reveal the mesh routing topology (HWMP PREQ/PREP).\n"
+            "3. Map all mesh nodes by tracking IE 113/114 across channels.\n"
+            "4. Hidden mesh ID (length=0) is especially suspicious.\n"
+            "5. Check if any mesh nodes are WiFi 6 capable (cross-reference with ROGUE_MESH rule).\n"
+            "6. Locate and remove unauthorized mesh infrastructure."
+        ),
+    },
     "AGENT_FINDING": {
         "title": "AI Agent Finding",
         "icon": "🤖",

@@ -12,6 +12,17 @@ from scapy.layers.dot11 import (
     Dot11, Dot11Beacon, Dot11ProbeReq, Dot11ProbeResp,
     Dot11Deauth, Dot11Disas, Dot11Elt
 )
+
+# CCMP/WEP layer imports — needed for Key ID extraction in handle_data_frame.
+# Imported at module level to avoid per-frame import overhead.
+try:
+    from scapy.layers.dot11 import Dot11CCMP
+except ImportError:
+    Dot11CCMP = None
+try:
+    from scapy.layers.dot11 import Dot11WEP
+except ImportError:
+    Dot11WEP = None
 from typing import Optional, Tuple
 
 from config import CONFIG
@@ -25,6 +36,11 @@ from analysis import (
     get_ssid, analyze_timing, check_deauth_flood, track_bss_color,
     extract_mac_fingerprint, cluster_mac, check_exfil_pattern,
     get_discovery_channels,
+    # AirSnitch attack detectors
+    update_seq_tracker,
+    check_gtk_abuse, check_port_stealing, check_gateway_bounce,
+    check_broadcast_reflection, check_mac_spoofing,
+    check_mesh_beacon, check_mesh_action_frame,
 )
 from countermeasures import execute_countermeasure
 from correlation import p2p_detector
@@ -36,6 +52,38 @@ _pcap_pkt_count = 0
 logger = logging.getLogger("aegis6.wifi")
 
 IGNORE_AUTHORIZED = False
+
+# ── AirSnitch alert throttling ────────────────────────────────────
+# Prevents alert flooding: one alert per (detector, MAC) per cooldown period.
+_AIRSNITCH_ALERT_COOLDOWN = 30  # seconds
+_AIRSNITCH_ALERT_MAX_SIZE = 5000
+_airsnitch_last_alert: dict = {}  # (detector_name, mac) → timestamp
+
+
+def _airsnitch_throttled(detector: str, mac: str, timestamp: float) -> bool:
+    """Return True if this alert should be suppressed (too recent)."""
+    key = (detector, mac)
+    last = _airsnitch_last_alert.get(key, 0)
+    if timestamp - last < _AIRSNITCH_ALERT_COOLDOWN:
+        return True
+    _airsnitch_last_alert[key] = timestamp
+    # Evict oldest entries if cache grows too large
+    if len(_airsnitch_last_alert) > _AIRSNITCH_ALERT_MAX_SIZE:
+        oldest = sorted(_airsnitch_last_alert, key=_airsnitch_last_alert.get)[:500]
+        for k in oldest:
+            del _airsnitch_last_alert[k]
+    return False
+
+
+def prune_airsnitch_throttle_cache(now: float = None):
+    """Remove stale entries from _airsnitch_last_alert. Called by memory_pruner."""
+    if now is None:
+        now = time.time()
+    cutoff = now - _AIRSNITCH_ALERT_COOLDOWN * 10  # keep 10x cooldown window
+    stale = [k for k, ts in _airsnitch_last_alert.items() if ts < cutoff]
+    for k in stale:
+        del _airsnitch_last_alert[k]
+
 
 # ── Beacon Handler ────────────────────────────────────────────────
 
@@ -55,7 +103,6 @@ def handle_beacon(pkt):
     ssid = get_ssid(pkt)
     security = parse_security(pkt)
     he_capable = parse_he_capabilities(pkt)
-    vendor = get_vendor(bssid)
     signal_dbm = pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else -100
     channel = state.current_channel
     frequency = get_frequency_from_channel(channel)
@@ -78,7 +125,8 @@ def handle_beacon(pkt):
                 dev.ssids.add(ssid)
             # Metadata (may change over time, e.g. security downgrade)
             dev.security = security
-            dev.vendor = vendor
+            if not dev.vendor:
+                dev.vendor = get_vendor(bssid)
             dev.he_capable = he_capable
             # Canonical fields — no hasattr guards needed
             dev.last_ssid = ssid if ssid and ssid != "<HIDDEN>" else dev.last_ssid
@@ -100,7 +148,7 @@ def handle_beacon(pkt):
             if ssid and ssid != "<HIDDEN>":
                 dev.ssids.add(ssid)
             dev.security = security
-            dev.vendor = vendor
+            dev.vendor = get_vendor(bssid)
             dev.he_capable = he_capable
             dev.last_ssid = ssid if ssid and ssid != "<HIDDEN>" else ""
             dev.channel_history.append((timestamp, channel))
@@ -119,9 +167,32 @@ def handle_beacon(pkt):
         if ssid == "<HIDDEN>":
             state.hidden_ssid_map[bssid] = ""
 
+        # Grab cached vendor for use outside lock
+        vendor = dev.vendor or ""
+
     # Track BSS color
     if he_op.get("bss_color") is not None:
         track_bss_color(bssid, he_op["bss_color"])
+
+    # ── AirSnitch: Seed RSSI baseline from beacons ────────────────
+    # Beacon RSSI is a reliable ground-truth for the AP's physical location
+    # because beacons are hardware-generated and hard to spoof at volume.
+    # This prevents the GTK abuse detector's bootstrap phase from being
+    # poisoned by attacker frames.
+    with state.lock:
+        baseline = state.ap_rssi_baseline[bssid]
+        if len(baseline) < 100:  # respect maxlen, don't overfill
+            baseline.append(signal_dbm)
+
+    # ── AirSnitch: Mesh Beacon IE Detection (802.11s) ────────────
+    mesh_result = check_mesh_beacon(bssid, pkt)
+    if mesh_result and not _airsnitch_throttled("MESH_BEACON", bssid, timestamp):
+        alert = AlertRecord(
+            timestamp=timestamp, bssid=bssid,
+            anomaly_type="MESH_BEACON", severity="HIGH",
+            details=mesh_result,
+        )
+        state.alert_queue.put(alert)
 
     # Timing analysis (needed for jitter value in SignalRecord)
     jitter, timing_anomaly = analyze_timing(bssid, timestamp)
@@ -241,7 +312,7 @@ def handle_probe_response(pkt):
 
     with state.lock:
         # #8: De-cloak hidden SSIDs from probe responses
-        if bssid in state.hidden_ssid_map and ssid != "<HIDDEN>":
+        if bssid in state.hidden_ssid_map and ssid and ssid != "<HIDDEN>" and len(ssid) <= 32:
             state.hidden_ssid_map[bssid] = ssid
             logger.info(f"Hidden SSID de-cloaked: {bssid} → '{ssid}'")
 
@@ -337,6 +408,32 @@ def handle_action_frame(pkt):
     if not src or not dst:
         return
 
+    # ── AirSnitch: Mesh Action Frame Detection ───────────────────
+    # Try Dot11Action layer first (newer Scapy), fall back to raw load
+    category = None
+    try:
+        from scapy.layers.dot11 import Dot11Action
+        if pkt.haslayer(Dot11Action):
+            category = pkt[Dot11Action].category
+    except (ImportError, AttributeError):
+        pass
+    if category is None and hasattr(pkt, 'load') and len(pkt.load) >= 1:
+        category = pkt.load[0]
+
+    if category is not None and category in (13, 14, 15):
+        mesh_action_result = check_mesh_action_frame(
+            src_mac=src, dst_mac=dst,
+            category=category, timestamp=timestamp,
+        )
+        if mesh_action_result and not _airsnitch_throttled("MESH_ACTION", src, timestamp):
+            alert = AlertRecord(
+                timestamp=timestamp, bssid=src,
+                anomaly_type="MESH_BEACON", severity="HIGH",
+                details=mesh_action_result,
+            )
+            state.alert_queue.put(alert)
+
+    # WiFi Direct / P2P action frames
     if hasattr(pkt, 'load') and len(pkt.load) >= 5:
         if len(pkt.load) >= 4 and pkt.load[1:4] == b'\x50\x6f\x9a':
             action_type = pkt.load[4] if len(pkt.load) > 4 else 0
@@ -345,20 +442,133 @@ def handle_action_frame(pkt):
 
 # ── Data Frame Handler ───────────────────────────────────────────
 
+# ── Gateway auto-detection helper ────────────────────────────────
+# Tracks how many distinct destination MACs each source addr3 (SA) sends
+# to in FromDS frames. A MAC that sources traffic to 5+ different clients
+# is almost certainly the default gateway.
+_gateway_candidates: dict = {}  # sa_mac → set of dest_macs
+_gateway_candidate_lock = __import__('threading').Lock()
+_GATEWAY_CANDIDATES_MAX = 500  # cap to prevent unbounded growth
+
+
+def _track_potential_gateway(sa_mac: str, dest_mac: str):
+    """
+    Called for every FromDS unicast frame with addr3 (SA) and addr1 (DA).
+    If a source MAC delivers traffic to 5+ distinct client MACs,
+    auto-promote it to known_gateways.
+    """
+    sa = sa_mac.lower()
+
+    # Already known — skip
+    if sa in state.known_gateways:
+        return
+
+    with _gateway_candidate_lock:
+        # Cap dict size to prevent unbounded growth
+        if sa not in _gateway_candidates and len(_gateway_candidates) >= _GATEWAY_CANDIDATES_MAX:
+            # Evict the entry with the fewest dest MACs
+            min_key = min(_gateway_candidates, key=lambda k: len(_gateway_candidates[k]))
+            _gateway_candidates.pop(min_key, None)
+
+        if sa not in _gateway_candidates:
+            _gateway_candidates[sa] = set()
+        _gateway_candidates[sa].add(dest_mac.lower())
+
+        if len(_gateway_candidates[sa]) >= 5:
+            state.known_gateways.add(sa)
+            logger.info(f"Auto-detected gateway MAC: {sa} "
+                        f"(seen delivering to {len(_gateway_candidates[sa])} clients)")
+            _gateway_candidates.pop(sa, None)
+
+
 def handle_data_frame(pkt):
-    """Process data frames — feeds rules engine, correlation, and exfil detection."""
+    """Process data frames — feeds rules engine, correlation, exfil, and AirSnitch detectors."""
     if not pkt.haslayer(Dot11):
         return
 
-    src = pkt.addr2
-    dst = pkt.addr1
-    bssid = pkt.addr3 or src or dst
-    if not bssid:
-        return
+    dot11 = pkt[Dot11]
+    src = dot11.addr2    # TA/SA
+    dst = dot11.addr1    # RA/DA
+    addr3 = dot11.addr3  # DA (ToDS) or SA (FromDS)
 
     timestamp = float(pkt.time)
     frame_size = len(pkt)
     signal_dbm = pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else -100
+
+    # ── Extract 802.11 frame control fields ──────────────────────
+    fc = dot11.FCfield
+    to_ds = bool(fc & 0x01)
+    from_ds = bool(fc & 0x02)
+    is_protected = bool(fc & 0x40)
+    seq = (dot11.SC >> 4) & 0xFFF
+
+    # ── Resolve BSSID based on ToDS/FromDS ────────────────────────
+    # ToDS=1,FromDS=0: addr1=BSSID(AP), addr2=SA(client), addr3=DA
+    # ToDS=0,FromDS=1: addr1=DA(client), addr2=BSSID(AP), addr3=SA
+    # ToDS=1,FromDS=1: addr1=RA, addr2=TA, addr3=DA, addr4=SA (WDS)
+    # ToDS=0,FromDS=0: IBSS — addr3=BSSID
+    if to_ds and not from_ds:
+        bssid = dst    # addr1 = AP BSSID
+    elif from_ds and not to_ds:
+        bssid = src    # addr2 = AP BSSID
+    else:
+        bssid = addr3 or src or dst  # WDS/IBSS fallback
+    if not bssid:
+        return
+
+    # ── Extract CCMP Key ID if present ───────────────────────────
+    # CCMP header byte 3 has Key ID in bits 6-7. Scapy parses encrypted
+    # frames into Dot11CCMP (newer) or Dot11WEP (older versions), so we
+    # try the parsed layer first, then fall back to raw bytes.
+    key_id = -1
+    if is_protected:
+        # Method 1: Scapy Dot11CCMP layer (scapy >= 2.5)
+        if Dot11CCMP is not None and pkt.haslayer(Dot11CCMP):
+            try:
+                key_id = pkt[Dot11CCMP].key_id
+            except AttributeError:
+                pass
+
+        # Method 2: Scapy Dot11WEP layer (older scapy, also matches CCMP)
+        if key_id == -1 and Dot11WEP is not None:
+            try:
+                if pkt.haslayer(Dot11WEP):
+                    wep = pkt[Dot11WEP]
+                    key_id = (wep.keyid >> 6) & 0x03
+            except AttributeError:
+                pass
+
+        if key_id == -1:
+            try:
+                # Method 3: Raw bytes fallback — find CCMP header after
+                # Dot11 header (24 bytes) + optional QoS (2 bytes)
+                raw = bytes(pkt)
+                # Dot11 header is 24 bytes; QoS adds 2 if subtype >= 8
+                hdr_len = 24
+                if dot11.subtype >= 8:
+                    hdr_len += 2
+                # 4-address frames add another 6 bytes
+                if to_ds and from_ds:
+                    hdr_len += 6
+                if len(raw) > hdr_len + 3:
+                    key_id = (raw[hdr_len + 3] >> 6) & 0x03
+            except Exception:
+                pass
+
+    # ── Centralized SN/RSSI tracking (once per frame) ───────────
+    # Must run BEFORE check_port_stealing and check_mac_spoofing
+    # so both detectors see the same updated anomaly counts.
+    if src and src != "ff:ff:ff:ff:ff:ff":
+        update_seq_tracker(src, seq, signal_dbm, timestamp)
+
+    # ── Auto-detect gateways from traffic patterns ────────────────
+    # In FromDS frames (AP→client), addr3 is the SA (source address)
+    # and addr1 (dst) is the DA (client). The gateway MAC appears as
+    # addr3 delivering traffic to many distinct clients.
+    if from_ds and not to_ds and addr3 and dst:
+        if (addr3.lower() != "ff:ff:ff:ff:ff:ff" and
+                dst.lower() != "ff:ff:ff:ff:ff:ff"):
+            _track_potential_gateway(addr3, dst)
 
     # #4: Track unassociated data devices
     if src and src != "ff:ff:ff:ff:ff:ff":
@@ -369,18 +579,95 @@ def handle_data_frame(pkt):
                 state.unassociated_data_devices.add(src)
 
     # #8: WDS/4-addr frame detection for mesh indicators
-    if pkt.haslayer(Dot11):
-        fc = pkt[Dot11].FCfield
-        to_ds = fc & 0x1
-        from_ds = fc & 0x2
-        if to_ds and from_ds:
-            # WDS/4-addr frame — strong mesh indicator
-            wds_src = getattr(pkt[Dot11], 'addr4', None)
-            if wds_src:
-                with state.lock:
-                    dev = state.device_history.get(src)
-                    if dev:
-                        dev.wds_peers.add(wds_src)
+    if to_ds and from_ds:
+        # WDS/4-addr frame — strong mesh indicator
+        wds_src = getattr(dot11, 'addr4', None)
+        if wds_src:
+            with state.lock:
+                dev = state.device_history.get(src)
+                if dev:
+                    dev.wds_peers.add(wds_src)
+
+    # ── AirSnitch: GTK Abuse Detection ───────────────────────────
+    if key_id in (1, 2):
+        gtk_result = check_gtk_abuse(
+            bssid=bssid, addr1=dst, addr2=src, addr3=addr3,
+            key_id=key_id, seq=seq, rssi=signal_dbm,
+            from_ds=from_ds, to_ds=to_ds, is_protected=is_protected,
+        )
+        if gtk_result and not _airsnitch_throttled("GTK_ABUSE", src or bssid, timestamp):
+            alert = AlertRecord(
+                timestamp=timestamp, bssid=src or bssid,
+                anomaly_type="GTK_ABUSE", severity="HIGH",
+                details=gtk_result,
+            )
+            state.alert_queue.put(alert)
+
+    # ── AirSnitch: Broadcast Reflection Detection ────────────────
+    if to_ds and not from_ds:
+        bcast_result = check_broadcast_reflection(
+            src_mac=src, addr3=addr3,
+            to_ds=to_ds, from_ds=from_ds,
+            timestamp=timestamp,
+        )
+        if bcast_result and not _airsnitch_throttled("BROADCAST_REFLECTION", src, timestamp):
+            alert = AlertRecord(
+                timestamp=timestamp, bssid=src,
+                anomaly_type="BROADCAST_REFLECTION", severity="HIGH",
+                details=bcast_result,
+            )
+            state.alert_queue.put(alert)
+
+    # ── AirSnitch: Port Stealing Detection ───────────────────────
+    if to_ds and not from_ds and src:
+        port_result = check_port_stealing(
+            src_mac=src, bssid=dst,  # In ToDS: addr1=RA(AP BSSID)
+            dest_mac=addr3, timestamp=timestamp,
+        )
+        if port_result and not _airsnitch_throttled("PORT_STEALING", src, timestamp):
+            alert = AlertRecord(
+                timestamp=timestamp, bssid=src,
+                anomaly_type="PORT_STEALING", severity="HIGH",
+                details=port_result,
+            )
+            state.alert_queue.put(alert)
+
+    # ── AirSnitch: Gateway Bounce Detection ──────────────────────
+    if state.known_gateways:
+        # For ToDS: src_mac=addr2(client TA), dest_mac=addr3(DA=gateway)
+        # For FromDS: src_mac=addr3(SA=gateway), dest_mac=addr1(DA=victim)
+        if to_ds and not from_ds:
+            bounce_src = src     # addr2 = client TA
+            bounce_dst = addr3   # addr3 = DA (gateway)
+        elif from_ds and not to_ds:
+            bounce_src = addr3   # addr3 = SA (gateway)
+            bounce_dst = dst     # addr1 = DA (victim)
+        else:
+            bounce_src = src
+            bounce_dst = addr3
+        bounce_result = check_gateway_bounce(
+            src_mac=bounce_src, dest_mac=bounce_dst,
+            bssid=bssid, from_ds=from_ds, to_ds=to_ds,
+            timestamp=timestamp, frame_size=frame_size,
+        )
+        if bounce_result and not _airsnitch_throttled("GATEWAY_BOUNCE", bounce_src, timestamp):
+            alert = AlertRecord(
+                timestamp=timestamp, bssid=bounce_src,
+                anomaly_type="GATEWAY_BOUNCE", severity="MEDIUM",
+                details=bounce_result,
+            )
+            state.alert_queue.put(alert)
+
+    # ── AirSnitch: MAC Spoofing Detection (per-frame SN/RSSI) ───
+    if src and src != "ff:ff:ff:ff:ff:ff":
+        spoof_result = check_mac_spoofing(src_mac=src)
+        if spoof_result and not _airsnitch_throttled("MAC_SPOOFING", src, timestamp):
+            alert = AlertRecord(
+                timestamp=timestamp, bssid=src,
+                anomaly_type="MAC_SPOOFING", severity="HIGH",
+                details=spoof_result,
+            )
+            state.alert_queue.put(alert)
 
     # Burst detector
     if state.burst_detector:
@@ -404,13 +691,20 @@ def handle_data_frame(pkt):
         )
         state.alert_queue.put(alert)
 
+    # Track burst data for rules engine burst_exfil detection
+    with state.lock:
+        dev = state.device_history.get(bssid)
+        if dev:
+            dev.burst_bytes += frame_size
+            dev.burst_log.append((timestamp, frame_size))
+
     # #5: Feed rules engine from data frames
     if state.rules_engine:
-        vendor = get_vendor(bssid)
         with state.lock:
             dev = state.device_history.get(bssid)
             he = dev.he_capable if dev else False
             ssid = dev.last_ssid if dev else ""
+            vendor = dev.vendor if dev else get_vendor(bssid)
         ctx = {
             "ssid": ssid,
             "security": "",
