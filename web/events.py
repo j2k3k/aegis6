@@ -4,6 +4,7 @@ Background emitter thread pushes real-time data to all connected clients
 via the /api/stream endpoint. Replaces the old SocketIO emitter.
 """
 import json
+import math
 import time
 import logging
 import threading
@@ -184,24 +185,33 @@ def _emit_devices():
                 ssid = ""
                 if hasattr(dev, "last_ssid") and dev.last_ssid:
                     ssid = dev.last_ssid
-                elif hasattr(dev, "ssids_probed") and dev.ssids_probed:
-                    ssid = next(iter(dev.ssids_probed))
-                elif hasattr(dev, "ssids") and dev.ssids:
-                    ssid = next(iter(dev.ssids))
+                elif dev.ssids_probed:
+                    try:
+                        ssid = next(iter(dev.ssids_probed))
+                    except StopIteration:
+                        pass
+
+                signal_dbm = list(dev.signal_history)[-1] if dev.signal_history else -100
+                # FSPL distance estimate (2.4 GHz / 2437 MHz)
+                try:
+                    dist_m = 10 ** ((27.55 - 20 * math.log10(2437) + abs(signal_dbm)) / 20)
+                    dist_ft = round(dist_m * 3.281, 1)
+                except (ValueError, ZeroDivisionError):
+                    dist_ft = None
 
                 devices.append({
                     "bssid": bssid,
                     "ssid": ssid,
-                    "vendor": getattr(dev, "vendor", "Unknown"),
-                    "signal_dbm": getattr(dev, "last_signal", -100),
-                    "dist_ft": getattr(dev, "last_distance", 0),
-                    "channel": getattr(dev, "channel", 0),
-                    "security": getattr(dev, "security", ""),
-                    "he_capable": getattr(dev, "he_capable", False),
-                    "anomaly_type": getattr(dev, "last_anomaly", "STABLE"),
-                    "authorized": getattr(dev, "authorized", False),
-                    "last_seen": getattr(dev, "last_seen", 0),
-                    "age": round(now - getattr(dev, "last_seen", now)),
+                    "vendor": dev.vendor or get_vendor(bssid),
+                    "signal_dbm": signal_dbm,
+                    "dist_ft": dist_ft,
+                    "channel": list(dev.channels_seen)[-1] if dev.channels_seen else 0,
+                    "security": dev.security,
+                    "he_capable": dev.he_capable,
+                    "anomaly_type": dev.last_anomaly or "STABLE",
+                    "authorized": bssid in state.authorized_devices,
+                    "last_seen": dev.last_seen,
+                    "age_sec": round(now - dev.last_seen, 1),
                 })
 
         devices.sort(key=lambda d: d["last_seen"], reverse=True)
@@ -218,13 +228,13 @@ def _emit_ble():
             for mac, d in state.ble_devices.items():
                 devs.append({
                     "mac": mac,
-                    "name": getattr(d, "name", "") or "",
-                    "vendor": getattr(d, "vendor", "") or "",
-                    "rssi": getattr(d, "rssi", -100),
-                    "distance_m": getattr(d, "distance_m", None),
-                    "is_rpa": getattr(d, "is_rpa", False),
-                    "resolved_identity": getattr(d, "resolved_identity", None),
-                    "identity_address": getattr(d, "identity_address", None),
+                    "name": d.name or "",
+                    "vendor": d.vendor or "",
+                    "rssi": d.rssi,
+                    "distance_m": d.distance_m,
+                    "is_rpa": d.is_rpa,
+                    "resolved_identity": d.resolved_identity or None,
+                    "identity_address": d.identity_address or None,
                 })
         _broadcast("ble_devices", devs)
     except Exception as e:

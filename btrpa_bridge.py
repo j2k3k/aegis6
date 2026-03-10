@@ -455,6 +455,7 @@ class BtrpaLiveScanner:
                 # Store btrpa-enhanced fields
                 d.distance_m = distance_m
                 d.btrpa_managed = True
+                dev_ref = d
             else:
                 dev = BLEDevice(
                     mac=mac, name=name, rssi=rssi,
@@ -463,11 +464,11 @@ class BtrpaLiveScanner:
                     is_rpa=rpa_detected,
                     resolved_identity=resolved_label,
                     identity_address=identity_addr,
+                    distance_m=distance_m,
+                    btrpa_managed=True,
                 )
-                # Extend with btrpa fields
-                dev.distance_m = distance_m
-                dev.btrpa_managed = True
                 state.ble_devices[mac] = dev
+                dev_ref = dev
 
             # Log RPA resolutions
             if irk_match and resolved_label:
@@ -483,8 +484,8 @@ class BtrpaLiveScanner:
         self._devices[mac] = entry
         self._last_ingest = now
 
-        # Queue to DB
-        queue_ble(state.ble_devices[mac], gps_lat, gps_lon)
+        # Queue to DB (use ref captured inside lock)
+        queue_ble(dev_ref, gps_lat, gps_lon)
 
     def get_devices(self) -> List[dict]:
         """Return all devices seen by the live scanner."""

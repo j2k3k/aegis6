@@ -33,7 +33,8 @@ def init_db():
         );
         CREATE TABLE IF NOT EXISTS ble_devices (
             timestamp TIMESTAMP, mac VARCHAR, name VARCHAR, vendor VARCHAR,
-            rssi INTEGER, lat FLOAT, lon FLOAT, adv_type INTEGER
+            rssi INTEGER, lat FLOAT, lon FLOAT, adv_type INTEGER,
+            distance_m FLOAT
         );
         CREATE TABLE IF NOT EXISTS authorized_devices (
             bssid VARCHAR PRIMARY KEY, vendor VARCHAR, ssid VARCHAR, added_at TIMESTAMP
@@ -166,6 +167,7 @@ def queue_ble(ble_device, lat: float = 0.0, lon: float = 0.0):
         "lat": lat,
         "lon": lon,
         "adv_type": ble_device.adv_type,
+        "distance_m": getattr(ble_device, "distance_m", 0.0),
     }))
 
 
@@ -250,13 +252,12 @@ def db_batch_writer():
                          data.speed, data.heading]
                     )
                 elif wtype == "ble":
-                    # FIX #2: data is now a dict (from queue_ble), not a BLEDevice
                     con.execute(
-                        "INSERT INTO ble_devices VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        "INSERT INTO ble_devices VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         [datetime.fromtimestamp(data["timestamp"]),
                          data["mac"], data["name"], data["vendor"],
                          data["rssi"], data["lat"], data["lon"],
-                         data["adv_type"]]
+                         data["adv_type"], data.get("distance_m", 0.0)]
                     )
 
                 # ── Mission Notes handlers ────────────────────────

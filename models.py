@@ -154,6 +154,8 @@ class BLEDevice:
     identity_address: str = ""        # Static identity address if known
     rpa_resolve_count: int = 0
     services: List[str] = field(default_factory=list)
+    distance_m: float = 0.0            # BLE path-loss estimate
+    btrpa_managed: bool = False        # Managed by btrpa-scan bridge
 
 
 # ═══════════════════════════════════════════════════════════════════

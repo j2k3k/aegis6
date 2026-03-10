@@ -90,6 +90,7 @@ def capture_baseline(name: str) -> bool:
             if bssid.startswith("deauth_"):
                 continue
             devices[bssid] = _snapshot_device(bssid, dev)
+        gps_snapshot = dict(state.gps_cache)
 
     if not devices:
         logger.warning("No devices to baseline")
@@ -98,7 +99,7 @@ def capture_baseline(name: str) -> bool:
     data = {
         "name": name,
         "created_at": time.time(),
-        "gps": dict(state.gps_cache),
+        "gps": gps_snapshot,
         "devices": devices,
     }
 
@@ -146,10 +147,11 @@ def compare_to_baseline() -> Dict:
     Compare current environment to loaded baseline.
     Returns new devices, missing devices, and changed devices.
     """
-    if not state.active_baseline:
+    baseline = state.active_baseline
+    if not baseline:
         return {"active": False}
 
-    baseline_devs = state.active_baseline.get("devices", {})
+    baseline_devs = baseline.get("devices", {})
     current_devs = {}
 
     with state.lock:
@@ -208,8 +210,8 @@ def compare_to_baseline() -> Dict:
 
     return {
         "active": True,
-        "baseline_name": state.active_baseline.get("name", "?"),
-        "baseline_date": state.active_baseline.get("created_at", 0),
+        "baseline_name": baseline.get("name", "?"),
+        "baseline_date": baseline.get("created_at", 0),
         "baseline_device_count": len(baseline_devs),
         "current_device_count": len(current_devs),
         "new_devices": new_devices,

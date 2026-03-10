@@ -674,7 +674,7 @@ async function downloadOUI() {
 // ═══════════════════════════════════════════════════════════
 async function clearOldData() {
   const res = await safeFetch("/api/cleanup", { method: "POST" });
-  if (res && res.status === "ok") {
+  if (res && res.status) {
     console.log("[Aegis-6] Old data cleared");
   }
 }

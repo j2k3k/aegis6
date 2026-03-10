@@ -534,28 +534,35 @@ def register_routes(app):
 
     @app.route('/api/pcap/start', methods=['POST'])
     def api_pcap_start():
-        filepath = start_pcap_capture()
-        return jsonify({"status": "recording", "file": filepath})
+        ok, result = start_pcap_capture()
+        if not ok:
+            return jsonify({"status": "error", "message": result}), 400
+        return jsonify({"status": "recording", "file": result})
 
     @app.route('/api/pcap/stop', methods=['POST'])
     def api_pcap_stop():
-        stop_pcap_capture()
-        return jsonify({"status": "stopped"})
+        ok, result = stop_pcap_capture()
+        if not ok:
+            return jsonify({"status": "error", "message": result}), 400
+        return jsonify({"status": "stopped", "file": result})
 
     # ── Export (reads only) ───────────────────────────────────────
 
     @app.route('/api/export/csv')
     def export_csv():
-        con = get_read_connection()
         try:
-            rows = con.execute("SELECT * FROM signals").fetchall()
-            if not con.description:
+            con = get_read_connection()
+            result = con.execute("SELECT * FROM signals")
+            cols = result.columns if hasattr(result, 'columns') else [
+                "timestamp", "bssid", "ssid", "vendor", "signal_dbm", "dist_ft",
+                "jitter_ms", "entropy", "anomaly_type", "lat", "lon", "channel",
+                "frequency", "frame_type", "he_capable", "security", "device_type",
+            ]
+            rows = result.fetchall()
+            if not rows:
                 return jsonify({"error": "No signal data yet"}), 404
-            cols = [d[0] for d in con.description]
         except Exception as e:
             return jsonify({"error": f"Database query failed: {e}"}), 500
-        finally:
-            con.close()
 
         capture_dir = os.path.abspath(CONFIG["pcap_dir"])
         os.makedirs(capture_dir, exist_ok=True)
