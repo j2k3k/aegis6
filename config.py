@@ -131,6 +131,22 @@ DEFAULTS = {
     "port_steal_burst_threshold": 100,      # ToDS frames in 2s for port stealing
     "gateway_bounce_correlation_window": 0.005,  # 5ms RTT for local bounce detection
     "known_gateway_macs": [],               # manually configured gateway MACs
+
+    # Phase 1C: Clock skew thresholds
+    "clock_skew_min_samples": 50,           # minimum beacons before computing skew
+    "clock_skew_similarity_ppm": 0.5,       # PPM tolerance for same-hardware match
+    "clock_skew_confidence_threshold": 0.95, # min R² for reliable skew estimate
+
+    # Phase 3: Covert channel detection
+    "covert_beacon_jitter_threshold": 10.0,  # ms std dev for beacon timing anomaly
+    "covert_sn_gap_min_pattern": 5,          # min structured SN gaps for alert
+
+    # Phase 4: PSC channel list (6 GHz Preferred Scanning Channels)
+    "psc_channels_6g": [5, 21, 37, 53, 69, 85, 101, 117, 133, 149, 165, 181, 197, 213, 229],
+    # 3-phase adaptive scanning dwell times (ms)
+    "scan_phase1_dwell": 200,   # Priority channels (1,6,11 + non-DFS 5G + PSC 6G)
+    "scan_phase2_dwell": 100,   # Secondary (remaining 2.4G + DFS 5G + non-PSC 6G)
+    "scan_phase3_dwell": 400,   # Adaptive revisit of active channels
 }
 
 

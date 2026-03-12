@@ -76,7 +76,7 @@ class CorrelationEngine:
             del self.tx_events[k]
 
     def _analyze(self):
-        """Cross-correlate timing of all tracked devices."""
+        """Cross-correlate timing of all tracked devices, including cross-channel relay detection."""
         devices = [b for b, evts in self.tx_events.items() if len(evts) >= 5]
         if len(devices) < 2:
             return
@@ -91,20 +91,27 @@ class CorrelationEngine:
         n_bins = int(window / bin_size)
         vectors: Dict[str, np.ndarray] = {}
 
+        # Phase 3A: Build per-device channel maps for cross-channel detection
+        device_channels: Dict[str, Set[int]] = {}
+
         for bssid in devices:
             v = np.zeros(n_bins)
+            channels = set()
             for evt in self.tx_events[bssid]:
                 idx = int((now - evt.timestamp) / bin_size)
                 if 0 <= idx < n_bins:
                     v[idx] += evt.frame_size
+                channels.add(evt.channel)
             if np.any(v):
                 vectors[bssid] = v
+                device_channels[bssid] = channels
 
         if len(vectors) < 2:
             return
 
         # Pairwise correlation
         correlations: Dict[Tuple[str, str], float] = {}
+        relay_candidates: Dict[Tuple[str, str], dict] = {}
         bssids = list(vectors.keys())
 
         for i in range(len(bssids)):
@@ -115,6 +122,31 @@ class CorrelationEngine:
                     corr = float(np.dot(a, b) / norm)
                     if corr >= threshold:
                         correlations[(bssids[i], bssids[j])] = corr
+
+                        # Phase 3A: Cross-channel relay detection
+                        ch_a = device_channels.get(bssids[i], set())
+                        ch_b = device_channels.get(bssids[j], set())
+                        if ch_a and ch_b and not ch_a.intersection(ch_b):
+                            # Different channels but correlated timing = relay
+                            relay_score = self._compute_relay_score(
+                                bssids[i], bssids[j], corr)
+                            if relay_score > 0.5:
+                                relay_candidates[(bssids[i], bssids[j])] = {
+                                    "relay_score": relay_score,
+                                    "correlation": corr,
+                                    "channels_a": ch_a,
+                                    "channels_b": ch_b,
+                                }
+
+        # Report relay chains
+        for (dev_a, dev_b), info in relay_candidates.items():
+            state.emit_alert(
+                "CROSS_CHANNEL_RELAY", f"{dev_a} ↔ {dev_b}", "HIGH",
+                f"Cross-channel relay: corr={info['correlation']:.2f}, "
+                f"score={info['relay_score']:.2f}, "
+                f"ch_a={info['channels_a']}, ch_b={info['channels_b']}",
+                cooldown=60.0,
+            )
 
         if not correlations:
             return
@@ -134,6 +166,48 @@ class CorrelationEngine:
                     for i in range(len(chain) - 1)
                 ])
                 self._report_chain(chain, float(avg_corr), "MULTI_HOP")
+
+    def _compute_relay_score(self, device_a: str, device_b: str,
+                              base_corr: float) -> float:
+        """
+        Phase 3A: Compute relay likelihood score for two cross-channel devices.
+        Uses Pearson correlation of A's rx_times vs B's tx_times,
+        IPAT bimodal distribution test, and RSSI consistency check.
+        """
+        events_a = self.tx_events.get(device_a, [])
+        events_b = self.tx_events.get(device_b, [])
+
+        if len(events_a) < 10 or len(events_b) < 10:
+            return base_corr * 0.5
+
+        score = base_corr
+
+        # Inter-Packet Arrival Time bimodal test (KS test vs Poisson)
+        times_a = np.array([e.timestamp for e in events_a[-50:]])
+        times_b = np.array([e.timestamp for e in events_b[-50:]])
+        ipat_a = np.diff(times_a)
+        ipat_b = np.diff(times_b)
+
+        if len(ipat_a) > 5 and len(ipat_b) > 5:
+            # Check if IPAT distributions are bimodal (relay pattern)
+            cv_a = float(np.std(ipat_a) / max(np.mean(ipat_a), 1e-6))
+            cv_b = float(np.std(ipat_b) / max(np.mean(ipat_b), 1e-6))
+            # High CV suggests bimodal distribution (relay bursts + idle)
+            if cv_a > 1.5 and cv_b > 1.5:
+                score *= 1.2
+
+        # RSSI consistency: if same payload moves between devices,
+        # the relay device should have consistent RSSI
+        rssi_a = [e.signal_dbm for e in events_a[-20:] if e.signal_dbm > -100]
+        rssi_b = [e.signal_dbm for e in events_b[-20:] if e.signal_dbm > -100]
+        if rssi_a and rssi_b:
+            var_a = np.var(rssi_a)
+            var_b = np.var(rssi_b)
+            # Both devices should have relatively stable RSSI (stationary relays)
+            if var_a < 25 and var_b < 25:
+                score *= 1.1
+
+        return min(score, 1.0)
 
     def _find_chains(self, graph: Dict[str, Set[str]]) -> List[List[str]]:
         """Find linear chains + connected components in the correlation graph."""

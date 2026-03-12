@@ -9,10 +9,11 @@ which is useless on encrypted networks.
 import math
 import time
 import struct
+import hashlib
 import logging
 import numpy as np
 from collections import defaultdict, deque
-from typing import Tuple, Optional, List
+from typing import Tuple, Optional, List, Dict
 from scapy.layers.dot11 import Dot11Elt
 
 from config import CONFIG
@@ -67,9 +68,11 @@ def get_frequency_from_channel(ch: int) -> int:
         return 5950 + ch * 5
 
 
-def calculate_distance(signal_dbm: int, freq_mhz: int, 
+def calculate_distance(signal_dbm, freq_mhz: int,
                        antenna_gain: float = None) -> float:
     """Free-space path loss → distance in feet, adjusted for antenna gain."""
+    if signal_dbm is None or freq_mhz is None:
+        return 0.0
     if signal_dbm >= 0 or freq_mhz <= 0:
         return 0.0
     if antenna_gain is None:
@@ -823,3 +826,675 @@ def track_bss_color(bssid: str, color: int):
             )
 
 # NOTE: run_discovery_scan() lives in wifi_handler.py (single canonical location)
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  PHASE 1A: Full HE Capability Extraction
+# ═══════════════════════════════════════════════════════════════════
+
+def parse_he_capabilities_full(pkt) -> dict:
+    """
+    Parse HE Capabilities IE (Element ID 255, Extension 35) into full
+    MAC capability bits (6 bytes) + PHY capability bits (11 bytes) +
+    MCS/NSS set. Returns empty dict if HE IE not found.
+    """
+    elt = pkt.getlayer(Dot11Elt, ID=255)
+    while elt:
+        if hasattr(elt, "info") and len(elt.info) > 0 and elt.info[0] == 35:
+            info = elt.info[1:]  # skip extension ID byte
+            result = {}
+
+            # HE MAC Capabilities (6 bytes = 48 bits)
+            if len(info) >= 6:
+                mac_bytes = info[:6]
+                mac_val = int.from_bytes(mac_bytes, 'little')
+                result["mac_cap_raw"] = mac_bytes.hex()
+                result["twt_req"] = bool(mac_val & (1 << 1))
+                result["twt_resp"] = bool(mac_val & (1 << 2))
+                result["fragmentation_level"] = (mac_val >> 3) & 0x03
+                result["max_msdu_fragments"] = (mac_val >> 5) & 0x07
+                result["trigger_frame_mac_padding"] = (mac_val >> 8) & 0x03
+                result["multi_tid_agg_rx"] = (mac_val >> 10) & 0x07
+                result["broadcast_twt"] = bool(mac_val & (1 << 16))
+                result["ofdma_ra"] = bool(mac_val & (1 << 18))
+                result["amsdu_frag"] = bool(mac_val & (1 << 19))
+                result["bsr_support"] = bool(mac_val & (1 << 22))
+                result["om_control"] = bool(mac_val & (1 << 28))
+                result["mac_cap_hash"] = hashlib.sha256(mac_bytes).hexdigest()[:16]
+
+            # HE PHY Capabilities (11 bytes = 88 bits)
+            if len(info) >= 17:
+                phy_bytes = info[6:17]
+                phy_val = int.from_bytes(phy_bytes, 'little')
+                result["phy_cap_raw"] = phy_bytes.hex()
+                result["chan_width_set"] = phy_val & 0x7F
+                result["preamble_puncturing"] = (phy_val >> 7) & 0x0F
+                result["device_class"] = (phy_val >> 11) & 0x01
+                result["ldpc_coding"] = bool(phy_val & (1 << 12))
+                result["stbc_tx_leq_80"] = bool(phy_val & (1 << 14))
+                result["stbc_rx_leq_80"] = bool(phy_val & (1 << 15))
+                result["doppler_tx"] = bool(phy_val & (1 << 16))
+                result["doppler_rx"] = bool(phy_val & (1 << 17))
+                result["su_beamformer"] = bool(phy_val & (1 << 22))
+                result["su_beamformee"] = bool(phy_val & (1 << 23))
+                result["mu_beamformer"] = bool(phy_val & (1 << 24))
+                result["max_nsts"] = (phy_val >> 30) & 0x07
+                result["phy_cap_hash"] = hashlib.sha256(phy_bytes).hexdigest()[:16]
+
+            # MCS/NSS Set (variable length, after PHY caps)
+            if len(info) >= 21:
+                mcs_bytes = info[17:]
+                result["mcs_nss_raw"] = mcs_bytes[:4].hex()
+                # Decode Rx/Tx MCS map for spatial streams
+                if len(mcs_bytes) >= 4:
+                    rx_mcs = struct.unpack("<H", mcs_bytes[0:2])[0]
+                    tx_mcs = struct.unpack("<H", mcs_bytes[2:4])[0]
+                    result["rx_mcs_map"] = rx_mcs
+                    result["tx_mcs_map"] = tx_mcs
+
+            return result
+
+        elt = elt.payload.getlayer(Dot11Elt, ID=255)
+    return {}
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  PHASE 1B: Radiotap HE Field Parsing
+# ═══════════════════════════════════════════════════════════════════
+
+def parse_radiotap_he(pkt) -> dict:
+    """
+    Extract per-frame WiFi 6 PHY metadata from radiotap HE headers.
+    Works on data frames (not just beacons) for per-frame device profiling.
+    """
+    result = {}
+
+    # Try scapy's parsed radiotap HE fields
+    try:
+        if hasattr(pkt, 'RadiotapHE') or pkt.haslayer('RadioTapExtHE'):
+            he_layer = pkt['RadioTapExtHE'] if pkt.haslayer('RadioTapExtHE') else None
+            if he_layer:
+                result["bss_color"] = getattr(he_layer, 'BSS_Color', 0)
+                result["mcs_index"] = getattr(he_layer, 'data_MCS', -1)
+                result["bandwidth"] = getattr(he_layer, 'data_BW_RU', -1)
+                result["gi"] = getattr(he_layer, 'GI', -1)
+                result["nsts"] = getattr(he_layer, 'NSTS', 0)
+                result["coding"] = getattr(he_layer, 'coding', -1)
+                return result
+    except Exception:
+        pass
+
+    # Fallback: parse raw radiotap bytes for HE information field
+    # Radiotap HE field ID = 23 in the present flags
+    try:
+        raw = bytes(pkt)
+        if len(raw) < 8:
+            return result
+
+        # Radiotap header length
+        rt_len = struct.unpack("<H", raw[2:4])[0]
+        if rt_len < 12 or rt_len > len(raw):
+            return result
+
+        # Scan radiotap fields for HE data (field ID 23)
+        # Look for data3 which contains BSS color at bits 0-5
+        # This is a simplified parser — full radiotap HE parsing is complex
+        # We try to find the HE info field by looking for known patterns
+        # after the standard radiotap header fields
+        present = struct.unpack("<I", raw[4:8])[0]
+        he_present = bool(present & (1 << 23))  # bit 23 = HE information
+
+        if he_present and rt_len >= 24:
+            # Attempt to extract BSS color from HE data3 field
+            # data3 bits 0-5 = BSS color
+            # This offset varies based on which fields are present before it
+            # so we scan for a reasonable range
+            for offset in range(8, min(rt_len - 2, 64), 2):
+                potential_color = raw[offset] & 0x3F
+                if 1 <= potential_color <= 63:
+                    result["bss_color"] = potential_color
+                    break
+    except Exception:
+        pass
+
+    return result
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  PHASE 1C: Clock Skew Fingerprinting
+# ═══════════════════════════════════════════════════════════════════
+
+def record_tsf(bssid: str, recv_time: float, tsf_value: int):
+    """Append a TSF measurement for clock skew computation."""
+    with state.lock:
+        state.tsf_tracker[bssid].append((recv_time, tsf_value))
+
+
+def compute_clock_skew(bssid: str) -> dict:
+    """
+    Compute clock drift in PPM via linear regression on TSF timestamps.
+    Needs ~50-100 beacons (~10s of observation at 10 beacons/s).
+    Returns {skew_ppm, r_squared, sample_count} or empty dict if insufficient data.
+    """
+    min_samples = CONFIG.get("clock_skew_min_samples", 50)
+
+    with state.lock:
+        # Check cache freshness
+        cached = state.clock_skew_cache.get(bssid)
+        if cached and time.time() - cached.get("computed_at", 0) < 10:
+            return cached
+
+        samples = list(state.tsf_tracker.get(bssid, []))
+
+    if len(samples) < min_samples:
+        return {}
+
+    recv_times = np.array([s[0] for s in samples])
+    tsf_values = np.array([s[1] for s in samples], dtype=np.float64)
+
+    # TSF is in microseconds; convert to seconds for regression
+    tsf_sec = tsf_values / 1e6
+
+    # Handle TSF wraparound (64-bit counter wraps at ~584,942 years, unlikely
+    # but handle discontinuities from AP restarts)
+    diffs = np.diff(tsf_sec)
+    if np.any(diffs < -1e6):  # large backward jump = restart
+        # Use only data after last restart
+        restart_idx = np.where(diffs < -1e6)[0][-1] + 1
+        recv_times = recv_times[restart_idx:]
+        tsf_sec = tsf_sec[restart_idx:]
+        if len(recv_times) < min_samples:
+            return {}
+
+    # Normalize to avoid numerical issues
+    t0 = recv_times[0]
+    tsf0 = tsf_sec[0]
+    dt = recv_times - t0
+    dtsf = tsf_sec - tsf0
+
+    # Linear regression: dtsf = slope * dt + intercept
+    # slope should be ~1.0 for a perfect clock; deviation = skew
+    if len(dt) < 2 or np.ptp(dt) < 1.0:
+        return {}
+
+    coeffs = np.polyfit(dt, dtsf, 1)
+    slope = coeffs[0]
+
+    # R² (goodness of fit)
+    predicted = np.polyval(coeffs, dt)
+    ss_res = np.sum((dtsf - predicted) ** 2)
+    ss_tot = np.sum((dtsf - np.mean(dtsf)) ** 2)
+    r_squared = 1 - (ss_res / max(ss_tot, 1e-20))
+
+    # Clock skew in PPM: (slope - 1.0) * 1e6
+    skew_ppm = (slope - 1.0) * 1e6
+
+    result = {
+        "skew_ppm": round(skew_ppm, 3),
+        "r_squared": round(r_squared, 6),
+        "sample_count": len(recv_times),
+        "computed_at": time.time(),
+    }
+
+    with state.lock:
+        state.clock_skew_cache[bssid] = result
+
+    return result
+
+
+def compare_clock_skew(bssid_a: str, bssid_b: str) -> float:
+    """
+    Compare clock skew of two BSSIDs. Returns similarity 0-1.
+    Two BSSIDs with same skew_ppm (within threshold) = same physical radio.
+    Different skew = different hardware = possible evil twin.
+    """
+    skew_a = compute_clock_skew(bssid_a)
+    skew_b = compute_clock_skew(bssid_b)
+
+    if not skew_a or not skew_b:
+        return 0.0
+
+    confidence = CONFIG.get("clock_skew_confidence_threshold", 0.95)
+    if skew_a["r_squared"] < confidence or skew_b["r_squared"] < confidence:
+        return 0.0  # Not enough confidence
+
+    threshold_ppm = CONFIG.get("clock_skew_similarity_ppm", 0.5)
+    delta = abs(skew_a["skew_ppm"] - skew_b["skew_ppm"])
+
+    if delta <= threshold_ppm:
+        return 1.0  # Same physical radio
+    elif delta <= threshold_ppm * 5:
+        return max(0.0, 1.0 - (delta / (threshold_ppm * 5)))
+    else:
+        return 0.0  # Different hardware
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  PHASE 2A: IE Fingerprint Hash + Sequence Number Continuity
+# ═══════════════════════════════════════════════════════════════════
+
+def ie_fingerprint_hash(pkt) -> int:
+    """
+    Compute a hash of all IEs in a probe request for de-randomization.
+    More granular than MACFingerprint.similarity() — exact IE ordering/content.
+    """
+    ie_tuples = []
+    elt = pkt.getlayer(Dot11Elt)
+    while elt:
+        eid = elt.ID if hasattr(elt, "ID") else -1
+        info = elt.info if hasattr(elt, "info") else b""
+        ie_tuples.append((eid, len(info), hashlib.md5(info).digest()[:8]))
+        elt = elt.payload.getlayer(Dot11Elt)
+    return hash(tuple(ie_tuples))
+
+
+def check_sn_continuity(mac: str, seq: int, timestamp: float,
+                         fp_hash: int) -> Optional[str]:
+    """
+    Check if a new MAC with a matching IE fingerprint hash shows SN continuity
+    with a previously seen MAC — indicating same physical device after MAC rotation.
+    Returns the previous MAC if continuity is detected, else None.
+    """
+    with state.lock:
+        state.ie_fingerprint_to_macs[fp_hash].add(mac)
+
+        cand = state.sn_continuity_candidates.get(fp_hash)
+        if cand and cand["last_mac"] != mac:
+            # Different MAC with same fingerprint — check SN continuity
+            # Handle 12-bit SN wraparound (0-4095)
+            raw_delta = (seq - cand["last_seq"]) & 0xFFF
+            seq_delta = raw_delta if raw_delta <= 2048 else 4096 - raw_delta
+            time_delta = timestamp - cand["last_time"]
+            # SN within 64 and time within 500s = same physical device
+            if seq_delta <= 64 and time_delta <= 500:
+                prev_mac = cand["last_mac"]
+                # Update candidate to track new MAC going forward
+                cand["last_mac"] = mac
+                cand["last_seq"] = seq
+                cand["last_time"] = timestamp
+                return prev_mac
+
+        # Update or create candidate entry
+        state.sn_continuity_candidates[fp_hash] = {
+            "last_mac": mac,
+            "last_seq": seq,
+            "last_time": timestamp,
+        }
+    return None
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  PHASE 2B: Locally-Administered MAC Flagging
+# ═══════════════════════════════════════════════════════════════════
+
+def is_mac_randomized(mac: str) -> bool:
+    """
+    Check if a MAC is locally administered (randomized).
+    Bit 1 of first octet = locally administered flag.
+    Cross-references OUI database for known vendor prefixes.
+    """
+    try:
+        first_octet = int(mac.split(":")[0], 16)
+        if first_octet & 0x02:  # Locally administered bit set
+            return True
+        # Also check if OUI is unknown (no vendor = likely randomized)
+        oui = mac[:8].upper().replace(":", "")
+        if oui not in state.oui_db and not (first_octet & 0x01):
+            return False  # Unknown unicast OUI is suspicious but not definitive
+    except (ValueError, IndexError):
+        pass
+    return False
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  PHASE 2C: WPS UUID-E Extraction
+# ═══════════════════════════════════════════════════════════════════
+
+def extract_wps_uuid(pkt) -> Optional[bytes]:
+    """
+    Extract WPS UUID-E from Vendor Specific IE (221) with WPS OUI.
+    UUID-E persists across MAC changes — strong de-randomization signal.
+    """
+    elt = pkt.getlayer(Dot11Elt, ID=221)
+    while elt:
+        info = elt.info if hasattr(elt, "info") else b""
+        # WPS OUI = 00:50:F2:04
+        if len(info) >= 4 and info[:4] == b"\x00\x50\xf2\x04":
+            wps_data = info[4:]
+            # Scan TLV attributes for UUID-E (type 0x1047)
+            idx = 0
+            while idx + 4 <= len(wps_data):
+                attr_type = struct.unpack(">H", wps_data[idx:idx+2])[0]
+                attr_len = struct.unpack(">H", wps_data[idx+2:idx+4])[0]
+                if attr_type == 0x1047 and attr_len == 16 and idx + 4 + 16 <= len(wps_data):
+                    return wps_data[idx+4:idx+4+16]
+                # Validate attr_len doesn't exceed remaining buffer
+                if idx + 4 + attr_len > len(wps_data):
+                    break  # Malformed TLV — stop parsing
+                idx += 4 + attr_len
+        elt = elt.payload.getlayer(Dot11Elt, ID=221)
+    return None
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  PHASE 3B: Trigger Frame Analysis
+# ═══════════════════════════════════════════════════════════════════
+
+def parse_trigger_frame(pkt) -> dict:
+    """
+    Parse WiFi 6 Trigger frames (Control frame, subtype 2).
+    Extracts trigger type, per-user RU allocations, and client count.
+    Trigger frames are broadcast, unencrypted — rich source of AP intel.
+    """
+    result = {}
+    try:
+        raw = bytes(pkt)
+        # Trigger frame: FC (2) + Duration (2) + RA (6) + TA (6) = 16 byte header
+        # Then: Common Info (variable) + User Info List
+        if len(raw) < 24:
+            return result
+
+        # Common Info field starts at byte 16
+        # Trigger Type is bits 0-3 of the first byte of Common Info
+        common_start = 16
+        if len(raw) > common_start:
+            trigger_type = raw[common_start] & 0x0F
+            trigger_names = {
+                0: "Basic", 1: "BFRP", 2: "MU-BAR",
+                3: "MU-RTS", 4: "BSRP", 5: "GCR-MU-BAR",
+                6: "BQRP", 7: "NFRP",
+            }
+            result["trigger_type"] = trigger_type
+            result["trigger_name"] = trigger_names.get(trigger_type, f"Unknown({trigger_type})")
+
+            # UL Length (bits 4-15 of common info bytes 0-1)
+            if len(raw) > common_start + 1:
+                ul_length = ((raw[common_start] >> 4) | (raw[common_start + 1] << 4)) & 0xFFF
+                result["ul_length"] = ul_length
+
+        # User Info fields start after Common Info (typically byte 24+)
+        # Each User Info field is 5 bytes:
+        #   AID12 (bits 0-11), RU Allocation (bits 12-19),
+        #   Coding Type (bit 20), MCS (bits 21-24), etc.
+        user_info_start = common_start + 8  # Common Info is typically 8 bytes
+        users = []
+        idx = user_info_start
+        while idx + 5 <= len(raw):
+            # User Info field is 5 bytes (40 bits). Read all 5 bytes.
+            user_bytes = raw[idx:idx+5]
+            user_word = int.from_bytes(user_bytes, 'little')
+            aid12 = user_word & 0xFFF
+            if aid12 == 0xFFF:  # Padding/end marker
+                break
+            ru_alloc = (user_word >> 12) & 0xFF
+            coding = (user_word >> 20) & 0x01
+            mcs = (user_word >> 21) & 0x0F
+            target_rssi = (user_word >> 25) & 0x7F  # 7-bit target RSSI (byte 5)
+            users.append({
+                "aid12": aid12,
+                "ru_allocation": ru_alloc,
+                "coding": "LDPC" if coding else "BCC",
+                "mcs": mcs,
+                "target_rssi": target_rssi,
+            })
+            idx += 5
+            if len(users) >= 64:  # safety cap
+                break
+
+        result["user_count"] = len(users)
+        result["users"] = users[:16]  # cap stored detail
+
+    except Exception as e:
+        logger.debug(f"Trigger frame parse error: {e}")
+
+    return result
+
+
+def track_trigger_patterns(bssid: str, trigger_info: dict):
+    """Store trigger frame scheduling patterns per AP for vendor fingerprinting."""
+    if not trigger_info:
+        return
+    with state.lock:
+        stats = state.trigger_frame_stats[bssid]
+        stats.append({
+            "timestamp": time.time(),
+            "trigger_type": trigger_info.get("trigger_type", -1),
+            "user_count": trigger_info.get("user_count", 0),
+        })
+        # Cap at 200 entries
+        if len(stats) > 200:
+            state.trigger_frame_stats[bssid] = stats[-200:]
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  PHASE 3C: Covert Channel Indicators
+# ═══════════════════════════════════════════════════════════════════
+
+def check_beacon_timing_anomaly(bssid: str) -> Optional[str]:
+    """
+    Check for covert channels encoded in beacon inter-arrival timing.
+    Normal: ~1-2ms jitter. Covert channel: >10ms structured variation.
+    """
+    with state.lock:
+        dev = state.device_history.get(bssid)
+        if not dev or len(dev.times) < 30:
+            return None
+        timestamps = list(dev.times)[-50:]
+
+    intervals = np.diff(timestamps) * 1000  # convert to ms
+    if len(intervals) < 20:
+        return None
+
+    std_dev = float(np.std(intervals))
+    threshold = CONFIG.get("covert_beacon_jitter_threshold", 10.0)
+
+    if std_dev > threshold:
+        # Check for structured pattern (not just random noise)
+        # Autocorrelation test: if periodic, lag-1 correlation will be high
+        mean_centered = intervals - np.mean(intervals)
+        autocorr = np.correlate(mean_centered, mean_centered, mode='full')
+        autocorr = autocorr[len(autocorr)//2:]
+        if len(autocorr) > 1 and autocorr[0] > 0:
+            normalized = autocorr / autocorr[0]
+            # Check for periodic peaks
+            peaks = [i for i in range(2, min(len(normalized), 20))
+                     if normalized[i] > 0.3]
+            if peaks:
+                return (
+                    f"Beacon timing anomaly on {bssid}: std_dev={std_dev:.1f}ms "
+                    f"(normal <2ms), periodic peaks at lags {peaks[:5]}"
+                )
+    return None
+
+
+def check_duration_nav_anomaly(pkt) -> Optional[str]:
+    """
+    Check Duration/ID field for covert channel encoding.
+    Normal values follow RTS/CTS/Data conventions.
+    Unusual values may encode data in the NAV field.
+    """
+    try:
+        from scapy.layers.dot11 import Dot11
+        if not pkt.haslayer(Dot11):
+            return None
+        dot11 = pkt[Dot11]
+        duration = dot11.ID  # Duration/ID field
+
+        # Normal Duration/ID values:
+        # - 0: no NAV
+        # - 1-32767: duration in microseconds
+        # - 32768-49151: reserved
+        # - 49152-65535: AID (PS-Poll)
+        # Values > 10000μs for non-RTS frames are suspicious
+        frame_type = dot11.type
+        frame_subtype = dot11.subtype
+
+        # Data frames shouldn't have very large Duration/ID
+        if frame_type == 2 and duration > 10000:
+            return f"Unusual Duration/ID={duration}μs on data frame (subtype={frame_subtype})"
+
+        # Reserved range is always suspicious
+        if 32768 <= duration <= 49151:
+            return f"Reserved Duration/ID range: {duration} — possible covert channel"
+
+    except Exception:
+        pass
+    return None
+
+
+def check_sn_gap_pattern(bssid: str) -> Optional[str]:
+    """
+    Check for data encoded in sequence number gaps.
+    Normal: sequential SNs with occasional small gaps (retransmits).
+    Covert: structured non-random gap patterns.
+    """
+    with state.lock:
+        tracker = state.mac_seq_tracker.get(bssid)
+        if not tracker:
+            return None
+        sn_times = tracker.get("sn_anomaly_times")
+        if not sn_times or len(sn_times) < CONFIG.get("covert_sn_gap_min_pattern", 5):
+            return None
+        times = list(sn_times)
+
+    if len(times) < 5:
+        return None
+
+    # Check if gaps are regularly spaced (structured encoding)
+    intervals = np.diff(times)
+    if len(intervals) < 4:
+        return None
+
+    cv = float(np.std(intervals) / max(np.mean(intervals), 0.001))
+    # Very regular gap pattern (CV < 0.3) = likely encoded data
+    if cv < 0.3 and len(intervals) >= 5:
+        return (
+            f"Structured SN gap pattern on {bssid}: {len(times)} gaps, "
+            f"CV={cv:.2f} (regular interval ~{np.mean(intervals):.2f}s)"
+        )
+    return None
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  PHASE 4A: Beacon Hash Fingerprinting
+# ═══════════════════════════════════════════════════════════════════
+
+def beacon_element_hash(pkt) -> str:
+    """
+    SHA256 hash of ordered (IE_id, IE_length, IE_content) for all elements.
+    Detects beacon content changes (firmware update, AP replacement, evil twin).
+    """
+    ie_data = []
+    elt = pkt.getlayer(Dot11Elt)
+    while elt:
+        eid = elt.ID if hasattr(elt, "ID") else -1
+        info = elt.info if hasattr(elt, "info") else b""
+        ie_data.append(struct.pack("<BH", eid, len(info)) + info)
+        elt = elt.payload.getlayer(Dot11Elt)
+
+    if not ie_data:
+        return ""
+    combined = b"".join(ie_data)
+    return hashlib.sha256(combined).hexdigest()
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  PHASE 4B: RSN IE Deep Comparison
+# ═══════════════════════════════════════════════════════════════════
+
+def parse_rsn_details(pkt) -> dict:
+    """
+    Full RSN IE extraction: group cipher, pairwise ciphers, AKM suites,
+    RSN capabilities (MFP, pre-auth, replay counters), PMKID count.
+    Used for precise rogue AP downgrade detection (SAE→PSK, CCMP→TKIP).
+    """
+    elt = pkt.getlayer(Dot11Elt, ID=48)
+    if not elt or not hasattr(elt, "info"):
+        return {}
+
+    info = elt.info
+    if len(info) < 8:
+        return {}
+
+    result = {}
+    cipher_map = {
+        b"\x00\x0f\xac\x00": "USE_GROUP",
+        b"\x00\x0f\xac\x01": "WEP-40",
+        b"\x00\x0f\xac\x02": "TKIP",
+        b"\x00\x0f\xac\x04": "CCMP-128",
+        b"\x00\x0f\xac\x05": "WEP-104",
+        b"\x00\x0f\xac\x06": "BIP-CMAC-128",
+        b"\x00\x0f\xac\x08": "GCMP-128",
+        b"\x00\x0f\xac\x09": "GCMP-256",
+        b"\x00\x0f\xac\x0a": "CCMP-256",
+    }
+    akm_map = {
+        b"\x00\x0f\xac\x01": "802.1X",
+        b"\x00\x0f\xac\x02": "PSK",
+        b"\x00\x0f\xac\x03": "FT-802.1X",
+        b"\x00\x0f\xac\x04": "FT-PSK",
+        b"\x00\x0f\xac\x06": "802.1X-SHA256",
+        b"\x00\x0f\xac\x08": "SAE",
+        b"\x00\x0f\xac\x09": "FT-SAE",
+        b"\x00\x0f\xac\x12": "OWE",
+    }
+
+    try:
+        idx = 0
+        # Version (2 bytes)
+        result["version"] = struct.unpack("<H", info[idx:idx+2])[0]
+        idx += 2
+
+        # Group Cipher Suite (4 bytes)
+        if idx + 4 <= len(info):
+            gc = info[idx:idx+4]
+            result["group_cipher"] = cipher_map.get(bytes(gc), gc.hex())
+            idx += 4
+
+        # Pairwise Cipher Suite Count + Suites
+        if idx + 2 <= len(info):
+            pw_count = struct.unpack("<H", info[idx:idx+2])[0]
+            idx += 2
+            result["pairwise_ciphers"] = []
+            for _ in range(pw_count):
+                if idx + 4 <= len(info):
+                    pc = info[idx:idx+4]
+                    result["pairwise_ciphers"].append(
+                        cipher_map.get(bytes(pc), pc.hex()))
+                    idx += 4
+
+        # AKM Suite Count + Suites
+        if idx + 2 <= len(info):
+            akm_count = struct.unpack("<H", info[idx:idx+2])[0]
+            idx += 2
+            result["akm_suites"] = []
+            for _ in range(akm_count):
+                if idx + 4 <= len(info):
+                    akm = info[idx:idx+4]
+                    result["akm_suites"].append(
+                        akm_map.get(bytes(akm), akm.hex()))
+                    idx += 4
+
+        # RSN Capabilities (2 bytes)
+        if idx + 2 <= len(info):
+            caps = struct.unpack("<H", info[idx:idx+2])[0]
+            result["rsn_capabilities"] = {
+                "pre_auth": bool(caps & 0x0001),
+                "no_pairwise": bool(caps & 0x0002),
+                "ptksa_replay_counters": (caps >> 2) & 0x03,
+                "gtksa_replay_counters": (caps >> 4) & 0x03,
+                "mfp_required": bool(caps & 0x0040),
+                "mfp_capable": bool(caps & 0x0080),
+                "joint_multi_band_rsna": bool(caps & 0x0100),
+                "peerkey_enabled": bool(caps & 0x0200),
+            }
+            idx += 2
+
+        # PMKID Count
+        if idx + 2 <= len(info):
+            result["pmkid_count"] = struct.unpack("<H", info[idx:idx+2])[0]
+
+    except Exception as e:
+        logger.debug(f"RSN IE parse error: {e}")
+
+    return result

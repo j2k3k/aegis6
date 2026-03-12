@@ -16,6 +16,10 @@ from collections import defaultdict
 from config import CONFIG
 from models import AlertRecord, DeviceState
 from state import state
+from analysis import (
+    compute_clock_skew, compare_clock_skew,
+    check_beacon_timing_anomaly, check_sn_gap_pattern,
+)
 
 logger = logging.getLogger("aegis6.rules")
 
@@ -692,6 +696,154 @@ def _eval_mesh_beacon(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, st
     return False, ""
 
 
+# ═══════════════════════════════════════════════════════════════════
+#  Phase 1C / Phase 4 / Phase 3 New Rule Evaluations
+# ═══════════════════════════════════════════════════════════════════
+
+def _eval_clock_skew_mismatch(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """
+    Phase 1C: Two BSSIDs sharing an SSID but having different clock skews
+    = rogue AP confirmed at hardware level. This catches evil twins that
+    bypass all other heuristics.
+    """
+    ssid = ctx.get("ssid", "")
+    if not ssid or ssid in ("", "<HIDDEN>", "<hidden>"):
+        return False, ""
+
+    skew = compute_clock_skew(bssid)
+    if not skew or skew.get("sample_count", 0) < CONFIG.get("clock_skew_min_samples", 50):
+        return False, ""
+
+    with state.lock:
+        known = set(state.ssid_bssid_map.get(ssid, set()))
+
+    for known_bssid, _ in known:
+        if known_bssid == bssid:
+            continue
+        similarity = compare_clock_skew(bssid, known_bssid)
+        if similarity == 0.0:
+            # No data yet for the other BSSID
+            continue
+        if similarity < 0.3:
+            other_skew = compute_clock_skew(known_bssid)
+            return True, (
+                f"Clock skew mismatch for SSID '{ssid}': "
+                f"{bssid}={skew['skew_ppm']:.1f}PPM vs "
+                f"{known_bssid}={other_skew.get('skew_ppm', '?')}PPM — "
+                f"different hardware (similarity={similarity:.2f})"
+            )
+    return False, ""
+
+
+def _eval_beacon_hash_change(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """
+    Phase 4A: Detect beacon content changes for known APs.
+    If same BSSID but hash changes → firmware update or AP replacement/compromise.
+    """
+    current_hash = ctx.get("beacon_hash", "")
+    if not current_hash:
+        return False, ""
+
+    with state.lock:
+        baseline = state.beacon_hash_baseline.get(bssid)
+        if not baseline:
+            # First time — set baseline
+            state.beacon_hash_baseline[bssid] = current_hash
+            return False, ""
+        if baseline == current_hash:
+            return False, ""
+        # Hash changed!
+        old_hash = baseline
+        state.beacon_hash_baseline[bssid] = current_hash
+
+    return True, (
+        f"Beacon content changed for {bssid}: "
+        f"old={old_hash[:12]}… new={current_hash[:12]}… "
+        f"— possible AP replacement or compromise"
+    )
+
+
+def _eval_covert_channel(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """
+    Phase 3C: Detect covert channels via beacon timing anomalies,
+    SN gap patterns, or Duration/NAV encoding.
+    """
+    indicators = []
+
+    # Beacon timing anomaly
+    timing_result = check_beacon_timing_anomaly(bssid)
+    if timing_result:
+        indicators.append(timing_result)
+
+    # Sequence number gap pattern
+    sn_result = check_sn_gap_pattern(bssid)
+    if sn_result:
+        indicators.append(sn_result)
+
+    if indicators:
+        return True, f"Covert channel indicators: {'; '.join(indicators)}"
+    return False, ""
+
+
+def _eval_trigger_anomaly(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """
+    Phase 3B: Detect anomalous trigger frame patterns.
+    Unusual trigger types or very high client counts may indicate rogue AP.
+    """
+    with state.lock:
+        stats = state.trigger_frame_stats.get(bssid, [])
+        if len(stats) < 10:
+            return False, ""
+        recent = [s for s in stats if time.time() - s["timestamp"] < 60]
+
+    if len(recent) < 5:
+        return False, ""
+
+    # Check for unusual trigger types
+    types_seen = set(s["trigger_type"] for s in recent)
+    # BFRP (1) and BSRP (4) are normal. Others at high rate are suspicious.
+    unusual = types_seen - {0, 1, 4}
+    if unusual:
+        return True, (
+            f"Unusual trigger frame types from {bssid}: {unusual} "
+            f"({len(recent)} triggers in 60s)"
+        )
+
+    # Check for inconsistent client counts (sudden changes)
+    counts = [s["user_count"] for s in recent if s["user_count"] > 0]
+    if len(counts) >= 5:
+        cv = float(np.std(counts) / max(np.mean(counts), 1))
+        if cv > 1.0:
+            return True, (
+                f"Trigger frame client count variance on {bssid}: "
+                f"CV={cv:.2f}, counts={counts[-5:]}"
+            )
+
+    return False, ""
+
+
+def _eval_mac_derand_cluster(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """
+    Phase 2: Alert when multiple randomized MACs are clustered to the same
+    physical device, especially if combined with SN continuity evidence.
+    """
+    with state.lock:
+        # Check if this MAC is part of a fingerprint cluster
+        for cluster_id, members in state.mac_clusters.items():
+            if bssid in members and len(members) >= 3:
+                # Also check IE fingerprint linkage
+                linked_fps = 0
+                for fp_hash, macs in state.ie_fingerprint_to_macs.items():
+                    if bssid in macs and len(macs) >= 2:
+                        linked_fps += 1
+                return True, (
+                    f"MAC de-randomization: {len(members)} MACs clustered "
+                    f"to same physical device (cluster={cluster_id[:8]}…, "
+                    f"IE fingerprint links={linked_fps})"
+                )
+    return False, ""
+
+
 def _eval_ble_rssi_anomaly(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
     """Detect BLE devices with rapidly changing RSSI (relay/replay)."""
     if ctx.get("device_type", "WIFI") != "BLE":
@@ -912,6 +1064,51 @@ DEFAULT_RULES: List[Rule] = [
         category=RuleCategory.CHAIN, severity=Severity.HIGH,
         cooldown_sec=120, score_points=30,
         evaluate=_eval_mesh_beacon,
+    ),
+
+    # ── Phase 1C: Clock Skew Detection ──────────────────────────
+    Rule(
+        id="CLOCK_SKEW_MISMATCH", name="Clock Skew Mismatch (Evil Twin)",
+        description="Same SSID from different hardware confirmed via TSF clock drift analysis",
+        category=RuleCategory.ROGUE_AP, severity=Severity.CRITICAL,
+        cooldown_sec=120, score_points=50,
+        evaluate=_eval_clock_skew_mismatch,
+    ),
+
+    # ── Phase 2: MAC De-Randomization Cluster ─────────────────
+    Rule(
+        id="MAC_DERAND_CLUSTER", name="MAC De-Randomization Cluster",
+        description="Multiple randomized MACs linked to same physical device via fingerprint + SN continuity",
+        category=RuleCategory.ANOMALY, severity=Severity.MEDIUM,
+        cooldown_sec=300, score_points=15,
+        evaluate=_eval_mac_derand_cluster,
+    ),
+
+    # ── Phase 3B: Trigger Frame Anomaly ───────────────────────
+    Rule(
+        id="TRIGGER_ANOMALY", name="Trigger Frame Anomaly",
+        description="Unusual WiFi 6 trigger frame patterns indicating rogue AP or attack tool",
+        category=RuleCategory.ROGUE_AP, severity=Severity.HIGH,
+        cooldown_sec=60, score_points=20,
+        evaluate=_eval_trigger_anomaly,
+    ),
+
+    # ── Phase 3C: Covert Channel Detection ────────────────────
+    Rule(
+        id="COVERT_CHANNEL", name="Covert Channel Detected",
+        description="Hidden communication via beacon timing modulation, SN gap encoding, or NAV abuse",
+        category=RuleCategory.EXFILTRATION, severity=Severity.CRITICAL,
+        cooldown_sec=120, score_points=40,
+        evaluate=_eval_covert_channel,
+    ),
+
+    # ── Phase 4A: Beacon Hash Change ─────────────────────────
+    Rule(
+        id="BEACON_HASH_CHANGE", name="Beacon Content Changed",
+        description="AP beacon element hash changed from baseline — possible replacement or compromise",
+        category=RuleCategory.ROGUE_AP, severity=Severity.HIGH,
+        cooldown_sec=300, score_points=25,
+        evaluate=_eval_beacon_hash_change,
     ),
 
     # BLE rules

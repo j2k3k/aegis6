@@ -160,6 +160,26 @@ class GlobalState:
         # Mesh action frame tracking: src_mac → set of category IDs seen
         self.mesh_action_sources: Dict[str, Set[int]] = defaultdict(set)
 
+        # ── Phase 1C: Clock Skew Fingerprinting ───────────────────
+        # bssid → deque of (recv_time, tsf_value) for TSF regression
+        self.tsf_tracker: Dict[str, deque] = defaultdict(lambda: deque(maxlen=500))
+        # bssid → {skew_ppm, r_squared, sample_count}
+        self.clock_skew_cache: Dict[str, dict] = {}
+
+        # ── Phase 2: MAC De-Randomization Pipeline ────────────────
+        # hash(IE fingerprint) → set of MACs sharing that fingerprint
+        self.ie_fingerprint_to_macs: Dict[int, set] = defaultdict(set)
+        # fp_hash → {last_mac, last_seq, last_time} for SN continuity
+        self.sn_continuity_candidates: Dict[int, dict] = {}
+
+        # ── Phase 3: Trigger Frame Stats ──────────────────────────
+        # bssid → list of trigger_info dicts for AP vendor fingerprinting
+        self.trigger_frame_stats: Dict[str, list] = defaultdict(list)
+
+        # ── Phase 4: Beacon Hash Baseline ─────────────────────────
+        # bssid → sha256 hex of ordered IE content
+        self.beacon_hash_baseline: Dict[str, str] = {}
+
     # ── Alert helper ─────────────────────────────────────────────
 
     def emit_alert(self, anomaly_type: str, bssid: str, severity: str,

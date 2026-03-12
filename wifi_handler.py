@@ -41,6 +41,18 @@ from analysis import (
     check_gtk_abuse, check_port_stealing, check_gateway_bounce,
     check_broadcast_reflection, check_mac_spoofing,
     check_mesh_beacon, check_mesh_action_frame,
+    # Phase 1: WiFi 6 fingerprinting + clock skew
+    parse_he_capabilities_full, parse_radiotap_he,
+    record_tsf, compute_clock_skew, compare_clock_skew,
+    # Phase 2: MAC de-randomization
+    ie_fingerprint_hash, check_sn_continuity, is_mac_randomized, extract_wps_uuid,
+    # Phase 3: Trigger frames + covert channels
+    parse_trigger_frame, track_trigger_patterns,
+    check_beacon_timing_anomaly, check_duration_nav_anomaly, check_sn_gap_pattern,
+    # Phase 4: Beacon hash + RSN deep parse
+    beacon_element_hash, parse_rsn_details,
+    # Channel tables for PSC scanning
+    CHANNELS_6GHZ, CHANNELS_5GHZ, CHANNELS_2G,
 )
 from countermeasures import execute_countermeasure
 from correlation import p2p_detector
@@ -111,6 +123,25 @@ def handle_beacon(pkt):
     twt_info = parse_twt_info(pkt)
     he_op = parse_he_operation(pkt)
 
+    # Phase 1A: Full HE capability extraction
+    he_fp = parse_he_capabilities_full(pkt) if he_capable else {}
+
+    # Phase 1B: Radiotap HE per-frame metadata
+    rt_he = parse_radiotap_he(pkt)
+
+    # Phase 1C: Record TSF timestamp for clock skew computation
+    tsf_value = getattr(pkt, 'timestamp', None)
+    if tsf_value is None and hasattr(pkt, 'TS'):
+        tsf_value = pkt.TS
+    if tsf_value is not None:
+        record_tsf(bssid, timestamp, int(tsf_value))
+
+    # Phase 4A: Beacon element hash for content change detection
+    b_hash = beacon_element_hash(pkt)
+
+    # Phase 4B: RSN deep comparison
+    rsn_details = parse_rsn_details(pkt)
+
     # ── Full device state update on EVERY beacon ──────────────────
     with state.lock:
         if bssid in state.device_history:
@@ -137,6 +168,9 @@ def handle_beacon(pkt):
                 dev.twt_info = twt_info
             if he_op.get("bss_color") is not None:
                 dev.bss_color = he_op["bss_color"]
+            # Phase 1A: Store full HE fingerprint
+            if he_fp:
+                dev.he_fingerprint = he_fp
         else:
             dev = DeviceState(
                 first_seen=timestamp, last_seen=timestamp,
@@ -157,6 +191,9 @@ def handle_beacon(pkt):
                 dev.twt_info = twt_info
             if he_op.get("bss_color") is not None:
                 dev.bss_color = he_op["bss_color"]
+            # Phase 1A: Store full HE fingerprint on new device
+            if he_fp:
+                dev.he_fingerprint = he_fp
             state.device_history[bssid] = dev
 
         # Populate ssid_bssid_map for rules engine evil twin detection
@@ -237,6 +274,9 @@ def handle_beacon(pkt):
             "he_capable": he_capable,
             "signal_dbm": signal_dbm,
             "channel": channel,
+            "beacon_hash": b_hash,         # Phase 4A
+            "rsn_details": rsn_details,    # Phase 4B
+            "he_fingerprint": he_fp,       # Phase 1A
         }
         triggered = state.rules_engine.evaluate_device(bssid, ctx)
 
@@ -271,13 +311,48 @@ def handle_probe_request(pkt):
             # #7: Track shared probe SSIDs for mesh discovery detection
             state.shared_probe_ssids[ssid].add(client_mac)
 
+    # Phase 2B: Flag randomized MAC
+    randomized = is_mac_randomized(client_mac)
+
     # #1: MAC fingerprinting for randomized MAC clustering
     try:
         fp = extract_mac_fingerprint(pkt)
         if fp.supported_rates or fp.he_capabilities:
+            # Phase 1A: Add HE cap hashes to fingerprint if present
+            he_full = parse_he_capabilities_full(pkt)
+            if he_full:
+                fp.he_mac_cap_hash = he_full.get("mac_cap_hash", "")
+                fp.he_phy_cap_hash = he_full.get("phy_cap_hash", "")
             cluster_mac(client_mac, fp)
     except Exception as e:
         logger.debug(f"Fingerprint extraction failed for {client_mac}: {e}")
+
+    # Phase 2A: IE fingerprint hash + SN continuity for de-randomization
+    if randomized:
+        try:
+            fp_hash = ie_fingerprint_hash(pkt)
+            dot11 = pkt[Dot11] if pkt.haslayer(Dot11) else None
+            if dot11:
+                seq = (dot11.SC >> 4) & 0xFFF
+                prev_mac = check_sn_continuity(client_mac, seq, timestamp, fp_hash)
+                if prev_mac:
+                    logger.info(f"MAC de-randomized: {client_mac} ← {prev_mac} (SN continuity)")
+                    # Link into existing cluster
+                    with state.lock:
+                        for cid, members in state.mac_clusters.items():
+                            if prev_mac in members:
+                                members.add(client_mac)
+                                break
+        except Exception as e:
+            logger.debug(f"SN continuity check failed for {client_mac}: {e}")
+
+    # Phase 2C: WPS UUID-E extraction
+    try:
+        uuid_e = extract_wps_uuid(pkt)
+        if uuid_e:
+            logger.debug(f"WPS UUID-E for {client_mac}: {uuid_e.hex()}")
+    except Exception:
+        pass
 
     # Correlation engine
     if state.correlation_engine:
@@ -296,6 +371,7 @@ def handle_probe_request(pkt):
         lat=gps.get('lat'), lon=gps.get('lon'), channel=state.current_channel,
         frequency=get_frequency_from_channel(state.current_channel),
         frame_type="PROBE_REQ", he_capable=False, security="", device_type="WIFI",
+        is_randomized_mac=randomized,  # Phase 2B
     )
     state.signal_queue.put(record)
 
@@ -555,6 +631,14 @@ def handle_data_frame(pkt):
             except Exception:
                 pass
 
+    # Phase 1B: Radiotap HE per-frame metadata on data frames
+    rt_he_data = parse_radiotap_he(pkt)
+
+    # Phase 2B: Flag randomized MAC on data frames
+    if src and src != "ff:ff:ff:ff:ff:ff":
+        _randomized = is_mac_randomized(src)
+        # Set on signal record below if we had one
+
     # ── Centralized SN/RSSI tracking (once per frame) ───────────
     # Must run BEFORE check_port_stealing and check_mac_spoofing
     # so both detectors see the same updated anomaly counts.
@@ -796,6 +880,33 @@ def handle_auth(pkt):
         state.correlation_engine.add_event(event)
 
 
+# ── Trigger Frame Handler (Phase 3B) ─────────────────────────
+
+def handle_trigger_frame(pkt):
+    """Process WiFi 6 Trigger frames — extract per-user RU allocations and AP profiling."""
+    if not pkt.haslayer(Dot11):
+        return
+    dot11 = pkt[Dot11]
+    bssid = dot11.addr2  # TA = transmitting AP
+    if not bssid:
+        return
+
+    timestamp = float(pkt.time)
+    trigger_info = parse_trigger_frame(pkt)
+    if not trigger_info:
+        return
+
+    track_trigger_patterns(bssid, trigger_info)
+
+    # Log client count estimation from trigger frames
+    user_count = trigger_info.get("user_count", 0)
+    if user_count > 0:
+        logger.debug(
+            f"Trigger frame from {bssid}: type={trigger_info.get('trigger_name', '?')}, "
+            f"clients={user_count}"
+        )
+
+
 # ── Main Packet Dispatcher ───────────────────────────────────────
 
 def packet_handler(pkt):
@@ -825,6 +936,10 @@ def packet_handler(pkt):
                     handle_auth(pkt)
                 elif pkt.subtype == 13:
                     handle_action_frame(pkt)
+            elif pkt.type == 1:  # Control
+                # Phase 3B: Trigger frame detection (subtype 2)
+                if pkt.subtype == 2:
+                    handle_trigger_frame(pkt)
             elif pkt.type == 2:  # Data
                 handle_data_frame(pkt)
                 if pkt.haslayer(scapy.EAPOL):
@@ -848,39 +963,103 @@ def get_ignore_authorized() -> bool:
 
 def channel_hopper():
     """
-    Background thread: cycles through configured 2.4/5GHz channels.
-    Uses adaptive dwell — stays longer on channels with more activity.
+    Background thread: 3-phase adaptive channel scanning (Phase 4C).
+    Phase 1 (Priority): Ch 1,6,11 + non-DFS 5GHz + PSC 6GHz channels
+    Phase 2 (Secondary): Remaining 2.4GHz + DFS 5GHz + non-PSC 6GHz
+    Phase 3 (Adaptive): Revisit channels with detected activity
+    Slight dwell randomization prevents adversary prediction.
     """
-    channels_2g = CONFIG.get("channels_2g", [1, 6, 11])
-    channels_5g = CONFIG.get("channels_5g", [36, 40, 44, 48, 149, 153, 157, 161])
-    all_channels = channels_2g + channels_5g
-    if not all_channels:
-        all_channels = [1, 6, 11]
+    import random
 
     iface = CONFIG["wifi_interface"]
-    base_dwell = CONFIG.get("channel_dwell", 0.3)
-    idx = 0
+    channels_2g = CONFIG.get("channels_2g", [1, 6, 11])
+    channels_5g = CONFIG.get("channels_5g", CHANNELS_5GHZ)
+    psc_channels = CONFIG.get("psc_channels_6g",
+                               [5, 21, 37, 53, 69, 85, 101, 117, 133, 149, 165, 181, 197, 213, 229])
 
-    logger.info(f"Channel hopper started: {len(all_channels)} channels on {iface}")
+    # Non-DFS 5GHz channels (UNII-1 + UNII-3)
+    non_dfs_5g = [ch for ch in channels_5g if ch <= 48 or ch >= 149]
+    dfs_5g = [ch for ch in channels_5g if 52 <= ch <= 144]
+
+    # Non-PSC 6GHz channels
+    non_psc_6g = [ch for ch in CHANNELS_6GHZ if ch not in psc_channels]
+
+    # Remaining 2.4GHz (not 1,6,11)
+    remaining_2g = [ch for ch in CHANNELS_2G if ch not in [1, 6, 11]]
+
+    # Phase 1: Priority channels
+    phase1 = [1, 6, 11] + non_dfs_5g + psc_channels
+    # Phase 2: Secondary channels
+    phase2 = remaining_2g + dfs_5g + non_psc_6g
+
+    phase1_dwell = CONFIG.get("scan_phase1_dwell", 200) / 1000.0
+    phase2_dwell = CONFIG.get("scan_phase2_dwell", 100) / 1000.0
+    phase3_dwell = CONFIG.get("scan_phase3_dwell", 400) / 1000.0
+
+    logger.info(
+        f"Channel hopper started (3-phase): "
+        f"P1={len(phase1)} P2={len(phase2)} channels on {iface}"
+    )
 
     while not state.shutdown.is_set():
-        ch = all_channels[idx % len(all_channels)]
-        try:
+        # ── Phase 1: Priority scan ───────────────────────────────
+        for ch in phase1:
+            if state.shutdown.is_set():
+                return
+            _set_channel(iface, ch)
+            # +/- 20% randomization to prevent adversary prediction
+            jitter = phase1_dwell * random.uniform(0.8, 1.2)
+            state.shutdown.wait(jitter)
+
+        # ── Phase 2: Secondary scan ──────────────────────────────
+        for ch in phase2:
+            if state.shutdown.is_set():
+                return
+            _set_channel(iface, ch)
+            jitter = phase2_dwell * random.uniform(0.8, 1.2)
+            state.shutdown.wait(jitter)
+
+        # ── Phase 3: Adaptive revisit of active channels ─────────
+        active_channels = []
+        for ch, activity in state.channel_activity.items():
+            if activity > 0.5:
+                active_channels.append((ch, activity))
+        active_channels.sort(key=lambda x: x[1], reverse=True)
+
+        for ch, activity in active_channels[:20]:
+            if state.shutdown.is_set():
+                return
+            _set_channel(iface, ch)
+            # Dwell weighted by activity score
+            weighted_dwell = phase3_dwell * min(1 + activity, 3)
+            jitter = weighted_dwell * random.uniform(0.8, 1.2)
+            state.shutdown.wait(jitter)
+            state.channel_activity[ch] *= 0.9  # decay
+
+
+def _set_channel(iface: str, ch: int):
+    """Set channel on interface, handling 6GHz via frequency."""
+    try:
+        if ch > 177:  # 6GHz channel — use frequency
+            from analysis import get_frequency_from_channel
+            freq = get_frequency_from_channel(ch)
+            result = subprocess.run(
+                ["iw", "dev", iface, "set", "freq", str(freq)],
+                capture_output=True, timeout=2,
+            )
+            if result.returncode != 0:
+                subprocess.run(
+                    ["iw", "dev", iface, "set", "channel", str(ch)],
+                    capture_output=True, timeout=2,
+                )
+        else:
             subprocess.run(
                 ["iw", "dev", iface, "set", "channel", str(ch)],
                 capture_output=True, timeout=2,
             )
-            state.current_channel = ch
-
-            # Adaptive dwell: stay longer on active channels
-            activity = state.channel_activity.get(ch, 0)
-            dwell = base_dwell * (1 + min(activity, 5))
-            state.channel_activity[ch] *= 0.9  # decay
-        except Exception:
-            dwell = base_dwell
-
-        state.shutdown.wait(dwell)
-        idx += 1
+        state.current_channel = ch
+    except Exception:
+        pass
 
 
 def wifi_sniffer():

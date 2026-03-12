@@ -8,6 +8,7 @@ import math
 import time
 import uuid
 import logging
+import threading
 from datetime import datetime
 from flask import jsonify, request, send_file
 from config import CONFIG
@@ -31,6 +32,82 @@ logger = logging.getLogger("aegis6.routes")
 
 def register_routes(app):
     """Register all API routes on the Flask app."""
+
+    # ── Health Check ──────────────────────────────────────────────
+
+    @app.route('/api/health')
+    def api_health():
+        """
+        System health check endpoint.
+
+        Returns:
+            - status: "ok" or "degraded"
+            - uptime: seconds since startup
+            - threads: dict of expected thread statuses
+            - db_ok: database connectivity check
+            - devices_tracked: count of tracked WiFi devices
+            - ble_devices_tracked: count of tracked BLE devices
+            - alerts_queued: pending alerts in queue
+            - write_queue_depth: pending database writes
+            - gps_fix: GPS data available
+            - memory: approximate sizes of tracked objects
+        """
+        now = time.time()
+        uptime = int(now - state.start_time)
+        status = "ok"
+
+        # Check database connectivity
+        db_ok = False
+        try:
+            db_read("SELECT 1")
+            db_ok = True
+        except Exception as e:
+            logger.warning(f"Database health check failed: {e}")
+
+        # Get write queue depth (degradation threshold: 1000)
+        write_queue_depth = state.write_queue.qsize()
+        if write_queue_depth > 1000:
+            status = "degraded"
+
+        # Check expected threads (look for thread names containing keywords)
+        expected_threads = {'rules', 'batch', 'scanner', 'ble', 'channel', 'pruner'}
+        running_threads = {}
+        thread_names = {t.name for t in threading.enumerate()}
+
+        for expected in expected_threads:
+            found = any(expected.lower() in name.lower() for name in thread_names)
+            running_threads[expected] = found
+            if not found:
+                status = "degraded"
+
+        # Get GPS data status
+        gps_fix = hasattr(state, 'gps_data') and state.gps_data is not None
+
+        # Calculate approximate memory sizes
+        with state.lock:
+            device_count = len(state.device_history)
+            ble_count = len(state.ble_devices)
+
+        memory_info = {
+            'device_history_count': device_count,
+            'ble_devices_count': ble_count,
+        }
+
+        health_data = {
+            'status': status,
+            'uptime': uptime,
+            'timestamp': datetime.now().isoformat(),
+            'db_ok': db_ok,
+            'devices_tracked': device_count,
+            'ble_devices_tracked': ble_count,
+            'alerts_queued': state.alert_queue.qsize(),
+            'write_queue_depth': write_queue_depth,
+            'gps_fix': gps_fix,
+            'memory': memory_info,
+            'threads': running_threads,
+        }
+
+        return jsonify(health_data)
 
     # ── Live device data (from memory) ────────────────────────────
 

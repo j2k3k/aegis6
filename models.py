@@ -128,6 +128,7 @@ class DeviceState:
     # ── WiFi 6 fields ────────────────────────────────────────
     twt_info: dict = field(default_factory=dict)
     bss_color: int = 0
+    he_fingerprint: dict = field(default_factory=dict)  # Full HE cap extraction (Phase 1A)
 
     # NOTE: AirSnitch SN/RSSI/BSSID/broadcast/mesh tracking is done in
     # centralized state dicts (state.mac_seq_tracker, state.mac_bssid_map,
@@ -219,6 +220,8 @@ class MACFingerprint:
     vht_capabilities: Optional[bytes] = None
     he_capabilities: Optional[bytes] = None
     vendor_ies: Tuple = ()
+    he_mac_cap_hash: str = ""   # SHA256 of HE MAC capability bits (Phase 1A)
+    he_phy_cap_hash: str = ""   # SHA256 of HE PHY capability bits (Phase 1A)
 
     def similarity(self, other: "MACFingerprint") -> float:
         """
@@ -246,6 +249,15 @@ class MACFingerprint:
         if self.vendor_ies and other.vendor_ies:
             checks += 1
             if self.vendor_ies == other.vendor_ies:
+                score += 1.0
+        # HE capability hashes provide high-confidence fingerprint matching
+        if self.he_mac_cap_hash and other.he_mac_cap_hash:
+            checks += 1
+            if self.he_mac_cap_hash == other.he_mac_cap_hash:
+                score += 1.0
+        if self.he_phy_cap_hash and other.he_phy_cap_hash:
+            checks += 1
+            if self.he_phy_cap_hash == other.he_phy_cap_hash:
                 score += 1.0
         return score / max(checks, 1)
 

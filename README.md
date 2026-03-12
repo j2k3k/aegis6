@@ -12,16 +12,23 @@ Real-time wireless threat detection with a web dashboard, rules engine, and opti
 
 **WiFi Monitoring**
 - Passive packet capture across 2.4GHz, 5GHz, and 6GHz bands (WiFi 6/6E)
-- Adaptive channel dwell — spends more time on active channels
+- 3-phase PSC-first adaptive channel scanning with randomized dwell times
+- WiFi 6 HE Capability fingerprinting (48-bit MAC caps + 88-bit PHY caps)
+- TSF clock skew fingerprinting for evil twin detection at the hardware level
 - Antenna gain calibration for accurate distance estimation
-- PCAP capture with rotation
+- PCAP capture with size/duration rotation
 
 **Threat Detection**
-- Evil twin / rogue AP detection (SSID + security mismatch)
+- Evil twin / rogue AP detection (SSID + security + clock skew mismatch)
 - Deauthentication flood detection
 - Karma/MANA attack detection (multi-SSID response)
 - PMKID credential harvest detection
-- Hidden SSID broadcaster tracking
+- Beacon content tamper detection (SHA-256 IE hash baseline)
+- RSN IE deep comparison (cipher suite, AKM, MFP downgrade)
+- Covert channel detection (beacon timing, Duration/NAV, SN gap patterns)
+- MAC de-randomization pipeline (IE fingerprint + SN continuity + WPS UUID-E)
+- WiFi 6 trigger frame analysis (client count estimation, anomalous types)
+- Cross-channel relay detection (IPAT bimodal + RSSI consistency)
 - Signal anomaly detection (spoofing / rapid movement)
 - Burst and distributed data exfiltration detection
 - Attack chain correlation across multiple devices
@@ -45,7 +52,7 @@ Real-time wireless threat detection with a web dashboard, rules engine, and opti
 - Mobile-friendly layout
 
 **Alerting**
-- Configurable rules engine with per-rule cooldowns and severity levels
+- 31-rule detection engine with per-rule cooldowns and severity levels
 - Webhook notifications (ntfy, Slack, Discord, generic)
 - Audio alerts
 - Human-readable alert descriptions with operator guidance
@@ -92,6 +99,75 @@ Open `http://localhost:5000` in your browser.
 
 ---
 
+## Testing
+
+All tests live in `tests/` and can run without hardware, root, or a WiFi adapter.
+
+### Unit Tests
+
+```bash
+# 64 tests covering models, analysis, state, config, rules, correlation, BLE
+python -m pytest tests/test_aegis6.py -v
+```
+
+### Phase 1-4 Integration Tests
+
+```bash
+# 51 tests covering WiFi 6 fingerprinting, clock skew, MAC de-randomization,
+# covert channels, beacon hashing, RSN parsing, trigger frames
+python -m pytest tests/test_phase_integration.py -v
+
+# Or with unittest:
+python -m unittest tests.test_phase_integration -v
+```
+
+### Run All Tests
+
+```bash
+python -m pytest tests/ -v
+```
+
+### Simulation Mode
+
+The simulator (`tests/sim.py`) runs the full detection pipeline with synthetic packets — no antenna, GPS, or root required. Works on any OS.
+
+```bash
+# Run all 7 built-in attack scenarios
+python tests/sim.py
+
+# Run a specific scenario
+python tests/sim.py --scenario evil_twin
+
+# Replay a real pcap file through the pipeline
+python tests/sim.py --pcap captures/example.pcap
+
+# Replay at real-time speed (default is max speed)
+python tests/sim.py --pcap captures/example.pcap --speed 1.0
+
+# Run scenarios with the dashboard visible at :5000
+python tests/sim.py --all --web
+
+# Simulate GPS movement while running
+python tests/sim.py --all --gps-walk
+
+# List available scenarios
+python tests/sim.py --list
+```
+
+**Built-in scenarios:**
+
+| Scenario | What it tests |
+|----------|---------------|
+| `evil_twin` | Same SSID on 2 BSSIDs, triggers EVIL_TWIN rule |
+| `deauth_flood` | 200 deauths in 2s, triggers DEAUTH_FLOOD rule |
+| `mac_randomization` | Randomized MACs with shared IE fingerprints, triggers MAC_DERAND_CLUSTER |
+| `beacon_tamper` | IE content change mid-session, triggers BEACON_HASH_CHANGE |
+| `covert_channel` | Structured beacon timing patterns, triggers COVERT_CHANNEL |
+| `rogue_ap` | WPA3 vs WPA2 downgrade on same SSID, triggers EVIL_TWIN with security mismatch |
+| `mixed_traffic` | Realistic blend of beacons, probes, data frames, and deauths |
+
+---
+
 ## Configuration
 
 Copy and edit `aegis6.yaml` in the project root. Any setting not specified uses defaults from `config.py`.
@@ -109,7 +185,7 @@ Key settings:
 | `alert_webhook` | _(none)_ | Webhook URL for remote alerts |
 | `btrpa_scan_primary` | `false` | Delegate BLE to btrpa-scan |
 
-See `aegis6.yaml` for the full reference with comments.
+See `config.py` for the full reference with defaults and comments.
 
 ---
 
@@ -164,7 +240,7 @@ If btrpa-scan is not installed, the dashboard service panel will show install in
 
 ## Active Countermeasures
 
-> **⚠️ Use with caution and only where legally authorized.**
+> **Warning: Use with caution and only where legally authorized.**
 
 When enabled in the dashboard, Aegis-6 can automatically send deauthentication frames to disrupt detected rogue APs, evil twins, and karma attacks. Countermeasures require monitor mode and root privileges.
 
@@ -182,14 +258,14 @@ aegis6/
 ├── wifi_handler.py      # WiFi packet capture + analysis
 ├── ble_handler.py       # BLE scanning (bleak / hcitool / btrpa)
 ├── gps_handler.py       # GPS polling (gpsd / serial NMEA)
-├── rules_engine.py      # Threat detection rules
-├── correlation.py       # Attack chain + P2P detection
+├── analysis.py          # Signal analysis, WiFi 6 parsing, fingerprinting
+├── rules_engine.py      # 31-rule threat detection engine
+├── correlation.py       # Attack chain + P2P + relay detection
 ├── btrpa_bridge.py      # btrpa-scan integration bridge
 ├── countermeasures.py   # Active response (deauth, CSA)
 ├── notifications.py     # Webhook delivery (ntfy/Slack/Discord)
 ├── alerts_human.py      # Human-readable alert descriptions
 ├── agent.py             # AI Agent (optional, LLM-powered analyst)
-├── analysis.py          # Evil twin + signal analysis
 ├── reports.py           # HTML report generation
 ├── hardware_detect.py   # Hardware auto-detection + monitor mode
 ├── system_control.py    # System status, PCAP capture
@@ -198,7 +274,12 @@ aegis6/
 │   ├── __init__.py      # Flask app factory
 │   ├── routes.py        # API endpoints
 │   └── dashboard.py     # Single-page dashboard (HTML/CSS/JS)
-├── aegis6.yaml          # Configuration file
+├── tests/
+│   ├── conftest.py      # Shared test config (sys.path setup)
+│   ├── test_aegis6.py   # Unit tests (64 tests)
+│   ├── test_phase_integration.py  # Phase 1-4 integration tests (51 tests)
+│   └── sim.py           # Simulation mode — hardware-free pipeline testing
+├── aegis6.yaml          # Configuration file (user-created)
 └── requirements.txt     # Python dependencies
 ```
 
@@ -234,30 +315,6 @@ All endpoints are under `http://localhost:5000/api/`.
 | `/api/agent/findings` | GET | Agent findings |
 | `/api/agent/history` | GET | Chat history |
 | `/api/agent/clear` | POST | Clear chat history |
----
-
-## Mission Notes
-
-The Notes tab provides structured mission logging with operator attribution, soft-delete, and full history tracking. Notes are included in generated reports.
-
-### Features
-
-- **Operator name** — manual entry now, future Authentik/Keycloak integration
-- **Soft delete** — deleted notes are hidden from reports but recoverable
-- **Hard purge** — permanently remove notes when "Show deleted" is checked
-- **Mission tagging** — notes auto-tag with the active mission profile name
-- **SSE push** — notes update in real-time across all connected dashboards
-
-### API
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/api/notes` | GET | List notes (`?all=true` includes deleted) |
-| `/api/notes` | POST | Create note `{note, operator?}` |
-| `/api/notes/<id>` | DELETE | Soft-delete (`?purge=true` for hard delete) |
-| `/api/notes/<id>/restore` | POST | Restore a soft-deleted note |
-| `/api/auth/whoami` | GET | Current operator name |
-| `/api/auth/set_operator` | POST | Set operator name `{name}` |
 
 ---
 
@@ -282,45 +339,7 @@ An optional LLM-powered RF security analyst that provides interactive chat and b
      base_url: ""             # for ollama: http://localhost:11434/v1
    ```
 
-3. Restart Aegis-6. The 🤖 Analyst button appears in the tab bar.
-
-### Configuration
-
-| Setting | Default | Description |
-|---------|---------|-------------|
-| `agent.enabled` | `false` | Master toggle |
-| `agent.provider` | `"openai"` | LLM provider |
-| `agent.api_key` | `""` | API key (or `AEGIS_AGENT_API_KEY` env var) |
-| `agent.model` | `"gpt-4o-mini"` | Model name |
-| `agent.base_url` | `""` | Custom endpoint (required for Ollama) |
-| `agent.temperature` | `0.3` | Response temperature |
-| `agent.max_tokens` | `1024` | Max response tokens |
-| `agent.system_prompt` | `""` | Override default system prompt |
-| `agent.auto_review` | `true` | Periodically review device state |
-| `agent.review_interval` | `60` | Seconds between background reviews |
-| `agent.alert_on_findings` | `true` | Emit findings as dashboard alerts |
-| `agent.agent_alert_severity` | `"MEDIUM"` | Default severity for agent alerts |
-| `agent.include_devices` | `true` | Feed device data to LLM context |
-| `agent.include_alerts` | `true` | Feed alert data to LLM context |
-| `agent.include_rules` | `true` | Feed rules status to LLM context |
-| `agent.max_context_devices` | `50` | Max devices in context |
-| `agent.max_context_alerts` | `30` | Max alerts in context |
-
-### How It Works
-
-- **Chat**: Operators ask questions about the RF environment via the slide-out Analyst panel. The agent receives current device state, alerts, and rules as context.
-- **Background review**: When `auto_review` is enabled, the agent periodically analyzes the environment and emits findings as `AGENT_FINDING` alerts (🤖 badge in the alert feed).
-- **Zero footprint when disabled**: No button, no panel, no JS loaded, no API calls. The app works identically without it.
-
-### API
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/api/agent/status` | GET | Agent status and config |
-| `/api/agent/chat` | POST | Send message `{message}` |
-| `/api/agent/findings` | GET | Background findings (`?limit=20`) |
-| `/api/agent/history` | GET | Chat history |
-| `/api/agent/clear` | POST | Clear chat history |
+3. Restart Aegis-6. The Analyst button appears in the tab bar.
 
 ### Using with Ollama (Local LLM)
 

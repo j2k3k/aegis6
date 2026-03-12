@@ -397,6 +397,9 @@ class BtrpaLiveScanner:
                         self._ingest_device(entry)
                     except json.JSONDecodeError:
                         continue
+                    except Exception as e:
+                        logger.debug(f"btrpa ingest error: {e}")
+                        continue
 
         except Exception as e:
             if self._running:
@@ -412,10 +415,14 @@ class BtrpaLiveScanner:
           first_seen, last_seen, is_rpa, irk_match, irk_label,
           gps_lat, gps_lon, gps_alt
         """
-        from state import state
-        from models import BLEDevice
-        from oui import get_vendor, is_randomized_mac
-        from database import queue_ble
+        try:
+            from state import state
+            from models import BLEDevice
+            from oui import get_vendor, is_randomized_mac
+            from database import queue_ble
+        except ImportError as e:
+            logger.error(f"btrpa ingest import failed: {e}")
+            return
 
         mac = entry.get("address", "").upper()
         if not mac:
