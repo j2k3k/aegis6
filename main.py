@@ -300,7 +300,7 @@ def main():
         }
 
         # Check if btrpa-scan itself is installed
-        if not bridge._find_script():
+        if not bridge.live_scanner._find_script():
             logger.info(
                 "btrpa-scan not installed — IRK management works, "
                 "live scanner/GUI unavailable. "

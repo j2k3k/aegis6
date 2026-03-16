@@ -57,6 +57,16 @@ class TestStateLockSafety(unittest.TestCase):
 
     def test_concurrent_alert_emission(self):
         """Multiple threads emitting alerts via state.emit_alert."""
+        # Clear escalator to prevent SUSTAINED_ATTACK meta-alerts from prior tests
+        try:
+            from alert_escalation import alert_escalator
+            alert_escalator.clear()
+        except ImportError:
+            pass
+        # Drain any leftover alerts
+        while not state.alert_queue.empty():
+            state.alert_queue.get_nowait()
+
         errors = []
 
         def emit_alerts(thread_id):
@@ -80,12 +90,12 @@ class TestStateLockSafety(unittest.TestCase):
             t.join(timeout=5)
 
         self.assertEqual(len(errors), 0)
-        # All alerts should have been queued
+        # All 100 alerts should be queued (escalator may add meta-alerts)
         total = 0
         while not state.alert_queue.empty():
             state.alert_queue.get_nowait()
             total += 1
-        self.assertEqual(total, 100)
+        self.assertGreaterEqual(total, 100)
 
     def test_concurrent_ble_updates(self):
         """Multiple threads updating BLE devices."""
