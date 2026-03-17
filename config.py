@@ -118,6 +118,9 @@ DEFAULTS = {
     "discovery_scan_interval": 300,    # seconds between auto-scans
     "discovery_scan_dwell_ms": 100,    # dwell per channel on auto-scan
 
+    # Mesh visualization (optional add-on)
+    "mesh_viz_enabled": False,
+
     # Mesh detection
     "rogue_mesh_score_threshold": 50,  # minimum score to trigger ROGUE_MESH
     "shared_probe_min_devices": 3,     # min devices probing same SSID to alert

@@ -269,6 +269,18 @@ class TestEmitSignals(EmitterTestBase):
 
 
 class TestEmitProbes(EmitterTestBase):
+    def setUp(self):
+        super().setUp()
+        with state.lock:
+            self._saved_probes = dict(state.probe_tracker)
+            state.probe_tracker.clear()
+
+    def tearDown(self):
+        with state.lock:
+            state.probe_tracker.clear()
+            state.probe_tracker.update(self._saved_probes)
+        super().tearDown()
+
     def test_emits_probe_data(self):
         from web.events import _emit_probes
         with state.lock:

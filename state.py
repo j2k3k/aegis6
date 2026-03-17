@@ -160,6 +160,52 @@ class GlobalState:
         # Mesh action frame tracking: src_mac → set of category IDs seen
         self.mesh_action_sources: Dict[str, Set[int]] = defaultdict(set)
 
+        # ── Rogue mesh / vendor cluster detection ──────────────────
+        # OUI prefix → {macs: set, first_seen: float, last_seen: float}
+        self.vendor_cluster_tracker: Dict[str, Dict] = {}
+        # MAC → deque of (timestamp, is_broadcast: bool, frame_size: int)
+        self.broadcast_relay_tracker: Dict[str, deque] = defaultdict(
+            lambda: deque(maxlen=200))
+        # MAC → deque of (timestamp, frame_size) for heartbeat detection
+        self.periodic_frame_tracker: Dict[str, deque] = defaultdict(
+            lambda: deque(maxlen=100))
+        # BSSID → set of vendor IE signatures seen (OUI hex, subtype)
+        self.esp_vendor_ies: Dict[str, set] = defaultdict(set)
+        # MAC → {"beacon_seen": bool, "data_src_seen": bool, ...}
+        # Tracks devices acting as both AP (beacon sender) AND client
+        self.dual_role_tracker: Dict[str, Dict] = {}
+        # (src, dst) → deque of (timestamp, frame_size) for sustained flow
+        self.sustained_flow_tracker: Dict[Tuple[str, str], deque] = defaultdict(
+            lambda: deque(maxlen=200))
+
+        # ── Suspicion sticky bit (survives eviction) ────────────────
+        # MAC → {score: float, reasons: set, first_flagged: float,
+        #         last_flagged: float, near_miss_count: int}
+        self.suspicion_tracker: Dict[str, Dict] = {}
+
+        # ── Near-miss / slow-burn accumulator ───────────────────────
+        # MAC → deque of (timestamp, score) for devices that almost triggered
+        self.near_miss_tracker: Dict[str, deque] = defaultdict(
+            lambda: deque(maxlen=50))
+
+        # ── Frame size distribution tracker ─────────────────────────
+        # MAC → deque of frame_size ints for entropy/bimodal analysis
+        self.frame_size_tracker: Dict[str, deque] = defaultdict(
+            lambda: deque(maxlen=500))
+
+        # ── Multi-channel new AP tracker ────────────────────────────
+        # bssid → {channel, first_seen, is_hidden, he_capable}
+        self.new_ap_tracker: Dict[str, Dict] = {}
+
+        # ── Baseline learning ───────────────────────────────────────
+        self.learning_mode: bool = False
+        self.learning_start: float = 0.0
+        self.learned_devices: Dict[str, Dict] = {}  # bssid → profile
+
+        # ── Cross-detection correlation ─────────────────────────────
+        # MAC → {detection_type → timestamp} for compounding signals
+        self.detection_hits: Dict[str, Dict[str, float]] = defaultdict(dict)
+
         # ── Phase 1C: Clock Skew Fingerprinting ───────────────────
         # bssid → deque of (recv_time, tsf_value) for TSF regression
         self.tsf_tracker: Dict[str, deque] = defaultdict(lambda: deque(maxlen=500))

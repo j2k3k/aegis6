@@ -58,6 +58,7 @@ class TestHandleBeaconE2E(HandlerE2EBase):
 
     @patch("wifi_handler.get_gps", return_value={"lat": 37.77, "lon": -122.42})
     @patch("wifi_handler.analyze_timing", return_value=(0.0, None))
+    @patch("wifi_handler.check_mesh_vendor_ie", return_value=None)
     @patch("wifi_handler.check_mesh_beacon", return_value=None)
     @patch("wifi_handler.parse_radiotap_he", return_value={})
     @patch("wifi_handler.record_tsf")
@@ -75,7 +76,7 @@ class TestHandleBeaconE2E(HandlerE2EBase):
                                           mock_sec, mock_he, mock_twt, mock_heop,
                                           mock_hefull, mock_rsn, mock_bhash,
                                           mock_tsf, mock_rthe, mock_mesh,
-                                          mock_timing, mock_gps):
+                                          mock_esp_ie, mock_timing, mock_gps):
         from wifi_handler import handle_beacon
 
         pkt = MagicMock()
@@ -97,6 +98,7 @@ class TestHandleBeaconE2E(HandlerE2EBase):
 
     @patch("wifi_handler.get_gps", return_value={"lat": 0, "lon": 0})
     @patch("wifi_handler.analyze_timing", return_value=(0.0, None))
+    @patch("wifi_handler.check_mesh_vendor_ie", return_value=None)
     @patch("wifi_handler.check_mesh_beacon", return_value=None)
     @patch("wifi_handler.parse_radiotap_he", return_value={})
     @patch("wifi_handler.record_tsf")
@@ -129,6 +131,7 @@ class TestHandleBeaconE2E(HandlerE2EBase):
 
     @patch("wifi_handler.get_gps", return_value={"lat": 0, "lon": 0})
     @patch("wifi_handler.analyze_timing", return_value=(0.0, None))
+    @patch("wifi_handler.check_mesh_vendor_ie", return_value=None)
     @patch("wifi_handler.check_mesh_beacon", return_value=None)
     @patch("wifi_handler.parse_radiotap_he", return_value={})
     @patch("wifi_handler.record_tsf")

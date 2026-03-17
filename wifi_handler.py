@@ -41,6 +41,18 @@ from analysis import (
     check_gtk_abuse, check_port_stealing, check_gateway_bounce,
     check_broadcast_reflection, check_mac_spoofing,
     check_mesh_beacon, check_mesh_action_frame,
+    # Rogue mesh / ESP-MESH-LITE detection
+    track_vendor_cluster, check_vendor_cluster,
+    track_broadcast_relay, check_broadcast_relay_pattern,
+    check_mesh_vendor_ie,
+    track_periodic_frame, check_coordinated_heartbeat,
+    track_dual_role, check_dual_role_device,
+    track_sustained_flow, check_sustained_flow,
+    # Advanced mesh detection features
+    check_ie_fingerprint_mesh, track_new_ap, check_multi_channel_mesh,
+    track_frame_size, check_frame_size_bimodal,
+    check_slow_burn, record_detection_hit, check_cross_detection,
+    learn_device,
     # Phase 1: WiFi 6 fingerprinting + clock skew
     parse_he_capabilities_full, parse_radiotap_he,
     record_tsf, compute_clock_skew, compare_clock_skew,
@@ -230,6 +242,101 @@ def handle_beacon(pkt):
             details=mesh_result,
         )
         state.alert_queue.put(alert)
+
+    # ── Rogue mesh detection (methodology-based) ────────────────
+    track_vendor_cluster(bssid, timestamp)
+    track_periodic_frame(bssid, timestamp, len(pkt))
+    track_dual_role(bssid, timestamp, "ap")  # Beacon = AP role
+
+    # Check for vendor IEs (proprietary mesh coordination)
+    vie_result = check_mesh_vendor_ie(bssid, pkt)
+    if vie_result and not _airsnitch_throttled("MESH_VENDOR_IE", bssid, timestamp):
+        alert = AlertRecord(
+            timestamp=timestamp, bssid=bssid,
+            anomaly_type="MESH_BEACON", severity="HIGH",
+            details=vie_result,
+        )
+        state.alert_queue.put(alert)
+
+    # Check OUI cluster (multiple same-vendor devices)
+    vc_result = check_vendor_cluster(bssid, timestamp)
+    if vc_result and not _airsnitch_throttled("VENDOR_CLUSTER", bssid, timestamp):
+        state.emit_alert(
+            anomaly_type="ROGUE_MESH", bssid=bssid,
+            severity="HIGH", details=vc_result,
+            cooldown=120,
+        )
+
+    # Check dual-role (device acting as both AP and client)
+    dr_result = check_dual_role_device(bssid, timestamp)
+    if dr_result and not _airsnitch_throttled("DUAL_ROLE", bssid, timestamp):
+        state.emit_alert(
+            anomaly_type="ROGUE_MESH", bssid=bssid,
+            severity="HIGH", details=dr_result,
+            cooldown=120,
+        )
+
+    # Check coordinated heartbeat patterns
+    hb_alerts = check_coordinated_heartbeat(timestamp)
+    for hb_detail in hb_alerts:
+        state.emit_alert(
+            anomaly_type="ROGUE_MESH", bssid=bssid,
+            severity="HIGH", details=hb_detail,
+            cooldown=120,
+        )
+
+    # ── Advanced mesh detection layers ────────────────────────────
+
+    # Track for multi-channel detection
+    is_hidden_ssid = ssid in ("", "<HIDDEN>")
+    track_new_ap(bssid, channel, timestamp, is_hidden_ssid, he_capable)
+
+    # IE fingerprint mesh cluster
+    fp_result = check_ie_fingerprint_mesh(bssid, timestamp)
+    if fp_result and not _airsnitch_throttled("FP_CLUSTER", bssid, timestamp):
+        record_detection_hit(bssid, "ie_fingerprint_cluster", timestamp)
+        state.emit_alert(
+            anomaly_type="ROGUE_MESH", bssid=bssid,
+            severity="HIGH", details=fp_result, cooldown=120,
+        )
+
+    # Multi-channel mesh deployment
+    mc_result = check_multi_channel_mesh(bssid, timestamp)
+    if mc_result and not _airsnitch_throttled("MULTI_CH_MESH", bssid, timestamp):
+        record_detection_hit(bssid, "multi_channel", timestamp)
+        state.emit_alert(
+            anomaly_type="ROGUE_MESH", bssid=bssid,
+            severity="HIGH", details=mc_result, cooldown=120,
+        )
+
+    # Slow-burn threshold evasion check
+    sb_result = check_slow_burn(bssid, timestamp)
+    if sb_result and not _airsnitch_throttled("SLOW_BURN", bssid, timestamp):
+        state.emit_alert(
+            anomaly_type="ROGUE_MESH", bssid=bssid,
+            severity="MEDIUM", details=sb_result, cooldown=300,
+        )
+
+    # Cross-detection compound alert
+    cd_result = check_cross_detection(bssid, timestamp)
+    if cd_result and not _airsnitch_throttled("CROSS_DETECT", bssid, timestamp):
+        state.emit_alert(
+            anomaly_type="ROGUE_MESH", bssid=bssid,
+            severity="CRITICAL", details=cd_result, cooldown=120,
+        )
+
+    # Record detection hits for correlation tracking
+    if vie_result:
+        record_detection_hit(bssid, "vendor_ie", timestamp)
+    if vc_result:
+        record_detection_hit(bssid, "oui_cluster", timestamp)
+    if dr_result:
+        record_detection_hit(bssid, "dual_role", timestamp)
+    if hb_alerts:
+        record_detection_hit(bssid, "heartbeat", timestamp)
+
+    # Baseline learning mode: record device during learning phase
+    learn_device(bssid, ssid, vendor, security, he_capable, channel, timestamp)
 
     # Timing analysis (needed for jitter value in SignalRecord)
     jitter, timing_anomaly = analyze_timing(bssid, timestamp)
@@ -661,6 +768,49 @@ def handle_data_frame(pkt):
                 if src not in state.data_only_devices:
                     state.data_only_devices[src] = timestamp
                 state.unassociated_data_devices.add(src)
+
+    # ── Rogue mesh: broadcast relay + dual-role + flow tracking ───
+    if src and src != "ff:ff:ff:ff:ff:ff":
+        is_broadcast_frame = (
+            dst and dst.lower() == "ff:ff:ff:ff:ff:ff"
+        ) or (
+            addr3 and addr3.lower() == "ff:ff:ff:ff:ff:ff"
+        )
+        track_broadcast_relay(src, timestamp, is_broadcast_frame, frame_size)
+        track_vendor_cluster(src, timestamp)
+        track_frame_size(src, frame_size)  # Feature 3: bimodal analysis
+
+        # Dual-role: if src is sending data TO a different BSSID, it's
+        # acting as a client — flag client role for SoftAP+STA detection
+        if bssid and src.upper() != bssid.upper():
+            track_dual_role(src, timestamp, "client")
+
+        # Sustained flow tracking (streaming detection)
+        if dst and dst.lower() != "ff:ff:ff:ff:ff:ff":
+            track_sustained_flow(src, dst, timestamp, frame_size)
+
+        # Check for broadcast relay pattern
+        relay_result = check_broadcast_relay_pattern(src, timestamp)
+        if relay_result and not _airsnitch_throttled("BROADCAST_RELAY", src, timestamp):
+            state.emit_alert(
+                anomaly_type="ROGUE_MESH", bssid=src,
+                severity="HIGH", details=relay_result,
+                cooldown=120,
+            )
+
+        # Check sustained data flow (mesh streaming)
+        flow_result = check_sustained_flow(src, timestamp)
+        if flow_result and not _airsnitch_throttled("SUSTAINED_FLOW", src, timestamp):
+            record_detection_hit(src, "sustained_flow", timestamp)
+            state.emit_alert(
+                anomaly_type="ROGUE_MESH", bssid=src,
+                severity="HIGH", details=flow_result,
+                cooldown=120,
+            )
+
+        # Record detection hits for cross-detection correlation
+        if relay_result:
+            record_detection_hit(src, "broadcast_relay", timestamp)
 
     # #8: WDS/4-addr frame detection for mesh indicators
     if to_ds and from_ds:

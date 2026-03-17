@@ -18,6 +18,10 @@ let wizardStep = 1,
 let svcBannerDismissed = false;
 let radarUrl = null,
   radarAvailable = false;
+let meshVizAvailable = false,
+  meshVizPaused = false,
+  meshVizSim = null,
+  meshVizTimer = null;
 const chartData = { labels: [], rssi: [], jitter: [] };
 let chartCtx;
 
@@ -372,6 +376,7 @@ function showTab(name, btnEl) {
   if (name === "chart") drawChart();
   if (name === "map") initMap();
   if (name === "hw") loadHardware();
+  if (name === "meshviz" && meshVizAvailable) fetchMeshVizData();
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -875,6 +880,325 @@ async function checkRadarAvailable() {
 }
 
 // ═══════════════════════════════════════════════════════════
+//  MESH VISUALIZATION
+// ═══════════════════════════════════════════════════════════
+const MV_EDGE_COLORS = {oui_cluster:"#6366f1",sustained_flow:"#f59e0b",fingerprint_cluster:"#10b981",timing_chain:"#ef4444"};
+const MV_SEV_COLORS = {CRITICAL:"#dc2626",HIGH:"#ef4444",MEDIUM:"#f59e0b",LOW:"#3b82f6",INFO:"#6b7280"};
+const MV_SCORE_COLORS = {hidden_ssid:"#8b5cf6",wifi6_he:"#06b6d4",oui_cluster:"#6366f1",known_mesh_oui:"#4f46e5","3plus_topology":"#818cf8",vendor_ie:"#a855f7",broadcast_relay:"#f97316",dual_role:"#ef4444",sustained_flow:"#f59e0b",ie_fp_cluster:"#10b981",suspicion_bonus:"#dc2626",cross_detection:"#ec4899"};
+
+async function checkMeshVizAvailable() {
+  try {
+    const r = await safeFetch("/api/mesh/viz/status");
+    const btn = $("meshviz-tab-btn");
+    if (!btn) return;
+    btn.style.display = "";
+
+    // Hide all states first
+    const notInst = $("meshviz-not-installed");
+    const disabled = $("meshviz-disabled");
+    const content = $("meshviz-content");
+    if (notInst) notInst.style.display = "none";
+    if (disabled) disabled.style.display = "none";
+    if (content) content.style.display = "none";
+
+    if (r && r.installed && r.available) {
+      // Installed + enabled
+      meshVizAvailable = true;
+      btn.textContent = "Mesh Viz";
+      if (content) content.style.display = "block";
+      if (!meshVizTimer) {
+        meshVizTimer = setInterval(() => {
+          const panel = $("tab-meshviz");
+          if (panel && panel.classList.contains("active") && !meshVizPaused) fetchMeshVizData();
+        }, 5000);
+      }
+    } else if (r && r.installed && !r.available) {
+      // Installed but disabled — show enable button
+      meshVizAvailable = false;
+      btn.textContent = "Mesh Viz (off)";
+      if (disabled) disabled.style.display = "flex";
+    } else {
+      // Not installed — show error
+      meshVizAvailable = false;
+      btn.textContent = "Mesh Viz (n/a)";
+      if (notInst) notInst.style.display = "flex";
+      const reason = $("meshviz-install-reason");
+      if (r && r.reason && reason) reason.textContent = r.reason;
+    }
+  } catch {
+    const btn = $("meshviz-tab-btn");
+    if (btn) { btn.style.display = ""; btn.textContent = "Mesh Viz (n/a)"; }
+  }
+}
+
+async function enableMeshViz(enabled) {
+  await safeFetch("/api/mesh/viz/enable", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ enabled }),
+  });
+  if (!enabled && meshVizTimer) {
+    clearInterval(meshVizTimer);
+    meshVizTimer = null;
+  }
+  await checkMeshVizAvailable();
+  if (enabled) fetchMeshVizData();
+}
+
+function showMeshSubTab(id, btn) {
+  document.querySelectorAll(".meshviz-subpanel").forEach(p => p.style.display = "none");
+  document.querySelectorAll(".meshviz-sub").forEach(b => b.classList.remove("active"));
+  const panel = $("meshviz-sub-" + id);
+  if (panel) panel.style.display = "block";
+  if (btn) btn.classList.add("active");
+}
+
+function toggleMeshVizPause() {
+  meshVizPaused = !meshVizPaused;
+  const btn = $("meshviz-pause-btn");
+  btn.textContent = meshVizPaused ? "Resume" : "Pause";
+  const dot = $("meshviz-dot");
+  if (dot) dot.className = "dot " + (meshVizPaused ? "dot-off" : "dot-on");
+  $("meshviz-poll-label").textContent = meshVizPaused ? "Paused" : "Live";
+}
+
+async function fetchMeshVizData() {
+  if (!meshVizAvailable || meshVizPaused) return;
+  try {
+    const [topo, tl, sc] = await Promise.all([
+      safeFetch("/api/mesh/viz/topology"),
+      safeFetch("/api/mesh/viz/timeline"),
+      safeFetch("/api/mesh/viz/scores"),
+    ]);
+    if (topo) renderMeshTopo(topo);
+    if (tl) renderMeshTimeline(tl);
+    if (sc) renderMeshScores(sc);
+  } catch(e) { /* silent */ }
+}
+
+// ── Topology D3 ─────────────────────────────────────────────
+function renderMeshTopo(data) {
+  const svg = d3.select("#meshviz-topo-svg");
+  if (!svg.node()) return;
+  const w = svg.node().clientWidth, h = svg.node().clientHeight || 480;
+  svg.selectAll("*").remove();
+  if (!data.nodes || !data.nodes.length) {
+    svg.append("text").attr("x",w/2).attr("y",h/2).attr("text-anchor","middle")
+      .attr("fill","#6b7280").attr("font-size",13).text("No mesh devices detected");
+    return;
+  }
+  const g = svg.append("g");
+  svg.call(d3.zoom().scaleExtent([.2,5]).on("zoom",e=>g.attr("transform",e.transform)));
+
+  const nodeMap = {};
+  data.nodes.forEach(n => { nodeMap[n.id] = {...n, x:w/2+Math.random()*80-40, y:h/2+Math.random()*80-40}; });
+  const links = (data.edges||[]).filter(e => nodeMap[e.source] && nodeMap[e.target])
+    .map(e => ({source:nodeMap[e.source],target:nodeMap[e.target],type:e.type,label:e.label}));
+  const nodes = Object.values(nodeMap);
+
+  if (meshVizSim) meshVizSim.stop();
+  meshVizSim = d3.forceSimulation(nodes)
+    .force("link",d3.forceLink(links).id(d=>d.id).distance(120))
+    .force("charge",d3.forceManyBody().strength(-300))
+    .force("center",d3.forceCenter(w/2,h/2))
+    .force("collision",d3.forceCollide(30));
+
+  const link = g.selectAll(".link").data(links).join("line")
+    .attr("stroke",d=>MV_EDGE_COLORS[d.type]||"#4b5563")
+    .attr("stroke-width",2).attr("stroke-opacity",.6)
+    .attr("stroke-dasharray",d=>d.type==="timing_chain"?"5,5":"none");
+
+  const linkLabel = g.selectAll(".ll").data(links).join("text")
+    .attr("fill","#9ca3af").attr("font-size",9).attr("text-anchor","middle")
+    .text(d=>d.label||"");
+
+  const node = g.selectAll(".node").data(nodes).join("g").style("cursor","pointer")
+    .call(d3.drag()
+      .on("start",(e,d)=>{if(!e.active)meshVizSim.alphaTarget(.3).restart();d.fx=d.x;d.fy=d.y;})
+      .on("drag",(e,d)=>{d.fx=e.x;d.fy=e.y;})
+      .on("end",(e,d)=>{if(!e.active)meshVizSim.alphaTarget(0);d.fx=null;d.fy=null;})
+    );
+
+  node.append("circle")
+    .attr("r",d=>(d.indicators||[]).includes("dual_role")?16:(d.indicators||[]).length>1?14:10)
+    .attr("fill",d=>{
+      if(d.authorized)return"#065f46";
+      if(d.suspicion&&d.suspicion.score>60)return"#dc2626";
+      if(d.suspicion&&d.suspicion.score>30)return"#f59e0b";
+      if(d.known_mesh)return"#7c3aed";
+      return"#3b82f6";
+    })
+    .attr("stroke",d=>{
+      if((d.indicators||[]).includes("dual_role"))return"#ef4444";
+      if((d.indicators||[]).includes("broadcast_relay"))return"#f97316";
+      return"#1e3a5f";
+    }).attr("stroke-width",2);
+
+  node.append("text").attr("dy",-18).attr("text-anchor","middle")
+    .attr("fill","#d1d5db").attr("font-size",10)
+    .text(d=>d.id.length>8?d.id.substring(9):d.id);
+
+  node.each(function(d) {
+    const el = d3.select(this);
+    if((d.indicators||[]).includes("dual_role"))
+      el.append("text").attr("dy",4).attr("text-anchor","middle").attr("fill","white").attr("font-size",10).text("D");
+    if(d.he_capable)
+      el.append("circle").attr("cx",12).attr("cy",-8).attr("r",4).attr("fill","#06b6d4");
+  });
+
+  node.on("click",(e,d)=>showMeshNodeDetail(d));
+
+  meshVizSim.on("tick",()=>{
+    link.attr("x1",d=>d.source.x).attr("y1",d=>d.source.y).attr("x2",d=>d.target.x).attr("y2",d=>d.target.y);
+    linkLabel.attr("x",d=>(d.source.x+d.target.x)/2).attr("y",d=>(d.source.y+d.target.y)/2);
+    node.attr("transform",d=>`translate(${d.x},${d.y})`);
+  });
+}
+
+function showMeshNodeDetail(d) {
+  const el = $("meshviz-node-detail");
+  if (!el) return;
+  let h = `<button onclick="document.getElementById('meshviz-node-detail').style.display='none'" style="position:absolute;top:4px;right:8px;background:none;border:none;color:var(--muted);cursor:pointer;font-size:1rem">&times;</button>`;
+  h += `<div style="font-family:monospace;color:var(--accent);font-size:.68rem">${d.id}</div>`;
+  if(d.ssid) h += `<div style="margin-top:3px;color:var(--muted)">SSID: <span style="color:var(--text)">${d.ssid}</span></div>`;
+  if(d.vendor_name) h += `<div style="color:var(--muted)">Vendor: <span style="color:var(--text)">${d.vendor_name}</span></div>`;
+  h += `<div style="color:var(--muted)">Signal: <span style="color:var(--text)">${d.signal_dbm||"-100"} dBm</span></div>`;
+  if(d.age_sec!=null) h += `<div style="color:var(--muted)">Age: <span style="color:var(--text)">${Math.round(d.age_sec)}s</span></div>`;
+  if(d.indicators&&d.indicators.length) {
+    h += `<div style="margin-top:4px">${d.indicators.map(i=>`<span style="display:inline-block;padding:1px 5px;background:var(--bg3);border-radius:4px;font-size:.63rem;color:#a5b4fc;margin:1px">${i.replace(/_/g," ")}</span>`).join("")}</div>`;
+  }
+  if(d.suspicion) {
+    h += `<div style="margin-top:6px;padding-top:4px;border-top:1px solid var(--border)"><span style="color:#ef4444;font-size:.68rem;font-weight:600">Suspicion: ${d.suspicion.score}</span>`;
+    if(d.suspicion.reasons) h += `<div style="color:var(--muted);font-size:.62rem">${d.suspicion.reasons.join(", ")}</div>`;
+    h += `</div>`;
+  }
+  if(d.detection_hits&&Object.keys(d.detection_hits).length) {
+    h += `<div style="margin-top:4px;padding-top:4px;border-top:1px solid var(--border)"><span style="color:#f59e0b;font-size:.68rem;font-weight:600">Recent detections:</span>`;
+    Object.keys(d.detection_hits).forEach(dt=>{h+=`<div style="color:var(--muted);font-size:.62rem">${dt}</div>`;});
+    h += `</div>`;
+  }
+  let tags = "";
+  if(d.he_capable) tags += `<span style="padding:1px 5px;background:#164e63;color:#67e8f9;border-radius:4px;font-size:.62rem">WiFi 6</span> `;
+  if(d.is_hidden) tags += `<span style="padding:1px 5px;background:#581c87;color:#c084fc;border-radius:4px;font-size:.62rem">Hidden</span> `;
+  if(d.authorized) tags += `<span style="padding:1px 5px;background:#14532d;color:#86efac;border-radius:4px;font-size:.62rem">Auth</span> `;
+  if(tags) h += `<div style="margin-top:4px">${tags}</div>`;
+  el.innerHTML = h;
+  el.style.display = "block";
+}
+
+// ── Timeline ────────────────────────────────────────────────
+function renderMeshTimeline(data) {
+  const events = data.events || [];
+  // Rate canvas
+  const canvas = $("meshviz-rate-canvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  canvas.width = canvas.parentElement.clientWidth;
+  canvas.height = 130;
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  if (!events.length) {
+    $("meshviz-events-empty").style.display = "flex";
+    $("meshviz-events-list").innerHTML = "";
+    $("meshviz-ev-count").textContent = "";
+    ctx.fillStyle = "#6b7280"; ctx.font = "12px sans-serif"; ctx.textAlign = "center";
+    ctx.fillText("No events", canvas.width/2, 65);
+    return;
+  }
+  $("meshviz-events-empty").style.display = "none";
+
+  const buckets = {};
+  events.forEach(e => { const m = Math.floor(e.timestamp/60)*60; buckets[m]=(buckets[m]||0)+1; });
+  const keys = Object.keys(buckets).sort((a,b)=>a-b);
+  const vals = keys.map(k=>buckets[k]);
+  const maxV = Math.max(...vals,1);
+  const barW = Math.max(2,(canvas.width-40)/keys.length-1);
+  const scaleY = (canvas.height-26)/maxV;
+  keys.forEach((k,i)=>{
+    const x=30+i*(barW+1), h=vals[i]*scaleY;
+    ctx.fillStyle="#6366f1";
+    ctx.fillRect(x,canvas.height-18-h,barW,h);
+  });
+  ctx.fillStyle="#6b7280";ctx.font="9px monospace";ctx.textAlign="right";
+  ctx.fillText(maxV,26,12);ctx.fillText("0",26,canvas.height-18);
+
+  // Severity canvas
+  const sc=$("meshviz-sev-canvas");
+  if(sc){
+    const sctx=sc.getContext("2d");
+    sc.width=sc.parentElement.clientWidth;sc.height=90;
+    sctx.clearRect(0,0,sc.width,sc.height);
+    const sevC={};events.forEach(e=>{sevC[e.severity]=(sevC[e.severity]||0)+1;});
+    const sKeys=Object.keys(sevC),sMax=Math.max(...Object.values(sevC),1);
+    const sw=Math.min(60,(sc.width-40)/sKeys.length-10);
+    sKeys.forEach((s,i)=>{
+      const x=40+i*(sw+10),h=(sevC[s]/sMax)*(sc.height-28);
+      sctx.fillStyle=MV_SEV_COLORS[s]||"#6b7280";
+      sctx.fillRect(x,sc.height-18-h,sw,h);
+      sctx.fillStyle="#9ca3af";sctx.font="9px sans-serif";sctx.textAlign="center";
+      sctx.fillText(s,x+sw/2,sc.height-4);
+      sctx.fillText(sevC[s],x+sw/2,sc.height-22-h);
+    });
+  }
+
+  // Event list
+  $("meshviz-ev-count").textContent = `(${events.length})`;
+  const list = $("meshviz-events-list");
+  const recent = events.slice(-50).reverse();
+  list.innerHTML = recent.map(e => {
+    const t = new Date(e.timestamp*1000).toLocaleTimeString();
+    return `<div style="display:flex;align-items:center;gap:6px;padding:3px 0;border-bottom:1px solid var(--border)">
+      <span style="width:65px;color:var(--muted);flex-shrink:0">${t}</span>
+      <span style="width:52px;text-align:center;border-radius:4px;padding:1px 3px;font-weight:600;flex-shrink:0;font-size:.63rem;background:${MV_SEV_COLORS[e.severity]||"#6b7280"}22;color:${MV_SEV_COLORS[e.severity]||"#6b7280"}">${e.severity}</span>
+      <span style="width:90px;color:var(--accent);font-family:monospace;flex-shrink:0;overflow:hidden;text-overflow:ellipsis">${e.type}</span>
+      <span style="width:120px;font-family:monospace;color:var(--muted);flex-shrink:0">${e.bssid}</span>
+      <span style="color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${e.details||""}</span>
+    </div>`;
+  }).join("");
+}
+
+// ── Scoring ─────────────────────────────────────────────────
+function renderMeshScores(data) {
+  const devs = data.devices || [];
+  const el = $("meshviz-scores-list"), empty = $("meshviz-scores-empty");
+  if (!el) return;
+  if (!devs.length) { el.innerHTML=""; if(empty)empty.style.display="flex"; return; }
+  if(empty) empty.style.display="none";
+
+  el.innerHTML = devs.map(d => {
+    const pct = Math.min(100,(d.total_score/(d.threshold*2))*100);
+    const trig = d.triggered;
+    const entries = Object.entries(d.breakdown||{}).sort((a,b)=>b[1]-a[1]);
+    const stacked = entries.map(([r,p])=>`<div style="width:${(p/d.total_score)*100}%;height:100%;background:${MV_SCORE_COLORS[r]||"#6b7280"}" title="${r}: +${p}"></div>`).join("");
+    const rows = entries.map(([r,p])=>`<div style="display:flex;justify-content:space-between;align-items:center;background:var(--bg3);padding:3px 8px;border-radius:4px;margin:2px 0;font-size:.68rem"><div><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${MV_SCORE_COLORS[r]||"#6b7280"};margin-right:5px"></span>${r.replace(/_/g," ")}</div><span style="font-family:monospace">+${p}</span></div>`).join("");
+    let suspHtml = "";
+    if(d.suspicion) suspHtml = `<div style="margin-top:4px;color:#ef4444;font-size:.68rem">Suspicion (${d.suspicion.score}): ${(d.suspicion.reasons||[]).join(", ")}</div>`;
+
+    return `<div style="background:var(--bg2);border:1px solid ${trig?"#991b1b":"var(--border)"};border-radius:var(--radius-sm);padding:10px 14px;margin-bottom:6px;cursor:pointer" onclick="this.classList.toggle('expanded');this.querySelector('.mv-bd').style.display=this.classList.contains('expanded')?'block':'none'">
+      <div style="display:flex;align-items:center;justify-content:space-between">
+        <div style="display:flex;align-items:center;gap:6px">
+          <span class="dot ${trig?"dot-danger":"dot-warn"}" style="width:8px;height:8px"></span>
+          <span style="font-family:monospace;font-size:.78rem">${d.mac}</span>
+          ${d.vendor?`<span style="font-size:.68rem;color:var(--muted)">${d.vendor}</span>`:""}
+          ${d.known_mesh?`<span style="padding:1px 5px;background:#581c87;color:#c084fc;border-radius:4px;font-size:.62rem">Known Mesh</span>`:""}
+        </div>
+        <div style="display:flex;align-items:center;gap:4px">
+          <span style="font-size:1rem;font-weight:700;color:${trig?"#ef4444":"#f59e0b"}">${d.total_score}</span>
+          <span style="font-size:.68rem;color:var(--muted)">/ ${d.threshold}</span>
+        </div>
+      </div>
+      <div style="height:5px;background:var(--bg3);border-radius:3px;margin-top:6px;overflow:hidden"><div style="height:100%;border-radius:3px;width:${pct}%;background:${trig?"#dc2626":"#f59e0b"}"></div></div>
+      <div class="mv-bd" style="display:none;margin-top:8px">
+        <div style="font-size:.68rem;color:var(--muted);font-weight:500;margin-bottom:3px">Score Breakdown</div>
+        ${rows}
+        <div style="display:flex;height:10px;border-radius:5px;overflow:hidden;margin-top:4px">${stacked}</div>
+        ${suspHtml}
+      </div>
+    </div>`;
+  }).join("");
+}
+
+// ═══════════════════════════════════════════════════════════
 //  MAP PERIODIC UPDATE
 // ═══════════════════════════════════════════════════════════
 setInterval(() => {
@@ -1152,6 +1476,7 @@ function radarStartTargeted() {
 connectSSE();
 initChart();
 checkRadarAvailable();
+checkMeshVizAvailable();
 
 // Init operator name from localStorage
 document.addEventListener("DOMContentLoaded", () => {

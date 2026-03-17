@@ -199,6 +199,7 @@
         <button class="tab-btn" onclick="showTab('chart',this)">Analytics</button>
         <button class="tab-btn" onclick="showTab('map',this)">Map</button>
         <button class="tab-btn" id="radar-tab-btn" onclick="showTab('radar',this)" style="display:none">BLE Radar</button>
+        <button class="tab-btn" id="meshviz-tab-btn" onclick="showTab('meshviz',this)" style="display:none">Mesh Viz</button>
         <button class="tab-btn" onclick="showTab('hw',this)">Hardware</button>
         <button class="tab-btn" onclick="showTab('notes',this)">Notes</button>
       </div>
@@ -274,6 +275,80 @@
           <span class="text-muted text-sm ml-auto" id="radar-device-count"></span>
         </div>
         <iframe id="radar-frame" class="radar-iframe" sandbox="allow-scripts allow-same-origin"></iframe>
+      </div>
+
+      <!-- Mesh Viz Tab -->
+      <div id="tab-meshviz" class="tab-panel">
+        <!-- Not-installed state (module failed to load) -->
+        <div id="meshviz-not-installed" class="empty-state" style="display:none">
+          <svg class="icon empty-icon-svg"><use href="#i-radio"/></svg>
+          <div>Mesh Visualization is not installed</div>
+          <div class="empty-hint" id="meshviz-install-reason">Module not found</div>
+        </div>
+        <!-- Installed but disabled state -->
+        <div id="meshviz-disabled" class="empty-state" style="display:none">
+          <svg class="icon empty-icon-svg"><use href="#i-radio"/></svg>
+          <div>Mesh Visualization is available but not enabled</div>
+          <div class="empty-hint">Visualize rogue mesh topology, detection timelines, and per-device scoring in real time.</div>
+          <button class="btn btn-sm" style="margin-top:12px" onclick="enableMeshViz(true)">Enable Mesh Viz</button>
+        </div>
+        <!-- Active state -->
+        <div id="meshviz-content" style="display:none">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+            <div class="meshviz-subtabs" style="display:flex;gap:4px">
+              <button class="btn btn-sm meshviz-sub active" onclick="showMeshSubTab('topo',this)">Topology</button>
+              <button class="btn btn-sm meshviz-sub" onclick="showMeshSubTab('tl',this)">Timeline</button>
+              <button class="btn btn-sm meshviz-sub" onclick="showMeshSubTab('sc',this)">Scoring</button>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px">
+              <span class="dot" id="meshviz-dot"></span>
+              <span class="text-muted text-xs" id="meshviz-poll-label">Live</span>
+              <button class="btn btn-sm btn-ghost" id="meshviz-pause-btn" onclick="toggleMeshVizPause()">Pause</button>
+              <button class="btn btn-sm btn-ghost" onclick="enableMeshViz(false)" title="Disable Mesh Viz" style="color:var(--muted)">Disable</button>
+            </div>
+          </div>
+          <!-- Topology sub-tab -->
+          <div id="meshviz-sub-topo" class="meshviz-subpanel">
+            <div style="position:relative;background:var(--bg2);border:1px solid var(--border);border-radius:var(--radius-sm);overflow:hidden">
+              <svg id="meshviz-topo-svg" style="width:100%;height:480px;display:block"></svg>
+              <div style="position:absolute;bottom:6px;left:6px;background:rgba(0,0,0,.8);padding:6px;border-radius:6px;font-size:.6rem">
+                <div style="display:flex;align-items:center;gap:4px;color:var(--muted)"><span style="width:14px;height:3px;background:#6366f1;display:inline-block;border-radius:2px"></span> OUI cluster</div>
+                <div style="display:flex;align-items:center;gap:4px;color:var(--muted)"><span style="width:14px;height:3px;background:#f59e0b;display:inline-block;border-radius:2px"></span> Sustained flow</div>
+                <div style="display:flex;align-items:center;gap:4px;color:var(--muted)"><span style="width:14px;height:3px;background:#10b981;display:inline-block;border-radius:2px"></span> IE fingerprint</div>
+                <div style="display:flex;align-items:center;gap:4px;color:var(--muted)"><span style="width:14px;height:3px;background:#ef4444;display:inline-block;border-radius:2px;border-top:1px dashed #ef4444"></span> Timing chain</div>
+                <div style="display:flex;align-items:center;gap:4px;color:var(--muted);margin-top:2px"><span style="width:8px;height:8px;border-radius:50%;background:#dc2626;display:inline-block"></span> High suspicion</div>
+                <div style="display:flex;align-items:center;gap:4px;color:var(--muted)"><span style="width:8px;height:8px;border-radius:50%;background:#7c3aed;display:inline-block"></span> Known mesh OUI</div>
+                <div style="display:flex;align-items:center;gap:4px;color:var(--muted)"><span style="width:8px;height:8px;border-radius:50%;background:#065f46;display:inline-block"></span> Authorized</div>
+              </div>
+            </div>
+            <div id="meshviz-node-detail" style="display:none;position:absolute;right:20px;top:120px;width:260px;background:var(--bg2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;font-size:.72rem;z-index:50;box-shadow:0 8px 32px rgba(0,0,0,.4)"></div>
+          </div>
+          <!-- Timeline sub-tab -->
+          <div id="meshviz-sub-tl" class="meshviz-subpanel" style="display:none">
+            <div style="background:var(--bg2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;margin-bottom:8px">
+              <div class="text-muted text-xs" style="margin-bottom:6px">Detection Rate (events/min)</div>
+              <canvas id="meshviz-rate-canvas" style="width:100%;height:140px"></canvas>
+            </div>
+            <div style="background:var(--bg2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;margin-bottom:8px">
+              <div class="text-muted text-xs" style="margin-bottom:6px">Severity Distribution</div>
+              <canvas id="meshviz-sev-canvas" style="width:100%;height:100px"></canvas>
+            </div>
+            <div style="background:var(--bg2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px">
+              <div class="text-muted text-xs" style="margin-bottom:6px">Recent Events <span id="meshviz-ev-count"></span></div>
+              <div id="meshviz-events-list" style="max-height:240px;overflow-y:auto;font-size:.7rem"></div>
+              <div class="empty-state" id="meshviz-events-empty" style="display:none;height:120px">
+                <div>No detection events in window</div>
+              </div>
+            </div>
+          </div>
+          <!-- Scoring sub-tab -->
+          <div id="meshviz-sub-sc" class="meshviz-subpanel" style="display:none">
+            <div id="meshviz-scores-list"></div>
+            <div class="empty-state" id="meshviz-scores-empty" style="display:none;height:180px">
+              <div>No scored devices</div>
+            </div>
+          </div>
+        </div>
       </div>
 
       <!-- Hardware Tab -->
@@ -506,6 +581,7 @@
   <div id="mobile-overlay" class="mobile-overlay" onclick="toggleMobileSidebar()"></div>
   <!-- Scripts -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
   <script src="{{ url_for('static', filename='js/app.js') }}"></script>
 </body>
 </html>

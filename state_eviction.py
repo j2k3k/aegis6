@@ -120,6 +120,113 @@ def evict_stale_state():
                state.gateway_to_ds_events[0].get("timestamp", 0) < now - 120):
             state.gateway_to_ds_events.popleft()
 
+        # ── vendor_cluster_tracker: evict stale clusters ────────
+        vc_ttl = CONFIG.get("vendor_cluster_window", 300)
+        stale = [k for k, v in state.vendor_cluster_tracker.items()
+                 if now - v["last_seen"] > vc_ttl * 2]
+        for k in stale:
+            del state.vendor_cluster_tracker[k]
+        counts["vendor_cluster_tracker"] = len(stale)
+
+        # ── broadcast_relay_tracker: evict stale deques ─────────
+        # Entries are (timestamp, is_broadcast, frame_size) tuples
+        stale_keys = []
+        cutoff_br = now - 120
+        for key, dq in state.broadcast_relay_tracker.items():
+            while dq and dq[0][0] < cutoff_br:
+                dq.popleft()
+            if not dq:
+                stale_keys.append(key)
+        for key in stale_keys:
+            del state.broadcast_relay_tracker[key]
+        counts["broadcast_relay_tracker"] = len(stale_keys)
+
+        # ── periodic_frame_tracker: evict stale deques ──────────
+        # Entries are (timestamp, frame_size) tuples
+        stale_keys = []
+        cutoff_pf = now - 300
+        for key, dq in state.periodic_frame_tracker.items():
+            while dq and dq[0][0] < cutoff_pf:
+                dq.popleft()
+            if not dq:
+                stale_keys.append(key)
+        for key in stale_keys:
+            del state.periodic_frame_tracker[key]
+        counts["periodic_frame_tracker"] = len(stale_keys)
+
+        # ── esp_vendor_ies: evict if device no longer tracked ───
+        stale = [k for k in state.esp_vendor_ies
+                 if k not in state.device_history]
+        for k in stale:
+            del state.esp_vendor_ies[k]
+        counts["esp_vendor_ies"] = len(stale)
+
+        # ── dual_role_tracker: evict stale entries (120s) ──────
+        cutoff_dr = now - 120
+        stale_dr = [k for k, v in state.dual_role_tracker.items()
+                    if v.get("last_seen", 0) < cutoff_dr]
+        for k in stale_dr:
+            del state.dual_role_tracker[k]
+        counts["dual_role_tracker"] = len(stale_dr)
+
+        # ── sustained_flow_tracker: evict stale flows (120s) ──
+        stale_flows = []
+        cutoff_sf = now - 120
+        for pair, dq in state.sustained_flow_tracker.items():
+            while dq and dq[0][0] < cutoff_sf:
+                dq.popleft()
+            if not dq:
+                stale_flows.append(pair)
+        for pair in stale_flows:
+            del state.sustained_flow_tracker[pair]
+        counts["sustained_flow_tracker"] = len(stale_flows)
+
+        # ── near_miss_tracker: evict stale entries (600s) ──────
+        cutoff_nm = now - 600
+        stale_nm = []
+        for mac, dq in state.near_miss_tracker.items():
+            while dq and dq[0][0] < cutoff_nm:
+                dq.popleft()
+            if not dq:
+                stale_nm.append(mac)
+        for mac in stale_nm:
+            del state.near_miss_tracker[mac]
+        counts["near_miss_tracker"] = len(stale_nm)
+
+        # ── frame_size_tracker: evict stale (120s) ─────────────
+        stale_fs = [k for k in state.frame_size_tracker
+                    if k not in state.device_history
+                    and k not in state.broadcast_relay_tracker]
+        for k in stale_fs:
+            del state.frame_size_tracker[k]
+        counts["frame_size_tracker"] = len(stale_fs)
+
+        # ── new_ap_tracker: evict old entries (600s) ───────────
+        cutoff_na = now - 600
+        stale_na = [k for k, v in state.new_ap_tracker.items()
+                    if v["first_seen"] < cutoff_na]
+        for k in stale_na:
+            del state.new_ap_tracker[k]
+        counts["new_ap_tracker"] = len(stale_na)
+
+        # ── detection_hits: evict stale (600s) ─────────────────
+        cutoff_dh = now - 600
+        stale_dh = []
+        for mac, hits in state.detection_hits.items():
+            hits_pruned = {dt: ts for dt, ts in hits.items()
+                          if ts >= cutoff_dh}
+            if not hits_pruned:
+                stale_dh.append(mac)
+            else:
+                state.detection_hits[mac] = hits_pruned
+        for mac in stale_dh:
+            del state.detection_hits[mac]
+        counts["detection_hits"] = len(stale_dh)
+
+        # NOTE: suspicion_tracker is INTENTIONALLY not evicted —
+        # it's a "sticky bit" that persists across eviction cycles.
+        # Only manual authorization clears suspicion.
+
     total = sum(counts.values())
     if total > 0:
         logger.info(f"Eviction pass: {total} stale entries removed — {counts}")

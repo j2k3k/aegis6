@@ -65,6 +65,29 @@ class TestDequeMaxlenEnforcement(unittest.TestCase):
 class TestDictGrowthBounds(unittest.TestCase):
     """Verify dict-based trackers get pruned by evict_stale_state."""
 
+    def setUp(self):
+        """Snapshot and clear state dicts so other tests' data doesn't interfere."""
+        with state.lock:
+            self._saved_device_history = dict(state.device_history)
+            self._saved_mac_seq = dict(state.mac_seq_tracker)
+            self._saved_probe = dict(state.probe_tracker)
+            self._saved_mac_bssid = dict(state.mac_bssid_map)
+            state.device_history.clear()
+            state.mac_seq_tracker.clear()
+            state.probe_tracker.clear()
+            state.mac_bssid_map.clear()
+
+    def tearDown(self):
+        with state.lock:
+            state.device_history.clear()
+            state.device_history.update(self._saved_device_history)
+            state.mac_seq_tracker.clear()
+            state.mac_seq_tracker.update(self._saved_mac_seq)
+            state.probe_tracker.clear()
+            state.probe_tracker.update(self._saved_probe)
+            state.mac_bssid_map.clear()
+            state.mac_bssid_map.update(self._saved_mac_bssid)
+
     def test_mac_seq_tracker_evictable(self):
         from state_eviction import evict_stale_state
         with state.lock:
