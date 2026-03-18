@@ -80,31 +80,37 @@ function connectSSE() {
     const tbody = $("wifi-data");
     const empty = $("wifi-empty");
 
-    if (!devices.length) {
+    // Filter out authorized if auth filter is active
+    const filtered = authFilterActive ? devices.filter(d => !d.authorized) : devices;
+
+    if (!filtered.length) {
       tbody.innerHTML = "";
       empty.classList.add("show");
       return;
     }
     empty.classList.remove("show");
 
-    tbody.innerHTML = devices
+    tbody.innerHTML = filtered
       .map(
-        (d) =>
-          "<tr>" +
-          '<td class="mono">' + escapeHtml(d.bssid) + "</td>" +
+        (d) => {
+          const age = d.age_sec != null ? (d.age_sec < 60 ? Math.round(d.age_sec) + "s" : Math.round(d.age_sec / 60) + "m") : "--";
+          return "<tr>" +
+          '<td class="mono" style="cursor:pointer" onclick="showDeviceDetail(\'' + escapeHtml(d.bssid) + '\')">' + escapeHtml(d.bssid) + "</td>" +
           "<td>" + escapeHtml(d.ssid || "") + "</td>" +
-          "<td>" + escapeHtml(d.vendor) + "</td>" +
+          "<td>" + escapeHtml(d.vendor || "") + "</td>" +
           "<td>" + d.signal_dbm + "</td>" +
           "<td>" + (d.dist_ft ? d.dist_ft.toFixed(1) : "--") + "</td>" +
           "<td>" + d.channel + "</td>" +
           "<td>" + escapeHtml(d.security || "") + "</td>" +
+          "<td>" + age + "</td>" +
           "<td>" + statusTag(d.anomaly_type || "STABLE", d.he_capable, "WIFI") + "</td>" +
           "<td>" +
           (d.authorized
             ? '<span class="tag tag-success">AUTH</span>'
             : '<button class="btn btn-sm btn-ghost" onclick="auth(\'' +
               d.bssid + "')\">AUTH</button>") +
-          "</td></tr>",
+          "</td></tr>";
+        },
       )
       .join("");
   });
@@ -130,6 +136,7 @@ function connectSSE() {
           ? '<span class="tag tag-success" title="' +
             escapeHtml(d.resolved_identity) + '">IRK</span> '
           : "";
+        const isRpa = d.is_rpa ? '<span class="tag tag-warn" style="font-size:.6rem">RPA</span> ' : "";
         return (
           "<tr>" +
           '<td class="mono">' + escapeHtml(d.mac) + "</td>" +
@@ -137,7 +144,7 @@ function connectSSE() {
           "<td>" + escapeHtml(d.vendor || "") + "</td>" +
           "<td>" + d.rssi + "</td>" +
           "<td>" + dist + "</td>" +
-          "<td>" + rpa + statusTag("BLE", false, "BLE") + "</td></tr>"
+          "<td>" + isRpa + rpa + statusTag("BLE", false, "BLE") + "</td></tr>"
         );
       })
       .join("");
@@ -156,14 +163,13 @@ function connectSSE() {
       .slice(0, 30)
       .map(
         (a) =>
-          '<div class="alert-item ' + alertClass(a.anomaly_type) + '">' +
+          '<div class="alert-item ' + alertClass(a.anomaly_type) + '" style="cursor:pointer" onclick="showAlertDetail(this)">' +
           '<div class="time">' + escapeHtml(a.timestamp) + "</div>" +
-          "<b>" + escapeHtml(a.anomaly_type) + "</b><br>" +
+          "<b>" + escapeHtml(a.anomaly_type) + '</b> <span class="tag tag-' + (a.severity || "medium").toLowerCase() + '" style="font-size:.6rem">' + escapeHtml(a.severity || "") + "</span><br>" +
           '<small class="mono">' + escapeHtml(a.bssid) + "</small>" +
-          (a.details
-            ? '<br><span class="text-muted">' + escapeHtml(a.details) + "</span>"
-            : "") +
-          "</div>",
+          '<div class="alert-details" style="display:none;margin-top:6px;padding:6px 8px;background:var(--bg3);border-radius:var(--radius-sm);font-size:.75rem;color:var(--muted);word-break:break-word">' +
+          escapeHtml(a.details || "No additional details") +
+          "</div></div>",
       )
       .join("");
   });
@@ -395,45 +401,81 @@ function drawChart() {
   const h = (c.height = c.parentElement.offsetHeight - 16);
   chartCtx.clearRect(0, 0, w, h);
 
-  const pad = 40, gw = w - pad * 2, gh = h - pad * 2;
+  const padL = 55, padR = 55, padT = 32, padB = 30;
+  const gw = w - padL - padR, gh = h - padT - padB;
   const maxR = Math.max(...chartData.rssi, -30);
   const minR = Math.min(...chartData.rssi, -100);
   const maxJ = Math.max(...chartData.jitter, 20);
+  const n = chartData.rssi.length;
 
-  chartCtx.strokeStyle = "#263354";
+  // Grid lines + left axis labels (RSSI)
+  chartCtx.strokeStyle = "#1e293b";
   chartCtx.lineWidth = 1;
+  chartCtx.fillStyle = "#94a3b8";
+  chartCtx.font = "11px monospace";
+  chartCtx.textAlign = "right";
   for (let i = 0; i <= 4; i++) {
-    const y = pad + (gh * i) / 4;
+    const y = padT + (gh * i) / 4;
+    const val = Math.round(maxR - (maxR - minR) * (i / 4));
     chartCtx.beginPath();
-    chartCtx.moveTo(pad, y);
-    chartCtx.lineTo(w - pad, y);
+    chartCtx.moveTo(padL, y);
+    chartCtx.lineTo(w - padR, y);
     chartCtx.stroke();
+    chartCtx.fillText(val + "", padL - 6, y + 4);
   }
 
-  chartCtx.strokeStyle = "#6366f1";
-  chartCtx.lineWidth = 2;
+  // Right axis labels (Jitter)
+  chartCtx.textAlign = "left";
+  for (let i = 0; i <= 4; i++) {
+    const y = padT + (gh * i) / 4;
+    const val = Math.round(maxJ * (1 - i / 4));
+    chartCtx.fillText(val + "", w - padR + 6, y + 4);
+  }
+
+  // X axis time labels (every ~10 samples)
+  chartCtx.textAlign = "center";
+  chartCtx.font = "10px monospace";
+  const step = Math.max(1, Math.floor(n / 6));
+  for (let i = 0; i < n; i += step) {
+    const x = padL + (gw * i) / (n - 1 || 1);
+    const label = chartData.labels[i] || "";
+    chartCtx.fillText(label.slice(-8), x, h - 6);
+  }
+
+  // RSSI line (thicker, with glow)
+  chartCtx.shadowColor = "#6366f1";
+  chartCtx.shadowBlur = 4;
+  chartCtx.strokeStyle = "#818cf8";
+  chartCtx.lineWidth = 2.5;
   chartCtx.beginPath();
   chartData.rssi.forEach((v, i) => {
-    const x = pad + (gw * i) / (chartData.rssi.length - 1);
-    const y = pad + gh * (1 - (v - minR) / (maxR - minR));
+    const x = padL + (gw * i) / (n - 1 || 1);
+    const y = padT + gh * (1 - (v - minR) / (maxR - minR || 1));
     i === 0 ? chartCtx.moveTo(x, y) : chartCtx.lineTo(x, y);
   });
   chartCtx.stroke();
+  chartCtx.shadowBlur = 0;
 
-  chartCtx.strokeStyle = "#ef4444";
+  // Jitter line
+  chartCtx.strokeStyle = "#f87171";
   chartCtx.lineWidth = 2;
+  chartCtx.setLineDash([4, 3]);
   chartCtx.beginPath();
   chartData.jitter.forEach((v, i) => {
-    const x = pad + (gw * i) / (chartData.jitter.length - 1);
-    const y = pad + gh * (1 - v / maxJ);
+    const x = padL + (gw * i) / (n - 1 || 1);
+    const y = padT + gh * (1 - v / (maxJ || 1));
     i === 0 ? chartCtx.moveTo(x, y) : chartCtx.lineTo(x, y);
   });
   chartCtx.stroke();
+  chartCtx.setLineDash([]);
 
-  chartCtx.fillStyle = "#7c8db0";
-  chartCtx.font = "10px sans-serif";
-  chartCtx.fillText("RSSI (dBm)", pad, pad - 8);
-  chartCtx.fillText("Jitter (ms)", w - pad - 60, pad - 8);
+  // Legend
+  chartCtx.font = "12px sans-serif";
+  chartCtx.fillStyle = "#818cf8";
+  chartCtx.textAlign = "left";
+  chartCtx.fillText("RSSI (dBm)", padL + 4, padT - 10);
+  chartCtx.fillStyle = "#f87171";
+  chartCtx.fillText("Jitter (ms)", padL + 110, padT - 10);
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -624,20 +666,41 @@ async function startMonitor() {
 }
 
 async function stopMonitor() {
-  await safeFetch("/api/system/monitor/stop", { method: "POST" });
+  const btn = event && event.target;
+  if (btn) { btn.textContent = "Stopping..."; btn.disabled = true; }
+  const res = await safeFetch("/api/system/monitor/stop", { method: "POST" });
+  if (btn) {
+    btn.textContent = res && res.status === "ok" ? "Stopped" : "Stop WiFi";
+    btn.disabled = false;
+    if (res && res.status === "ok") setTimeout(() => { btn.textContent = "Stop WiFi"; }, 2000);
+  }
 }
 
 async function startBLE() {
   const iface = $("ble-iface-select").value;
-  await safeFetch("/api/system/ble/start", {
+  const btn = event && event.target;
+  if (btn) { btn.textContent = "Starting..."; btn.disabled = true; }
+  const res = await safeFetch("/api/system/ble/start", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ interface: iface }),
   });
+  if (btn) {
+    btn.textContent = res && res.status === "ok" ? "Started!" : "Start BLE";
+    btn.disabled = false;
+    if (res && res.status === "ok") setTimeout(() => { btn.textContent = "Start BLE"; }, 2000);
+  }
 }
 
 async function stopBLE() {
-  await safeFetch("/api/system/ble/stop", { method: "POST" });
+  const btn = event && event.target;
+  if (btn) { btn.textContent = "Stopping..."; btn.disabled = true; }
+  const res = await safeFetch("/api/system/ble/stop", { method: "POST" });
+  if (btn) {
+    btn.textContent = res && res.status === "ok" ? "Stopped" : "Stop BLE";
+    btn.disabled = false;
+    if (res && res.status === "ok") setTimeout(() => { btn.textContent = "Stop BLE"; }, 2000);
+  }
 }
 
 async function toggleCM() {
@@ -678,9 +741,16 @@ async function downloadOUI() {
 //  ACTIONS
 // ═══════════════════════════════════════════════════════════
 async function clearOldData() {
+  const btn = event && event.target;
+  const origText = btn ? btn.textContent : "";
+  if (btn) { btn.textContent = "Clearing..."; btn.disabled = true; }
   const res = await safeFetch("/api/cleanup", { method: "POST" });
   if (res && res.status) {
-    console.log("[Aegis-6] Old data cleared");
+    if (btn) { btn.textContent = "Cleared!"; btn.classList.add("btn-success"); }
+    setTimeout(() => { if (btn) { btn.textContent = origText; btn.disabled = false; btn.classList.remove("btn-success"); } }, 2000);
+  } else {
+    if (btn) { btn.textContent = "Failed"; btn.disabled = false; }
+    setTimeout(() => { if (btn) btn.textContent = origText; }, 2000);
   }
 }
 
@@ -1218,7 +1288,7 @@ async function togglePcap() {
     await safeFetch("/api/pcap/stop", { method: "POST" });
     recording = false;
     btn.classList.remove("recording");
-    btn.innerHTML = '<svg class="icon icon-sm"><use href="#i-rec"/></svg> REC';
+    btn.innerHTML = '<svg class="icon icon-sm"><use href="#i-rec"/></svg> REC PCAP';
   } else {
     const res = await safeFetch("/api/pcap/start", { method: "POST" });
     if (res && res.status === "recording") {
@@ -1247,10 +1317,16 @@ function downloadPcap() {
 // ── Toggle Auth Filter ───────────────────────────────────
 let authFilterActive = false;
 
-function toggleAuthFilter() {
-  authFilterActive = !authFilterActive;
-  // Re-render WiFi table filtering authorized devices
-  // The SSE devices event handler will respect this flag
+async function toggleAuthFilter() {
+  const res = await safeFetch("/api/auth_filter/toggle", { method: "POST" });
+  if (res) {
+    authFilterActive = !!res.ignore_authorized;
+    const btn = $("auth-filter-btn");
+    if (btn) {
+      btn.textContent = authFilterActive ? "Show Auth" : "Hide Auth";
+      btn.classList.toggle("active", authFilterActive);
+    }
+  }
 }
 
 // ── Setup Wizard ─────────────────────────────────────────
@@ -1468,6 +1544,129 @@ function radarStartTargeted() {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ mac }),
   });
+}
+
+// ═══════════════════════════════════════════════════════════
+//  ALERT & DEVICE DETAIL VIEWS
+// ═══════════════════════════════════════════════════════════
+function showAlertDetail(el) {
+  const detail = el.querySelector(".alert-details");
+  if (detail) detail.style.display = detail.style.display === "none" ? "block" : "none";
+}
+
+async function showDeviceDetail(bssid) {
+  // Fetch signals + alerts for this device
+  const [signals, alerts, ruleHits] = await Promise.all([
+    safeFetch("/api/signals"),
+    safeFetch("/api/alerts"),
+    safeFetch("/api/rules/hits"),
+  ]);
+
+  const devSignals = (signals || []).filter(s => s.bssid === bssid).slice(0, 20);
+  const devAlerts = (alerts || []).filter(a => a.bssid === bssid).slice(0, 20);
+  const devHits = (ruleHits || []).filter(h => h.bssid === bssid).slice(0, 20);
+
+  let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.6);z-index:1000;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)this.remove()">';
+  html += '<div style="background:var(--bg2);border:1px solid var(--border);border-radius:var(--radius);padding:20px;max-width:700px;width:90%;max-height:80vh;overflow-y:auto">';
+  html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">';
+  html += '<h3 style="margin:0;font-family:monospace;color:var(--accent)">' + escapeHtml(bssid) + '</h3>';
+  html += '<button onclick="this.closest(\'div[style*=fixed]\').remove()" style="background:none;border:none;color:var(--muted);font-size:1.2rem;cursor:pointer">&times;</button></div>';
+
+  // Alerts section
+  html += '<div style="margin-bottom:12px"><h4 style="color:var(--muted);font-size:.8rem;margin:0 0 6px">ALERTS (' + devAlerts.length + ')</h4>';
+  if (devAlerts.length) {
+    devAlerts.forEach(a => {
+      html += '<div style="padding:4px 8px;border-left:3px solid ' + (MV_SEV_COLORS[a.severity] || "#6b7280") + ';margin-bottom:4px;background:var(--bg3);border-radius:0 4px 4px 0">';
+      html += '<span style="color:var(--muted);font-size:.7rem">' + escapeHtml(a.timestamp) + '</span> ';
+      html += '<b style="color:var(--text)">' + escapeHtml(a.anomaly_type) + '</b>';
+      if (a.details) html += '<div style="color:var(--muted);font-size:.72rem;margin-top:2px">' + escapeHtml(a.details) + '</div>';
+      html += '</div>';
+    });
+  } else html += '<div style="color:var(--muted);font-size:.75rem">No alerts for this device</div>';
+  html += '</div>';
+
+  // Rule hits section
+  html += '<div style="margin-bottom:12px"><h4 style="color:var(--muted);font-size:.8rem;margin:0 0 6px">RULE HITS (' + devHits.length + ')</h4>';
+  if (devHits.length) {
+    devHits.forEach(h => {
+      html += '<div style="padding:4px 8px;background:var(--bg3);border-radius:4px;margin-bottom:3px">';
+      html += '<span style="color:var(--accent);font-size:.72rem">' + escapeHtml(h.rule_name) + '</span> ';
+      html += '<span class="tag tag-' + (h.severity || "medium").toLowerCase() + '" style="font-size:.58rem">' + escapeHtml(h.severity) + '</span>';
+      html += '<div style="color:var(--muted);font-size:.68rem">' + escapeHtml(h.details || "") + '</div></div>';
+    });
+  } else html += '<div style="color:var(--muted);font-size:.75rem">No rule hits</div>';
+  html += '</div>';
+
+  // Recent signals
+  html += '<div><h4 style="color:var(--muted);font-size:.8rem;margin:0 0 6px">RECENT SIGNALS (' + devSignals.length + ')</h4>';
+  if (devSignals.length) {
+    html += '<div style="max-height:200px;overflow-y:auto">';
+    devSignals.forEach(s => {
+      html += '<div style="display:flex;gap:8px;padding:2px 0;border-bottom:1px solid var(--border);font-size:.7rem">';
+      html += '<span style="color:var(--muted);width:80px;flex-shrink:0">' + escapeHtml((s.timestamp || "").split(" ").pop()) + '</span>';
+      html += '<span style="width:50px">' + (s.signal_dbm || "--") + ' dBm</span>';
+      html += '<span style="width:40px">ch' + (s.channel || "--") + '</span>';
+      html += '<span style="color:var(--muted)">' + escapeHtml(s.anomaly_type || "STABLE") + '</span></div>';
+    });
+    html += '</div>';
+  } else html += '<div style="color:var(--muted);font-size:.75rem">No recent signals</div>';
+  html += '</div></div></div>';
+
+  const overlay = document.createElement("div");
+  overlay.innerHTML = html;
+  document.body.appendChild(overlay.firstElementChild);
+}
+
+// ═══════════════════════════════════════════════════════════
+//  OUI SEARCH
+// ═══════════════════════════════════════════════════════════
+async function searchOUI() {
+  const input = $("oui-search-input");
+  if (!input) return;
+  const query = input.value.trim().toUpperCase();
+  if (!query || query.length < 3) return;
+  const resultEl = $("oui-search-results");
+  if (!resultEl) return;
+
+  // Search in current WiFi devices
+  const devices = await safeFetch("/api/devices");
+  const alerts = await safeFetch("/api/alerts");
+  const matched = (devices || []).filter(d =>
+    (d.bssid || "").toUpperCase().startsWith(query) ||
+    (d.vendor || "").toUpperCase().includes(query)
+  );
+  const matchedAlerts = (alerts || []).filter(a =>
+    (a.bssid || "").toUpperCase().startsWith(query)
+  );
+
+  let html = '<div style="font-size:.75rem;color:var(--muted);margin-bottom:4px">' + matched.length + ' devices, ' + matchedAlerts.length + ' alerts matching "' + escapeHtml(query) + '"</div>';
+  if (matched.length) {
+    matched.forEach(d => {
+      html += '<div style="padding:4px 8px;background:var(--bg3);border-radius:4px;margin:2px 0;cursor:pointer" onclick="showDeviceDetail(\'' + escapeHtml(d.bssid) + '\')">';
+      html += '<span class="mono" style="color:var(--accent)">' + escapeHtml(d.bssid) + '</span> ';
+      html += '<span style="color:var(--muted)">' + escapeHtml(d.vendor || "") + '</span> ';
+      html += escapeHtml(d.ssid || "") + '</div>';
+    });
+  }
+  resultEl.innerHTML = html;
+}
+
+// ═══════════════════════════════════════════════════════════
+//  CUSTOM DEVICE NAMES
+// ═══════════════════════════════════════════════════════════
+let customDeviceNames = JSON.parse(localStorage.getItem("aegis6_device_names") || "{}");
+
+function setDeviceName(mac, name) {
+  if (name) {
+    customDeviceNames[mac] = name;
+  } else {
+    delete customDeviceNames[mac];
+  }
+  localStorage.setItem("aegis6_device_names", JSON.stringify(customDeviceNames));
+}
+
+function getDeviceName(mac) {
+  return customDeviceNames[mac] || "";
 }
 
 // ═══════════════════════════════════════════════════════════

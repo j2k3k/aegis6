@@ -1,5 +1,5 @@
 """
-Aegis-6 Enterprise — WiFi 6 + BLE Threat Detection
+Aegis-6 KERNELCON — WiFi 6 + BLE Threat Detection
 Entry point. Starts all background threads and the web server.
 
 Resilient startup: boots even when hardware, packages, or OS features
@@ -196,7 +196,7 @@ def main():
         signal.signal(signal.SIGTERM, _signal_handler)
 
     logger.info("=" * 60)
-    logger.info("  Aegis-6 Enterprise — WiFi6 + BLE Threat Detection")
+    logger.info("  Aegis-6 KERNELCON — WiFi6 + BLE Threat Detection")
     logger.info("  Rules Engine + Chain Detection + Mesh Detection")
     logger.info("=" * 60)
 

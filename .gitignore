@@ -68,3 +68,6 @@ btrpa-scan/
 *.pem
 *.key
 *.env
+
+node_modules/
+web/frontend/node_modules/  

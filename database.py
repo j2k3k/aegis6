@@ -94,6 +94,18 @@ def init_db():
     except Exception:
         pass  # mission_logs might not exist on fresh install
 
+    # ── Migrate ble_devices: add distance_m if missing ──────────
+    try:
+        cols = [r[0] for r in con.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_name = 'ble_devices'"
+        ).fetchall()]
+        if cols and "distance_m" not in cols:
+            con.execute("ALTER TABLE ble_devices ADD COLUMN distance_m FLOAT DEFAULT 0.0")
+            logger.info("Migrated ble_devices: added distance_m column")
+    except Exception as e:
+        logger.debug(f"BLE schema migration check: {e}")
+
     # Load authorized devices into in-memory set
     rows = con.execute("SELECT bssid FROM authorized_devices").fetchall()
     state.authorized_devices = {r[0] for r in rows}
@@ -253,7 +265,9 @@ def db_batch_writer():
                     )
                 elif wtype == "ble":
                     con.execute(
-                        "INSERT INTO ble_devices VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        "INSERT INTO ble_devices "
+                        "(timestamp, mac, name, vendor, rssi, lat, lon, adv_type, distance_m) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         [datetime.fromtimestamp(data["timestamp"]),
                          data["mac"], data["name"], data["vendor"],
                          data["rssi"], data["lat"], data["lon"],

@@ -96,6 +96,10 @@ class GlobalState:
         # ── Mission ──────────────────────────────────────────────
         self.active_mission = None
 
+        # ── OUI muting & custom device names ─────────────────────
+        self.muted_ouis: Set[str] = set()
+        self.custom_device_names: Dict[str, str] = {}
+
         # ── GPS track log ────────────────────────────────────────
         # 17,280 = 24h at 5s intervals. Keeps ~24h of track data.
         self.gps_track: deque = deque(maxlen=20000)

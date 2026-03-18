@@ -1,0 +1,85 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --aegis-bg: #0a0a0f;
+  --aegis-bg2: #12121a;
+  --aegis-bg3: #1a1a26;
+  --aegis-border: #2a2a3a;
+  --aegis-text: #e0e0e8;
+  --aegis-muted: #808090;
+  --aegis-accent: #6366f1;
+  --aegis-danger: #ef4444;
+  --aegis-warning: #f59e0b;
+  --aegis-success: #10b981;
+  --aegis-info: #3b82f6;
+  --aegis-purple: #8b5cf6;
+  --aegis-cyan: #06b6d4;
+}
+
+[data-theme="light"] {
+  --aegis-bg: #f8f9fa;
+  --aegis-bg2: #ffffff;
+  --aegis-bg3: #f0f0f5;
+  --aegis-border: #d0d0da;
+  --aegis-text: #1a1a2e;
+  --aegis-muted: #606070;
+}
+
+body {
+  margin: 0;
+  background: var(--aegis-bg);
+  color: var(--aegis-text);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+/* Resizable panel handle */
+.resize-handle {
+  width: 6px;
+  cursor: col-resize;
+  background: transparent;
+  transition: background 0.15s;
+  flex-shrink: 0;
+}
+.resize-handle:hover,
+.resize-handle:active {
+  background: var(--aegis-accent);
+  opacity: 0.5;
+}
+
+/* Scrollbar styling */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: var(--aegis-bg);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--aegis-border);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--aegis-muted);
+}
+
+/* Pulse animation for critical alerts and live indicators */
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}
+
+/* Responsive: stack panels vertically on narrow screens */
+@media (max-width: 768px) {
+  #main-panels {
+    flex-direction: column !important;
+  }
+  #main-panels > div {
+    width: 100% !important;
+    height: 50% !important;
+  }
+  .resize-handle {
+    display: none;
+  }
+}

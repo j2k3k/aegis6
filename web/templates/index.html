@@ -104,7 +104,7 @@
         <svg class="icon icon-sm"><use href="#i-menu"/></svg>
       </button>
       <button class="btn btn-sm btn-rec" id="pcap-btn" onclick="togglePcap()">
-        <svg class="icon icon-sm"><use href="#i-rec"/></svg> REC
+        <svg class="icon icon-sm"><use href="#i-rec"/></svg> REC PCAP
       </button>
       <div class="dropdown">
         <button class="btn btn-sm btn-ghost" onclick="toggleDropdown('tools-menu')">
@@ -114,8 +114,9 @@
           <button onclick="openRulesModal()"><svg class="icon icon-sm"><use href="#i-target"/></svg> Rules Engine</button>
           <button onclick="openChainsModal()"><svg class="icon icon-sm"><use href="#i-link"/></svg> Chain Detection</button>
           <hr>
-          <button onclick="toggleAuthFilter()">Toggle Auth Filter</button>
+          <button id="auth-filter-btn" onclick="toggleAuthFilter()">Hide Auth</button>
           <button onclick="clearOldData()">Clear Old Data</button>
+          <button onclick="document.getElementById('oui-search-modal').classList.add('show')">OUI Search</button>
           <button onclick="location.href='/api/export/csv'">Export CSV</button>
           <button onclick="downloadPcap()">Download PCAP</button>
           <button onclick="generateReport()">Generate Report</button>
@@ -211,7 +212,7 @@
             <thead><tr>
               <th>BSSID</th><th>SSID</th><th>Vendor</th>
               <th>Sig</th><th>Dist</th><th>Ch</th>
-              <th>Sec</th><th>Status</th><th>Act</th>
+              <th>Sec</th><th>Age</th><th>Status</th><th>Act</th>
             </tr></thead>
             <tbody id="wifi-data"></tbody>
           </table>
@@ -580,6 +581,23 @@
   </div>
   <div id="mobile-overlay" class="mobile-overlay" onclick="toggleMobileSidebar()"></div>
   <!-- Scripts -->
+  <!-- OUI Search Modal -->
+  <div id="oui-search-modal" class="modal" onclick="if(event.target===this)this.classList.remove('show')">
+    <div class="modal-content" style="max-width:600px">
+      <div class="modal-header">
+        <h2>OUI Search</h2>
+        <button class="btn-close" onclick="$('oui-search-modal').classList.remove('show')">&times;</button>
+      </div>
+      <div style="padding:16px">
+        <div style="display:flex;gap:8px;margin-bottom:12px">
+          <input type="text" id="oui-search-input" placeholder="Search by MAC prefix or vendor name..." class="input" style="flex:1" onkeydown="if(event.key==='Enter')searchOUI()">
+          <button class="btn btn-sm btn-accent" onclick="searchOUI()">Search</button>
+        </div>
+        <div id="oui-search-results" style="max-height:400px;overflow-y:auto"></div>
+      </div>
+    </div>
+  </div>
+
   <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
   <script src="{{ url_for('static', filename='js/app.js') }}"></script>

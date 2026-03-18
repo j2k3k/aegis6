@@ -16,7 +16,7 @@ from state import state
 from system_control import get_system_status
 from database import db_read
 from oui import get_vendor
-from risk_scoring import score_all_devices
+from risk_scoring import get_top_risks
 
 logger = logging.getLogger("aegis6.events")
 
@@ -32,10 +32,14 @@ INTERVALS = {
     "alerts": 2.0,
     "signals": 5.0,
     "probes": 5.0,
+    "chains": 5.0,
     "services": 10.0,
     "notes": 10.0,
     "agent_findings": 15.0,
     "p2p_sessions": 5.0,
+    "risk_scores": 10.0,
+    "airsnitch": 10.0,
+    "mesh_status": 10.0,
 }
 
 
@@ -147,6 +151,22 @@ def start_emitter():
                     _emit_p2p_sessions()
                     last["p2p_sessions"] = now
 
+                if now - last["chains"] >= INTERVALS["chains"]:
+                    _emit_chains()
+                    last["chains"] = now
+
+                if now - last["risk_scores"] >= INTERVALS["risk_scores"]:
+                    _emit_risk_scores()
+                    last["risk_scores"] = now
+
+                if now - last["airsnitch"] >= INTERVALS["airsnitch"]:
+                    _emit_airsnitch()
+                    last["airsnitch"] = now
+
+                if now - last["mesh_status"] >= INTERVALS["mesh_status"]:
+                    _emit_mesh_status()
+                    last["mesh_status"] = now
+
             except Exception as e:
                 logger.error(f"Emitter error: {e}")
 
@@ -177,9 +197,15 @@ def _emit_devices():
     try:
         now = time.time()
         devices = []
+        muted_ouis = getattr(state, 'muted_ouis', set())
+        custom_names = getattr(state, 'custom_device_names', {})
         with state.lock:
             for bssid, dev in state.device_history.items():
                 if bssid.startswith("deauth_"):
+                    continue
+                # Skip muted OUI prefixes
+                bssid_clean = bssid.upper().replace(':', '').replace('-', '')
+                if bssid_clean[:6] in muted_ouis:
                     continue
                 ssid = ""
                 if hasattr(dev, "last_ssid") and dev.last_ssid:
@@ -202,6 +228,7 @@ def _emit_devices():
                     "bssid": bssid,
                     "ssid": ssid,
                     "vendor": dev.vendor or get_vendor(bssid),
+                    "custom_name": custom_names.get(bssid.upper(), ""),
                     "signal_dbm": signal_dbm,
                     "dist_ft": dist_ft,
                     "channel": list(dev.channels_seen)[-1] if dev.channels_seen else 0,
@@ -222,9 +249,15 @@ def _emit_devices():
 def _emit_ble():
     """Push BLE device table."""
     try:
+        now = time.time()
         devs = []
+        muted_ouis = getattr(state, 'muted_ouis', set())
         with state.lock:
             for mac, d in state.ble_devices.items():
+                # Skip muted OUI prefixes
+                mac_clean = mac.upper().replace(':', '').replace('-', '')
+                if mac_clean[:6] in muted_ouis:
+                    continue
                 devs.append({
                     "mac": mac,
                     "name": d.name or "",
@@ -234,6 +267,8 @@ def _emit_ble():
                     "is_rpa": d.is_rpa,
                     "resolved_identity": d.resolved_identity or None,
                     "identity_address": d.identity_address or None,
+                    "last_seen": getattr(d, 'last_seen', 0),
+                    "age_sec": round(now - getattr(d, 'last_seen', now), 1),
                 })
         _broadcast("ble_devices", devs)
     except Exception as e:
@@ -354,3 +389,75 @@ def _emit_p2p_sessions():
         _broadcast("p2p_sessions", sessions)
     except Exception as e:
         logger.debug(f"P2P sessions emit error: {e}")
+
+
+def _emit_risk_scores():
+    """Push top risk scores for device enrichment."""
+    try:
+        top = get_top_risks(20)
+        _broadcast("risk_scores", top)
+    except Exception as e:
+        logger.debug(f"Risk score emit error: {e}")
+
+
+def _emit_airsnitch():
+    """Push aggregated AirSnitch attack indicators."""
+    try:
+        now = time.time()
+        with state.lock:
+            # SN/RSSI anomalies (top 20)
+            seq_data = []
+            for mac, tracker in state.mac_seq_tracker.items():
+                if tracker.get("anomalies", 0) > 0 or tracker.get("rssi_jumps", 0) > 0:
+                    seq_data.append({
+                        "mac": mac,
+                        "sn_anomalies": tracker.get("anomalies", 0),
+                        "rssi_jumps": tracker.get("rssi_jumps", 0),
+                    })
+            seq_data.sort(key=lambda r: r["sn_anomalies"] + r["rssi_jumps"], reverse=True)
+
+            # Multi-BSSID MACs
+            multi_bssid = {
+                mac: list(bssids)
+                for mac, bssids in state.mac_bssid_map.items()
+                if len(bssids) > 1
+            }
+
+            # Broadcast rates (elevated only)
+            rates = {}
+            for bssid, history in state.ap_broadcast_rate.items():
+                recent_60s = sum(1 for t in history if now - t < 60)
+                if recent_60s > 10:
+                    rates[bssid] = recent_60s
+
+            # Mesh beacons
+            mesh_count = len(state.mesh_beacons)
+
+        _broadcast("airsnitch", {
+            "seq_anomalies": seq_data[:20],
+            "multi_bssid": multi_bssid,
+            "broadcast_rates": rates,
+            "mesh_beacon_count": mesh_count,
+        })
+    except Exception as e:
+        logger.debug(f"AirSnitch emit error: {e}")
+
+
+def _emit_mesh_status():
+    """Push mesh detection status."""
+    try:
+        with state.lock:
+            hidden_he = sum(
+                1 for b in state.hidden_ssid_map
+                if state.device_history.get(b) and
+                getattr(state.device_history.get(b), 'he_capable', False)
+            )
+            clusters = {k: list(v) for k, v in state.mac_clusters.items() if len(v) >= 2}
+            chains = list(state.detected_chains)
+        _broadcast("mesh_status", {
+            "hidden_wifi6_aps": hidden_he,
+            "fingerprint_clusters": clusters,
+            "detected_chains": chains,
+        })
+    except Exception as e:
+        logger.debug(f"Mesh status emit error: {e}")

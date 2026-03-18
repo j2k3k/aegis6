@@ -81,7 +81,7 @@ def register_routes(app):
                 status = "degraded"
 
         # Get GPS data status
-        gps_fix = hasattr(state, 'gps_data') and state.gps_data is not None
+        gps_fix = state.gps_cache.get("mode", 0) >= 2
 
         # Calculate approximate memory sizes
         with state.lock:
@@ -702,6 +702,148 @@ def register_routes(app):
         current = get_ignore_authorized()
         set_ignore_authorized(not current)
         return jsonify({"ignore_authorized": not current})
+
+    # ── OUI Search ────────────────────────────────────────────
+
+    @app.route('/api/oui/search')
+    def api_oui_search():
+        """Search OUI database by MAC prefix or vendor name."""
+        q = request.args.get('q', '').strip().upper()
+        if len(q) < 2:
+            return jsonify([])
+        results = []
+        for prefix, vendor in list(state.oui_db.items()):
+            if q in prefix or q in vendor.upper():
+                results.append({"prefix": prefix, "vendor": vendor})
+                if len(results) >= 25:
+                    break
+        return jsonify(results)
+
+    # ── Composite Device Detail ───────────────────────────────
+
+    @app.route('/api/device/<bssid>/detail')
+    def api_device_detail(bssid):
+        """Composite detail for a single device — risk, alerts, probes, chains, airsnitch."""
+        bssid_upper = bssid.upper()
+        result = {"bssid": bssid_upper}
+
+        # Risk score
+        all_scores = score_all_devices()
+        result["risk"] = next((s for s in all_scores if s["bssid"].upper() == bssid_upper), None)
+
+        # Recent alerts for this device
+        try:
+            alerts = db_read(
+                "SELECT timestamp, anomaly_type, severity, details "
+                "FROM alerts WHERE bssid = ? ORDER BY timestamp DESC LIMIT 20",
+                [bssid]
+            )
+            result["alerts"] = [{"timestamp": str(r[0]), "anomaly_type": r[1],
+                                 "severity": r[2], "details": r[3]} for r in alerts]
+        except Exception:
+            result["alerts"] = []
+
+        # Probes
+        with state.lock:
+            result["probes"] = list(state.probe_tracker.get(bssid, set()))[:20]
+
+            # Chain membership
+            result["chains"] = []
+            for key in state.reported_chains:
+                if bssid in key:
+                    cand = state.chain_candidates.get(key)
+                    if cand:
+                        result["chains"].append({
+                            "devices": list(cand.devices),
+                            "score": round(cand.correlation_score, 2),
+                        })
+
+            # AirSnitch indicators
+            tracker = state.mac_seq_tracker.get(bssid, {})
+            result["airsnitch"] = {
+                "sn_anomalies": tracker.get("anomalies", 0),
+                "rssi_jumps": tracker.get("rssi_jumps", 0),
+                "multi_bssid": list(state.mac_bssid_map.get(bssid, set())),
+                "broadcast_rate_60s": sum(
+                    1 for t in state.ap_broadcast_rate.get(bssid, [])
+                    if time.time() - t < 60
+                ),
+            }
+
+            # Baseline deviation
+            baseline = state.active_baseline
+            if baseline and bssid in getattr(baseline, 'device_profiles', {}):
+                result["baseline_match"] = True
+            elif baseline:
+                result["baseline_match"] = False
+            else:
+                result["baseline_match"] = None
+
+            # Signal history (last 50 readings)
+            dev = state.device_history.get(bssid)
+            if dev:
+                result["signal_history"] = list(dev.signal_history)[-50:]
+                result["channels_seen"] = list(dev.channels_seen)
+                result["ssids_probed"] = list(dev.ssids_probed)[:20]
+            else:
+                result["signal_history"] = []
+                result["channels_seen"] = []
+                result["ssids_probed"] = []
+
+        return jsonify(result)
+
+    # ── OUI Mute / Whitelist ────────────────────────────────
+
+    @app.route('/api/oui/muted', methods=['GET'])
+    def api_oui_muted():
+        """Return list of muted OUI prefixes."""
+        muted = getattr(state, 'muted_ouis', set())
+        return jsonify(sorted(muted))
+
+    @app.route('/api/oui/mute', methods=['POST'])
+    def api_oui_mute():
+        """Mute an OUI prefix (hide from device lists)."""
+        data = request.get_json(silent=True) or {}
+        prefix = data.get('prefix', '').upper().replace(':', '').replace('-', '')[:6]
+        if len(prefix) < 6:
+            return jsonify({"error": "OUI prefix must be 6 hex chars (e.g. 'AABBCC')"}), 400
+        if not hasattr(state, 'muted_ouis'):
+            state.muted_ouis = set()
+        state.muted_ouis.add(prefix)
+        return jsonify({"status": "muted", "prefix": prefix, "count": len(state.muted_ouis)})
+
+    @app.route('/api/oui/unmute', methods=['POST'])
+    def api_oui_unmute():
+        """Unmute an OUI prefix."""
+        data = request.get_json(silent=True) or {}
+        prefix = data.get('prefix', '').upper().replace(':', '').replace('-', '')[:6]
+        muted = getattr(state, 'muted_ouis', set())
+        muted.discard(prefix)
+        return jsonify({"status": "unmuted", "prefix": prefix})
+
+    # ── Custom Device Names ──────────────────────────────────
+
+    @app.route('/api/device_names', methods=['GET'])
+    def api_device_names():
+        """Return all custom device names."""
+        names = getattr(state, 'custom_device_names', {})
+        return jsonify(names)
+
+    @app.route('/api/device_names', methods=['POST'])
+    def api_set_device_name():
+        """Set a custom name for a device."""
+        data = request.get_json(silent=True) or {}
+        mac = data.get('mac', '').upper()
+        name = data.get('name', '').strip()
+        if not mac:
+            return jsonify({"error": "mac required"}), 400
+        if not hasattr(state, 'custom_device_names'):
+            state.custom_device_names = {}
+        if name:
+            state.custom_device_names[mac] = name
+        else:
+            state.custom_device_names.pop(mac, None)
+        return jsonify({"status": "ok", "mac": mac, "name": name})
 
     # ── Hardware Detection ────────────────────────────────────────
 

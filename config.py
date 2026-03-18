@@ -119,7 +119,7 @@ DEFAULTS = {
     "discovery_scan_dwell_ms": 100,    # dwell per channel on auto-scan
 
     # Mesh visualization (optional add-on)
-    "mesh_viz_enabled": False,
+    "mesh_viz_enabled": True,
 
     # Mesh detection
     "rogue_mesh_score_threshold": 50,  # minimum score to trigger ROGUE_MESH
@@ -150,6 +150,9 @@ DEFAULTS = {
     "scan_phase1_dwell": 200,   # Priority channels (1,6,11 + non-DFS 5G + PSC 6G)
     "scan_phase2_dwell": 100,   # Secondary (remaining 2.4G + DFS 5G + non-PSC 6G)
     "scan_phase3_dwell": 400,   # Adaptive revisit of active channels
+
+    # UI frontend
+    "ui_frontend": "kernelcon",  # "kernelcon" or "legacy"
 }
 
 
