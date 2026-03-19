@@ -1,4 +1,4 @@
-# Aegis-6
+# Aegis-6 KERNELCON
 
 **WiFi 6 + BLE Threat Detection Platform**
 
@@ -41,15 +41,16 @@ Real-time wireless threat detection with a web dashboard, rules engine, and opti
 - RSSI anomaly detection for BLE relay/replay attacks
 - Optional integration with [btrpa-scan](https://github.com/HackingDave/btrpa-scan) for radar sweep, GPS map, proximity alerts, and distance estimation
 
-**Dashboard**
-- Real-time web UI with device tables, signal charts, and alert feed
-- GPS tracking with Leaflet map overlay
-- Service health monitoring with install guidance for missing components
-- Setup wizard with hardware auto-detection
-- System control panel (monitor mode, BLE, countermeasures)
-- One-click HTML report generation
-- PCAP and CSV export
-- Mobile-friendly layout
+**Dashboard (KERNELCON UI)**
+- React 18 SPA with two resizable panels + collapsible system tray
+- Device Intelligence panel: unified WiFi + BLE table with risk scores, AirSnitch indicators, inline device detail with signal sparklines
+- Operations Timeline: interleaved alerts, notes, AI findings, P2P sessions with cross-filtering
+- Mesh topology graph (D3 force layout) and Leaflet GPS map
+- Omni-search (Cmd+K) across devices, alerts, and notes
+- 8-tab System Tray: Hardware, Rules Engine, Services, OUI, Discovery, btrpa, Settings, Setup Wizard
+- Dark/light theme, keyboard shortcuts, responsive layout
+- Graceful degradation for optional subsystems (AI Agent, btrpa-scan)
+- Legacy UI still available via config flag (`ui_frontend: "legacy"` in aegis6.yaml)
 
 **Alerting**
 - 31-rule detection engine with per-rule cooldowns and severity levels
@@ -273,7 +274,14 @@ aegis6/
 ├── web/
 │   ├── __init__.py      # Flask app factory
 │   ├── routes.py        # API endpoints
-│   └── dashboard.py     # Single-page dashboard (HTML/CSS/JS)
+│   ├── events.py        # SSE emitter thread (real-time push)
+│   ├── dashboard.py     # Serves React SPA or legacy template
+│   ├── templates/       # Legacy Jinja2 UI (fallback)
+│   └── frontend/        # KERNELCON React SPA
+│       ├── dist/        # Pre-built (no Node.js needed to run)
+│       ├── src/         # React source (Vite + Zustand + Recharts)
+│       ├── setup.sh     # Dev setup script (Linux/macOS)
+│       └── setup.ps1    # Dev setup script (Windows)
 ├── tests/
 │   ├── conftest.py      # Shared test config (sys.path setup)
 │   ├── test_aegis6.py   # Unit tests (64 tests)
@@ -315,6 +323,34 @@ All endpoints are under `http://localhost:5000/api/`.
 | `/api/agent/findings` | GET | Agent findings |
 | `/api/agent/history` | GET | Chat history |
 | `/api/agent/clear` | POST | Clear chat history |
+| `/api/oui/search` | GET | Search OUI database by prefix or vendor |
+| `/api/device/<bssid>/detail` | GET | Composite device detail (risk + alerts + probes + chains + airsnitch) |
+| `/api/stream` | GET | Server-Sent Events (real-time push) |
+
+---
+
+## KERNELCON UI Development
+
+The frontend is pre-built in `web/frontend/dist/` — end users do **not** need Node.js. Developers making UI changes need to rebuild:
+
+```bash
+# Linux/macOS (auto-installs Node.js if needed)
+cd web/frontend && ./setup.sh
+
+# Windows PowerShell (uses winget or chocolatey)
+cd web\frontend; .\setup.ps1
+
+# Manual (if Node.js 18+ is already installed)
+cd web/frontend && npm install && npm run build
+```
+
+**Development workflow:**
+1. Start Flask backend: `python main.py` (port 5000)
+2. Start Vite dev server: `cd web/frontend && npm run dev` (port 3000, proxies `/api/*` to Flask)
+3. Edit React source in `web/frontend/src/`
+4. When done: `npm run build` to update `dist/`
+
+**To switch back to legacy UI:** set `ui_frontend: "legacy"` in `aegis6.yaml`.
 
 ---
 
@@ -363,4 +399,4 @@ MIT — see [LICENSE](LICENSE).
 ## Credits
 
 - [btrpa-scan](https://github.com/HackingDave/btrpa-scan) by [@HackingDave](https://github.com/HackingDave) — BLE RPA resolution, radar, and mapping
-- Built with [Flask](https://flask.palletsprojects.com/), [DuckDB](https://duckdb.org/), [Scapy](https://scapy.net/), [bleak](https://github.com/hbldh/bleak), [Leaflet](https://leafletjs.com/)
+- Built with [Flask](https://flask.palletsprojects.com/), [DuckDB](https://duckdb.org/), [Scapy](https://scapy.net/), [bleak](https://github.com/hbldh/bleak), [Leaflet](https://leafletjs.com/), [React](https://react.dev/), [Vite](https://vite.dev/), [Zustand](https://github.com/pmndrs/zustand), [Recharts](https://recharts.org/), [TanStack Table](https://tanstack.com/table)

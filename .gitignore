@@ -4,6 +4,7 @@ __pycache__/
 *.pyo
 *.egg-info/
 dist/
+!web/frontend/dist/
 build/
 *.egg
 .eggs/
@@ -69,5 +70,7 @@ btrpa-scan/
 *.key
 *.env
 
+# Frontend (node_modules installed by developers; dist/ is pre-built and committed)
 node_modules/
-web/frontend/node_modules/  
+web/frontend/node_modules/
+web/frontend/.vite/  
