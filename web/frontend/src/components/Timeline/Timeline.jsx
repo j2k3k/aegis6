@@ -3,6 +3,7 @@ import { NoteCompose } from './NoteCompose'
 import { EventFeed } from './EventFeed'
 import { AgentChat } from './AgentChat'
 import { AnalyticsCharts } from './AnalyticsCharts'
+import { ResizableSection } from '../ResizableSection'
 import { useState, useMemo } from 'react'
 
 const FILTER_TABS = [
@@ -95,29 +96,17 @@ export function Timeline() {
         <EventFeed />
       </div>
 
-      {/* Agent Chat (collapsible) */}
-      <CollapsibleBottom title="Aegis Analyst" open={agentOpen} onToggle={() => setAgentOpen(!agentOpen)}>
+      {/* Agent Chat (collapsible + resizable) */}
+      <ResizableSection title="Aegis Analyst" open={agentOpen} onToggle={() => setAgentOpen(!agentOpen)}
+                        defaultHeight={200} minHeight={80} maxHeight={500}>
         <AgentChat />
-      </CollapsibleBottom>
+      </ResizableSection>
 
-      {/* Analytics Charts (collapsible) */}
-      <CollapsibleBottom title="Analytics" open={chartsOpen} onToggle={() => setChartsOpen(!chartsOpen)}>
+      {/* Analytics Charts (collapsible + resizable) */}
+      <ResizableSection title="Analytics" open={chartsOpen} onToggle={() => setChartsOpen(!chartsOpen)}
+                        defaultHeight={250} minHeight={100} maxHeight={600}>
         <AnalyticsCharts />
-      </CollapsibleBottom>
-    </div>
-  )
-}
-
-function CollapsibleBottom({ title, open, onToggle, children }) {
-  return (
-    <div className="border-t shrink-0" style={{ borderColor: 'var(--aegis-border)' }}>
-      <button onClick={onToggle}
-              className="w-full flex items-center justify-between px-3 py-1.5 text-xs font-medium"
-              style={{ color: 'var(--aegis-muted)', background: 'var(--aegis-bg3)' }}>
-        <span>{title}</span>
-        <span>{open ? '▾' : '▸'}</span>
-      </button>
-      {open && <div className="max-h-64 overflow-auto">{children}</div>}
+      </ResizableSection>
     </div>
   )
 }

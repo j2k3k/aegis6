@@ -1,10 +1,24 @@
 import { useEffect, useState, useRef } from 'react'
 import { useDeviceStore } from '../../stores/deviceStore'
+import { useSystemStore } from '../../stores/systemStore'
+
+const TILE_LAYERS = {
+  dark: {
+    url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+    attribution: '&copy; OSM contributors &copy; CARTO',
+  },
+  light: {
+    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    attribution: '&copy; OSM contributors',
+  },
+}
 
 export function MapView() {
   const containerRef = useRef(null)
   const mapRef = useRef(null)
+  const tileRef = useRef(null)
   const selectDevice = useDeviceStore(s => s.selectDevice)
+  const theme = useSystemStore(s => s.theme)
   const [track, setTrack] = useState([])
   const [error, setError] = useState(null)
 
@@ -30,10 +44,8 @@ export function MapView() {
 
     const initMap = async () => {
       try {
-        // Dynamically import leaflet
         const L = await import('leaflet')
 
-        // Fix default icon paths
         delete L.Icon.Default.prototype._getIconUrl
         L.Icon.Default.mergeOptions({
           iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
@@ -41,7 +53,6 @@ export function MapView() {
           shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
         })
 
-        // Add CSS
         if (!document.querySelector('link[href*="leaflet.css"]')) {
           const link = document.createElement('link')
           link.rel = 'stylesheet'
@@ -49,13 +60,15 @@ export function MapView() {
           document.head.appendChild(link)
         }
 
-        const map = L.map(containerRef.current).setView([39.0997, -94.5786], 17) // KC default
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-          attribution: '&copy; OSM contributors',
+        const map = L.map(containerRef.current).setView([39.0997, -94.5786], 17)
+        const tileConfig = theme === 'dark' ? TILE_LAYERS.dark : TILE_LAYERS.light
+        const tile = L.tileLayer(tileConfig.url, {
+          attribution: tileConfig.attribution,
           maxZoom: 19,
         }).addTo(map)
 
         mapRef.current = map
+        tileRef.current = tile
       } catch (err) {
         setError('Map library unavailable')
       }
@@ -66,9 +79,26 @@ export function MapView() {
       if (mapRef.current) {
         mapRef.current.remove()
         mapRef.current = null
+        tileRef.current = null
       }
     }
   }, [])
+
+  // Switch tile layer when theme changes
+  useEffect(() => {
+    if (!mapRef.current || !tileRef.current) return
+    try {
+      const L = window.L
+      if (!L) return
+      const tileConfig = theme === 'dark' ? TILE_LAYERS.dark : TILE_LAYERS.light
+      mapRef.current.removeLayer(tileRef.current)
+      const newTile = L.tileLayer(tileConfig.url, {
+        attribution: tileConfig.attribution,
+        maxZoom: 19,
+      }).addTo(mapRef.current)
+      tileRef.current = newTile
+    } catch {}
+  }, [theme])
 
   // Update track on map
   useEffect(() => {
@@ -79,7 +109,6 @@ export function MapView() {
     try {
       const points = track.filter(p => p.lat && p.lon).map(p => [p.lat, p.lon])
       if (points.length > 0) {
-        // Clear existing layers (simple approach)
         mapRef.current.eachLayer(layer => {
           if (layer._path) mapRef.current.removeLayer(layer)
         })

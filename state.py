@@ -210,6 +210,32 @@ class GlobalState:
         # MAC → {detection_type → timestamp} for compounding signals
         self.detection_hits: Dict[str, Dict[str, float]] = defaultdict(dict)
 
+        # ── Device Identity Engine ─────────────────────────────────
+        self.identity_engine = None   # Initialized in main.py
+        self.mac_to_identity: Dict[str, str] = {}  # mac → identity_id fast lookup
+
+        # ── Behavioral Signature Engine ────────────────────────────
+        self.behavioral_engine = None  # Initialized in main.py
+
+        # ── Alert Lifecycle Manager ────────────────────────────────
+        self.alert_lifecycle = None  # Initialized in main.py
+
+        # ── Channel Scheduler (MAB) ────────────────────────────────
+        self.channel_scheduler = None  # Initialized in main.py
+
+        # ── Zone Estimation Engine ─────────────────────────────────
+        self.zone_engine = None  # Initialized in main.py
+
+        # ── Hunt Mode Engine ───────────────────────────────────────
+        self.hunt_mode = None  # Initialized in main.py
+
+        # ── Threat Tool Detection Tracking ─────────────────────────
+        # src_mac → deque of (timestamp, target_mac) for deauth source tracking
+        self.deauth_source_tracker: Dict[str, deque] = defaultdict(
+            lambda: deque(maxlen=500))
+        # bssid → set of SSIDs responded to in probe responses (karma indicator)
+        self.probe_response_tracker: Dict[str, Set[str]] = defaultdict(set)
+
         # ── Phase 1C: Clock Skew Fingerprinting ───────────────────
         # bssid → deque of (recv_time, tsf_value) for TSF regression
         self.tsf_tracker: Dict[str, deque] = defaultdict(lambda: deque(maxlen=500))
@@ -239,6 +265,17 @@ class GlobalState:
         Pushes to alert_queue, then fires registered callbacks
         (webhook, audio, etc.).
         """
+        # ── Zone-based alert suppression ──────────────────────
+        if self.zone_engine:
+            try:
+                if self.zone_engine.should_suppress_alert(bssid, anomaly_type):
+                    logger.debug(
+                        f"Alert suppressed by zone policy: {anomaly_type} for {bssid}"
+                    )
+                    return
+            except Exception as e:
+                logger.debug(f"Zone suppress check error: {e}")
+
         key = f"{anomaly_type}:{bssid}"
         now = time.time()
 
@@ -258,6 +295,18 @@ class GlobalState:
             self.alert_queue.put(alert)
             # deque(maxlen=500) auto-evicts — no manual trim.
             self.recent_alerts.append(alert)
+
+        # ── Alert Lifecycle: create or corroborate ──────────
+        if self.alert_lifecycle:
+            try:
+                identity_id = None
+                if self.identity_engine:
+                    p = self.identity_engine.get_identity(bssid)
+                    identity_id = p.identity_id if p else None
+                self.alert_lifecycle.create_alert(
+                    anomaly_type, bssid, severity, details, identity_id)
+            except Exception as e:
+                logger.debug(f"Alert lifecycle error: {e}")
 
         # ── Fire registered callbacks ────────────────────────
         for cb in self._alert_callbacks:

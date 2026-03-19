@@ -40,6 +40,10 @@ INTERVALS = {
     "risk_scores": 10.0,
     "airsnitch": 10.0,
     "mesh_status": 10.0,
+    "identities": 10.0,
+    "live_alerts": 5.0,
+    "channel_stats": 15.0,
+    "hunt_telemetry": 0.5,
 }
 
 
@@ -166,6 +170,22 @@ def start_emitter():
                 if now - last["mesh_status"] >= INTERVALS["mesh_status"]:
                     _emit_mesh_status()
                     last["mesh_status"] = now
+
+                if now - last["identities"] >= INTERVALS["identities"]:
+                    _emit_identities()
+                    last["identities"] = now
+
+                if now - last["live_alerts"] >= INTERVALS["live_alerts"]:
+                    _emit_live_alerts()
+                    last["live_alerts"] = now
+
+                if now - last["channel_stats"] >= INTERVALS["channel_stats"]:
+                    _emit_channel_stats()
+                    last["channel_stats"] = now
+
+                if now - last["hunt_telemetry"] >= INTERVALS["hunt_telemetry"]:
+                    _emit_hunt_telemetry()
+                    last["hunt_telemetry"] = now
 
             except Exception as e:
                 logger.error(f"Emitter error: {e}")
@@ -461,3 +481,53 @@ def _emit_mesh_status():
         })
     except Exception as e:
         logger.debug(f"Mesh status emit error: {e}")
+
+
+def _emit_identities():
+    """Push top 50 device identities sorted by last_seen desc."""
+    try:
+        engine = getattr(state, 'identity_engine', None)
+        if not engine:
+            return
+        identities = engine.get_all_identities()
+        identities.sort(key=lambda i: i.last_seen, reverse=True)
+        data = [engine.to_dict(i) for i in identities[:50]]
+        _broadcast("identities", data)
+    except Exception as e:
+        logger.debug(f"Identity emit error: {e}")
+
+
+def _emit_live_alerts():
+    """Push active (non-resolved) alerts from the lifecycle manager."""
+    try:
+        lm = getattr(state, 'alert_lifecycle', None)
+        if not lm:
+            return
+        data = lm.get_active_alerts()
+        _broadcast("live_alerts", data)
+    except Exception as e:
+        logger.debug(f"Live alerts emit error: {e}")
+
+
+def _emit_channel_stats():
+    """Push per-channel MAB statistics."""
+    try:
+        sched = getattr(state, 'channel_scheduler', None)
+        if not sched:
+            return
+        data = sched.get_stats()
+        _broadcast("channel_stats", data)
+    except Exception as e:
+        logger.debug(f"Channel stats emit error: {e}")
+
+
+def _emit_hunt_telemetry():
+    """Push hunt mode telemetry at high rate (0.5s) when active."""
+    try:
+        hm = getattr(state, 'hunt_mode', None)
+        if not hm or not hm.active:
+            return
+        data = hm.get_telemetry_dict()
+        _broadcast("hunt_telemetry", data)
+    except Exception as e:
+        logger.debug(f"Hunt telemetry emit error: {e}")

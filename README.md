@@ -2,7 +2,7 @@
 
 **WiFi 6 + BLE Threat Detection Platform**
 
-Real-time wireless threat detection with a web dashboard, rules engine, and optional BLE radar/map integration via [btrpa-scan](https://github.com/HackingDave/btrpa-scan).
+Real-time wireless threat detection with a web dashboard, 37-rule detection engine, device identity tracking, behavioral analysis, RF hunt mode, and optional BLE radar/map integration via [btrpa-scan](https://github.com/HackingDave/btrpa-scan).
 
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue) ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
@@ -12,13 +12,14 @@ Real-time wireless threat detection with a web dashboard, rules engine, and opti
 
 **WiFi Monitoring**
 - Passive packet capture across 2.4GHz, 5GHz, and 6GHz bands (WiFi 6/6E)
-- 3-phase PSC-first adaptive channel scanning with randomized dwell times
+- UCB1 Multi-Armed Bandit adaptive channel scanning (replaces static PSC-first heuristic)
 - WiFi 6 HE Capability fingerprinting (48-bit MAC caps + 88-bit PHY caps)
 - TSF clock skew fingerprinting for evil twin detection at the hardware level
+- IE ordering fingerprinting for cross-MAC device correlation
 - Antenna gain calibration for accurate distance estimation
 - PCAP capture with size/duration rotation
 
-**Threat Detection**
+**Threat Detection (37 Rules)**
 - Evil twin / rogue AP detection (SSID + security + clock skew mismatch)
 - Deauthentication flood detection
 - Karma/MANA attack detection (multi-SSID response)
@@ -32,28 +33,73 @@ Real-time wireless threat detection with a web dashboard, rules engine, and opti
 - Signal anomaly detection (spoofing / rapid movement)
 - Burst and distributed data exfiltration detection
 - Attack chain correlation across multiple devices
-- P2P session tracking
+- AirSnitch attack vectors (GTK abuse, port stealing, gateway bounce, broadcast reflection, MAC spoofing)
+- Rogue mesh network detection (ESP-MESH-LITE, vendor IE, coordinated heartbeat)
+
+**Threat Tool Signatures**
+- WiFi Pineapple detection (Hak5 OUI + PineAP/karma SSID pool behavior)
+- Flipper Zero WiFi activity (ESP32 OUI + deauth/beacon flood indicators)
+- Evil twin tooling detection (hostapd-mana karma, wifiphisher clone-after-deauth)
+- Rogue USB WiFi implant detection (O.MG cable patterns: close-range, data-only, Espressif/Realtek)
+- Dedicated deauth tool detection (ESP8266/ESP32 deauther, aireplay-ng)
+
+**Device Identity Engine**
+- Persistent device identities that survive MAC rotation
+- Three matching axes: fingerprint similarity, clock skew (±0.5 ppm), IE order hash
+- Bayesian confidence accumulation across observations
+- Per-identity authorization, tagging, and alert history
+- DuckDB persistence across restarts
+
+**Behavioral Signature Engine**
+- Casing detection (repeated visits at same time of day across sessions)
+- Loitering detection (sustained probe presence without association)
+- Probe cadence anomaly (sudden timing shift indicating tool swap or mode change)
+- Erratic RSSI detection (rapid signal fluctuations suggesting movement or manipulation)
+- Shadow network detection (device operating as both AP and client)
+
+**Stateful Alert Lifecycle**
+- Alerts evolve through states: CREATED → ENRICHED → ESCALATED → RESOLVED
+- Bayesian confidence accumulation with corroborating evidence
+- Automatic severity upgrades after repeated corroboration
+- Auto-resolve for transient alerts (deauth floods: 5min, evil twins: 1hr)
+- Per-identity alert history and operator resolution workflow
+
+**RSSI Zone Estimation + Geofencing**
+- RSSI-based proximity zones: IMMEDIATE (<10ft), NEAR (10-50ft), MEDIUM (50-150ft), FAR (150-500ft), DISTANT (>500ft)
+- EMA-smoothed RSSI prevents zone flapping
+- Configurable geofence policies (alert, suppress, watch) per zone
+- Alert suppression for distant devices (reduces alert fatigue)
+
+**Hunt Mode — RF Device Homing**
+- Kalman-filtered RSSI gradient tracking ("warmer/colder" homing)
+- Median pre-filter → 2-state Kalman → trend classifier → proximity zone pipeline
+- Audio Geiger-counter clicks (rate proportional to signal strength via simpleaudio)
+- Bearing scan with directional antenna (peak detection) or body shielding (omni)
+- Compass rose polar RSSI plot and radar proximity display
+- GPS heatmap trail recording
+- Channel locking for maximum sample rate during active hunts
+- Antenna guidance prompts (omni vs directional mode)
 
 **BLE Scanning**
 - Bluetooth Low Energy device discovery (via bleak or hcitool fallback)
 - BLE RPA (Resolvable Private Address) resolution via IRK management
 - MAC randomization detection
 - RSSI anomaly detection for BLE relay/replay attacks
-- Optional integration with [btrpa-scan](https://github.com/HackingDave/btrpa-scan) for radar sweep, GPS map, proximity alerts, and distance estimation
+- Optional integration with [btrpa-scan](https://github.com/HackingDave/btrpa-scan)
 
 **Dashboard (KERNELCON UI)**
-- React 18 SPA with two resizable panels + collapsible system tray
-- Device Intelligence panel: unified WiFi + BLE table with risk scores, AirSnitch indicators, inline device detail with signal sparklines
-- Operations Timeline: interleaved alerts, notes, AI findings, P2P sessions with cross-filtering
-- Mesh topology graph (D3 force layout) and Leaflet GPS map
+- React 18 SPA with resizable panels, maximizable sections, and pop-out system tray
+- Device Intelligence panel: unified WiFi + BLE table with risk scores
+- Operations Timeline: interleaved alerts, notes, AI findings, P2P sessions
+- Mesh topology graph (D3 force layout) and Leaflet GPS map (dark/light mode tiles)
+- Hunt Mode tab with radar display, compass rose, and real-time RSSI sparkline
+- Rules Engine with expandable rule detail (description, cooldown, score, triggers)
 - Omni-search (Cmd+K) across devices, alerts, and notes
-- 8-tab System Tray: Hardware, Rules Engine, Services, OUI, Discovery, btrpa, Settings, Setup Wizard
-- Dark/light theme, keyboard shortcuts, responsive layout
-- Graceful degradation for optional subsystems (AI Agent, btrpa-scan)
-- Legacy UI still available via config flag (`ui_frontend: "legacy"` in aegis6.yaml)
+- 9-tab System Tray: Hardware, Rules, Hunt, Services, OUI, Discovery, btrpa, Settings, Setup
+- Dark/light theme with theme-aware map tiles (CartoDB dark / OSM light)
 
 **Alerting**
-- 31-rule detection engine with per-rule cooldowns and severity levels
+- 37-rule detection engine with per-rule cooldowns and severity levels
 - Webhook notifications (ntfy, Slack, Discord, generic)
 - Audio alerts
 - Human-readable alert descriptions with operator guidance
@@ -61,7 +107,7 @@ Real-time wireless threat detection with a web dashboard, rules engine, and opti
 
 **Resilient Startup**
 - Boots and runs the dashboard even when hardware isn't available
-- Each subsystem (WiFi, BLE, GPS, database) starts independently
+- Each subsystem starts independently with graceful degradation
 - Service status panel shows what's up, what's down, and why
 
 ---
@@ -104,68 +150,34 @@ Open `http://localhost:5000` in your browser.
 
 All tests live in `tests/` and can run without hardware, root, or a WiFi adapter.
 
-### Unit Tests
-
 ```bash
-# 64 tests covering models, analysis, state, config, rules, correlation, BLE
-python -m pytest tests/test_aegis6.py -v
-```
+# Core + new system tests (133 tests)
+python -m pytest tests/test_aegis6.py tests/test_identity.py tests/test_behavioral.py \
+  tests/test_alert_lifecycle.py tests/test_channel_scheduler.py tests/test_zone_engine.py -v
 
-### Phase 1-4 Integration Tests
-
-```bash
-# 51 tests covering WiFi 6 fingerprinting, clock skew, MAC de-randomization,
-# covert channels, beacon hashing, RSN parsing, trigger frames
-python -m pytest tests/test_phase_integration.py -v
-
-# Or with unittest:
-python -m unittest tests.test_phase_integration -v
-```
-
-### Run All Tests
-
-```bash
+# Run all tests
 python -m pytest tests/ -v
 ```
 
+### Test Coverage
+
+| Test File | Tests | Coverage |
+|---|---|---|
+| `test_aegis6.py` | 64 | Models, analysis, state, config, rules, correlation, BLE |
+| `test_identity.py` | 18 | Identity engine: create, merge, prune, auth, persistence |
+| `test_behavioral.py` | 10 | Behavioral signatures: loitering, cadence, RSSI, shadow |
+| `test_alert_lifecycle.py` | 14 | Alert state machine: create, corroborate, escalate, resolve |
+| `test_channel_scheduler.py` | 10 | MAB scheduler: exploration, exploitation, persistence |
+| `test_zone_engine.py` | 17 | Zone estimation: distance, EMA, geofence, suppression |
+| `test_phase_integration.py` | 51 | WiFi 6 fingerprinting, clock skew, MAC de-randomization |
+
 ### Simulation Mode
 
-The simulator (`tests/sim.py`) runs the full detection pipeline with synthetic packets — no antenna, GPS, or root required. Works on any OS.
-
 ```bash
-# Run all 7 built-in attack scenarios
-python tests/sim.py
-
-# Run a specific scenario
-python tests/sim.py --scenario evil_twin
-
-# Replay a real pcap file through the pipeline
-python tests/sim.py --pcap captures/example.pcap
-
-# Replay at real-time speed (default is max speed)
-python tests/sim.py --pcap captures/example.pcap --speed 1.0
-
-# Run scenarios with the dashboard visible at :5000
-python tests/sim.py --all --web
-
-# Simulate GPS movement while running
-python tests/sim.py --all --gps-walk
-
-# List available scenarios
-python tests/sim.py --list
+python tests/sim.py              # All 7 attack scenarios
+python tests/sim.py --all --web  # With dashboard at :5000
+python tests/sim.py --list       # List scenarios
 ```
-
-**Built-in scenarios:**
-
-| Scenario | What it tests |
-|----------|---------------|
-| `evil_twin` | Same SSID on 2 BSSIDs, triggers EVIL_TWIN rule |
-| `deauth_flood` | 200 deauths in 2s, triggers DEAUTH_FLOOD rule |
-| `mac_randomization` | Randomized MACs with shared IE fingerprints, triggers MAC_DERAND_CLUSTER |
-| `beacon_tamper` | IE content change mid-session, triggers BEACON_HASH_CHANGE |
-| `covert_channel` | Structured beacon timing patterns, triggers COVERT_CHANNEL |
-| `rogue_ap` | WPA3 vs WPA2 downgrade on same SSID, triggers EVIL_TWIN with security mismatch |
-| `mixed_traffic` | Realistic blend of beacons, probes, data frames, and deauths |
 
 ---
 
@@ -178,15 +190,16 @@ Key settings:
 | Setting | Default | Description |
 |---------|---------|-------------|
 | `wifi_interface` | `wlan1mon` | Monitor mode interface |
-| `wifi_phy` | `wlan1` | Physical wireless device |
-| `enable_6g` | `true` | Scan 6GHz channels |
 | `ble_enabled` | `true` | Enable BLE scanning |
 | `antenna_gain_dbi` | `5.0` | Antenna gain for distance calc |
 | `web_port` | `5000` | Dashboard port |
 | `alert_webhook` | _(none)_ | Webhook URL for remote alerts |
-| `btrpa_scan_primary` | `false` | Delegate BLE to btrpa-scan |
+| `mab_enabled` | `true` | UCB1 adaptive channel scheduling |
+| `zone_suppress_distant` | `true` | Suppress alerts for distant devices |
+| `gps_serial_baud` | `0` (auto) | GPS baud rate (set `4800` for BU-353N) |
+| `hunt_audio_enabled` | `true` | Audio clicks during hunt mode |
 
-See `config.py` for the full reference with defaults and comments.
+See `config.py` for the full reference with all defaults.
 
 ---
 
@@ -194,56 +207,38 @@ See `config.py` for the full reference with defaults and comments.
 
 ### Tested Adapters
 
-- **ALFA AWUS036AXML** — WiFi 6E, tri-band (2.4/5/6GHz), recommended
-- **ALFA APA-M25-6E** — 10dBi directional panel antenna
+- **ALFA AWUS036AXML** — WiFi 6E, tri-band (2.4/5/6GHz), MT7921AU chipset, recommended
+- **ALFA APA-M25-6E** — 10dBi tri-band directional panel antenna (for Hunt Mode bearing)
 - **Any hci0-compatible BLE adapter** — for Bluetooth scanning
-- **GlobalSat BU-353N** — USB GPS receiver (gpsd or direct serial)
+- **GlobalSat BU-353N** — USB GPS receiver (4800 baud, auto-detected)
 
-### Antenna Profiles
+### GPS Setup
 
-Set `antenna_gain_dbi` in your config when swapping antennas:
-
-| Antenna | Gain | Type |
-|---------|------|------|
-| Stock rubber duck | 5 dBi | Omni |
-| ALFA 9dBi omni | 9 dBi | Omni |
-| ALFA APA-M25-6E | 10 dBi | Directional |
-
----
-
-## btrpa-scan Integration
-
-[btrpa-scan](https://github.com/HackingDave/btrpa-scan) adds BLE radar sweep visualization, GPS device mapping, distance estimation, and proximity alerts.
-
-### Install
-
-```bash
-# Clone next to or inside the aegis6 directory
-git clone https://github.com/HackingDave/btrpa-scan.git
-pip install -r btrpa-scan/requirements.txt
-```
-
-### Enable as Primary BLE Scanner
-
-In `aegis6.yaml`:
+The GPS handler auto-detects USB serial receivers (BU-353N, u-blox, etc.) and their baud rate. If auto-detection fails, set explicitly in `aegis6.yaml`:
 
 ```yaml
-btrpa_scan_primary: true
-btrpa_gui_port: 8089
-btrpa_environment: "outdoor"  # outdoor | indoor | office
+gps_serial_port: "/dev/ttyUSB0"
+gps_serial_baud: 4800
 ```
 
-When enabled, the Aegis dashboard adds a **BLE Radar** tab that embeds the btrpa-scan GUI with radar sweep and Leaflet GPS map. All device data flows back into Aegis for unified alerting and correlation.
+If using gpsd, install `pip install gps` and start gpsd normally — Aegis-6 will use it automatically.
 
-If btrpa-scan is not installed, the dashboard service panel will show install instructions.
+**Permissions:** On Linux, ensure your user is in the `dialout` group: `sudo usermod -aG dialout $USER` (then log out and back in).
 
 ---
 
-## Active Countermeasures
+## Hunt Mode
 
-> **Warning: Use with caution and only where legally authorized.**
+Hunt Mode physically locates rogue devices using RSSI gradient tracking.
 
-When enabled in the dashboard, Aegis-6 can automatically send deauthentication frames to disrupt detected rogue APs, evil twins, and karma attacks. Countermeasures require monitor mode and root privileges.
+1. Open the **Hunt** tab in the System Tray
+2. Enter the target's MAC address and channel
+3. Select antenna type (omni or directional) and click **Start Hunt**
+4. Walk toward the signal — audio clicks speed up as you approach
+5. For bearing: click **Start Bearing Scan**, rotate 360° marking angles, click **Done**
+6. The radar display shows proximity zones; the compass rose shows estimated bearing
+
+With the **ALFA APA-M25-6E** directional antenna, bearing accuracy is ±15-30°. With the stock omni antenna, use body shielding (your body attenuates 2.4GHz by ~3dB) for rough bearing.
 
 ---
 
@@ -256,37 +251,47 @@ aegis6/
 ├── state.py             # Global runtime state (thread-safe)
 ├── models.py            # Data models (DeviceState, BLEDevice, etc.)
 ├── database.py          # DuckDB storage, batch writer, pruner
-├── wifi_handler.py      # WiFi packet capture + analysis
+├── wifi_handler.py      # WiFi packet capture + analysis pipeline
 ├── ble_handler.py       # BLE scanning (bleak / hcitool / btrpa)
-├── gps_handler.py       # GPS polling (gpsd / serial NMEA)
+├── gps_handler.py       # GPS polling (gpsd / serial NMEA, auto-baud)
 ├── analysis.py          # Signal analysis, WiFi 6 parsing, fingerprinting
-├── rules_engine.py      # 31-rule threat detection engine
+├── rules_engine.py      # 37-rule threat detection engine
 ├── correlation.py       # Attack chain + P2P + relay detection
+├── identity.py          # Device Identity Engine (persistent cross-MAC)
+├── behavioral.py        # Behavioral Signature Engine
+├── alert_lifecycle.py   # Stateful alert lifecycle manager
+├── channel_scheduler.py # UCB1 Multi-Armed Bandit channel scheduler
+├── zone_engine.py       # RSSI zone estimation + geofencing
+├── hunt_mode.py         # RF Hunt Mode (Kalman, audio, bearing scan)
 ├── btrpa_bridge.py      # btrpa-scan integration bridge
 ├── countermeasures.py   # Active response (deauth, CSA)
 ├── notifications.py     # Webhook delivery (ntfy/Slack/Discord)
 ├── alerts_human.py      # Human-readable alert descriptions
+├── alert_dedup.py       # Alert deduplication
+├── alert_escalation.py  # Alert priority escalation
+├── risk_scoring.py      # Composite device risk scoring
 ├── agent.py             # AI Agent (optional, LLM-powered analyst)
 ├── reports.py           # HTML report generation
 ├── hardware_detect.py   # Hardware auto-detection + monitor mode
-├── system_control.py    # System status, PCAP capture
-├── oui.py               # MAC vendor lookup
 ├── web/
 │   ├── __init__.py      # Flask app factory
-│   ├── routes.py        # API endpoints
-│   ├── events.py        # SSE emitter thread (real-time push)
+│   ├── routes.py        # 50+ API endpoints
+│   ├── events.py        # SSE emitter (real-time push, 10 event types)
 │   ├── dashboard.py     # Serves React SPA or legacy template
-│   ├── templates/       # Legacy Jinja2 UI (fallback)
 │   └── frontend/        # KERNELCON React SPA
 │       ├── dist/        # Pre-built (no Node.js needed to run)
-│       ├── src/         # React source (Vite + Zustand + Recharts)
+│       ├── src/         # React 18 source (Vite + Zustand + Recharts)
 │       ├── setup.sh     # Dev setup script (Linux/macOS)
 │       └── setup.ps1    # Dev setup script (Windows)
 ├── tests/
-│   ├── conftest.py      # Shared test config (sys.path setup)
-│   ├── test_aegis6.py   # Unit tests (64 tests)
-│   ├── test_phase_integration.py  # Phase 1-4 integration tests (51 tests)
-│   └── sim.py           # Simulation mode — hardware-free pipeline testing
+│   ├── test_aegis6.py              # Core unit tests (64)
+│   ├── test_identity.py            # Identity engine tests (18)
+│   ├── test_behavioral.py          # Behavioral engine tests (10)
+│   ├── test_alert_lifecycle.py     # Alert lifecycle tests (14)
+│   ├── test_channel_scheduler.py   # MAB scheduler tests (10)
+│   ├── test_zone_engine.py         # Zone engine tests (17)
+│   ├── test_phase_integration.py   # WiFi 6 integration tests (51)
+│   └── sim.py                      # Simulation mode (7 attack scenarios)
 ├── aegis6.yaml          # Configuration file (user-created)
 └── requirements.txt     # Python dependencies
 ```
@@ -295,43 +300,38 @@ aegis6/
 
 ## API Endpoints
 
-All endpoints are under `http://localhost:5000/api/`.
+All endpoints are under `http://localhost:5000/api/`. Key endpoints:
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/api/system/status` | GET | System status + counts |
+| `/api/system/status` | GET | System status + device counts |
 | `/api/system/services` | GET | Subsystem health |
 | `/api/devices` | GET | Live WiFi devices |
 | `/api/ble_devices` | GET | Live BLE devices |
-| `/api/signals` | GET | Signal history |
 | `/api/alerts` | GET | Recent alerts |
-| `/api/probes` | GET | Probe request tracker |
-| `/api/rules` | GET | Rules engine status |
-| `/api/chains` | GET | Detected attack chains |
-| `/api/risk/top` | GET | Top risk-scored devices |
-| `/api/btrpa/status` | GET | btrpa-scan bridge status |
-| `/api/export/pcap` | GET | Download latest PCAP |
-| `/api/export/csv` | GET | Export signals as CSV |
-| `/api/reports/generate` | POST | Generate HTML report |
-| `/api/notes` | GET/POST | Mission notes (CRUD) |
-| `/api/notes/<id>` | DELETE | Soft-delete / purge note |
-| `/api/notes/<id>/restore` | POST | Restore soft-deleted note |
-| `/api/auth/whoami` | GET | Operator identity |
-| `/api/auth/set_operator` | POST | Set operator name |
-| `/api/agent/status` | GET | AI Agent status |
-| `/api/agent/chat` | POST | Chat with AI Analyst |
-| `/api/agent/findings` | GET | Agent findings |
-| `/api/agent/history` | GET | Chat history |
-| `/api/agent/clear` | POST | Clear chat history |
-| `/api/oui/search` | GET | Search OUI database by prefix or vendor |
-| `/api/device/<bssid>/detail` | GET | Composite device detail (risk + alerts + probes + chains + airsnitch) |
-| `/api/stream` | GET | Server-Sent Events (real-time push) |
+| `/api/alerts/live` | GET | Active stateful alerts (lifecycle) |
+| `/api/alerts/live/<id>/resolve` | POST | Resolve an alert |
+| `/api/rules` | GET | Rules engine status (37 rules) |
+| `/api/identities` | GET | Device identities (paginated) |
+| `/api/identities/<id>/authorize` | PUT | Set identity authorization |
+| `/api/channels/stats` | GET | MAB channel statistics |
+| `/api/zones/summary` | GET | Device count per proximity zone |
+| `/api/zones/geofences` | GET/POST | Geofence management |
+| `/api/hunt/start` | POST | Start hunt mode |
+| `/api/hunt/stop` | POST | Stop hunt mode |
+| `/api/hunt/status` | GET | Hunt telemetry |
+| `/api/hunt/bearing/start` | POST | Start bearing scan |
+| `/api/hunt/bearing/stop` | POST | Stop bearing scan + get result |
+| `/api/hunt/heatmap` | GET | GPS heatmap trail |
+| `/api/stream` | GET | SSE real-time events |
 
 ---
 
 ## KERNELCON UI Development
 
-The frontend is pre-built in `web/frontend/dist/` — end users do **not** need Node.js. Developers making UI changes need to rebuild:
+The frontend is pre-built in `web/frontend/dist/` — end users do **not** need Node.js.
+
+Developers making UI changes:
 
 ```bash
 # Linux/macOS (auto-installs Node.js if needed)
@@ -344,51 +344,44 @@ cd web\frontend; .\setup.ps1
 cd web/frontend && npm install && npm run build
 ```
 
-**Development workflow:**
-1. Start Flask backend: `python main.py` (port 5000)
-2. Start Vite dev server: `cd web/frontend && npm run dev` (port 3000, proxies `/api/*` to Flask)
-3. Edit React source in `web/frontend/src/`
-4. When done: `npm run build` to update `dist/`
-
-**To switch back to legacy UI:** set `ui_frontend: "legacy"` in `aegis6.yaml`.
+To switch back to legacy UI: set `ui_frontend: "legacy"` in `aegis6.yaml`.
 
 ---
 
 ## AI Agent (Aegis Analyst)
 
-An optional LLM-powered RF security analyst that provides interactive chat and background anomaly detection. Follows the btrpa-scan pattern — completely optional with graceful degradation.
-
-### Quick Start
-
-1. Install the optional dependency:
-   ```bash
-   pip install openai
-   ```
-
-2. Add to `aegis6.yaml`:
-   ```yaml
-   agent:
-     enabled: true
-     provider: "openai"       # openai | ollama | litellm
-     api_key: "sk-..."        # or env: AEGIS_AGENT_API_KEY
-     model: "gpt-4o-mini"
-     base_url: ""             # for ollama: http://localhost:11434/v1
-   ```
-
-3. Restart Aegis-6. The Analyst button appears in the tab bar.
-
-### Using with Ollama (Local LLM)
+Optional LLM-powered RF security analyst. Add to `aegis6.yaml`:
 
 ```yaml
 agent:
   enabled: true
-  provider: "openai"
-  api_key: "ollama"
-  model: "llama3.1"
-  base_url: "http://localhost:11434/v1"
+  provider: "openai"       # openai | ollama | litellm
+  api_key: "sk-..."        # or env: AEGIS_AGENT_API_KEY
+  model: "gpt-4o-mini"
+  base_url: ""             # for ollama: http://localhost:11434/v1
 ```
 
-The agent uses the OpenAI-compatible client, so any provider with an OpenAI-compatible API works (Ollama, LiteLLM, vLLM, etc.).
+Works with any OpenAI-compatible API (Ollama, LiteLLM, vLLM, etc.).
+
+---
+
+## btrpa-scan Integration
+
+[btrpa-scan](https://github.com/HackingDave/btrpa-scan) adds BLE radar sweep visualization, GPS device mapping, distance estimation, and proximity alerts.
+
+```bash
+git clone https://github.com/HackingDave/btrpa-scan.git
+pip install -r btrpa-scan/requirements.txt
+```
+
+Enable in `aegis6.yaml`:
+
+```yaml
+btrpa_scan_primary: true
+btrpa_gui_port: 8089
+```
+
+---
 
 ## License
 

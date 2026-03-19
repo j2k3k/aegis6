@@ -4,6 +4,7 @@ import { DeviceTable } from './DeviceTable'
 import { DeviceDetail } from './DeviceDetail'
 import { MeshGraph } from './MeshGraph'
 import { MapView } from './MapView'
+import { ResizableSection } from '../ResizableSection'
 import { useState } from 'react'
 
 export function DevicePanel() {
@@ -53,29 +54,17 @@ export function DevicePanel() {
         {selectedBssid && <DeviceDetail />}
       </div>
 
-      {/* Mesh Graph (collapsible) */}
-      <CollapsibleSection title="Mesh Topology" open={meshOpen} onToggle={() => setMeshOpen(!meshOpen)}>
+      {/* Mesh Graph (collapsible + resizable) */}
+      <ResizableSection title="Mesh Topology" open={meshOpen} onToggle={() => setMeshOpen(!meshOpen)}
+                        defaultHeight={200} minHeight={100} maxHeight={500}>
         <MeshGraph />
-      </CollapsibleSection>
+      </ResizableSection>
 
-      {/* Map View (collapsible) */}
-      <CollapsibleSection title="Map" open={mapOpen} onToggle={() => setMapOpen(!mapOpen)}>
+      {/* Map View (collapsible + resizable) */}
+      <ResizableSection title="Map" open={mapOpen} onToggle={() => setMapOpen(!mapOpen)}
+                        defaultHeight={250} minHeight={120} maxHeight={600}>
         <MapView />
-      </CollapsibleSection>
-    </div>
-  )
-}
-
-function CollapsibleSection({ title, open, onToggle, children }) {
-  return (
-    <div className="border-t shrink-0" style={{ borderColor: 'var(--aegis-border)' }}>
-      <button onClick={onToggle}
-              className="w-full flex items-center justify-between px-3 py-1.5 text-xs font-medium"
-              style={{ color: 'var(--aegis-muted)', background: 'var(--aegis-bg3)' }}>
-        <span>{title}</span>
-        <span>{open ? '▾' : '▸'}</span>
-      </button>
-      {open && <div style={{ height: '200px' }}>{children}</div>}
+      </ResizableSection>
     </div>
   )
 }

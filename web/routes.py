@@ -1129,3 +1129,287 @@ def register_routes(app):
             "is_primary": bridge.is_primary,
             "port": CONFIG.get("btrpa_gui_port", 8089),
         })
+
+    # ── Device Identity Engine ────────────────────────────────────
+
+    @app.route('/api/identities')
+    def api_identities():
+        """List all device identities with pagination."""
+        engine = getattr(state, 'identity_engine', None)
+        if not engine:
+            return jsonify({"error": "Identity engine not available"}), 503
+        limit = min(int(request.args.get('limit', 50)), 200)
+        offset = int(request.args.get('offset', 0))
+        identities = engine.get_all_identities()
+        identities.sort(key=lambda i: i.last_seen, reverse=True)
+        page = identities[offset:offset + limit]
+        return jsonify({
+            "total": len(identities),
+            "offset": offset,
+            "limit": limit,
+            "identities": [engine.to_dict(i) for i in page],
+        })
+
+    @app.route('/api/identities/<identity_id>')
+    def api_identity_detail(identity_id):
+        """Single identity detail."""
+        engine = getattr(state, 'identity_engine', None)
+        if not engine:
+            return jsonify({"error": "Identity engine not available"}), 503
+        ident = engine.get_identity_by_id(identity_id)
+        if not ident:
+            return jsonify({"error": "Identity not found"}), 404
+        return jsonify(engine.to_dict(ident))
+
+    @app.route('/api/identities/<identity_id>/authorize', methods=['PUT'])
+    def api_identity_authorize(identity_id):
+        """Set authorization status for an identity."""
+        engine = getattr(state, 'identity_engine', None)
+        if not engine:
+            return jsonify({"error": "Identity engine not available"}), 503
+        data = request.get_json()
+        if not data or 'status' not in data:
+            return jsonify({"error": "JSON body with 'status' required"}), 400
+        try:
+            engine.set_authorization(identity_id, data['status'])
+            return jsonify({"status": "ok"})
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+
+    @app.route('/api/identities/<identity_id>/tag', methods=['PUT'])
+    def api_identity_tag(identity_id):
+        """Add or remove tags on an identity."""
+        engine = getattr(state, 'identity_engine', None)
+        if not engine:
+            return jsonify({"error": "Identity engine not available"}), 503
+        data = request.get_json()
+        if not data:
+            return jsonify({"error": "JSON body required"}), 400
+        if 'add' in data:
+            engine.add_tag(identity_id, data['add'])
+        if 'remove' in data:
+            engine.remove_tag(identity_id, data['remove'])
+        return jsonify({"status": "ok"})
+
+    @app.route('/api/identities/<identity_id>/merge', methods=['POST'])
+    def api_identity_merge(identity_id):
+        """Merge another identity into this one."""
+        engine = getattr(state, 'identity_engine', None)
+        if not engine:
+            return jsonify({"error": "Identity engine not available"}), 503
+        data = request.get_json()
+        if not data or 'target_id' not in data:
+            return jsonify({"error": "JSON body with 'target_id' required"}), 400
+        result = engine.merge_identities(identity_id, data['target_id'])
+        if result:
+            return jsonify(engine.to_dict(result))
+        return jsonify({"error": "One or both identities not found"}), 404
+
+    # ── Alert Lifecycle ───────────────────────────────────────────
+
+    @app.route('/api/alerts/live')
+    def api_live_alerts():
+        """Active (non-resolved) alerts with lifecycle state."""
+        lm = getattr(state, 'alert_lifecycle', None)
+        if not lm:
+            return jsonify({"error": "Alert lifecycle not available"}), 503
+        return jsonify(lm.get_active_alerts())
+
+    @app.route('/api/alerts/live/<alert_id>')
+    def api_live_alert_detail(alert_id):
+        """Single alert with full evidence chain."""
+        lm = getattr(state, 'alert_lifecycle', None)
+        if not lm:
+            return jsonify({"error": "Alert lifecycle not available"}), 503
+        alert = lm.get_alert(alert_id)
+        if not alert:
+            return jsonify({"error": "Alert not found"}), 404
+        return jsonify(alert)
+
+    @app.route('/api/alerts/live/<alert_id>/resolve', methods=['POST'])
+    def api_resolve_alert(alert_id):
+        """Operator resolves an alert."""
+        lm = getattr(state, 'alert_lifecycle', None)
+        if not lm:
+            return jsonify({"error": "Alert lifecycle not available"}), 503
+        data = request.get_json() or {}
+        resolution = data.get("resolution", "operator_resolved")
+        lm.resolve(alert_id, resolution)
+        return jsonify({"status": "resolved"})
+
+    @app.route('/api/alerts/identity/<identity_id>')
+    def api_alerts_for_identity(identity_id):
+        """All alerts for a specific device identity."""
+        lm = getattr(state, 'alert_lifecycle', None)
+        if not lm:
+            return jsonify({"error": "Alert lifecycle not available"}), 503
+        return jsonify(lm.get_alerts_for_identity(identity_id))
+
+    @app.route('/api/alerts/lifecycle/stats')
+    def api_lifecycle_stats():
+        """Alert lifecycle statistics."""
+        lm = getattr(state, 'alert_lifecycle', None)
+        if not lm:
+            return jsonify({"error": "Alert lifecycle not available"}), 503
+        return jsonify(lm.get_stats())
+
+    # ── Channel Scheduler (MAB) ───────────────────────────────────
+
+    @app.route('/api/channels/stats')
+    def api_channel_stats():
+        """Per-channel MAB statistics."""
+        sched = getattr(state, 'channel_scheduler', None)
+        if not sched:
+            return jsonify({"error": "Channel scheduler not available"}), 503
+        return jsonify(sched.get_stats())
+
+    @app.route('/api/channels/reset', methods=['POST'])
+    def api_channel_reset():
+        """Reset MAB channel statistics."""
+        sched = getattr(state, 'channel_scheduler', None)
+        if not sched:
+            return jsonify({"error": "Channel scheduler not available"}), 503
+        sched.reset()
+        return jsonify({"status": "reset"})
+
+    @app.route('/api/channels/priority')
+    def api_channel_priority():
+        """Top channels by reward rate."""
+        sched = getattr(state, 'channel_scheduler', None)
+        if not sched:
+            return jsonify({"error": "Channel scheduler not available"}), 503
+        n = int(request.args.get('n', 10))
+        return jsonify(sched.get_priority_channels(n))
+
+    # ── Zone Estimation + Geofencing ──────────────────────────────
+
+    @app.route('/api/zones/summary')
+    def api_zone_summary():
+        """Device count per proximity zone."""
+        ze = getattr(state, 'zone_engine', None)
+        if not ze:
+            return jsonify({"error": "Zone engine not available"}), 503
+        return jsonify(ze.get_zone_summary())
+
+    @app.route('/api/zones/geofences', methods=['GET'])
+    def api_geofences_list():
+        """List all geofences."""
+        ze = getattr(state, 'zone_engine', None)
+        if not ze:
+            return jsonify({"error": "Zone engine not available"}), 503
+        return jsonify(ze.get_geofences())
+
+    @app.route('/api/zones/geofences', methods=['POST'])
+    def api_geofences_add():
+        """Add a geofence."""
+        ze = getattr(state, 'zone_engine', None)
+        if not ze:
+            return jsonify({"error": "Zone engine not available"}), 503
+        data = request.get_json()
+        if not data or 'name' not in data or 'zone' not in data or 'policy' not in data:
+            return jsonify({"error": "JSON body with name, zone, policy required"}), 400
+        try:
+            from zone_engine import Geofence, Zone
+            zone = Zone(data['zone'])
+            fence = Geofence(
+                fence_id=data.get('fence_id', f"fence-{int(time.time())}"),
+                name=data['name'],
+                zone=zone,
+                policy=data['policy'],
+                authorized_identities=set(data.get('authorized_identities', [])),
+            )
+            ze.add_geofence(fence)
+            return jsonify(fence.to_dict())
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+
+    @app.route('/api/zones/geofences/<fence_id>', methods=['DELETE'])
+    def api_geofences_remove(fence_id):
+        """Remove a geofence."""
+        ze = getattr(state, 'zone_engine', None)
+        if not ze:
+            return jsonify({"error": "Zone engine not available"}), 503
+        if ze.remove_geofence(fence_id):
+            return jsonify({"status": "removed"})
+        return jsonify({"error": "Geofence not found"}), 404
+
+    # ── Hunt Mode ─────────────────────────────────────────────────
+
+    @app.route('/api/hunt/start', methods=['POST'])
+    def api_hunt_start():
+        """Start hunting a target device."""
+        hm = getattr(state, 'hunt_mode', None)
+        if not hm:
+            return jsonify({"error": "Hunt mode not available"}), 503
+        data = request.get_json()
+        if not data or 'mac' not in data:
+            return jsonify({"error": "JSON body with 'mac' required"}), 400
+        from hunt_mode import HuntTarget, lock_channel
+        target = HuntTarget(
+            mac=data['mac'].lower(),
+            channel=data.get('channel', 0),
+            device_type=data.get('device_type', 'WIFI'),
+            ssid=data.get('ssid', ''),
+            vendor=data.get('vendor', ''),
+            identity_id=data.get('identity_id'),
+            reason=data.get('reason', ''),
+        )
+        # Lock channel if specified
+        if target.channel and target.device_type == 'WIFI':
+            iface = CONFIG.get("wifi_interface", "wlan1mon")
+            lock_channel(iface, target.channel)
+        result = hm.start_hunt(target, enable_audio=data.get('audio', True))
+        return jsonify(result)
+
+    @app.route('/api/hunt/stop', methods=['POST'])
+    def api_hunt_stop():
+        """Stop the active hunt."""
+        hm = getattr(state, 'hunt_mode', None)
+        if not hm:
+            return jsonify({"error": "Hunt mode not available"}), 503
+        return jsonify(hm.stop_hunt())
+
+    @app.route('/api/hunt/status')
+    def api_hunt_status():
+        """Get current hunt telemetry."""
+        hm = getattr(state, 'hunt_mode', None)
+        if not hm:
+            return jsonify({"error": "Hunt mode not available"}), 503
+        return jsonify(hm.get_telemetry_dict())
+
+    @app.route('/api/hunt/bearing/start', methods=['POST'])
+    def api_hunt_bearing_start():
+        """Start a 360 degree bearing scan."""
+        hm = getattr(state, 'hunt_mode', None)
+        if not hm or not hm.active:
+            return jsonify({"error": "No active hunt"}), 400
+        data = request.get_json() or {}
+        return jsonify(hm.start_bearing_scan(data.get('antenna_mode', 'omni')))
+
+    @app.route('/api/hunt/bearing/sample', methods=['POST'])
+    def api_hunt_bearing_sample():
+        """Feed a rotation angle during bearing scan."""
+        hm = getattr(state, 'hunt_mode', None)
+        if not hm or not hm.active:
+            return jsonify({"error": "No active hunt"}), 400
+        data = request.get_json()
+        if not data or 'angle' not in data:
+            return jsonify({"error": "JSON body with 'angle' required"}), 400
+        hm.feed_bearing_sample(float(data['angle']))
+        return jsonify({"status": "ok"})
+
+    @app.route('/api/hunt/bearing/stop', methods=['POST'])
+    def api_hunt_bearing_stop():
+        """Stop bearing scan and get results."""
+        hm = getattr(state, 'hunt_mode', None)
+        if not hm:
+            return jsonify({"error": "No active hunt"}), 400
+        return jsonify(hm.stop_bearing_scan())
+
+    @app.route('/api/hunt/heatmap')
+    def api_hunt_heatmap():
+        """Get GPS heatmap trail for current hunt."""
+        hm = getattr(state, 'hunt_mode', None)
+        if not hm:
+            return jsonify([])
+        return jsonify(hm._heatmap.get_trail())

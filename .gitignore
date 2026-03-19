@@ -73,4 +73,7 @@ btrpa-scan/
 # Frontend (node_modules installed by developers; dist/ is pre-built and committed)
 node_modules/
 web/frontend/node_modules/
-web/frontend/.vite/  
+web/frontend/.vite/
+
+# Claude worktrees
+.claude/

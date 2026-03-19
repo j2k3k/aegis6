@@ -17,6 +17,10 @@ from database import queue_track
 
 logger = logging.getLogger("aegis6.gps")
 
+# Common GPS receiver baud rates (tried in order)
+# BU-353N/BU-353S4 = 4800, u-blox = 9600, some modern = 115200
+GPS_BAUD_RATES = [4800, 9600, 38400, 115200]
+
 
 # ═══════════════════════════════════════════════════════════════════
 #  Primary: gpsd-based poller
@@ -85,10 +89,36 @@ def _try_gpsd() -> bool:
 #  Fallback: direct serial NMEA (BU-353N, u-blox, etc.)
 # ═══════════════════════════════════════════════════════════════════
 
+def _find_gps_port() -> str:
+    """Auto-detect GPS serial port."""
+    # Check config override first
+    configured = CONFIG.get("gps_serial_port", "")
+    if configured:
+        return configured
+
+    # Auto-detect from common paths
+    candidates = (
+        glob.glob("/dev/ttyUSB*")
+        + glob.glob("/dev/ttyACM*")
+        + glob.glob("/dev/serial/by-id/*GPS*")
+        + glob.glob("/dev/serial/by-id/*gps*")
+        + glob.glob("/dev/serial/by-id/*GlobalSat*")
+        + glob.glob("/dev/serial/by-id/*Prolific*")
+        + glob.glob("/dev/serial/by-id/*PL2303*")
+        + glob.glob("/dev/serial/by-id/*u-blox*")
+        + glob.glob("/dev/serial/by-id/*ublox*")
+        + glob.glob("/dev/serial/by-id/*FTDI*")
+        + glob.glob("/dev/serial/by-id/*CP210*")
+        + glob.glob("/dev/serial/by-id/*SiRF*")
+    )
+    return candidates[0] if candidates else ""
+
+
 def _try_serial_gps() -> bool:
     """
     Read NMEA sentences directly from a USB serial GPS receiver.
-    Works with GlobalSat BU-353N, u-blox, and any NMEA-0183 device.
+    Works with GlobalSat BU-353N (4800 baud), BU-353S4, u-blox,
+    and any NMEA-0183 device. Auto-detects baud rate.
     Returns False if pyserial/pynmea2 are not installed or no device found.
     """
     try:
@@ -99,20 +129,46 @@ def _try_serial_gps() -> bool:
                        "pip install pyserial pynmea2")
         return False
 
-    # Auto-detect GPS serial port
-    ports = (
-        glob.glob("/dev/ttyUSB*")
-        + glob.glob("/dev/ttyACM*")
-        + glob.glob("/dev/serial/by-id/*GPS*")
-        + glob.glob("/dev/serial/by-id/*gps*")
-        + glob.glob("/dev/serial/by-id/*GlobalSat*")
-    )
-    if not ports:
+    port = _find_gps_port()
+    if not port:
         logger.info("GPS: no serial GPS device detected")
         return False
 
-    port = ports[0]
-    logger.info(f"GPS: using serial NMEA on {port}")
+    # Get baud rate from config, or auto-detect
+    configured_baud = CONFIG.get("gps_serial_baud", 0)
+    baud_rates = [configured_baud] if configured_baud else GPS_BAUD_RATES
+
+    # Try each baud rate
+    working_baud = None
+    for baud in baud_rates:
+        try:
+            test_ser = serial.Serial(port, baud, timeout=3)
+            # Read a few lines and check if we get valid NMEA
+            valid_count = 0
+            for _ in range(20):
+                try:
+                    raw = test_ser.readline()
+                    line = raw.decode("ascii", errors="ignore").strip()
+                    if line.startswith("$GP") or line.startswith("$GN") or line.startswith("$GL"):
+                        valid_count += 1
+                        if valid_count >= 2:
+                            working_baud = baud
+                            break
+                except Exception:
+                    pass
+            test_ser.close()
+            if working_baud:
+                break
+        except serial.SerialException as e:
+            logger.debug(f"GPS: baud {baud} failed on {port}: {e}")
+            continue
+
+    if not working_baud:
+        logger.warning(f"GPS: could not auto-detect baud rate on {port}. "
+                       f"Tried: {baud_rates}. Set gps_serial_baud in aegis6.yaml.")
+        return False
+
+    logger.info(f"GPS: using serial NMEA on {port} at {working_baud} baud")
 
     last_track = 0.0
     track_interval = CONFIG["gps_track_interval"]
@@ -121,7 +177,7 @@ def _try_serial_gps() -> bool:
 
     ser = None
     try:
-        ser = serial.Serial(port, 9600, timeout=2)
+        ser = serial.Serial(port, working_baud, timeout=2)
 
         while not state.shutdown.is_set():
             try:
@@ -162,6 +218,15 @@ def _try_serial_gps() -> bool:
                     mode = 3 if msg.status == "A" else 0
                     updated = True
 
+            # GSA — satellite fix data (DOP values)
+            elif hasattr(pynmea2.types.talker, 'GSA') and isinstance(msg, pynmea2.types.talker.GSA):
+                # Mode: 1=no fix, 2=2D, 3=3D
+                fix_mode = getattr(msg, 'mode_fix_type', '1')
+                if fix_mode in ('2', '3'):
+                    with state.lock:
+                        state.gps_cache["mode"] = int(fix_mode)
+                continue
+
             if updated and mode >= 2:
                 speed_ms = speed_kt * 0.514444  # knots → m/s
                 now = time.time()
@@ -185,7 +250,14 @@ def _try_serial_gps() -> bool:
         return True
 
     except serial.SerialException as e:
-        logger.error(f"GPS serial error: {e}")
+        logger.error(f"GPS serial error on {port}: {e}")
+        # Check common issues
+        if "Permission denied" in str(e):
+            logger.error(
+                f"GPS: Permission denied on {port}. "
+                f"Fix: sudo usermod -aG dialout $USER && logout/login, "
+                f"or run Aegis-6 with sudo."
+            )
         return False
     except Exception as e:
         logger.error(f"GPS serial fallback error: {e}")
@@ -218,8 +290,9 @@ def gps_poller():
 
         # Neither worked — wait and retry
         logger.info("GPS: no backend available — retrying in 10s. "
-                     "Start gpsd or connect a USB GPS receiver.")
-        time.sleep(10)
+                     "Start gpsd or connect a USB GPS receiver. "
+                     "If using BU-353N, ensure you're in the 'dialout' group.")
+        state.shutdown.wait(10)
 
 
 def get_gps() -> dict:

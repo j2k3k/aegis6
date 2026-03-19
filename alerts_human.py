@@ -506,6 +506,135 @@ ALERT_INFO = {
             "6. Locate and remove unauthorized mesh infrastructure."
         ),
     },
+    "WIFI_PINEAPPLE": {
+        "title": "WiFi Pineapple Detected",
+        "icon": "🍍",
+        "summary": "A Hak5 WiFi Pineapple or similar karma attack platform was detected.",
+        "what_it_means": (
+            "A device matching the signature of a WiFi Pineapple was detected. "
+            "These devices impersonate legitimate networks (karma/PineAP mode) "
+            "to trick clients into connecting, enabling man-in-the-middle attacks. "
+            "Detection is based on Hak5 OUI and/or beaconing many different SSIDs "
+            "from a single BSSID."
+        ),
+        "action": (
+            "1. This is a CRITICAL threat — treat as active attack.\n"
+            "2. Identify the physical device (check signal strength for proximity).\n"
+            "3. Alert all personnel to avoid connecting to unknown networks.\n"
+            "4. If in a controlled environment, physically locate and remove the device.\n"
+            "5. Document MAC address and SSIDs for incident report."
+        ),
+    },
+    "FLIPPER_WIFI": {
+        "title": "Flipper Zero WiFi Activity",
+        "icon": "🐬",
+        "summary": "An ESP32-based attack tool (likely Flipper Zero) is exhibiting hostile behavior.",
+        "what_it_means": (
+            "A device with an Espressif (ESP32) chipset was detected performing "
+            "suspicious activity such as deauthentication attacks or beacon flooding. "
+            "This is consistent with Flipper Zero WiFi devboard or similar ESP32-based "
+            "attack tools. Note: ESP32 OUI alone is not flagged — behavioral indicators "
+            "must also be present."
+        ),
+        "action": (
+            "1. Check the alert details for specific attack indicators.\n"
+            "2. Monitor for deauth floods targeting your network.\n"
+            "3. If deauth detected, enable 802.11w (MFP) on your APs.\n"
+            "4. Try to physically locate the device using signal strength."
+        ),
+    },
+    "EVIL_TWIN_TOOL": {
+        "title": "Evil Twin Attack Tooling",
+        "icon": "👿",
+        "summary": "Automated evil twin attack infrastructure was detected.",
+        "what_it_means": (
+            "Evidence of automated evil twin attack tooling such as hostapd-mana "
+            "or wifiphisher was detected. This may include: a device responding to "
+            "many different probe SSIDs (MANA-style karma), or a deauth flood "
+            "followed by a clone AP appearing on a different channel (wifiphisher pattern)."
+        ),
+        "action": (
+            "1. This is a CRITICAL threat — active credential harvesting likely.\n"
+            "2. Alert all users to disconnect from WiFi immediately.\n"
+            "3. Verify your legitimate AP is still operational.\n"
+            "4. Physically locate and remove the rogue device.\n"
+            "5. Check client devices for signs of MitM compromise."
+        ),
+    },
+    "ROGUE_USB_ADAPTER": {
+        "title": "Rogue USB WiFi Implant",
+        "icon": "🔌",
+        "summary": "A possible rogue USB WiFi adapter or O.MG cable was detected.",
+        "what_it_means": (
+            "A device with an Espressif or Realtek chipset was detected at very "
+            "close range (signal > -30 dBm, implying it is physically plugged in "
+            "nearby) that is sending data frames but was never seen sending probe "
+            "requests. This pattern is consistent with covert USB WiFi implants "
+            "such as O.MG cables designed for data exfiltration."
+        ),
+        "action": (
+            "1. Check all USB ports on nearby computers for unknown devices.\n"
+            "2. Inspect USB cables — some implants look like normal cables.\n"
+            "3. Use signal strength to triangulate the exact location.\n"
+            "4. If found, do NOT unplug — photograph and document first.\n"
+            "5. Escalate to physical security and forensics team."
+        ),
+    },
+    "GEOFENCE_VIOLATION": {
+        "title": "Geofence Violation",
+        "icon": "📍",
+        "summary": "An unauthorized device entered a monitored proximity zone.",
+        "what_it_means": (
+            "A device was detected within a proximity zone that has a geofence "
+            "policy configured. The device is not in the list of authorized "
+            "identities for this zone. Zone classification is based on "
+            "RSSI-estimated distance (approximate)."
+        ),
+        "action": (
+            "1. Check the alert details for the zone name and policy.\n"
+            "2. Verify the device identity and whether it should be authorized.\n"
+            "3. If legitimate, add the device identity to the geofence allow list.\n"
+            "4. If unauthorized, investigate the device's purpose and location."
+        ),
+    },
+    "DEAUTH_TOOL": {
+        "title": "Deauthentication Tool Active",
+        "icon": "⚡",
+        "summary": "A dedicated deauthentication attack tool is flooding the airspace.",
+        "what_it_means": (
+            "A device is sending a high volume of deauthentication frames, either "
+            "to broadcast (affecting all clients) or targeting multiple specific "
+            "victims. This is consistent with dedicated deauth tools like ESP8266 "
+            "Deauther, aireplay-ng, or MDK3/MDK4."
+        ),
+        "action": (
+            "1. This is a CRITICAL threat — active denial of service.\n"
+            "2. Enable 802.11w (MFP/PMF) on all APs to mitigate.\n"
+            "3. Identify the source MAC and use signal strength to locate.\n"
+            "4. Check if this is a precursor to an evil twin attack.\n"
+            "5. Consider activating countermeasures if available."
+        ),
+    },
+    "BEHAVIORAL_ANOMALY": {
+        "title": "Behavioral Anomaly",
+        "icon": "🔍",
+        "summary": "A device is exhibiting suspicious temporal behavior patterns.",
+        "what_it_means": (
+            "The behavioral engine detected one or more anomalous patterns: "
+            "CASING (repeated visits at the same time of day — possible surveillance), "
+            "LOITERING (sustained probe presence without data activity), "
+            "PROBE_CADENCE_ANOMALY (sudden change in probe timing — tool swap or mode change), "
+            "ERRATIC_RSSI (rapid signal fluctuations suggesting movement or manipulation), "
+            "or SHADOW_NETWORK (device acting as both AP and client simultaneously)."
+        ),
+        "action": (
+            "1. Check the alert details for the specific signature triggered.\n"
+            "2. Cross-reference with the device's identity and MAC history.\n"
+            "3. For CASING/LOITERING: physically locate the device if possible.\n"
+            "4. For SHADOW_NETWORK: investigate for rogue AP or mobile hotspot.\n"
+            "5. For CADENCE shifts: check if device firmware was recently updated."
+        ),
+    },
     "AGENT_FINDING": {
         "title": "AI Agent Finding",
         "icon": "🤖",

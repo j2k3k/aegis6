@@ -343,6 +343,113 @@ def main():
             "reason": str(e),
         }
 
+    # ── Initialize Device Identity Engine ────────────────────────
+    try:
+        from identity import IdentityEngine, IdentityStore
+        state.identity_engine = IdentityEngine()
+        store = IdentityStore()
+        persisted = store.load_all()
+        if persisted:
+            state.identity_engine.load_from_store(persisted)
+            logger.info(f"Identity engine: {len(persisted)} identities restored")
+        else:
+            logger.info("Identity engine initialized (no persisted identities)")
+        state.service_status["IdentityEngine"] = {"status": "running", "reason": ""}
+    except Exception as e:
+        logger.warning(f"Identity engine unavailable: {e}")
+        state.identity_engine = None
+        state.service_status["IdentityEngine"] = {
+            "status": "down",
+            "reason": str(e),
+        }
+
+    # ── Initialize Behavioral Signature Engine ───────────────────
+    try:
+        from behavioral import BehavioralEngine
+        state.behavioral_engine = BehavioralEngine()
+        logger.info("Behavioral signature engine initialized")
+        state.service_status["BehavioralEngine"] = {"status": "running", "reason": ""}
+    except Exception as e:
+        logger.warning(f"Behavioral engine unavailable: {e}")
+        state.behavioral_engine = None
+        state.service_status["BehavioralEngine"] = {
+            "status": "down",
+            "reason": str(e),
+        }
+
+    # ── Initialize Alert Lifecycle Manager ────────────────────────
+    try:
+        from alert_lifecycle import AlertLifecycleManager
+        state.alert_lifecycle = AlertLifecycleManager()
+        logger.info("Alert lifecycle manager initialized")
+        state.service_status["AlertLifecycle"] = {"status": "running", "reason": ""}
+    except Exception as e:
+        logger.warning(f"Alert lifecycle unavailable: {e}")
+        state.alert_lifecycle = None
+        state.service_status["AlertLifecycle"] = {
+            "status": "down",
+            "reason": str(e),
+        }
+
+    # ── Initialize Channel Scheduler (MAB) ──────────────────────
+    if CONFIG.get("mab_enabled", True):
+        try:
+            from channel_scheduler import ChannelScheduler
+            from analysis import CHANNELS_2G, CHANNELS_5GHZ, CHANNELS_6GHZ
+            all_channels = CHANNELS_2G + CHANNELS_5GHZ + CHANNELS_6GHZ
+            state.channel_scheduler = ChannelScheduler(
+                channels=all_channels,
+                exploration_weight=CONFIG.get("mab_exploration_weight", 2.0),
+            )
+            logger.info(
+                f"Channel scheduler (UCB1): {len(all_channels)} channels, "
+                f"exploration_weight={CONFIG.get('mab_exploration_weight', 2.0)}"
+            )
+            state.service_status["ChannelScheduler"] = {"status": "running", "reason": ""}
+        except Exception as e:
+            logger.warning(f"Channel scheduler unavailable: {e}")
+            state.channel_scheduler = None
+            state.service_status["ChannelScheduler"] = {
+                "status": "down",
+                "reason": str(e),
+            }
+
+    # ── Initialize Zone Estimation Engine ─────────────────────────
+    try:
+        from zone_engine import ZoneEngine, Geofence, Zone
+        state.zone_engine = ZoneEngine()
+        # Auto-create a "suppress distant" geofence if configured
+        if CONFIG.get("zone_suppress_distant", True):
+            state.zone_engine.add_geofence(Geofence(
+                fence_id="auto-distant-suppress",
+                name="Distant Device Suppression",
+                zone=Zone.DISTANT,
+                policy="suppress",
+            ))
+        logger.info("Zone estimation engine initialized")
+        state.service_status["ZoneEngine"] = {"status": "running", "reason": ""}
+    except Exception as e:
+        logger.warning(f"Zone engine unavailable: {e}")
+        state.zone_engine = None
+        state.service_status["ZoneEngine"] = {
+            "status": "down",
+            "reason": str(e),
+        }
+
+    # ── Initialize Hunt Mode Engine ───────────────────────────────
+    try:
+        from hunt_mode import HuntModeEngine
+        state.hunt_mode = HuntModeEngine()
+        logger.info("Hunt Mode engine initialized")
+        state.service_status["HuntMode"] = {"status": "running", "reason": ""}
+    except Exception as e:
+        logger.warning(f"Hunt Mode unavailable: {e}")
+        state.hunt_mode = None
+        state.service_status["HuntMode"] = {
+            "status": "down",
+            "reason": str(e),
+        }
+
     # ── Initialize rules engine ──────────────────────────────────
     try:
         from rules_engine import RulesEngine
@@ -469,6 +576,40 @@ def main():
             "status": "unavailable",
             "reason": "BLE scanning not supported on Windows",
         }
+
+    # -- Hunt mode lost signal checker --
+    if state.hunt_mode:
+        try:
+            from hunt_mode import hunt_lost_checker
+            thread_defs.append(("HuntLostChecker", hunt_lost_checker))
+        except ImportError:
+            pass
+
+    # -- Alert lifecycle timeout checker --
+    if state.alert_lifecycle:
+        try:
+            from alert_lifecycle import lifecycle_timeout_checker
+            thread_defs.append(("LifecycleTimeout", lifecycle_timeout_checker))
+        except ImportError:
+            pass
+
+    # -- Identity engine periodic save + prune --
+    if state.identity_engine:
+        def _identity_saver():
+            """Periodically save identities to DB and prune stale ones."""
+            from identity import IdentityStore
+            store = IdentityStore()
+            while not state.shutdown.is_set():
+                state.shutdown.wait(60)
+                if state.shutdown.is_set():
+                    break
+                try:
+                    if state.identity_engine:
+                        store.save_all(state.identity_engine)
+                        state.identity_engine.prune()
+                except Exception as e:
+                    logger.debug(f"Identity save error: {e}")
+        thread_defs.append(("IdentitySaver", _identity_saver))
 
     # -- Rules engine evaluation loop --
     if state.rules_engine:

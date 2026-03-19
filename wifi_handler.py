@@ -335,6 +335,40 @@ def handle_beacon(pkt):
     if hb_alerts:
         record_detection_hit(bssid, "heartbeat", timestamp)
 
+    # ── Identity Engine: observe AP ──────────────────────────────
+    if state.identity_engine:
+        try:
+            from identity import extract_ie_type_order
+            ie_types = extract_ie_type_order(pkt)
+            state.identity_engine.observe(
+                mac=bssid,
+                fingerprint=None,  # beacon FP extracted separately
+                clock_skew=state.clock_skew_cache.get(bssid),
+                ie_types=ie_types,
+                rssi=signal_dbm,
+                channel=channel,
+                timestamp=timestamp,
+            )
+        except Exception as e:
+            logger.debug(f"Identity observe error (beacon): {e}")
+
+    # ── Behavioral Engine: record AP appearance ───────────────────
+    if state.behavioral_engine and state.identity_engine:
+        try:
+            ident = state.identity_engine.get_identity(bssid)
+            if ident:
+                state.behavioral_engine.record_appearance(
+                    ident.identity_id, timestamp, signal_dbm, "BEACON")
+        except Exception as e:
+            logger.debug(f"Behavioral record error (beacon): {e}")
+
+    # ── Zone Engine: update device zone ───────────────────────────
+    if state.zone_engine:
+        try:
+            state.zone_engine.update_zone(bssid, signal_dbm)
+        except Exception:
+            pass
+
     # Baseline learning mode: record device during learning phase
     learn_device(bssid, ssid, vendor, security, he_capable, channel, timestamp)
 
@@ -461,6 +495,44 @@ def handle_probe_request(pkt):
     except Exception:
         pass
 
+    # ── Identity Engine: observe client ───────────────────────────
+    if state.identity_engine:
+        try:
+            from identity import extract_ie_type_order
+            ie_types = extract_ie_type_order(pkt)
+            _fp = fp if 'fp' in dir() else None
+            state.identity_engine.observe(
+                mac=client_mac,
+                fingerprint=_fp,
+                clock_skew=None,
+                ie_types=ie_types,
+                rssi=pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else -100,
+                channel=state.current_channel,
+                timestamp=timestamp,
+            )
+        except Exception as e:
+            logger.debug(f"Identity observe error (probe_req): {e}")
+
+    # ── Behavioral Engine: record probe ───────────────────────────
+    if state.behavioral_engine and state.identity_engine:
+        try:
+            ident = state.identity_engine.get_identity(client_mac)
+            if ident:
+                state.behavioral_engine.record_probe(
+                    ident.identity_id, timestamp,
+                    pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else -100,
+                    state.current_channel)
+        except Exception as e:
+            logger.debug(f"Behavioral record error (probe_req): {e}")
+
+    # ── Zone Engine: update client zone ───────────────────────────
+    if state.zone_engine:
+        try:
+            state.zone_engine.update_zone(
+                client_mac, pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else -100)
+        except Exception:
+            pass
+
     # Correlation engine
     if state.correlation_engine:
         event = TransmitEvent(
@@ -504,6 +576,10 @@ def handle_probe_response(pkt):
         if dev and ssid and ssid != "<HIDDEN>":
             dev.ssids.add(ssid)
 
+        # Track probe response SSIDs per BSSID (for tool detection)
+        if ssid and ssid != "<HIDDEN>":
+            state.probe_response_tracker[bssid].add(ssid)
+
     # #1: MAC fingerprinting on probe responses (AP-side fingerprint)
     try:
         fp = extract_mac_fingerprint(pkt)
@@ -511,6 +587,24 @@ def handle_probe_response(pkt):
             cluster_mac(bssid, fp)
     except Exception as e:
         logger.debug(f"Fingerprint extraction failed for {bssid}: {e}")
+
+    # ── Identity Engine: observe AP from probe response ───────────
+    if state.identity_engine:
+        try:
+            from identity import extract_ie_type_order
+            ie_types = extract_ie_type_order(pkt)
+            _fp = fp if 'fp' in dir() else None
+            state.identity_engine.observe(
+                mac=bssid,
+                fingerprint=_fp,
+                clock_skew=state.clock_skew_cache.get(bssid),
+                ie_types=ie_types,
+                rssi=pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else -100,
+                channel=state.current_channel,
+                timestamp=timestamp,
+            )
+        except Exception as e:
+            logger.debug(f"Identity observe error (probe_resp): {e}")
 
     # Rules engine evaluation
     if state.rules_engine:
@@ -531,6 +625,13 @@ def handle_deauth(pkt):
         return
 
     timestamp = float(pkt.time)
+
+    # ── Track deauth source → target for tool detection ───────────
+    src_mac = pkt.addr2  # transmitter address
+    target_mac = pkt.addr1  # receiver (victim)
+    if src_mac:
+        with state.lock:
+            state.deauth_source_tracker[src_mac].append((timestamp, target_mac or ""))
 
     if check_deauth_flood(bssid, timestamp):
         alert = AlertRecord(
@@ -903,6 +1004,38 @@ def handle_data_frame(pkt):
             )
             state.alert_queue.put(alert)
 
+    # ── Identity Engine: lightweight observe on data frames ───────
+    if state.identity_engine and src and src != "ff:ff:ff:ff:ff:ff":
+        try:
+            state.identity_engine.observe(
+                mac=src,
+                fingerprint=None,
+                clock_skew=None,
+                ie_types=None,
+                rssi=signal_dbm,
+                channel=state.current_channel,
+                timestamp=timestamp,
+            )
+        except Exception as e:
+            logger.debug(f"Identity observe error (data): {e}")
+
+    # ── Behavioral Engine: record data frame appearance ───────────
+    if state.behavioral_engine and state.identity_engine:
+        try:
+            ident = state.identity_engine.get_identity(src)
+            if ident:
+                state.behavioral_engine.record_appearance(
+                    ident.identity_id, timestamp, signal_dbm, "DATA")
+        except Exception as e:
+            logger.debug(f"Behavioral record error (data): {e}")
+
+    # ── Zone Engine: update source zone ───────────────────────────
+    if state.zone_engine and src and src != "ff:ff:ff:ff:ff:ff":
+        try:
+            state.zone_engine.update_zone(src, signal_dbm)
+        except Exception:
+            pass
+
     # Burst detector
     if state.burst_detector:
         state.burst_detector.add_frame(bssid, timestamp, frame_size)
@@ -1008,6 +1141,31 @@ def handle_association(pkt):
     except Exception:
         pass
 
+    # ── Identity Engine: observe both client and AP ───────────────
+    if state.identity_engine:
+        try:
+            _fp = fp if 'fp' in dir() else None
+            state.identity_engine.observe(
+                mac=client_mac,
+                fingerprint=_fp if subtype in (0, 2) else None,
+                clock_skew=None,
+                ie_types=None,
+                rssi=pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else -100,
+                channel=state.current_channel,
+                timestamp=timestamp,
+            )
+            state.identity_engine.observe(
+                mac=ap_bssid,
+                fingerprint=_fp if subtype in (1, 3) else None,
+                clock_skew=state.clock_skew_cache.get(ap_bssid),
+                ie_types=None,
+                rssi=pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else -100,
+                channel=state.current_channel,
+                timestamp=timestamp,
+            )
+        except Exception as e:
+            logger.debug(f"Identity observe error (assoc): {e}")
+
 
 def handle_auth(pkt):
     """Track authentication frames for association awareness."""
@@ -1094,6 +1252,20 @@ def packet_handler(pkt):
                 handle_data_frame(pkt)
                 if pkt.haslayer(scapy.EAPOL):
                     handle_eapol(pkt)
+        # ── Hunt Mode: feed RSSI for any frame matching target ──────
+        if state.hunt_mode and state.hunt_mode.active:
+            try:
+                rssi = pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else None
+                if rssi is not None and pkt.haslayer(Dot11):
+                    # Check all address fields for target MAC
+                    d = pkt[Dot11]
+                    for addr in (d.addr1, d.addr2, d.addr3):
+                        if addr and addr.lower() == state.hunt_mode.target_mac:
+                            state.hunt_mode.feed_rssi(addr, rssi, float(pkt.time))
+                            break
+            except Exception:
+                pass
+
     except Exception as e:
         logger.debug(f"Packet error: {e}")
 
@@ -1113,33 +1285,40 @@ def get_ignore_authorized() -> bool:
 
 def channel_hopper():
     """
-    Background thread: 3-phase adaptive channel scanning (Phase 4C).
-    Phase 1 (Priority): Ch 1,6,11 + non-DFS 5GHz + PSC 6GHz channels
-    Phase 2 (Secondary): Remaining 2.4GHz + DFS 5GHz + non-PSC 6GHz
-    Phase 3 (Adaptive): Revisit channels with detected activity
-    Slight dwell randomization prevents adversary prediction.
+    Background thread: adaptive channel scanning.
+
+    When MAB scheduler is available (state.channel_scheduler), uses UCB1
+    algorithm to adaptively allocate dwell time based on detection yield.
+
+    Fallback: 3-phase heuristic (Phase 4C) —
+      Phase 1 (Priority): Ch 1,6,11 + non-DFS 5GHz + PSC 6GHz
+      Phase 2 (Secondary): Remaining 2.4GHz + DFS 5GHz + non-PSC 6GHz
+      Phase 3 (Adaptive): Revisit channels with detected activity
     """
     import random
 
     iface = CONFIG["wifi_interface"]
+
+    # ── MAB-driven scanning ───────────────────────────────────────
+    if state.channel_scheduler:
+        logger.info(
+            f"Channel hopper started (UCB1 MAB) on {iface}"
+        )
+        _channel_hopper_mab(iface)
+        return
+
+    # ── Fallback: 3-phase heuristic ───────────────────────────────
     channels_2g = CONFIG.get("channels_2g", [1, 6, 11])
     channels_5g = CONFIG.get("channels_5g", CHANNELS_5GHZ)
     psc_channels = CONFIG.get("psc_channels_6g",
                                [5, 21, 37, 53, 69, 85, 101, 117, 133, 149, 165, 181, 197, 213, 229])
 
-    # Non-DFS 5GHz channels (UNII-1 + UNII-3)
     non_dfs_5g = [ch for ch in channels_5g if ch <= 48 or ch >= 149]
     dfs_5g = [ch for ch in channels_5g if 52 <= ch <= 144]
-
-    # Non-PSC 6GHz channels
     non_psc_6g = [ch for ch in CHANNELS_6GHZ if ch not in psc_channels]
-
-    # Remaining 2.4GHz (not 1,6,11)
     remaining_2g = [ch for ch in CHANNELS_2G if ch not in [1, 6, 11]]
 
-    # Phase 1: Priority channels
     phase1 = [1, 6, 11] + non_dfs_5g + psc_channels
-    # Phase 2: Secondary channels
     phase2 = remaining_2g + dfs_5g + non_psc_6g
 
     phase1_dwell = CONFIG.get("scan_phase1_dwell", 200) / 1000.0
@@ -1147,21 +1326,18 @@ def channel_hopper():
     phase3_dwell = CONFIG.get("scan_phase3_dwell", 400) / 1000.0
 
     logger.info(
-        f"Channel hopper started (3-phase): "
+        f"Channel hopper started (3-phase fallback): "
         f"P1={len(phase1)} P2={len(phase2)} channels on {iface}"
     )
 
     while not state.shutdown.is_set():
-        # ── Phase 1: Priority scan ───────────────────────────────
         for ch in phase1:
             if state.shutdown.is_set():
                 return
             _set_channel(iface, ch)
-            # +/- 20% randomization to prevent adversary prediction
             jitter = phase1_dwell * random.uniform(0.8, 1.2)
             state.shutdown.wait(jitter)
 
-        # ── Phase 2: Secondary scan ──────────────────────────────
         for ch in phase2:
             if state.shutdown.is_set():
                 return
@@ -1169,7 +1345,6 @@ def channel_hopper():
             jitter = phase2_dwell * random.uniform(0.8, 1.2)
             state.shutdown.wait(jitter)
 
-        # ── Phase 3: Adaptive revisit of active channels ─────────
         active_channels = []
         for ch, activity in state.channel_activity.items():
             if activity > 0.5:
@@ -1180,11 +1355,57 @@ def channel_hopper():
             if state.shutdown.is_set():
                 return
             _set_channel(iface, ch)
-            # Dwell weighted by activity score
             weighted_dwell = phase3_dwell * min(1 + activity, 3)
             jitter = weighted_dwell * random.uniform(0.8, 1.2)
             state.shutdown.wait(jitter)
-            state.channel_activity[ch] *= 0.9  # decay
+            state.channel_activity[ch] *= 0.9
+
+
+def _channel_hopper_mab(iface: str):
+    """MAB-driven channel hopper. Uses UCB1 to select channels."""
+    import random
+
+    scheduler = state.channel_scheduler
+    prev_channel = 0
+    prev_dwell_start = time.time()
+    prev_device_snapshot = set()
+    prev_alert_count = 0
+
+    while not state.shutdown.is_set():
+        # Select next channel via UCB1
+        ch, dwell_ms = scheduler.select_next_channel()
+
+        # Record reward for PREVIOUS dwell (if any)
+        if prev_channel > 0:
+            actual_dwell = int((time.time() - prev_dwell_start) * 1000)
+            # Count new devices on previous channel
+            with state.lock:
+                current_devices = set(state.device_history.keys())
+            new_devs = len(current_devices - prev_device_snapshot)
+            # Count alerts
+            current_alerts = len(state.recent_alerts)
+            new_alerts = max(0, current_alerts - prev_alert_count)
+
+            scheduler.record_reward(
+                channel=prev_channel,
+                new_devices=new_devs,
+                alerts=new_alerts,
+                frames_captured=0,  # approximate from device activity
+                dwell_ms=actual_dwell,
+            )
+
+        # Snapshot state before this dwell
+        with state.lock:
+            prev_device_snapshot = set(state.device_history.keys())
+        prev_alert_count = len(state.recent_alerts)
+        prev_channel = ch
+        prev_dwell_start = time.time()
+
+        # Set channel and dwell
+        _set_channel(iface, ch)
+        # +/- 10% jitter
+        jitter_ms = dwell_ms * random.uniform(0.9, 1.1)
+        state.shutdown.wait(jitter_ms / 1000.0)
 
 
 def _set_channel(iface: str, ch: int):

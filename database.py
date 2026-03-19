@@ -75,9 +75,30 @@ def init_db():
         CREATE INDEX IF NOT EXISTS idx_signals_bssid ON signals(bssid);
         CREATE INDEX IF NOT EXISTS idx_alerts_ts ON alerts(timestamp);
         CREATE INDEX IF NOT EXISTS idx_ble_mac ON ble_devices(mac);
+        CREATE TABLE IF NOT EXISTS device_identities (
+            identity_id VARCHAR PRIMARY KEY,
+            primary_mac VARCHAR,
+            known_macs VARCHAR,
+            confidence DOUBLE,
+            fingerprint_hash BIGINT,
+            clock_skew_ppm DOUBLE,
+            probe_cadence_ms DOUBLE,
+            ie_order_hash VARCHAR,
+            vendor VARCHAR,
+            device_type VARCHAR,
+            "authorization" VARCHAR DEFAULT 'unknown',
+            first_seen TIMESTAMP,
+            last_seen TIMESTAMP,
+            observation_count INTEGER,
+            alert_history VARCHAR,
+            risk_score INTEGER DEFAULT 0,
+            tags VARCHAR,
+            notes VARCHAR DEFAULT ''
+        );
         CREATE INDEX IF NOT EXISTS idx_gps_ts ON gps_track(timestamp);
         CREATE INDEX IF NOT EXISTS idx_rule_hits_ts ON rule_hits(timestamp);
         CREATE INDEX IF NOT EXISTS idx_notes_ts ON mission_notes(timestamp);
+        CREATE INDEX IF NOT EXISTS idx_identity_mac ON device_identities(primary_mac);
     """)
 
     # ── Migrate legacy mission_logs → mission_notes (one-time) ────
@@ -302,6 +323,49 @@ def db_batch_writer():
                     con.execute(
                         "DELETE FROM mission_notes WHERE id = ?",
                         [data["id"]]
+                    )
+
+                elif wtype == "identity_save":
+                    con.execute(
+                        """INSERT INTO device_identities
+                           (identity_id, primary_mac, known_macs, confidence,
+                            fingerprint_hash, clock_skew_ppm, probe_cadence_ms,
+                            ie_order_hash, vendor, device_type, "authorization",
+                            first_seen, last_seen, observation_count,
+                            alert_history, risk_score, tags, notes)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                           ON CONFLICT (identity_id) DO UPDATE SET
+                               primary_mac = EXCLUDED.primary_mac,
+                               known_macs = EXCLUDED.known_macs,
+                               confidence = EXCLUDED.confidence,
+                               fingerprint_hash = EXCLUDED.fingerprint_hash,
+                               clock_skew_ppm = EXCLUDED.clock_skew_ppm,
+                               probe_cadence_ms = EXCLUDED.probe_cadence_ms,
+                               ie_order_hash = EXCLUDED.ie_order_hash,
+                               vendor = EXCLUDED.vendor,
+                               device_type = EXCLUDED.device_type,
+                               "authorization" = EXCLUDED."authorization",
+                               last_seen = EXCLUDED.last_seen,
+                               observation_count = EXCLUDED.observation_count,
+                               alert_history = EXCLUDED.alert_history,
+                               risk_score = EXCLUDED.risk_score,
+                               tags = EXCLUDED.tags,
+                               notes = EXCLUDED.notes""",
+                        [data["identity_id"], data["primary_mac"],
+                         data["known_macs"], data["confidence"],
+                         data["fingerprint_hash"], data["clock_skew_ppm"],
+                         data["probe_cadence_ms"], data["ie_order_hash"],
+                         data["vendor"], data["device_type"],
+                         data["authorization"],
+                         datetime.fromtimestamp(data["first_seen"]) if data["first_seen"] else None,
+                         datetime.fromtimestamp(data["last_seen"]) if data["last_seen"] else None,
+                         data["observation_count"], data["alert_history"],
+                         data["risk_score"], data["tags"], data["notes"]]
+                    )
+                elif wtype == "identity_delete":
+                    con.execute(
+                        "DELETE FROM device_identities WHERE identity_id = ?",
+                        [data["identity_id"]]
                     )
 
                 else:

@@ -87,6 +87,8 @@ DEFAULTS = {
     # GPS
     "gps_enabled": True,
     "gps_track_interval": 5.0,
+    "gps_serial_port": "",      # auto-detect if empty, or set e.g. /dev/ttyUSB0
+    "gps_serial_baud": 0,       # auto-detect if 0, or set 4800 for BU-353N
 
     # Missions & profiles
     "missions_dir": "missions",
@@ -150,6 +152,35 @@ DEFAULTS = {
     "scan_phase1_dwell": 200,   # Priority channels (1,6,11 + non-DFS 5G + PSC 6G)
     "scan_phase2_dwell": 100,   # Secondary (remaining 2.4G + DFS 5G + non-PSC 6G)
     "scan_phase3_dwell": 400,   # Adaptive revisit of active channels
+
+    # Behavioral detection
+    "behavioral_casing_min_windows": 3,
+    "behavioral_loiter_min_minutes": 30,
+    "behavioral_cadence_change_factor": 3.0,
+    "behavioral_rssi_erratic_threshold": 15,
+
+    # Multi-Armed Bandit channel scheduler
+    "mab_enabled": True,
+    "mab_exploration_weight": 2.0,
+    "mab_base_dwell_ms": 100,
+    "mab_min_dwell_ms": 50,
+    "mab_max_dwell_ms": 500,
+
+    # Zone estimation + geofencing
+    "zone_tx_power": -40,
+    "zone_path_loss_exp": 2.7,
+    "zone_rssi_alpha": 0.3,
+    "zone_suppress_distant": True,
+
+    # Hunt Mode
+    "hunt_kalman_q_rssi": 0.01,
+    "hunt_kalman_q_vel": 0.1,
+    "hunt_kalman_r": 4.0,
+    "hunt_hysteresis_db_per_sec": 0.5,
+    "hunt_convergence_rssi": -40,
+    "hunt_convergence_stable_sec": 5.0,
+    "hunt_lost_timeout_sec": 10.0,
+    "hunt_audio_enabled": True,
 
     # UI frontend
     "ui_frontend": "kernelcon",  # "kernelcon" or "legacy"

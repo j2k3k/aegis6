@@ -1,14 +1,18 @@
 import { useState, useEffect } from 'react'
 
+const SEV_COLORS = { CRITICAL: 'var(--aegis-danger)', HIGH: '#f97316', MEDIUM: 'var(--aegis-warning)', LOW: 'var(--aegis-muted)', INFO: 'var(--aegis-muted)' }
+
 export function RulesEngine() {
   const [rules, setRules] = useState([])
   const [categoryFilter, setCategoryFilter] = useState('all')
+  const [expandedRule, setExpandedRule] = useState(null)
   const [msg, setMsg] = useState('')
 
   const loadRules = async () => {
     try {
       const res = await fetch('/api/rules')
-      setRules(await res.json())
+      const data = await res.json()
+      setRules(Array.isArray(data) ? data : data.rules || [])
     } catch {}
   }
 
@@ -69,34 +73,83 @@ export function RulesEngine() {
           </tr>
         </thead>
         <tbody>
-          {filtered.map((r, i) => (
-            <tr key={r.id || i} style={{ borderBottom: '1px solid var(--aegis-border)' }}>
-              <td className="px-2 py-1.5">
-                <div className="font-medium">{r.name || r.id}</div>
-                {r.description && <div className="text-[10px] mt-0.5" style={{ color: 'var(--aegis-muted)' }}>{r.description}</div>}
-              </td>
-              <td className="px-2 py-1.5">
-                <span className="px-1 rounded text-[9px]" style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)' }}>
-                  {r.category || '-'}
-                </span>
-              </td>
-              <td className="px-2 py-1.5" style={{ color: r.severity >= 4 ? 'var(--aegis-danger)' : 'var(--aegis-warning)' }}>
-                {r.severity || '-'}
-              </td>
-              <td className="px-2 py-1.5" style={{ color: 'var(--aegis-muted)' }}>{r.hit_count ?? r.hits ?? 0}</td>
-              <td className="px-2 py-1.5 text-center">
-                <button onClick={() => toggleRule(r.id)}
-                        className="px-2 py-0.5 rounded text-[10px] font-bold"
-                        style={{
-                          background: r.enabled ? 'var(--aegis-success)' : 'var(--aegis-bg)',
-                          color: r.enabled ? '#fff' : 'var(--aegis-muted)',
-                          border: r.enabled ? 'none' : '1px solid var(--aegis-border)',
-                        }}>
-                  {r.enabled ? 'ON' : 'OFF'}
-                </button>
-              </td>
-            </tr>
-          ))}
+          {filtered.map((r, i) => {
+            const isExpanded = expandedRule === r.id
+            return (
+              <tr key={r.id || i} style={{ borderBottom: '1px solid var(--aegis-border)' }}>
+                <td colSpan={isExpanded ? 5 : 1} className={isExpanded ? 'px-0 py-0' : 'px-2 py-1.5'}>
+                  {isExpanded ? (
+                    <div>
+                      {/* Collapsed row (repeated inside expanded) */}
+                      <div className="flex items-center px-2 py-1.5 cursor-pointer" onClick={() => setExpandedRule(null)}>
+                        <div className="flex items-center gap-1 flex-1">
+                          <span style={{ color: 'var(--aegis-muted)', fontSize: '8px' }}>▼</span>
+                          <span className="font-medium">{r.name || r.id}</span>
+                        </div>
+                        <span className="px-1 rounded text-[9px] mr-3" style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)' }}>
+                          {r.category || '-'}
+                        </span>
+                        <span className="w-16 text-left mr-3" style={{ color: SEV_COLORS[r.severity] || 'var(--aegis-muted)' }}>
+                          {r.severity || '-'}
+                        </span>
+                        <span className="w-12 text-left mr-3" style={{ color: 'var(--aegis-muted)' }}>{r.triggers ?? 0}</span>
+                        <button onClick={(e) => { e.stopPropagation(); toggleRule(r.id) }}
+                                className="px-2 py-0.5 rounded text-[10px] font-bold w-16 text-center"
+                                style={{
+                                  background: r.enabled ? 'var(--aegis-success)' : 'var(--aegis-bg)',
+                                  color: r.enabled ? '#fff' : 'var(--aegis-muted)',
+                                  border: r.enabled ? 'none' : '1px solid var(--aegis-border)',
+                                }}>
+                          {r.enabled ? 'ON' : 'OFF'}
+                        </button>
+                      </div>
+                      {/* Detail panel */}
+                      <div className="px-3 py-2 mx-2 mb-2 rounded" style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)' }}>
+                        <div className="text-[11px] leading-relaxed mb-2" style={{ color: 'var(--aegis-text)' }}>
+                          {r.description || 'No description available.'}
+                        </div>
+                        <div className="flex gap-4 text-[10px]" style={{ color: 'var(--aegis-muted)' }}>
+                          <span>ID: <span style={{ color: 'var(--aegis-accent)' }}>{r.id}</span></span>
+                          <span>Cooldown: {r.cooldown_sec}s</span>
+                          <span>Score: +{r.score_points} pts</span>
+                          <span>Triggers: {r.triggers ?? 0}</span>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1 cursor-pointer" onClick={() => setExpandedRule(r.id)}>
+                      <span style={{ color: 'var(--aegis-muted)', fontSize: '8px' }}>▶</span>
+                      <span className="font-medium">{r.name || r.id}</span>
+                    </div>
+                  )}
+                </td>
+                {!isExpanded && (
+                  <>
+                    <td className="px-2 py-1.5">
+                      <span className="px-1 rounded text-[9px]" style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)' }}>
+                        {r.category || '-'}
+                      </span>
+                    </td>
+                    <td className="px-2 py-1.5" style={{ color: SEV_COLORS[r.severity] || 'var(--aegis-muted)' }}>
+                      {r.severity || '-'}
+                    </td>
+                    <td className="px-2 py-1.5" style={{ color: 'var(--aegis-muted)' }}>{r.triggers ?? r.hit_count ?? r.hits ?? 0}</td>
+                    <td className="px-2 py-1.5 text-center">
+                      <button onClick={(e) => { e.stopPropagation(); toggleRule(r.id) }}
+                              className="px-2 py-0.5 rounded text-[10px] font-bold"
+                              style={{
+                                background: r.enabled ? 'var(--aegis-success)' : 'var(--aegis-bg)',
+                                color: r.enabled ? '#fff' : 'var(--aegis-muted)',
+                                border: r.enabled ? 'none' : '1px solid var(--aegis-border)',
+                              }}>
+                        {r.enabled ? 'ON' : 'OFF'}
+                      </button>
+                    </td>
+                  </>
+                )}
+              </tr>
+            )
+          })}
           {filtered.length === 0 && (
             <tr><td colSpan={5} className="px-4 py-4 text-center" style={{ color: 'var(--aegis-muted)' }}>No rules loaded</td></tr>
           )}
