@@ -18,7 +18,6 @@ from database import queue_track
 logger = logging.getLogger("aegis6.gps")
 
 # Common GPS receiver baud rates (tried in order)
-# BU-353N/BU-353S4 = 4800, u-blox = 9600, some modern = 115200
 GPS_BAUD_RATES = [4800, 9600, 38400, 115200]
 
 
@@ -31,18 +30,22 @@ def _try_gpsd() -> bool:
     try:
         from gps import gps as gpsd_client, WATCH_ENABLE, WATCH_NEWSTYLE
     except ImportError:
+        logger.debug("GPS: python gps module not installed (pip install gps)")
         return False
 
     session = None
     last_track = 0.0
     track_interval = CONFIG["gps_track_interval"]
-
-    logger.info("GPS: using gpsd backend")
+    connected = False
 
     while not state.shutdown.is_set():
         try:
             if session is None:
+                logger.info("GPS: connecting to gpsd...")
                 session = gpsd_client(mode=WATCH_ENABLE | WATCH_NEWSTYLE)
+                if not connected:
+                    logger.info("GPS: connected to gpsd")
+                    connected = True
 
             report = session.next()
             if report.get("class") == "TPV":
@@ -75,11 +78,26 @@ def _try_gpsd() -> bool:
             session = None
             time.sleep(2)
         except ConnectionRefusedError:
-            logger.warning("GPS: gpsd not running — will retry or fall back")
+            logger.warning("GPS: gpsd connection refused — is gpsd running?")
             return False
-        except Exception as e:
-            logger.debug(f"GPS gpsd error: {e}")
+        except OSError as e:
+            # Covers socket.error, ConnectionError, etc.
+            logger.warning(f"GPS: gpsd connection error: {e}")
             session = None
+            if not connected:
+                return False  # Never connected — fall back to serial
+            time.sleep(5)     # Was connected, lost it — retry
+        except Exception as e:
+            err_str = str(e)
+            logger.debug(f"GPS gpsd error: {err_str}")
+            session = None
+            # If we've never successfully connected, give up and try serial
+            if not connected:
+                if "Connection refused" in err_str or "No route" in err_str:
+                    return False
+                # Give gpsd a few seconds to start up
+                time.sleep(3)
+                return False
             time.sleep(2)
 
     return True
@@ -91,12 +109,10 @@ def _try_gpsd() -> bool:
 
 def _find_gps_port() -> str:
     """Auto-detect GPS serial port."""
-    # Check config override first
     configured = CONFIG.get("gps_serial_port", "")
     if configured:
         return configured
 
-    # Auto-detect from common paths
     candidates = (
         glob.glob("/dev/ttyUSB*")
         + glob.glob("/dev/ttyACM*")
@@ -134,16 +150,32 @@ def _try_serial_gps() -> bool:
         logger.info("GPS: no serial GPS device detected")
         return False
 
+    # Check if port is accessible (gpsd might hold it)
+    try:
+        test = serial.Serial(port, 4800, timeout=0.5)
+        test.close()
+    except serial.SerialException as e:
+        if "busy" in str(e).lower() or "in use" in str(e).lower() or "resource" in str(e).lower():
+            logger.info(f"GPS: {port} is busy (likely held by gpsd). "
+                        f"Using gpsd backend instead. If gpsd isn't working, "
+                        f"stop it with: sudo systemctl stop gpsd")
+            return False
+        if "Permission denied" in str(e):
+            logger.error(
+                f"GPS: Permission denied on {port}. "
+                f"Fix: sudo usermod -aG dialout $USER && logout/login, "
+                f"or run Aegis-6 with sudo."
+            )
+            return False
+
     # Get baud rate from config, or auto-detect
     configured_baud = CONFIG.get("gps_serial_baud", 0)
     baud_rates = [configured_baud] if configured_baud else GPS_BAUD_RATES
 
-    # Try each baud rate
     working_baud = None
     for baud in baud_rates:
         try:
             test_ser = serial.Serial(port, baud, timeout=3)
-            # Read a few lines and check if we get valid NMEA
             valid_count = 0
             for _ in range(20):
                 try:
@@ -199,7 +231,6 @@ def _try_serial_gps() -> bool:
             mode = 0
             updated = False
 
-            # GGA — position + altitude + fix quality
             if isinstance(msg, pynmea2.types.talker.GGA):
                 if msg.latitude and msg.longitude:
                     lat = msg.latitude
@@ -208,7 +239,6 @@ def _try_serial_gps() -> bool:
                     mode = 3 if msg.gps_qual and msg.gps_qual > 0 else 0
                     updated = True
 
-            # RMC — position + speed + heading
             elif isinstance(msg, pynmea2.types.talker.RMC):
                 if msg.latitude and msg.longitude:
                     lat = msg.latitude
@@ -218,9 +248,7 @@ def _try_serial_gps() -> bool:
                     mode = 3 if msg.status == "A" else 0
                     updated = True
 
-            # GSA — satellite fix data (DOP values)
             elif hasattr(pynmea2.types.talker, 'GSA') and isinstance(msg, pynmea2.types.talker.GSA):
-                # Mode: 1=no fix, 2=2D, 3=3D
                 fix_mode = getattr(msg, 'mode_fix_type', '1')
                 if fix_mode in ('2', '3'):
                     with state.lock:
@@ -228,7 +256,7 @@ def _try_serial_gps() -> bool:
                 continue
 
             if updated and mode >= 2:
-                speed_ms = speed_kt * 0.514444  # knots → m/s
+                speed_ms = speed_kt * 0.514444
                 now = time.time()
 
                 with state.lock:
@@ -251,13 +279,6 @@ def _try_serial_gps() -> bool:
 
     except serial.SerialException as e:
         logger.error(f"GPS serial error on {port}: {e}")
-        # Check common issues
-        if "Permission denied" in str(e):
-            logger.error(
-                f"GPS: Permission denied on {port}. "
-                f"Fix: sudo usermod -aG dialout $USER && logout/login, "
-                f"or run Aegis-6 with sudo."
-            )
         return False
     except Exception as e:
         logger.error(f"GPS serial fallback error: {e}")

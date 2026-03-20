@@ -19,6 +19,18 @@ function formatTime(ts) {
   }
 }
 
+function MacLabel({ mac, vendor, onClick }) {
+  if (!mac) return null
+  const v = vendor && vendor !== 'Unknown' ? vendor : null
+  return (
+    <span className="font-mono text-[10px] cursor-pointer hover:underline"
+          style={{ color: 'var(--aegis-accent)' }}
+          onClick={() => onClick(mac)}>
+      {mac}{v && <span style={{ color: 'var(--aegis-muted)', fontFamily: 'inherit' }}> ({v})</span>}
+    </span>
+  )
+}
+
 export function EventCard({ event }) {
   const selectDevice = useDeviceStore(s => s.selectDevice)
   const setSelectedMacFilter = useEventStore(s => s.setSelectedMacFilter)
@@ -58,22 +70,16 @@ export function EventCard({ event }) {
               {event.severity && (
                 <span className="px-1 rounded text-[9px]"
                       style={{
-                        background: event.severity >= 4 ? 'var(--aegis-danger)' : 'var(--aegis-warning)',
+                        background: event.severity === 'CRITICAL' || event.severity >= 4 ? 'var(--aegis-danger)' : 'var(--aegis-warning)',
                         color: '#fff',
                       }}>
-                  SEV {event.severity}
+                  {typeof event.severity === 'string' ? event.severity : `SEV ${event.severity}`}
                 </span>
               )}
             </div>
-            {event.bssid && (
-              <span className="font-mono text-[10px] cursor-pointer hover:underline"
-                    style={{ color: 'var(--aegis-accent)' }}
-                    onClick={() => handleMacClick(event.bssid)}>
-                {event.bssid}
-              </span>
-            )}
+            <MacLabel mac={event.bssid} vendor={event.vendor} onClick={handleMacClick} />
             {event.details && (
-              <div className="mt-0.5 truncate" style={{ color: 'var(--aegis-muted)' }}>{event.details}</div>
+              <div className="mt-0.5" style={{ color: 'var(--aegis-muted)', wordBreak: 'break-word' }}>{event.details}</div>
             )}
           </>
         )}
@@ -94,18 +100,10 @@ export function EventCard({ event }) {
         )}
 
         {event.eventType === 'p2p' && (
-          <div className="flex items-center gap-1">
-            <span className="font-mono text-[10px] cursor-pointer hover:underline"
-                  style={{ color: 'var(--aegis-accent)' }}
-                  onClick={() => handleMacClick(event.device_a)}>
-              {event.device_a}
-            </span>
+          <div className="flex items-center gap-1 flex-wrap">
+            <MacLabel mac={event.device_a} vendor={event.vendor_a} onClick={handleMacClick} />
             <span style={{ color: 'var(--aegis-muted)' }}>⇌</span>
-            <span className="font-mono text-[10px] cursor-pointer hover:underline"
-                  style={{ color: 'var(--aegis-accent)' }}
-                  onClick={() => handleMacClick(event.device_b)}>
-              {event.device_b}
-            </span>
+            <MacLabel mac={event.device_b} vendor={event.vendor_b} onClick={handleMacClick} />
             {event.action_type && (
               <span className="px-1 rounded text-[9px]" style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)' }}>
                 {event.action_type}

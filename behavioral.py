@@ -349,8 +349,8 @@ class BehavioralEngine:
                                     f"{dual_count} confirmed dual-role)"
                                 ),
                             }
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug(f"Shadow network identity check error: {e}")
 
             # Fallback without identity details
             return {

@@ -32,7 +32,7 @@ def export_alerts_csv(output_path: str, hours: int = 24) -> int:
         query = f"""
             SELECT timestamp, bssid, anomaly_type, severity, details
             FROM alerts
-            WHERE timestamp > now() - interval '{hours} hours'
+            WHERE timestamp > now() - interval '1 hours' * {int(hours)}
             ORDER BY timestamp DESC
         """
         rows = db_read(query)
@@ -72,7 +72,7 @@ def export_alerts_json(output_path: str, hours: int = 24) -> int:
         query = f"""
             SELECT timestamp, bssid, anomaly_type, severity, details
             FROM alerts
-            WHERE timestamp > now() - interval '{hours} hours'
+            WHERE timestamp > now() - interval '1 hours' * {int(hours)}
             ORDER BY timestamp DESC
         """
         rows = db_read(query)
@@ -123,7 +123,7 @@ def export_signals_csv(output_path: str, hours: int = 24) -> int:
                    jitter_ms, entropy, anomaly_type, lat, lon, channel,
                    frequency, frame_type, he_capable, security, device_type
             FROM signals
-            WHERE timestamp > now() - interval '{hours} hours'
+            WHERE timestamp > now() - interval '1 hours' * {int(hours)}
             ORDER BY timestamp DESC
         """
         rows = db_read(query)

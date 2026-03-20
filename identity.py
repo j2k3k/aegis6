@@ -22,7 +22,6 @@ from dataclasses import dataclass, field
 from typing import Optional, Dict, List, Set, Tuple
 from datetime import datetime
 
-from config import CONFIG
 from models import MACFingerprint
 
 logger = logging.getLogger("aegis6.identity")
@@ -125,11 +124,14 @@ class IdentityEngine:
         with self._lock:
             # ── Fast path: MAC already known ──────────────────────
             existing_id = self._mac_to_id.get(mac)
-            if existing_id and existing_id in self._identities:
-                identity = self._identities[existing_id]
-                self._update_identity(identity, mac, timestamp, rssi,
-                                      fingerprint, skew_ppm, ie_hash)
-                return identity
+            if existing_id:
+                identity = self._identities.get(existing_id)
+                if identity:
+                    self._update_identity(identity, mac, timestamp, rssi,
+                                          fingerprint, skew_ppm, ie_hash)
+                    return identity
+                # Stale mapping — clean it up
+                del self._mac_to_id[mac]
 
             # ── Slow path: try to match on fingerprint ────────────
             matched_id = None

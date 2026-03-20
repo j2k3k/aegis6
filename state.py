@@ -42,11 +42,11 @@ class GlobalState:
         self.authorized_devices: Set[str] = set()
 
         # ── Write queue — ALL DB writes go through this ──────────
-        self.write_queue: Queue = Queue()
+        self.write_queue: Queue = Queue(maxsize=10000)
 
         # ── Legacy queues (drain into write_queue in batch writer)
-        self.signal_queue: Queue = Queue()
-        self.alert_queue: Queue = Queue()
+        self.signal_queue: Queue = Queue(maxsize=5000)
+        self.alert_queue: Queue = Queue(maxsize=1000)
 
         # ── Correlation / chain detection ────────────────────────
         self.correlation_engine = None

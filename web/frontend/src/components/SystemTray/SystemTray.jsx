@@ -8,6 +8,7 @@ import { BtrpaControls } from './BtrpaControls'
 import { SettingsPanel } from './SettingsPanel'
 import { SetupWizard } from './SetupWizard'
 import { HuntMode } from './HuntMode'
+import { DebugPanel } from './DebugPanel'
 import { useSystemStore } from '../../stores/systemStore'
 
 const TABS = [
@@ -20,6 +21,7 @@ const TABS = [
   { key: 'btrpa', label: 'btrpa' },
   { key: 'settings', label: 'Settings' },
   { key: 'setup', label: 'Setup' },
+  { key: 'debug', label: 'Debug' },
 ]
 
 export function SystemTray() {
@@ -42,6 +44,7 @@ export function SystemTray() {
       case 'btrpa': return <BtrpaControls />
       case 'settings': return <SettingsPanel />
       case 'setup': return <SetupWizard />
+      case 'debug': return <DebugPanel />
       default: return null
     }
   }

@@ -22,6 +22,34 @@ export function useSSE() {
   const setP2pSessions = useEventStore(s => s.setP2pSessions)
 
   useEffect(() => {
+    // Fetch initial data immediately so the UI isn't empty
+    const fetchInitial = async () => {
+      const fetches = [
+        ['/api/system/status', setStatus],
+        ['/api/system/services', setServices],
+        ['/api/devices', setDevices],
+        ['/api/ble_devices', setBleDevices],
+        ['/api/alerts', setAlerts],
+        ['/api/risk/top', setRiskScores],
+        ['/api/probes', setProbes],
+        ['/api/chains', setChains],
+        ['/api/notes', setNotes],
+        ['/api/signals', setSignals],
+        ['/api/mesh/status', setMeshStatus],
+        ['/api/airsnitch/seq_tracker', setAirsnitch],
+      ]
+      await Promise.allSettled(
+        fetches.map(async ([url, setter]) => {
+          try {
+            const res = await fetch(url)
+            if (res.ok) setter(await res.json())
+          } catch {}
+        })
+      )
+    }
+    fetchInitial()
+
+    // Then connect SSE for real-time updates
     function connect() {
       const es = new EventSource('/api/stream')
       esRef.current = es

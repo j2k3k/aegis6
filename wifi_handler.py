@@ -500,7 +500,7 @@ def handle_probe_request(pkt):
         try:
             from identity import extract_ie_type_order
             ie_types = extract_ie_type_order(pkt)
-            _fp = fp if 'fp' in dir() else None
+            _fp = fp if 'fp' in locals() else None
             state.identity_engine.observe(
                 mac=client_mac,
                 fingerprint=_fp,
@@ -593,7 +593,7 @@ def handle_probe_response(pkt):
         try:
             from identity import extract_ie_type_order
             ie_types = extract_ie_type_order(pkt)
-            _fp = fp if 'fp' in dir() else None
+            _fp = fp if 'fp' in locals() else None
             state.identity_engine.observe(
                 mac=bssid,
                 fingerprint=_fp,
@@ -1144,7 +1144,7 @@ def handle_association(pkt):
     # ── Identity Engine: observe both client and AP ───────────────
     if state.identity_engine:
         try:
-            _fp = fp if 'fp' in dir() else None
+            _fp = fp if 'fp' in locals() else None
             state.identity_engine.observe(
                 mac=client_mac,
                 fingerprint=_fp if subtype in (0, 2) else None,

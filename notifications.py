@@ -183,6 +183,22 @@ def send_webhook(anomaly_type: str, bssid: str, severity: str,
     if not url:
         return
 
+    # Validate webhook URL scheme (prevent SSRF to internal services)
+    from urllib.parse import urlparse
+    try:
+        parsed = urlparse(url)
+        if parsed.scheme not in ('http', 'https'):
+            logger.warning(f"Webhook rejected: invalid scheme '{parsed.scheme}'")
+            return
+        # Block common internal/private ranges
+        host = parsed.hostname or ''
+        if host in ('localhost', '127.0.0.1', '::1', '0.0.0.0') or host.startswith('169.254.'):
+            logger.warning(f"Webhook rejected: private/localhost URL")
+            return
+    except Exception:
+        logger.warning("Webhook rejected: malformed URL")
+        return
+
     _ensure_webhook_thread()
 
     try:

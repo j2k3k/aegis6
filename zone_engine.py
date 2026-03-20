@@ -140,7 +140,8 @@ class ZoneEngine:
                 smoothed = alpha * rssi_dbm + (1 - alpha) * prev
             self._rssi_ema[mac] = smoothed
 
-            zone = classify_zone(int(smoothed))
+            clamped = max(-120, min(0, int(smoothed)))
+            zone = classify_zone(clamped)
             self.device_zones[mac] = zone
             return zone
 

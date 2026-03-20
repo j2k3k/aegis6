@@ -96,9 +96,9 @@ export function DeviceTable() {
     {
       accessorKey: 'bssid',
       header: 'MAC',
-      size: 140,
+      size: 160,
       cell: ({ getValue }) => (
-        <span className="font-mono text-[11px] cursor-pointer hover:underline truncate block"
+        <span className="font-mono text-[11px] cursor-pointer hover:underline whitespace-nowrap"
               onClick={(e) => copyMac(e, getValue())}
               title="Click to copy">
           {getValue()}

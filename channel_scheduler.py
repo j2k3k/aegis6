@@ -9,8 +9,6 @@ to the existing 3-phase heuristic.
 """
 
 import math
-import time
-import json
 import logging
 import threading
 from typing import Dict, List, Tuple, Optional

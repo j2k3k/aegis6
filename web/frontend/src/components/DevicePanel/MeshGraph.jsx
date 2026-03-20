@@ -5,6 +5,8 @@ export function MeshGraph() {
   const svgRef = useRef(null)
   const meshStatus = useDeviceStore(s => s.meshStatus)
   const selectDevice = useDeviceStore(s => s.selectDevice)
+  const wifiDevices = useDeviceStore(s => s.wifiDevices)
+  const bleDevices = useDeviceStore(s => s.bleDevices)
 
   useEffect(() => {
     if (!svgRef.current || !meshStatus) return
@@ -13,13 +15,17 @@ export function MeshGraph() {
     const width = svg.clientWidth || 400
     const height = svg.clientHeight || 200
 
+    // Build vendor lookup from device lists
+    const vendorMap = {}
+    ;(wifiDevices || []).forEach(d => { if (d.bssid) vendorMap[d.bssid.toLowerCase()] = d.vendor || '' })
+    ;(bleDevices || []).forEach(d => { if (d.mac) vendorMap[d.mac.toLowerCase()] = d.vendor || '' })
+
     // Build nodes and edges from cluster data
     const clusters = meshStatus.fingerprint_clusters || {}
     const chains = meshStatus.detected_chains || []
     const nodeSet = new Set()
     const edges = []
 
-    // Clusters → edges
     Object.entries(clusters).forEach(([key, members]) => {
       members.forEach(m => nodeSet.add(m))
       for (let i = 0; i < members.length; i++) {
@@ -29,7 +35,6 @@ export function MeshGraph() {
       }
     })
 
-    // Chains → edges
     chains.forEach(c => {
       const devs = typeof c === 'string' ? c.split(',').map(s => s.trim()) : (c.devices || [])
       devs.forEach(d => nodeSet.add(d))
@@ -40,22 +45,27 @@ export function MeshGraph() {
 
     const nodes = Array.from(nodeSet).map((id, i) => ({
       id,
+      vendor: vendorMap[id.toLowerCase()] || '',
       x: width / 2 + Math.cos(i * 2.4) * (width * 0.3),
       y: height / 2 + Math.sin(i * 2.4) * (height * 0.3),
       vx: 0, vy: 0,
     }))
 
     if (nodes.length === 0) {
-      svg.innerHTML = `<text x="${width/2}" y="${height/2}" text-anchor="middle" fill="var(--aegis-muted)" font-size="11">No mesh relationships detected</text>`
+      while (svg.firstChild) svg.removeChild(svg.firstChild)
+      const t = document.createElementNS('http://www.w3.org/2000/svg', 'text')
+      t.setAttribute('x', width/2); t.setAttribute('y', height/2)
+      t.setAttribute('text-anchor', 'middle'); t.setAttribute('fill', 'var(--aegis-muted)')
+      t.setAttribute('font-size', '11'); t.textContent = 'No mesh relationships detected'
+      svg.appendChild(t)
       return
     }
 
     const nodeMap = {}
     nodes.forEach(n => { nodeMap[n.id] = n })
 
-    // Simple force simulation (20 iterations)
+    // Simple force simulation (30 iterations)
     for (let iter = 0; iter < 30; iter++) {
-      // Repulsion
       for (let i = 0; i < nodes.length; i++) {
         for (let j = i + 1; j < nodes.length; j++) {
           const dx = nodes[j].x - nodes[i].x
@@ -68,7 +78,6 @@ export function MeshGraph() {
           nodes[j].vx += fx; nodes[j].vy += fy
         }
       }
-      // Attraction (edges)
       edges.forEach(e => {
         const s = nodeMap[e.source]
         const t = nodeMap[e.target]
@@ -82,7 +91,6 @@ export function MeshGraph() {
         s.vx += fx; s.vy += fy
         t.vx -= fx; t.vy -= fy
       })
-      // Center gravity
       nodes.forEach(n => {
         n.vx += (width / 2 - n.x) * 0.01
         n.vy += (height / 2 - n.y) * 0.01
@@ -90,36 +98,122 @@ export function MeshGraph() {
         n.y += n.vy * 0.3
         n.vx *= 0.8
         n.vy *= 0.8
-        n.x = Math.max(30, Math.min(width - 30, n.x))
-        n.y = Math.max(20, Math.min(height - 20, n.y))
+        n.x = Math.max(40, Math.min(width - 40, n.x))
+        n.y = Math.max(25, Math.min(height - 25, n.y))
       })
     }
 
-    // Render
-    let html = ''
+    // Render using safe DOM methods (no innerHTML — prevents XSS from crafted SSIDs/vendor names)
+    const NS = 'http://www.w3.org/2000/svg'
+    while (svg.firstChild) svg.removeChild(svg.firstChild)
+
     edges.forEach(e => {
       const s = nodeMap[e.source]
       const t = nodeMap[e.target]
       if (!s || !t) return
-      const color = e.type === 'chain' ? 'var(--aegis-danger)' : 'var(--aegis-warning)'
-      html += `<line x1="${s.x}" y1="${s.y}" x2="${t.x}" y2="${t.y}" stroke="${color}" stroke-width="1.5" opacity="0.5"/>`
+      const line = document.createElementNS(NS, 'line')
+      line.setAttribute('x1', s.x); line.setAttribute('y1', s.y)
+      line.setAttribute('x2', t.x); line.setAttribute('y2', t.y)
+      line.setAttribute('stroke', e.type === 'chain' ? 'var(--aegis-danger)' : 'var(--aegis-warning)')
+      line.setAttribute('stroke-width', '1.5'); line.setAttribute('opacity', '0.5')
+      line.classList.add('mesh-edge')
+      line.dataset.src = e.source; line.dataset.tgt = e.target
+      svg.appendChild(line)
     })
     nodes.forEach(n => {
-      const short = n.id.length > 8 ? n.id.slice(-5) : n.id
-      html += `<circle cx="${n.x}" cy="${n.y}" r="8" fill="var(--aegis-accent)" stroke="var(--aegis-bg)" stroke-width="2"
-                style="cursor:pointer" data-bssid="${n.id}"/>`
-      html += `<text x="${n.x}" y="${n.y + 18}" text-anchor="middle" fill="var(--aegis-muted)" font-size="9">${short}</text>`
-    })
-    svg.innerHTML = html
+      const label = n.vendor && n.vendor !== 'Unknown' ? n.vendor : n.id
+      const shortLabel = label.length > 16 ? label.slice(0, 14) + '…' : label
 
-    // Click handler
+      const circle = document.createElementNS(NS, 'circle')
+      circle.setAttribute('cx', n.x); circle.setAttribute('cy', n.y); circle.setAttribute('r', '10')
+      circle.setAttribute('fill', 'var(--aegis-accent)'); circle.setAttribute('stroke', 'var(--aegis-bg)')
+      circle.setAttribute('stroke-width', '2'); circle.style.cursor = 'grab'
+      circle.classList.add('mesh-node'); circle.dataset.bssid = n.id
+      svg.appendChild(circle)
+
+      const text1 = document.createElementNS(NS, 'text')
+      text1.setAttribute('x', n.x); text1.setAttribute('y', n.y + 20)
+      text1.setAttribute('text-anchor', 'middle'); text1.setAttribute('fill', 'var(--aegis-muted)')
+      text1.setAttribute('font-size', '8'); text1.setAttribute('pointer-events', 'none')
+      text1.textContent = shortLabel  // safe: textContent never interprets HTML
+      svg.appendChild(text1)
+
+      const text2 = document.createElementNS(NS, 'text')
+      text2.setAttribute('x', n.x); text2.setAttribute('y', n.y + 29)
+      text2.setAttribute('text-anchor', 'middle'); text2.setAttribute('fill', 'var(--aegis-muted)')
+      text2.setAttribute('font-size', '7'); text2.setAttribute('opacity', '0.6')
+      text2.setAttribute('pointer-events', 'none')
+      text2.textContent = n.id  // safe: textContent
+      svg.appendChild(text2)
+    })
+
+    // Click to select device
     const clickHandler = (e) => {
       const bssid = e.target.getAttribute('data-bssid')
       if (bssid) selectDevice(bssid)
     }
     svg.addEventListener('click', clickHandler)
-    return () => svg.removeEventListener('click', clickHandler)
-  }, [meshStatus, selectDevice])
+
+    // Drag nodes
+    let dragNode = null
+    let dragOffsetX = 0
+    let dragOffsetY = 0
+
+    const onMouseDown = (e) => {
+      const el = e.target.closest('.mesh-node')
+      if (!el) return
+      dragNode = el
+      const rect = svg.getBoundingClientRect()
+      const svgX = (e.clientX - rect.left) / rect.width * width
+      const svgY = (e.clientY - rect.top) / rect.height * height
+      dragOffsetX = parseFloat(el.getAttribute('cx')) - svgX
+      dragOffsetY = parseFloat(el.getAttribute('cy')) - svgY
+      el.style.cursor = 'grabbing'
+      e.preventDefault()
+    }
+
+    const onMouseMove = (e) => {
+      if (!dragNode) return
+      const rect = svg.getBoundingClientRect()
+      const svgX = (e.clientX - rect.left) / rect.width * width
+      const svgY = (e.clientY - rect.top) / rect.height * height
+      const nx = Math.max(40, Math.min(width - 40, svgX + dragOffsetX))
+      const ny = Math.max(25, Math.min(height - 25, svgY + dragOffsetY))
+      const bssid = dragNode.getAttribute('data-bssid')
+
+      // Move node circle
+      dragNode.setAttribute('cx', nx)
+      dragNode.setAttribute('cy', ny)
+
+      // Move labels (next two siblings)
+      let sib = dragNode.nextElementSibling
+      if (sib && sib.tagName === 'text') { sib.setAttribute('x', nx); sib.setAttribute('y', ny + 20) }
+      sib = sib?.nextElementSibling
+      if (sib && sib.tagName === 'text') { sib.setAttribute('x', nx); sib.setAttribute('y', ny + 29) }
+
+      // Move connected edges
+      svg.querySelectorAll('.mesh-edge').forEach(line => {
+        if (line.getAttribute('data-src') === bssid) { line.setAttribute('x1', nx); line.setAttribute('y1', ny) }
+        if (line.getAttribute('data-tgt') === bssid) { line.setAttribute('x2', nx); line.setAttribute('y2', ny) }
+      })
+    }
+
+    const onMouseUp = () => {
+      if (dragNode) dragNode.style.cursor = 'grab'
+      dragNode = null
+    }
+
+    svg.addEventListener('mousedown', onMouseDown)
+    window.addEventListener('mousemove', onMouseMove)
+    window.addEventListener('mouseup', onMouseUp)
+
+    return () => {
+      svg.removeEventListener('click', clickHandler)
+      svg.removeEventListener('mousedown', onMouseDown)
+      window.removeEventListener('mousemove', onMouseMove)
+      window.removeEventListener('mouseup', onMouseUp)
+    }
+  }, [meshStatus, selectDevice, wifiDevices, bleDevices])
 
   return (
     <svg ref={svgRef} className="w-full h-full" style={{ background: 'var(--aegis-bg)' }} />

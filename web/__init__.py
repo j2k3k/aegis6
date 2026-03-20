@@ -3,8 +3,9 @@ Aegis-6 Web Application Factory
 Flask + Server-Sent Events for real-time dashboard updates.
 """
 import os
+import hmac
 import logging
-from flask import Flask
+from flask import Flask, request as flask_request, jsonify
 
 logger = logging.getLogger("aegis6.web")
 
@@ -17,6 +18,32 @@ def create_app() -> Flask:
     )
     app.config["JSON_SORT_KEYS"] = False
     app.config["SECRET_KEY"] = os.urandom(24)
+
+    # ── Optional API key authentication ──────────────────────────
+    # Set api_key in aegis6.yaml to require authentication.
+    # Without it, the API is open (suitable for localhost-only use).
+    from config import CONFIG
+    api_key = CONFIG.get("api_key", "")
+
+    if api_key:
+        @app.before_request
+        def check_api_key():
+            # Allow static assets and the dashboard itself without auth
+            if (flask_request.path == "/"
+                    or flask_request.path.startswith("/assets/")
+                    or flask_request.path.endswith(".css")
+                    or flask_request.path.endswith(".js")
+                    or flask_request.path.endswith(".png")
+                    or flask_request.path.endswith(".ico")):
+                return None
+            # SSE stream uses query param: /api/stream?key=...
+            key = (flask_request.headers.get("X-API-Key")
+                   or flask_request.args.get("key")
+                   or "")
+            if not hmac.compare_digest(key, api_key):
+                return jsonify({"error": "Unauthorized. Provide X-API-Key header."}), 401
+
+        logger.info("API key authentication enabled")
 
     # Register REST API routes
     from web.routes import register_routes

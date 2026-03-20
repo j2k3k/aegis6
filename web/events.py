@@ -66,8 +66,14 @@ def _broadcast(event: str, data):
 def register_sse(app):
     """Register the /api/stream SSE endpoint on the Flask app."""
 
+    MAX_SSE_CLIENTS = 50
+
     @app.route("/api/stream")
     def sse_stream():
+        with _clients_lock:
+            if len(_clients) >= MAX_SSE_CLIENTS:
+                from flask import jsonify as _jf
+                return _jf({"error": "Too many SSE connections"}), 429
         q = Queue(maxsize=100)
         with _clients_lock:
             _clients.append(q)
@@ -296,7 +302,7 @@ def _emit_ble():
 
 
 def _emit_alerts():
-    """Push recent alerts."""
+    """Push recent alerts with vendor names."""
     try:
         rows = db_read(
             "SELECT timestamp, bssid, anomaly_type, severity, details "
@@ -304,6 +310,7 @@ def _emit_alerts():
         )
         alerts = [{
             "timestamp": str(r[0]), "bssid": r[1],
+            "vendor": get_vendor(r[1]) if r[1] else "Unknown",
             "anomaly_type": r[2], "severity": r[3],
             "details": r[4],
         } for r in rows]

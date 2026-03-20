@@ -194,7 +194,6 @@ class AudioClicker:
         try:
             import simpleaudio as sa
             import struct
-            self._sa = sa
             # Generate a short 5ms click at 1000 Hz
             sample_rate = 22050
             duration = 0.005
@@ -202,16 +201,20 @@ class AudioClicker:
             samples = []
             for i in range(n_samples):
                 t = i / sample_rate
-                # Sine wave with exponential decay
                 val = int(16000 * math.sin(2 * math.pi * 1000 * t) * math.exp(-t * 200))
                 samples.append(struct.pack('<h', max(-32768, min(32767, val))))
             audio_data = b''.join(samples)
-            self._click_obj = sa.WaveObject(audio_data, 1, 2, sample_rate)
+            click = sa.WaveObject(audio_data, 1, 2, sample_rate)
+            # Only set state if everything succeeded
+            self._sa = sa
+            self._click_obj = click
             self.enabled = True
             logger.info("Hunt audio: simpleaudio loaded, click waveform ready")
         except ImportError:
             logger.info("Hunt audio: simpleaudio not installed (pip install simpleaudio)")
         except Exception as e:
+            self._sa = None
+            self._click_obj = None
             logger.warning(f"Hunt audio init failed: {e}")
 
     def update_interval(self, filtered_rssi: float):
@@ -756,5 +759,6 @@ def hunt_lost_checker():
         if hm and hm.active:
             hm.check_lost()
             # Keep audio ticking even between samples
-            if hm._audio.enabled:
-                hm._audio.tick()
+            with hm._lock:
+                if hm._audio.enabled:
+                    hm._audio.tick()

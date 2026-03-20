@@ -106,6 +106,7 @@ DEFAULTS = {
     # Web
     "web_host": "0.0.0.0",
     "web_port": 5000,
+    "api_key": "",              # set to require X-API-Key header on all API requests
 
     # Setup
     "setup_complete": False,

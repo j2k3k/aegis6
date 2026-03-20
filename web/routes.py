@@ -3,6 +3,7 @@ Aegis-6 Web API Routes
 All DB reads use read_only connections. All writes go through state.write_queue.
 """
 import os
+import re
 import csv
 import math
 import time
@@ -11,6 +12,25 @@ import logging
 import threading
 from datetime import datetime
 from flask import jsonify, request, send_file
+
+# ── Input validation helpers ──────────────────────────────────────
+_MAC_RE = re.compile(r'^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$')
+_IFACE_RE = re.compile(r'^[a-zA-Z0-9_-]{1,20}(mon)?$')
+
+
+def _valid_mac(mac: str) -> bool:
+    return bool(mac and _MAC_RE.match(mac))
+
+
+def _valid_iface(iface: str) -> bool:
+    return bool(iface and _IFACE_RE.match(iface))
+
+
+def _clamp_int(val, lo, hi, default=0) -> int:
+    try:
+        return max(lo, min(hi, int(val)))
+    except (TypeError, ValueError):
+        return default
 from config import CONFIG
 from state import state
 from database import get_read_connection, db_read
@@ -177,6 +197,7 @@ def register_routes(app):
 
     @app.route('/api/alerts')
     def api_alerts():
+        from oui import get_vendor
         con = get_read_connection()
         try:
             rows = con.execute(
@@ -185,6 +206,7 @@ def register_routes(app):
             ).fetchall()
             return jsonify([{
                 "timestamp": str(r[0]), "bssid": r[1],
+                "vendor": get_vendor(r[1]) if r[1] else "Unknown",
                 "anomaly_type": r[2], "severity": r[3], "details": r[4]
             } for r in rows])
         finally:
@@ -524,7 +546,7 @@ def register_routes(app):
             load_oui_database()
             return jsonify({"status": "ok", "message": f"Loaded {len(state.oui_db)} vendors"})
         except Exception as e:
-            return jsonify({"status": "error", "message": str(e)}), 500
+            return jsonify({"status": "error", "message": "Internal server error"}), 500
 
     # ── Report Generation ─────────────────────────────────────────
 
@@ -540,7 +562,7 @@ def register_routes(app):
             return jsonify({"status": "ok", "path": path})
         except Exception as e:
             logger.error(f"Report generation failed: {e}")
-            return jsonify({"error": str(e)}), 500
+            return jsonify({"error": "Report generation failed"}), 500
 
     @app.route('/api/reports')
     def api_list_reports():
@@ -555,7 +577,12 @@ def register_routes(app):
             return jsonify({"error": "No reports available"}), 404
         latest = reports[0]  # Already sorted newest-first
         reports_dir = os.path.abspath(CONFIG["reports_dir"])
-        filepath = os.path.join(reports_dir, latest["filename"])
+        safe_name = os.path.basename(latest["filename"])
+        filepath = os.path.join(reports_dir, safe_name)
+        if not os.path.abspath(filepath).startswith(reports_dir):
+            return jsonify({"error": "Invalid filename"}), 400
+        if not os.path.isfile(filepath) or os.path.islink(filepath):
+            return jsonify({"error": "File not found"}), 404
         return send_file(filepath, mimetype="text/html")
 
     # ── Actions (all writes via queue) ────────────────────────────
@@ -603,9 +630,11 @@ def register_routes(app):
 
     @app.route('/api/countermeasures/toggle', methods=['POST'])
     def toggle_countermeasures():
-        state.countermeasures_active = not state.countermeasures_active
-        logger.info(f"Countermeasures: {'ACTIVE' if state.countermeasures_active else 'INACTIVE'}")
-        return jsonify({"active": state.countermeasures_active})
+        with state.lock:
+            state.countermeasures_active = not state.countermeasures_active
+            active = state.countermeasures_active
+        logger.info(f"Countermeasures: {'ACTIVE' if active else 'INACTIVE'}")
+        return jsonify({"active": active})
 
     # ── PCAP ──────────────────────────────────────────────────────
 
@@ -662,8 +691,12 @@ def register_routes(app):
                 reverse=True
             )
             if pcaps:
+                safe_pcap = os.path.basename(pcaps[0])
+                pcap_path = os.path.join(pcap_dir, safe_pcap)
+                if not os.path.isfile(pcap_path) or os.path.islink(pcap_path):
+                    return jsonify({"error": "PCAP not accessible"}), 404
                 return send_file(
-                    os.path.join(pcap_dir, pcaps[0]),
+                    pcap_path,
                     as_attachment=True
                 )
         return jsonify({"error": "No captures available"}), 404
@@ -677,6 +710,8 @@ def register_routes(app):
     @app.route('/api/system/monitor/start', methods=['POST'])
     def api_monitor_start():
         iface = request.json.get('interface') if request.json else None
+        if iface and not _valid_iface(iface):
+            return jsonify({"error": "Invalid interface name"}), 400
         ok, msg = start_monitor_mode(iface)
         return jsonify({"status": "ok" if ok else "error", "message": msg}), 200 if ok else 400
 
@@ -688,6 +723,8 @@ def register_routes(app):
     @app.route('/api/system/ble/start', methods=['POST'])
     def api_ble_start():
         iface = request.json.get('interface') if request.json else None
+        if iface and not _valid_iface(iface):
+            return jsonify({"error": "Invalid interface name"}), 400
         ok, msg = start_ble(iface)
         return jsonify({"status": "ok" if ok else "error", "message": msg}), 200 if ok else 400
 
@@ -1278,7 +1315,7 @@ def register_routes(app):
         sched = getattr(state, 'channel_scheduler', None)
         if not sched:
             return jsonify({"error": "Channel scheduler not available"}), 503
-        n = int(request.args.get('n', 10))
+        n = _clamp_int(request.args.get('n', 10), 1, 100, 10)
         return jsonify(sched.get_priority_channels(n))
 
     # ── Zone Estimation + Geofencing ──────────────────────────────
@@ -1344,21 +1381,28 @@ def register_routes(app):
         data = request.get_json()
         if not data or 'mac' not in data:
             return jsonify({"error": "JSON body with 'mac' required"}), 400
+        mac = data['mac'].strip().lower()
+        if not _valid_mac(mac):
+            return jsonify({"error": "Invalid MAC address format"}), 400
+        channel = _clamp_int(data.get('channel', 0), 0, 233, 0)
+        device_type = data.get('device_type', 'WIFI')
+        if device_type not in ('WIFI', 'BLE'):
+            device_type = 'WIFI'
         from hunt_mode import HuntTarget, lock_channel
         target = HuntTarget(
-            mac=data['mac'].lower(),
-            channel=data.get('channel', 0),
-            device_type=data.get('device_type', 'WIFI'),
-            ssid=data.get('ssid', ''),
-            vendor=data.get('vendor', ''),
+            mac=mac,
+            channel=channel,
+            device_type=device_type,
+            ssid=str(data.get('ssid', ''))[:64],
+            vendor=str(data.get('vendor', ''))[:64],
             identity_id=data.get('identity_id'),
-            reason=data.get('reason', ''),
+            reason=str(data.get('reason', ''))[:128],
         )
-        # Lock channel if specified
         if target.channel and target.device_type == 'WIFI':
             iface = CONFIG.get("wifi_interface", "wlan1mon")
-            lock_channel(iface, target.channel)
-        result = hm.start_hunt(target, enable_audio=data.get('audio', True))
+            if _valid_iface(iface):
+                lock_channel(iface, target.channel)
+        result = hm.start_hunt(target, enable_audio=bool(data.get('audio', True)))
         return jsonify(result)
 
     @app.route('/api/hunt/stop', methods=['POST'])
@@ -1395,7 +1439,11 @@ def register_routes(app):
         data = request.get_json()
         if not data or 'angle' not in data:
             return jsonify({"error": "JSON body with 'angle' required"}), 400
-        hm.feed_bearing_sample(float(data['angle']))
+        try:
+            angle = float(data['angle']) % 360
+        except (TypeError, ValueError):
+            return jsonify({"error": "Invalid angle"}), 400
+        hm.feed_bearing_sample(angle)
         return jsonify({"status": "ok"})
 
     @app.route('/api/hunt/bearing/stop', methods=['POST'])
