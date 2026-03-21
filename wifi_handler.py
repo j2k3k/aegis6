@@ -3,6 +3,7 @@ Aegis-6 WiFi Packet Handler
 Processes all 802.11 frame types with rules engine integration.
 """
 
+import os
 import time
 import logging
 import subprocess
@@ -1433,37 +1434,249 @@ def _set_channel(iface: str, ch: int):
         pass
 
 
+def _ensure_monitor_mode(iface: str, is_6g: bool = False) -> tuple:
+    """
+    Check interface mode and attempt to set monitor mode if needed.
+    Returns (success: bool, message: str, diagnostics: dict).
+    """
+    diagnostics = {"interface": iface, "is_6g": is_6g}
+
+    # Check if interface exists
+    if not os.path.exists(f"/sys/class/net/{iface}"):
+        diagnostics["error"] = "interface_missing"
+        return False, f"{iface} does not exist (not plugged in or wrong name)", diagnostics
+
+    # Get current mode
+    try:
+        r = subprocess.run(
+            ["iw", "dev", iface, "info"], capture_output=True, text=True, timeout=5
+        )
+        diagnostics["iw_info"] = r.stdout.strip()
+        current_mode = "unknown"
+        for line in r.stdout.splitlines():
+            if "type" in line:
+                current_mode = line.strip().split()[-1]
+                break
+        diagnostics["current_mode"] = current_mode
+    except FileNotFoundError:
+        diagnostics["error"] = "iw_not_installed"
+        return False, "iw not found — install iw (pacman -S iw)", diagnostics
+    except subprocess.TimeoutExpired:
+        diagnostics["error"] = "iw_timeout"
+        return False, f"iw timed out querying {iface}", diagnostics
+
+    if current_mode == "monitor":
+        return True, f"{iface} already in monitor mode", diagnostics
+
+    # Get driver info for diagnostics
+    try:
+        driver_link = os.readlink(f"/sys/class/net/{iface}/device/driver")
+        diagnostics["driver"] = os.path.basename(driver_link)
+    except Exception:
+        diagnostics["driver"] = "unknown"
+
+    # Attempt to set monitor mode
+    logger.info(f"WiFi sniffer: {iface} is in {current_mode} mode — setting monitor mode")
+    try:
+        from hardware_detect import start_monitor_mode
+        success, msg = start_monitor_mode(iface=iface, is_6g=is_6g)
+        diagnostics["monitor_result"] = msg
+        if success:
+            return True, msg, diagnostics
+        else:
+            diagnostics["error"] = "monitor_mode_failed"
+            return False, msg, diagnostics
+    except Exception as e:
+        diagnostics["error"] = f"monitor_mode_exception: {e}"
+        return False, str(e), diagnostics
+
+
+def _dump_sniffer_diagnostics(iface: str, diagnostics: dict):
+    """Log detailed diagnostics when sniffer can't start."""
+    logger.error(f"WiFi sniffer cannot start on {iface} — diagnostics:")
+    for key, val in diagnostics.items():
+        if key == "iw_info":
+            continue  # too verbose for error log
+        logger.error(f"  {key}: {val}")
+
+    # Extra checks
+    try:
+        r = subprocess.run(["ip", "link", "show", iface],
+                           capture_output=True, text=True, timeout=5)
+        if r.returncode == 0:
+            logger.error(f"  ip_link: {r.stdout.strip()}")
+        else:
+            logger.error(f"  ip_link: {r.stderr.strip()}")
+    except Exception:
+        pass
+
+    # Check if interface is rfkill-blocked
+    try:
+        r = subprocess.run(["rfkill", "list", "wifi"],
+                           capture_output=True, text=True, timeout=5)
+        if "Soft blocked: yes" in r.stdout or "Hard blocked: yes" in r.stdout:
+            logger.error(f"  rfkill: WiFi is blocked! Run: rfkill unblock wifi")
+    except Exception:
+        pass
+
+
 def wifi_sniffer():
-    """Background thread: runs scapy.sniff on the primary WiFi interface."""
+    """
+    Background thread: ensures monitor mode then runs scapy.sniff.
+    Exponential backoff on failure, updates service_status for dashboard.
+    """
     iface = CONFIG["wifi_interface"]
     logger.info(f"WiFi sniffer started on {iface}")
 
+    MAX_RETRIES = 30          # ~5 minutes with backoff before giving up
+    BASE_DELAY = 2            # starting delay in seconds
+    MAX_DELAY = 30            # cap backoff at 30s
+    retry_count = 0
+
     while not state.shutdown.is_set():
+        # ── Ensure monitor mode before sniffing ──────────────────
+        success, msg, diag = _ensure_monitor_mode(iface)
+        if not success:
+            retry_count += 1
+            delay = min(BASE_DELAY * (2 ** min(retry_count - 1, 4)), MAX_DELAY)
+
+            if retry_count == 1:
+                # First failure — log full diagnostics
+                _dump_sniffer_diagnostics(iface, diag)
+            elif retry_count % 5 == 0:
+                # Periodic reminder
+                logger.warning(
+                    f"WiFi sniffer: {iface} still not ready after {retry_count} attempts — {msg}"
+                )
+
+            with state.lock:
+                state.service_status["WiFiSniffer"] = {
+                    "status": "waiting",
+                    "reason": msg,
+                    "retries": retry_count,
+                }
+
+            if retry_count >= MAX_RETRIES:
+                logger.error(
+                    f"WiFi sniffer: giving up on {iface} after {MAX_RETRIES} attempts. "
+                    f"Last error: {msg}. Use the System panel to configure manually."
+                )
+                with state.lock:
+                    state.service_status["WiFiSniffer"] = {
+                        "status": "failed",
+                        "reason": f"Could not enable monitor mode on {iface}: {msg}",
+                    }
+                return  # thread exits — thread monitor will report it as dead
+
+            state.shutdown.wait(delay)
+            continue
+
+        # ── Monitor mode confirmed — reset retry counter ─────────
+        if retry_count > 0:
+            logger.info(f"WiFi sniffer: {iface} ready after {retry_count} retries")
+        retry_count = 0
+        with state.lock:
+            state.service_status["WiFiSniffer"] = {"status": "running", "reason": ""}
+
+        # ── Sniff ────────────────────────────────────────────────
         try:
             scapy.sniff(
                 iface=iface, prn=packet_handler, store=0,
                 stop_filter=lambda _: state.shutdown.is_set(),
             )
         except OSError as e:
-            if "Network is down" in str(e) or "No such device" in str(e):
-                logger.warning(f"WiFi sniffer: {iface} not ready — retrying in 5s")
-                time.sleep(5)
+            err_str = str(e)
+            if "Network is down" in err_str or "No such device" in err_str:
+                logger.warning(f"WiFi sniffer: {iface} lost during capture — {e}")
+                with state.lock:
+                    state.service_status["WiFiSniffer"] = {
+                        "status": "waiting",
+                        "reason": f"Interface lost: {e}",
+                    }
+                retry_count += 1
+                state.shutdown.wait(BASE_DELAY)
             else:
-                logger.error(f"WiFi sniffer error: {e}")
-                time.sleep(2)
+                logger.error(f"WiFi sniffer OS error: {e}")
+                state.shutdown.wait(BASE_DELAY)
         except Exception as e:
             logger.error(f"WiFi sniffer error: {e}")
-            time.sleep(2)
+            state.shutdown.wait(BASE_DELAY)
 
 
 def wifi_sniffer_6g():
-    """Dedicated 6GHz sniffer for second adapter."""
+    """
+    Dedicated 6GHz sniffer for second adapter.
+    Same monitor-mode enforcement and retry logic as primary sniffer.
+    """
     iface = CONFIG.get("wifi_interface_6g")
     if not iface:
         return
     logger.info(f"6GHz sniffer started on {iface}")
-    scapy.sniff(iface=iface, prn=packet_handler, store=0,
-                stop_filter=lambda _: state.shutdown.is_set())
+
+    MAX_RETRIES = 20
+    BASE_DELAY = 2
+    MAX_DELAY = 30
+    retry_count = 0
+
+    while not state.shutdown.is_set():
+        success, msg, diag = _ensure_monitor_mode(iface, is_6g=True)
+        if not success:
+            retry_count += 1
+            delay = min(BASE_DELAY * (2 ** min(retry_count - 1, 4)), MAX_DELAY)
+
+            if retry_count == 1:
+                _dump_sniffer_diagnostics(iface, diag)
+
+            with state.lock:
+                state.service_status["WiFiSniffer6G"] = {
+                    "status": "waiting",
+                    "reason": msg,
+                    "retries": retry_count,
+                }
+
+            if retry_count >= MAX_RETRIES:
+                logger.error(
+                    f"6GHz sniffer: giving up on {iface} after {MAX_RETRIES} attempts. "
+                    f"Last error: {msg}."
+                )
+                with state.lock:
+                    state.service_status["WiFiSniffer6G"] = {
+                        "status": "failed",
+                        "reason": f"Could not enable monitor mode on {iface}: {msg}",
+                    }
+                return
+
+            state.shutdown.wait(delay)
+            continue
+
+        if retry_count > 0:
+            logger.info(f"6GHz sniffer: {iface} ready after {retry_count} retries")
+        retry_count = 0
+        with state.lock:
+            state.service_status["WiFiSniffer6G"] = {"status": "running", "reason": ""}
+
+        try:
+            scapy.sniff(
+                iface=iface, prn=packet_handler, store=0,
+                stop_filter=lambda _: state.shutdown.is_set(),
+            )
+        except OSError as e:
+            err_str = str(e)
+            if "Network is down" in err_str or "No such device" in err_str:
+                logger.warning(f"6GHz sniffer: {iface} lost during capture — {e}")
+                with state.lock:
+                    state.service_status["WiFiSniffer6G"] = {
+                        "status": "waiting",
+                        "reason": f"Interface lost: {e}",
+                    }
+                retry_count += 1
+                state.shutdown.wait(BASE_DELAY)
+            else:
+                logger.error(f"6GHz sniffer OS error: {e}")
+                state.shutdown.wait(BASE_DELAY)
+        except Exception as e:
+            logger.error(f"6GHz sniffer error: {e}")
+            state.shutdown.wait(BASE_DELAY)
 
 
 def channel_hopper_6g():

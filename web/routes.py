@@ -33,7 +33,7 @@ def _clamp_int(val, lo, hi, default=0) -> int:
         return default
 from config import CONFIG
 from state import state
-from database import get_read_connection, db_read
+from database import db_read
 from oui import get_vendor
 from risk_scoring import score_all_devices, get_top_risks
 from system_control import (
@@ -176,41 +176,33 @@ def register_routes(app):
 
     @app.route('/api/signals')
     def api_signals():
-        con = get_read_connection()
-        try:
-            rows = con.execute("""
-                SELECT timestamp, bssid, ssid, vendor, signal_dbm, dist_ft,
-                       jitter_ms, entropy, anomaly_type, lat, lon, channel,
-                       frequency, frame_type, he_capable, security, device_type
-                FROM signals ORDER BY timestamp DESC LIMIT 500
-            """).fetchall()
-            return jsonify([{
-                "timestamp": str(r[0]), "bssid": r[1], "ssid": r[2],
-                "vendor": r[3], "signal_dbm": r[4], "dist_ft": r[5],
-                "jitter_ms": r[6], "entropy": r[7], "anomaly_type": r[8],
-                "lat": r[9], "lon": r[10], "channel": r[11],
-                "frequency": r[12], "frame_type": r[13], "he_capable": r[14],
-                "security": r[15], "device_type": r[16]
-            } for r in rows])
-        finally:
-            con.close()
+        rows = db_read("""
+            SELECT timestamp, bssid, ssid, vendor, signal_dbm, dist_ft,
+                   jitter_ms, entropy, anomaly_type, lat, lon, channel,
+                   frequency, frame_type, he_capable, security, device_type
+            FROM signals ORDER BY timestamp DESC LIMIT 500
+        """)
+        return jsonify([{
+            "timestamp": str(r[0]), "bssid": r[1], "ssid": r[2],
+            "vendor": r[3], "signal_dbm": r[4], "dist_ft": r[5],
+            "jitter_ms": r[6], "entropy": r[7], "anomaly_type": r[8],
+            "lat": r[9], "lon": r[10], "channel": r[11],
+            "frequency": r[12], "frame_type": r[13], "he_capable": r[14],
+            "security": r[15], "device_type": r[16]
+        } for r in rows])
 
     @app.route('/api/alerts')
     def api_alerts():
         from oui import get_vendor
-        con = get_read_connection()
-        try:
-            rows = con.execute(
-                "SELECT timestamp, bssid, anomaly_type, severity, details "
-                "FROM alerts ORDER BY timestamp DESC LIMIT 100"
-            ).fetchall()
-            return jsonify([{
-                "timestamp": str(r[0]), "bssid": r[1],
-                "vendor": get_vendor(r[1]) if r[1] else "Unknown",
-                "anomaly_type": r[2], "severity": r[3], "details": r[4]
-            } for r in rows])
-        finally:
-            con.close()
+        rows = db_read(
+            "SELECT timestamp, bssid, anomaly_type, severity, details "
+            "FROM alerts ORDER BY timestamp DESC LIMIT 100"
+        )
+        return jsonify([{
+            "timestamp": str(r[0]), "bssid": r[1],
+            "vendor": get_vendor(r[1]) if r[1] else "Unknown",
+            "anomaly_type": r[2], "severity": r[3], "details": r[4]
+        } for r in rows])
 
     @app.route('/api/probes')
     def api_probes():
@@ -260,39 +252,31 @@ def register_routes(app):
                 for tp in list(state.gps_track)
             ])
         try:
-            con = get_read_connection()
-            try:
-                rows = con.execute(
-                    "SELECT timestamp, lat, lon, alt, speed, heading "
-                    "FROM gps_track ORDER BY timestamp DESC LIMIT 500"
-                ).fetchall()
-                return jsonify([
-                    {
-                        "lat": r[1], "lon": r[2], "alt": r[3],
-                        "speed": r[4], "heading": r[5],
-                        "timestamp": str(r[0]),
-                    }
-                    for r in reversed(rows)
-                ])
-            finally:
-                con.close()
+            rows = db_read(
+                "SELECT timestamp, lat, lon, alt, speed, heading "
+                "FROM gps_track ORDER BY timestamp DESC LIMIT 500"
+            )
+            return jsonify([
+                {
+                    "lat": r[1], "lon": r[2], "alt": r[3],
+                    "speed": r[4], "heading": r[5],
+                    "timestamp": str(r[0]),
+                }
+                for r in reversed(rows)
+            ])
         except Exception:
             return jsonify([])
 
     @app.route('/api/p2p_sessions')
     def api_p2p_sessions():
-        con = get_read_connection()
-        try:
-            rows = con.execute(
-                "SELECT timestamp, device_a, device_b, action_type, duration_sec "
-                "FROM p2p_sessions ORDER BY timestamp DESC LIMIT 50"
-            ).fetchall()
-            return jsonify([{
-                "timestamp": str(r[0]), "device_a": r[1], "device_b": r[2],
-                "action_type": r[3], "duration_sec": r[4]
-            } for r in rows])
-        finally:
-            con.close()
+        rows = db_read(
+            "SELECT timestamp, device_a, device_b, action_type, duration_sec "
+            "FROM p2p_sessions ORDER BY timestamp DESC LIMIT 50"
+        )
+        return jsonify([{
+            "timestamp": str(r[0]), "device_a": r[1], "device_b": r[2],
+            "action_type": r[3], "duration_sec": r[4]
+        } for r in rows])
 
     # ── Scoring & Risk ────────────────────────────────────────────
 
@@ -322,18 +306,14 @@ def register_routes(app):
 
     @app.route('/api/rules/hits')
     def api_rule_hits():
-        con = get_read_connection()
-        try:
-            rows = con.execute(
-                "SELECT timestamp, rule_id, rule_name, bssid, severity, details "
-                "FROM rule_hits ORDER BY timestamp DESC LIMIT 100"
-            ).fetchall()
-            return jsonify([{
-                "timestamp": str(r[0]), "rule_id": r[1], "rule_name": r[2],
-                "bssid": r[3], "severity": r[4], "details": r[5]
-            } for r in rows])
-        finally:
-            con.close()
+        rows = db_read(
+            "SELECT timestamp, rule_id, rule_name, bssid, severity, details "
+            "FROM rule_hits ORDER BY timestamp DESC LIMIT 100"
+        )
+        return jsonify([{
+            "timestamp": str(r[0]), "rule_id": r[1], "rule_name": r[2],
+            "bssid": r[3], "severity": r[4], "details": r[5]
+        } for r in rows])
 
     @app.route('/api/rules/reset_cooldowns', methods=['POST'])
     def api_reset_cooldowns():
@@ -657,14 +637,12 @@ def register_routes(app):
     @app.route('/api/export/csv')
     def export_csv():
         try:
-            con = get_read_connection()
-            result = con.execute("SELECT * FROM signals")
-            cols = result.columns if hasattr(result, 'columns') else [
+            cols = [
                 "timestamp", "bssid", "ssid", "vendor", "signal_dbm", "dist_ft",
                 "jitter_ms", "entropy", "anomaly_type", "lat", "lon", "channel",
                 "frequency", "frame_type", "he_capable", "security", "device_type",
             ]
-            rows = result.fetchall()
+            rows = db_read("SELECT * FROM signals")
             if not rows:
                 return jsonify({"error": "No signal data yet"}), 404
         except Exception as e:
