@@ -7,9 +7,18 @@ export const useSystemStore = create((set) => ({
   theme: localStorage.getItem('aegis-theme') || 'dark',
   operator: localStorage.getItem('aegis-operator') || '',
   systemTrayOpen: false,
+  systemTrayTab: null,
 
   setConnected: (v) => set({ connected: v }),
-  setStatus: (data) => set({ status: data }),
+  setStatus: (data) => {
+    // Auto-open setup wizard on first run
+    const state = useSystemStore.getState()
+    if (data && data.setup_complete === false && !state._setupPrompted) {
+      set({ status: data, systemTrayOpen: true, systemTrayTab: 'setup', _setupPrompted: true })
+      return
+    }
+    set({ status: data })
+  },
   setServices: (data) => set({ services: data }),
 
   setTheme: (t) => {

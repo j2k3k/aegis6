@@ -131,10 +131,11 @@ def start_web_server():
     start_emitter()
 
     # Use Waitress if available (production), else Flask dev server
+    # SSE holds one thread per connected client, so we need extra headroom
     try:
         from waitress import create_server
         logger.info(f"Dashboard (Waitress+SSE): http://{display_host}:{port}")
-        _web_server = create_server(app, host=host, port=port)
+        _web_server = create_server(app, host=host, port=port, threads=16)
         _web_server.run()
     except ImportError:
         logger.info(f"Dashboard (Flask+SSE): http://{display_host}:{port}")

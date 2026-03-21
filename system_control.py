@@ -169,6 +169,7 @@ def get_system_status():
         "pcap_active": getattr(state, "pcap_active", False),
 
         # ── Config info ──
+        "setup_complete": CONFIG.get("setup_complete", False),
         "wifi_interface": CONFIG.get("wifi_interface", ""),
         "wifi_interface_6g": CONFIG.get("wifi_interface_6g", ""),
 

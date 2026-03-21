@@ -29,7 +29,13 @@ export function SystemTray() {
   const [height, setHeight] = useState(280)
   const [poppedOut, setPoppedOut] = useState(false)
   const toggleSystemTray = useSystemStore(s => s.toggleSystemTray)
+  const systemTrayTab = useSystemStore(s => s.systemTrayTab)
   const dragging = useRef(false)
+
+  // Allow store to set the active tab (e.g. auto-open setup wizard)
+  useEffect(() => {
+    if (systemTrayTab) setActiveTab(systemTrayTab)
+  }, [systemTrayTab])
   const startY = useRef(0)
   const startH = useRef(0)
 

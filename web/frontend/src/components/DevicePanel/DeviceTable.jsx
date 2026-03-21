@@ -42,11 +42,16 @@ function SignalBars({ dbm }) {
 
 export function DeviceTable() {
   const getUnifiedDevices = useDeviceStore(s => s.getUnifiedDevices)
+  const wifiDevices = useDeviceStore(s => s.wifiDevices)
+  const bleDevices = useDeviceStore(s => s.bleDevices)
+  const riskScores = useDeviceStore(s => s.riskScores)
+  const searchQuery = useDeviceStore(s => s.searchQuery)
+  const activeFilters = useDeviceStore(s => s.activeFilters)
   const selectedBssid = useDeviceStore(s => s.selectedBssid)
   const selectDevice = useDeviceStore(s => s.selectDevice)
   const setSelectedMacFilter = useEventStore(s => s.setSelectedMacFilter)
 
-  const data = useMemo(() => getUnifiedDevices(), [getUnifiedDevices])
+  const data = useMemo(() => getUnifiedDevices(), [getUnifiedDevices, wifiDevices, bleDevices, riskScores, searchQuery, activeFilters])
 
   const handleRowClick = useCallback((bssid) => {
     if (selectedBssid === bssid) {

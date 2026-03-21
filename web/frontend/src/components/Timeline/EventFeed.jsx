@@ -4,7 +4,13 @@ import { EventCard } from './EventCard'
 
 export function EventFeed() {
   const getTimeline = useEventStore(s => s.getTimeline)
-  const items = useMemo(() => getTimeline(), [getTimeline])
+  const alerts = useEventStore(s => s.alerts)
+  const notes = useEventStore(s => s.notes)
+  const agentFindings = useEventStore(s => s.agentFindings)
+  const p2pSessions = useEventStore(s => s.p2pSessions)
+  const timelineFilter = useEventStore(s => s.timelineFilter)
+  const selectedMacFilter = useEventStore(s => s.selectedMacFilter)
+  const items = useMemo(() => getTimeline(), [getTimeline, alerts, notes, agentFindings, p2pSessions, timelineFilter, selectedMacFilter])
 
   if (items.length === 0) {
     return (

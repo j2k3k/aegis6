@@ -175,9 +175,14 @@ def _try_serial_gps() -> bool:
     working_baud = None
     for baud in baud_rates:
         try:
-            test_ser = serial.Serial(port, baud, timeout=3)
+            # 5s timeout: BU-353N and similar receivers can take 2-4s
+            # after port open before emitting NMEA sentences
+            test_ser = serial.Serial(port, baud, timeout=5)
+            # Flush stale buffer data from previous baud attempts
+            test_ser.reset_input_buffer()
+            time.sleep(0.5)  # let receiver settle after port open
             valid_count = 0
-            for _ in range(20):
+            for _ in range(30):
                 try:
                     raw = test_ser.readline()
                     line = raw.decode("ascii", errors="ignore").strip()
