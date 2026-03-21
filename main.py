@@ -125,6 +125,7 @@ def start_web_server():
 
     host = CONFIG.get("web_host", "0.0.0.0")
     port = CONFIG.get("web_port", 5000)
+    display_host = "127.0.0.1" if host == "0.0.0.0" else host
 
     # Start the SSE background emitter thread
     start_emitter()
@@ -132,11 +133,11 @@ def start_web_server():
     # Use Waitress if available (production), else Flask dev server
     try:
         from waitress import create_server
-        logger.info(f"Dashboard (Waitress+SSE): http://{host}:{port}")
+        logger.info(f"Dashboard (Waitress+SSE): http://{display_host}:{port}")
         _web_server = create_server(app, host=host, port=port)
         _web_server.run()
     except ImportError:
-        logger.info(f"Dashboard (Flask+SSE): http://{host}:{port}")
+        logger.info(f"Dashboard (Flask+SSE): http://{display_host}:{port}")
         app.run(host=host, port=port, debug=False, use_reloader=False, threaded=True)
 
 
@@ -662,7 +663,8 @@ def main():
     logger.info("-" * 60)
     host = CONFIG.get("web_host", "0.0.0.0")
     port = CONFIG.get("web_port", 5000)
-    logger.info(f"  Dashboard: http://{host}:{port}")
+    display_host = "127.0.0.1" if host == "0.0.0.0" else host
+    logger.info(f"  Dashboard: http://{display_host}:{port}")
     if CONFIG.get("setup_complete"):
         logger.info("  Use System panel to manage monitor mode")
     else:
