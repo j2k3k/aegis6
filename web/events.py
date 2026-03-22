@@ -224,6 +224,7 @@ def _emit_devices():
         now = time.time()
         devices = []
         muted_ouis = getattr(state, 'muted_ouis', set())
+        muted_ssids = getattr(state, 'muted_ssids', set())
         custom_names = getattr(state, 'custom_device_names', {})
         with state.lock:
             for bssid, dev in state.device_history.items():
@@ -232,6 +233,14 @@ def _emit_devices():
                 # Skip muted OUI prefixes
                 if normalize_oui_prefix(bssid) in muted_ouis:
                     continue
+                # Skip devices whose SSID is muted
+                if muted_ssids:
+                    dev_ssid = getattr(dev, 'last_ssid', '')
+                    dev_ssids = getattr(dev, 'ssids', set())
+                    if dev_ssid and dev_ssid in muted_ssids:
+                        continue
+                    if dev_ssids and dev_ssids & muted_ssids:
+                        continue
                 d = serialize_device(bssid, dev, now, state.authorized_devices)
                 d["vendor"] = d["vendor"] or get_vendor(bssid)
                 d["custom_name"] = custom_names.get(bssid.upper(), "")

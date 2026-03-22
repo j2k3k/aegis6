@@ -13,6 +13,7 @@ export function useSSE() {
   const setRiskScores = useDeviceStore(s => s.setRiskScores)
   const setAirsnitch = useDeviceStore(s => s.setAirsnitch)
   const setMeshStatus = useDeviceStore(s => s.setMeshStatus)
+  const fetchMutedSsids = useDeviceStore(s => s.fetchMutedSsids)
   const setAlerts = useEventStore(s => s.setAlerts)
   const setSignals = useEventStore(s => s.setSignals)
   const setProbes = useEventStore(s => s.setProbes)
@@ -51,6 +52,9 @@ export function useSSE() {
       )
     }
     fetchInitial()
+
+    // Fetch muted SSIDs for inline badges
+    fetchMutedSsids()
 
     // Then connect SSE for real-time updates
     function connect() {

@@ -661,15 +661,20 @@ def _eval_unassociated_data(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bo
             return False, ""
         first_data = state.data_only_devices.get(bssid, 0)
 
-    # Only fire if we've been watching for at least 30s (avoid false positives on startup)
+    min_age = CONFIG.get("unassociated_data_min_age", 60)
     age = time.time() - first_data
-    if age < 30:
+    if age < min_age:
+        return False, ""
+
+    # Require minimum frame count to avoid flagging devices seen only briefly
+    frame_count = getattr(dev, 'frame_count', 0)
+    if frame_count < 10:
         return False, ""
 
     vendor = ctx.get("vendor", "Unknown")
     he = ctx.get("he_capable", False)
     extra = " (WiFi 6)" if he else ""
-    return True, f"Data-only device{extra}: {vendor}, no AP association after {age:.0f}s"
+    return True, f"Data-only device{extra}: {vendor}, no AP association after {age:.0f}s ({frame_count} frames)"
 
 def _eval_distributed_burst(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
     """Check if device is part of a distributed burst pattern."""
@@ -723,9 +728,12 @@ def _eval_gtk_abuse(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]
         recent_count = sum(1 for t in rate_history if now - t < 5)
         older_count = sum(1 for t in rate_history if 5 <= now - t < 30)
         avg_rate = older_count / 5.0 if older_count > 0 else 2.0
+        multiplier = CONFIG.get("gtk_abuse_rate_multiplier", 3.0)
 
-        # Check for broadcast burst exceeding 3x baseline
-        if recent_count > max(avg_rate * 3, 15):
+        # Check for broadcast burst exceeding Nx baseline
+        # Floor of 30 prevents false positives from normal broadcast traffic
+        # (ARP, mDNS, DHCP can easily produce 15-20 broadcast frames in 5s)
+        if recent_count > max(avg_rate * multiplier, 30):
             sn_history = state.ap_broadcast_baseline.get(bssid)
             sn_gaps = 0
             if sn_history and len(sn_history) >= 2:
@@ -1041,7 +1049,7 @@ def _eval_mac_derand_cluster(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[b
     with state.lock:
         # Check if this MAC is part of a fingerprint cluster
         for cluster_id, members in state.mac_clusters.items():
-            if bssid in members and len(members) >= 3:
+            if bssid in members and len(members) >= 4:
                 # Also check IE fingerprint linkage
                 linked_fps = 0
                 for fp_hash, macs in state.ie_fingerprint_to_macs.items():
@@ -1487,8 +1495,8 @@ DEFAULT_RULES: List[Rule] = [
     Rule(
         id="UNASSOCIATED_DATA", name="Unassociated Data Device",
         description="Device sending data without associating to any known AP",
-        category=RuleCategory.ANOMALY, severity=Severity.HIGH,
-        cooldown_sec=120, score_points=20,
+        category=RuleCategory.ANOMALY, severity=Severity.MEDIUM,  # was HIGH — too noisy for clients
+        cooldown_sec=300, score_points=15,  # was 120s/20pts — one alert per 5min is enough
         evaluate=_eval_unassociated_data,
     ),
     # ── AirSnitch Client Isolation Bypass Detection ─────────────
@@ -1496,7 +1504,7 @@ DEFAULT_RULES: List[Rule] = [
         id="GTK_ABUSE", name="GTK Abuse (Client Isolation Bypass)",
         description="Attacker using GTK to inject broadcast frames bypassing AP client isolation",
         category=RuleCategory.ATTACK, severity=Severity.HIGH,
-        cooldown_sec=30, score_points=25,
+        cooldown_sec=120, score_points=25,  # was 30s — too spammy
         evaluate=_eval_gtk_abuse,
     ),
     Rule(

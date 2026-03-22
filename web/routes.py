@@ -133,10 +133,18 @@ def register_routes(app):
     def api_devices():
         now = time.time()
         devices = []
+        muted_ouis = getattr(state, 'muted_ouis', set())
+        muted_ssids = getattr(state, 'muted_ssids', set())
         with state.lock:
             for bssid, dev in state.device_history.items():
                 if bssid.startswith("deauth_"):
                     continue
+                if normalize_oui_prefix(bssid) in muted_ouis:
+                    continue
+                if muted_ssids:
+                    dev_ssid = getattr(dev, 'last_ssid', '')
+                    if dev_ssid and dev_ssid in muted_ssids:
+                        continue
                 d = serialize_device(bssid, dev, now, state.authorized_devices)
                 d["vendor"] = d["vendor"] or get_vendor(bssid)
                 devices.append(d)
@@ -807,6 +815,44 @@ def register_routes(app):
         muted = getattr(state, 'muted_ouis', set())
         muted.discard(prefix)
         return jsonify({"status": "unmuted", "prefix": prefix})
+
+    # ── SSID Muting ───────────────────────────────────────────
+
+    @app.route('/api/ssid/muted', methods=['GET'])
+    def api_ssid_muted():
+        """Return list of muted SSIDs."""
+        return jsonify(sorted(state.muted_ssids))
+
+    @app.route('/api/ssid/mute', methods=['POST'])
+    def api_ssid_mute():
+        """Mute an SSID (hide all devices broadcasting it)."""
+        data = request.get_json(silent=True) or {}
+        ssid = data.get('ssid', '').strip()
+        if not ssid:
+            return jsonify({"error": "ssid required"}), 400
+        state.muted_ssids.add(ssid)
+        # Also authorize all BSSIDs currently broadcasting this SSID
+        # so rules engine stops alerting on them
+        authorized_count = 0
+        with state.lock:
+            bssid_set = state.ssid_bssid_map.get(ssid, set())
+            for bssid, _sec in bssid_set:
+                if bssid not in state.authorized_devices:
+                    state.authorized_devices.add(bssid)
+                    authorized_count += 1
+        return jsonify({
+            "status": "muted", "ssid": ssid,
+            "muted_count": len(state.muted_ssids),
+            "authorized_bssids": authorized_count,
+        })
+
+    @app.route('/api/ssid/unmute', methods=['POST'])
+    def api_ssid_unmute():
+        """Unmute an SSID."""
+        data = request.get_json(silent=True) or {}
+        ssid = data.get('ssid', '').strip()
+        state.muted_ssids.discard(ssid)
+        return jsonify({"status": "unmuted", "ssid": ssid})
 
     # ── Custom Device Names ──────────────────────────────────
 

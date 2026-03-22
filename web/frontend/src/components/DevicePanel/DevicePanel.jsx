@@ -1,21 +1,31 @@
 import { useDeviceStore } from '../../stores/deviceStore'
 import { QuickFilters } from './QuickFilters'
 import { DeviceTable } from './DeviceTable'
+import { DeviceHistoryTable } from './DeviceHistoryTable'
 import { DeviceDetail } from './DeviceDetail'
 import { MeshGraph } from './MeshGraph'
 import { MapView } from './MapView'
 import { ResizableSection } from '../ResizableSection'
-import { useState } from 'react'
+import { useState, useCallback } from 'react'
 
 export function DevicePanel() {
   const panelCollapsed = useDeviceStore(s => s.panelCollapsed)
   const setPanelCollapsed = useDeviceStore(s => s.setPanelCollapsed)
   const wifiDevices = useDeviceStore(s => s.wifiDevices)
   const bleDevices = useDeviceStore(s => s.bleDevices)
+  const deviceHistory = useDeviceStore(s => s.deviceHistory)
   const selectedBssid = useDeviceStore(s => s.selectedBssid)
   const selectDevice = useDeviceStore(s => s.selectDevice)
+  const viewMode = useDeviceStore(s => s.viewMode)
+  const setViewMode = useDeviceStore(s => s.setViewMode)
+  const historySearchQuery = useDeviceStore(s => s.historySearchQuery)
+  const setHistorySearchQuery = useDeviceStore(s => s.setHistorySearchQuery)
   const [meshOpen, setMeshOpen] = useState(false)
   const [mapOpen, setMapOpen] = useState(false)
+
+  const handleTabSwitch = useCallback((mode) => {
+    setViewMode(mode)
+  }, [setViewMode])
 
   if (panelCollapsed) {
     return (
@@ -30,41 +40,97 @@ export function DevicePanel() {
     )
   }
 
-  const totalDevices = wifiDevices.length + bleDevices.length
+  const liveCount = wifiDevices.length + bleDevices.length
+  const historyCount = Object.keys(deviceHistory).length
 
   return (
     <div className="flex flex-col h-full" style={{ background: 'var(--aegis-bg2)' }}>
-      {/* Panel header */}
+      {/* Panel header with tabs */}
       <div className="flex items-center justify-between px-3 py-2 border-b shrink-0"
            style={{ borderColor: 'var(--aegis-border)' }}>
-        <div className="flex items-center gap-2">
-          <span className="font-semibold text-sm">Device Intelligence</span>
-          <span className="px-1.5 py-0.5 rounded text-[10px] font-medium"
-                style={{ background: 'var(--aegis-accent)', color: '#fff' }}>
-            {totalDevices}
-          </span>
+        <div className="flex items-center gap-1">
+          {/* Tab: Live */}
+          <button
+            onClick={() => handleTabSwitch('live')}
+            className="px-2.5 py-1 text-[11px] font-semibold rounded-t border-b-2 transition-colors"
+            style={{
+              color: viewMode === 'live' ? 'var(--aegis-text)' : 'var(--aegis-muted)',
+              borderColor: viewMode === 'live' ? 'var(--aegis-accent)' : 'transparent',
+              background: viewMode === 'live' ? 'var(--aegis-bg3)' : 'transparent',
+            }}>
+            Live
+            <span className="ml-1 px-1 py-0.5 rounded text-[9px] font-medium"
+                  style={{ background: 'var(--aegis-accent)', color: '#fff' }}>
+              {liveCount}
+            </span>
+          </button>
+          {/* Tab: All Devices (History) */}
+          <button
+            onClick={() => handleTabSwitch('history')}
+            className="px-2.5 py-1 text-[11px] font-semibold rounded-t border-b-2 transition-colors"
+            style={{
+              color: viewMode === 'history' ? 'var(--aegis-text)' : 'var(--aegis-muted)',
+              borderColor: viewMode === 'history' ? 'var(--aegis-accent)' : 'transparent',
+              background: viewMode === 'history' ? 'var(--aegis-bg3)' : 'transparent',
+            }}>
+            All Devices
+            <span className="ml-1 px-1 py-0.5 rounded text-[9px] font-medium"
+                  style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)', color: 'var(--aegis-muted)' }}>
+              {historyCount}
+            </span>
+          </button>
         </div>
       </div>
 
-      {/* Quick filters */}
-      <QuickFilters />
+      {/* Filters or History search */}
+      {viewMode === 'live' ? (
+        <QuickFilters />
+      ) : (
+        <div className="flex items-center gap-2 px-3 py-1.5 border-b shrink-0"
+             style={{ borderColor: 'var(--aegis-border)' }}>
+          <input
+            type="text"
+            value={historySearchQuery}
+            onChange={e => setHistorySearchQuery(e.target.value)}
+            placeholder="Search MAC, SSID, vendor..."
+            className="flex-1 px-2 py-1 rounded border text-[11px] outline-none"
+            style={{
+              background: 'var(--aegis-bg)',
+              borderColor: 'var(--aegis-border)',
+              color: 'var(--aegis-text)',
+            }}
+          />
+          {historySearchQuery && (
+            <button
+              onClick={() => setHistorySearchQuery('')}
+              className="text-[11px] px-1.5 py-0.5 rounded"
+              style={{ color: 'var(--aegis-muted)' }}>
+              Clear
+            </button>
+          )}
+        </div>
+      )}
 
-      {/* Device table - now gets full scroll area */}
+      {/* Device table - live or history */}
       <div className="flex-1 overflow-auto min-h-0">
-        <DeviceTable />
+        {viewMode === 'live' ? <DeviceTable /> : <DeviceHistoryTable />}
       </div>
 
-      {/* Mesh Graph (collapsible + resizable) */}
-      <ResizableSection title="Mesh Topology" open={meshOpen} onToggle={() => setMeshOpen(!meshOpen)}
-                        defaultHeight={200} minHeight={100} maxHeight={500}>
-        <MeshGraph />
-      </ResizableSection>
+      {/* Mesh Graph (collapsible + resizable) - only in live view */}
+      {viewMode === 'live' && (
+        <ResizableSection title="Mesh Topology" open={meshOpen} onToggle={() => setMeshOpen(!meshOpen)}
+                          defaultHeight={200} minHeight={100} maxHeight={500}>
+          <MeshGraph />
+        </ResizableSection>
+      )}
 
-      {/* Map View (collapsible + resizable) */}
-      <ResizableSection title="Map" open={mapOpen} onToggle={() => setMapOpen(!mapOpen)}
-                        defaultHeight={250} minHeight={120} maxHeight={600}>
-        <MapView />
-      </ResizableSection>
+      {/* Map View (collapsible + resizable) - only in live view */}
+      {viewMode === 'live' && (
+        <ResizableSection title="Map" open={mapOpen} onToggle={() => setMapOpen(!mapOpen)}
+                          defaultHeight={250} minHeight={120} maxHeight={600}>
+          <MapView />
+        </ResizableSection>
+      )}
 
       {/* Device detail drawer */}
       {selectedBssid && (

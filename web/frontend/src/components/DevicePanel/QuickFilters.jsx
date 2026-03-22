@@ -8,6 +8,7 @@ const FILTERS = [
   { key: 'hidden', label: 'Hidden SSID' },
   { key: 'new', label: 'New <5m' },
   { key: 'ble_rpa', label: 'BLE RPA' },
+  { key: 'muted', label: 'Muted' },
 ]
 
 export function QuickFilters() {

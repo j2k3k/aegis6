@@ -96,8 +96,9 @@ class GlobalState:
         # ── Mission ──────────────────────────────────────────────
         self.active_mission = None
 
-        # ── OUI muting & custom device names ─────────────────────
+        # ── OUI / SSID muting & custom device names ────────────────
         self.muted_ouis: Set[str] = set()
+        self.muted_ssids: Set[str] = set()      # SSIDs to hide from dashboard
         self.custom_device_names: Dict[str, str] = {}
 
         # ── GPS track log ────────────────────────────────────────
@@ -265,6 +266,25 @@ class GlobalState:
         Pushes to alert_queue, then fires registered callbacks
         (webhook, audio, etc.).
         """
+        # ── Startup grace period ──────────────────────────────
+        # Suppress non-CRITICAL alerts during first N seconds so the
+        # rules engine can build baselines before flooding the user.
+        grace_sec = CONFIG.get("startup_grace_period", 60)
+        if grace_sec > 0 and severity != "CRITICAL":
+            uptime = time.time() - self.start_time
+            if uptime < grace_sec:
+                return  # Silently suppress during grace period
+
+        # ── SSID-based alert suppression ──────────────────────
+        # Don't alert on devices belonging to muted SSIDs
+        if self.muted_ssids:
+            with self.lock:
+                dev = self.device_history.get(bssid)
+                if dev:
+                    dev_ssid = getattr(dev, 'last_ssid', '')
+                    if dev_ssid and dev_ssid in self.muted_ssids:
+                        return
+
         # ── Zone-based alert suppression ──────────────────────
         if self.zone_engine:
             try:

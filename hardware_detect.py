@@ -116,8 +116,8 @@ KNOWN_CHIPSETS = {
     },
     "iwlwifi": {
         "name": "Intel WiFi (built-in)",
-        "wifi6e": False,
-        "monitor": False,
+        "wifi6e": False,  # overridden by _supports_6ghz() dynamic check
+        "monitor": True,  # AX200/210/211 support monitor mode on Linux
         "note": "Internal card — usually can't do monitor mode",
     },
 }
@@ -842,12 +842,16 @@ def run_auto_setup() -> Dict:
         )
 
         # Dedicated 6GHz if we have a second WiFi 6E adapter
-        if len(wifi6e) >= 2:
-            sec = wifi6e[1]
+        # Include adapters that support 6GHz even if monitor flag is uncertain
+        all_6e = [a for a in adapters if a["wifi6e"] and a["interface"] != primary["interface"]]
+        if not all_6e and len(wifi6e) >= 2:
+            all_6e = [wifi6e[1]]
+        if all_6e:
+            sec = all_6e[0]
             CONFIG["wifi_interface_6g"] = sec["interface"]
             CONFIG["wifi_phy_6g"] = sec["phy"]
             CONFIG["enable_6g"] = True
-            changes.append(f"Dedicated 6GHz: {sec['interface']}")
+            changes.append(f"Dedicated 6GHz: {sec['interface']} ({sec.get('chipset_name', 'unknown')})")
 
     # ── GPS ──────────────────────────────────────────────────
     gps_info = detect_gps_device()

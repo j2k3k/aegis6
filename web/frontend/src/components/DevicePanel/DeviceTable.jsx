@@ -47,11 +47,16 @@ export function DeviceTable() {
   const riskScores = useDeviceStore(s => s.riskScores)
   const searchQuery = useDeviceStore(s => s.searchQuery)
   const activeFilters = useDeviceStore(s => s.activeFilters)
+  const authorizedBssids = useDeviceStore(s => s.authorizedBssids)
+  const mutedSsids = useDeviceStore(s => s.mutedSsids)
   const selectedBssid = useDeviceStore(s => s.selectedBssid)
   const selectDevice = useDeviceStore(s => s.selectDevice)
   const setSelectedMacFilter = useEventStore(s => s.setSelectedMacFilter)
 
-  const data = useMemo(() => getUnifiedDevices(), [getUnifiedDevices, wifiDevices, bleDevices, riskScores, searchQuery, activeFilters])
+  const data = useMemo(
+    () => getUnifiedDevices(),
+    [getUnifiedDevices, wifiDevices, bleDevices, riskScores, searchQuery, activeFilters, authorizedBssids, mutedSsids]
+  )
 
   const handleRowClick = useCallback((bssid) => {
     if (selectedBssid === bssid) {
@@ -109,7 +114,7 @@ export function DeviceTable() {
         const isHidden = !d.ssid || d.ssid === '<hidden>'
         return (
           <div className="flex items-center gap-1 truncate">
-            <span className={`truncate ${isHidden ? '' : ''}`}
+            <span className="truncate"
                   style={isHidden ? { color: 'var(--aegis-muted)', fontStyle: 'italic' } : {}}>
               {isHidden ? '<hidden>' : d.ssid}
             </span>
@@ -118,7 +123,14 @@ export function DeviceTable() {
                     style={{ background: 'var(--aegis-cyan)', color: '#fff' }}>6</span>
             )}
             {d.authorized && (
-              <span className="text-[10px] shrink-0" style={{ color: 'var(--aegis-success)' }} title="Authorized">✓</span>
+              <span className="px-0.5 rounded text-[8px] font-bold shrink-0"
+                    style={{ background: 'var(--aegis-success)', color: '#fff' }}
+                    title="Authorized">✓</span>
+            )}
+            {d.isMuted && (
+              <span className="px-0.5 rounded text-[8px] shrink-0"
+                    style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)', color: 'var(--aegis-muted)' }}
+                    title="SSID Muted">M</span>
             )}
           </div>
         )

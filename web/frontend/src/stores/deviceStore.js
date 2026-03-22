@@ -12,13 +12,152 @@ export const useDeviceStore = create((set, get) => ({
   activeFilters: new Set(),
   panelCollapsed: false,
 
-  setDevices: (data) => set({ wifiDevices: data }),
-  setBleDevices: (data) => set({ bleDevices: data }),
+  // --- NEW: History & management state ---
+  viewMode: 'live', // 'live' | 'history'
+  deviceHistory: {},  // BSSID → accumulated device record (never removed)
+  mutedSsids: new Set(),
+  authorizedBssids: new Set(),
+  historySearchQuery: '',
+  historySortField: 'last_seen',
+  historySortDesc: true,
+
+  setViewMode: (mode) => set({ viewMode: mode }),
+  setHistorySearchQuery: (q) => set({ historySearchQuery: q }),
+  setHistorySort: (field, desc) => set({ historySortField: field, historySortDesc: desc }),
+
+  setDevices: (data) => {
+    // Also merge into history
+    const history = { ...get().deviceHistory }
+    const authorizedBssids = new Set(get().authorizedBssids)
+    data.forEach(d => {
+      const key = d.bssid?.toUpperCase()
+      if (!key) return
+      const existing = history[key]
+      if (existing) {
+        history[key] = {
+          ...existing,
+          ...d,
+          bssid: key,
+          type: 'wifi',
+          first_seen: existing.first_seen || d.first_seen || Date.now() / 1000,
+          last_seen: d.last_seen || Date.now() / 1000,
+          frame_count: Math.max(existing.frame_count || 0, d.frame_count || 0),
+        }
+      } else {
+        history[key] = {
+          ...d,
+          bssid: key,
+          type: 'wifi',
+          first_seen: d.first_seen || Date.now() / 1000,
+          last_seen: d.last_seen || Date.now() / 1000,
+        }
+      }
+      if (d.authorized) authorizedBssids.add(key)
+    })
+    set({ wifiDevices: data, deviceHistory: history, authorizedBssids })
+  },
+
+  setBleDevices: (data) => {
+    const history = { ...get().deviceHistory }
+    data.forEach(d => {
+      const key = d.mac?.toUpperCase()
+      if (!key) return
+      const existing = history[key]
+      if (existing) {
+        history[key] = {
+          ...existing,
+          bssid: key,
+          ssid: d.name || existing.ssid || '',
+          vendor: d.vendor || existing.vendor || '',
+          signal_dbm: d.rssi,
+          type: 'ble',
+          is_rpa: d.is_rpa,
+          resolved_identity: d.resolved_identity,
+          last_seen: d.last_seen || Date.now() / 1000,
+          first_seen: existing.first_seen || Date.now() / 1000,
+        }
+      } else {
+        history[key] = {
+          bssid: key,
+          ssid: d.name || '',
+          vendor: d.vendor || '',
+          signal_dbm: d.rssi,
+          type: 'ble',
+          is_rpa: d.is_rpa,
+          resolved_identity: d.resolved_identity,
+          first_seen: Date.now() / 1000,
+          last_seen: d.last_seen || Date.now() / 1000,
+          channel: null,
+          security: '',
+          he_capable: false,
+          authorized: false,
+          age_sec: d.age_sec,
+        }
+      }
+    })
+    set({ bleDevices: data, deviceHistory: history })
+  },
+
   setRiskScores: (data) => set({ riskScores: data }),
   setAirsnitch: (data) => set({ airsnitch: data }),
   setMeshStatus: (data) => set({ meshStatus: data }),
   setSearchQuery: (q) => set({ searchQuery: q }),
   setPanelCollapsed: (v) => set({ panelCollapsed: v }),
+
+  // --- Muted SSIDs ---
+  setMutedSsids: (ssids) => set({ mutedSsids: new Set(ssids) }),
+
+  fetchMutedSsids: async () => {
+    try {
+      const res = await fetch('/api/ssid/muted')
+      if (res.ok) {
+        const data = await res.json()
+        set({ mutedSsids: new Set(data.muted || data) })
+      }
+    } catch (err) {
+      console.warn('[deviceStore] fetch muted SSIDs failed:', err.message)
+    }
+  },
+
+  toggleMuteSsid: async (ssid) => {
+    const { mutedSsids } = get()
+    const isMuted = mutedSsids.has(ssid)
+    try {
+      const res = await fetch(isMuted ? '/api/ssid/unmute' : '/api/ssid/mute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ssid }),
+      })
+      if (res.ok) {
+        const next = new Set(mutedSsids)
+        isMuted ? next.delete(ssid) : next.add(ssid)
+        set({ mutedSsids: next })
+      }
+    } catch (err) {
+      console.error('[deviceStore] toggle mute SSID failed:', err.message)
+    }
+  },
+
+  // --- Authorization ---
+  toggleAuthorize: async (bssid) => {
+    const { authorizedBssids } = get()
+    const isAuth = authorizedBssids.has(bssid?.toUpperCase())
+    try {
+      const res = await fetch('/api/authorize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bssid, authorized: !isAuth }),
+      })
+      if (res.ok) {
+        const next = new Set(authorizedBssids)
+        const key = bssid?.toUpperCase()
+        isAuth ? next.delete(key) : next.add(key)
+        set({ authorizedBssids: next })
+      }
+    } catch (err) {
+      console.error('[deviceStore] toggle authorize failed:', err.message)
+    }
+  },
 
   toggleFilter: (filter) => set((s) => {
     const next = new Set(s.activeFilters)
@@ -38,8 +177,51 @@ export const useDeviceStore = create((set, get) => ({
     }
   },
 
+  // --- History view ---
+  getHistoryDevices: () => {
+    const { deviceHistory, historySearchQuery, riskScores, historySortField, historySortDesc, authorizedBssids, mutedSsids } = get()
+    const riskMap = {}
+    riskScores.forEach(r => { riskMap[r.bssid?.toUpperCase()] = r })
+
+    let devices = Object.values(deviceHistory).map(d => ({
+      ...d,
+      risk: riskMap[d.bssid?.toUpperCase()]?.score ?? d.risk ?? 0,
+      riskLevel: riskMap[d.bssid?.toUpperCase()]?.level ?? 'normal',
+      authorized: authorizedBssids.has(d.bssid?.toUpperCase()) || d.authorized,
+      isMuted: d.ssid ? mutedSsids.has(d.ssid) : false,
+    }))
+
+    if (historySearchQuery) {
+      const q = historySearchQuery.toLowerCase()
+      devices = devices.filter(d =>
+        d.bssid?.toLowerCase().includes(q) ||
+        d.ssid?.toLowerCase().includes(q) ||
+        d.vendor?.toLowerCase().includes(q) ||
+        d.custom_name?.toLowerCase()?.includes(q)
+      )
+    }
+
+    // Stable sort: primary field + BSSID tiebreaker
+    devices.sort((a, b) => {
+      let cmp = 0
+      const fa = a[historySortField], fb = b[historySortField]
+      if (typeof fa === 'number' && typeof fb === 'number') {
+        cmp = fa - fb
+      } else if (typeof fa === 'string' && typeof fb === 'string') {
+        cmp = fa.localeCompare(fb)
+      } else {
+        cmp = (fa ?? 0) > (fb ?? 0) ? 1 : -1
+      }
+      if (cmp === 0) cmp = (a.bssid || '').localeCompare(b.bssid || '')
+      return historySortDesc ? -cmp : cmp
+    })
+
+    return devices
+  },
+
+  // --- Live view (original, with stability fix) ---
   getUnifiedDevices: () => {
-    const { wifiDevices, bleDevices, riskScores, searchQuery, activeFilters, airsnitch } = get()
+    const { wifiDevices, bleDevices, riskScores, searchQuery, activeFilters, airsnitch, authorizedBssids, mutedSsids } = get()
     const riskMap = {}
     riskScores.forEach(r => { riskMap[r.bssid?.toUpperCase()] = r })
 
@@ -61,6 +243,8 @@ export const useDeviceStore = create((set, get) => ({
         riskReasons: riskMap[key]?.reasons ?? [],
         snAnomalies: snMap[key]?.sn_anomalies ?? 0,
         rssiJumps: snMap[key]?.rssi_jumps ?? 0,
+        authorized: authorizedBssids.has(key) || d.authorized,
+        isMuted: d.ssid ? mutedSsids.has(d.ssid) : false,
       })
     })
 
@@ -86,6 +270,7 @@ export const useDeviceStore = create((set, get) => ({
         riskReasons: [],
         snAnomalies: 0,
         rssiJumps: 0,
+        isMuted: false,
       })
     })
 
@@ -98,6 +283,7 @@ export const useDeviceStore = create((set, get) => ({
         if (activeFilters.has('hidden') && d.ssid && d.ssid !== '<hidden>') return false
         if (activeFilters.has('new') && d.age_sec > 300) return false
         if (activeFilters.has('ble_rpa') && !d.is_rpa) return false
+        if (activeFilters.has('muted') && !d.isMuted) return false
         return true
       })
     }
@@ -112,8 +298,14 @@ export const useDeviceStore = create((set, get) => ({
       )
     }
 
-    // Sort by risk descending, then by age ascending
-    unified.sort((a, b) => b.risk - a.risk || a.age_sec - b.age_sec)
+    // Stable sort: risk desc → age asc → BSSID tiebreaker
+    unified.sort((a, b) => {
+      const riskCmp = b.risk - a.risk
+      if (riskCmp !== 0) return riskCmp
+      const ageCmp = (a.age_sec ?? 0) - (b.age_sec ?? 0)
+      if (ageCmp !== 0) return ageCmp
+      return (a.bssid || '').localeCompare(b.bssid || '')
+    })
 
     return unified
   },

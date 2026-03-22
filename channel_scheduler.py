@@ -55,9 +55,11 @@ class ChannelScheduler:
     ):
         self._channels = list(channels)
         self._exploration_weight = exploration_weight
-        self._base_dwell_ms = CONFIG.get("mab_base_dwell_ms", 100)
-        self._min_dwell_ms = CONFIG.get("mab_min_dwell_ms", 50)
-        self._max_dwell_ms = CONFIG.get("mab_max_dwell_ms", 500)
+        # Base dwell must exceed beacon interval (102.4ms) to reliably
+        # capture beacons — 250ms gives ~2 beacon opportunities per dwell.
+        self._base_dwell_ms = CONFIG.get("mab_base_dwell_ms", 250)
+        self._min_dwell_ms = CONFIG.get("mab_min_dwell_ms", 150)
+        self._max_dwell_ms = CONFIG.get("mab_max_dwell_ms", 800)
         self._state: Dict[int, dict] = {
             ch: _make_channel_state() for ch in channels
         }

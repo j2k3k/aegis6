@@ -59,9 +59,9 @@ DEFAULTS = {
 
     # Chain detection
     "correlation_window": 60,
-    "correlation_threshold": 0.7,
+    "correlation_threshold": 0.85,  # was 0.7 — too many false chains at lower values
     "distributed_burst_window": 5.0,
-    "distributed_burst_threshold": 50000,
+    "distributed_burst_threshold": 150000,  # was 50KB — too sensitive for normal traffic
     "p2p_session_timeout": 300,
 
     # Alert rate limiting
@@ -119,7 +119,7 @@ DEFAULTS = {
     
     # Discovery scan
     "discovery_scan_interval": 300,    # seconds between auto-scans
-    "discovery_scan_dwell_ms": 100,    # dwell per channel on auto-scan
+    "discovery_scan_dwell_ms": 200,    # dwell per channel on auto-scan (>102.4ms beacon interval)
 
     # Mesh visualization (optional add-on)
     "mesh_viz_enabled": True,
@@ -127,7 +127,8 @@ DEFAULTS = {
     # Mesh detection
     "rogue_mesh_score_threshold": 50,  # minimum score to trigger ROGUE_MESH
     "shared_probe_min_devices": 3,     # min devices probing same SSID to alert
-    "unassociated_data_min_age": 30,   # seconds before flagging unassociated device
+    "unassociated_data_min_age": 60,   # seconds before flagging unassociated device (was 30)
+    "startup_grace_period": 90,        # suppress non-CRITICAL alerts for N seconds after start
 
     # AirSnitch attack detection thresholds
     "broadcast_reflection_threshold": 10,   # max broadcast-dest frames/min before alert
