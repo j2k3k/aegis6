@@ -17,8 +17,10 @@ scapy>=2.5
 bleak>=0.21
 
 # ── GPS ──────────────────────────────────────────────────────
-gps>=3.19                # gpsd client library (Linux)
-pyserial>=3.5            # direct serial NMEA (GlobalSat BU-353N, u-blox, etc.)
+# NOTE: we do NOT use the python 'gps' module — it's broken on Python 3.9+
+# (passes removed 'encoding' kwarg to json.JSONDecoder). Instead we speak
+# the gpsd JSON protocol directly over TCP (zero dependencies).
+pyserial>=3.5            # direct serial NMEA fallback (GlobalSat BU-353N, u-blox, etc.)
 pynmea2>=1.18
 
 # ── AI Agent (optional) ─────────────────────────────────────

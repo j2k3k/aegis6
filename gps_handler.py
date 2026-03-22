@@ -1,12 +1,18 @@
 """
-Aegis-6 GPS Handler — polls gpsd, caches position, logs tracks.
-Falls back to direct serial NMEA parsing (e.g. GlobalSat BU-353N)
-if python-gps / gpsd is not available.
+Aegis-6 GPS Handler — polls gpsd via raw TCP JSON protocol, caches position,
+logs tracks. Falls back to direct serial NMEA parsing (e.g. GlobalSat BU-353N)
+if gpsd is not available.
 
-Install for gpsd:   pip install gps
-Install for serial:  pip install pyserial pynmea2
+NOTE: We do NOT use the python 'gps' module because it is broken on Python 3.9+
+(passes removed 'encoding' kwarg to json.JSONDecoder). Instead we speak the gpsd
+JSON protocol directly over TCP — it's simple and has zero dependencies.
+
+Install for serial fallback:  pip install pyserial pynmea2
 """
 
+import json
+import subprocess
+import socket
 import time
 import glob
 import logging
@@ -20,193 +26,12 @@ logger = logging.getLogger("aegis6.gps")
 # Common GPS receiver baud rates (tried in order)
 GPS_BAUD_RATES = [4800, 9600, 38400, 115200]
 
+# gpsd JSON protocol constants
+GPSD_HOST = "127.0.0.1"
+GPSD_PORT = 2947
+GPSD_WATCH_CMD = b'?WATCH={"enable":true,"json":true}\n'
+GPSD_CONTROL_SOCK = "/var/run/gpsd.sock"
 
-# ═══════════════════════════════════════════════════════════════════
-#  Primary: gpsd-based poller
-# ═══════════════════════════════════════════════════════════════════
-
-def _try_gpsd() -> bool:
-    """Poll gpsd for position data. Returns False if gpsd unavailable."""
-    try:
-        from gps import gps as gpsd_client, WATCH_ENABLE, WATCH_NEWSTYLE
-    except ImportError:
-        logger.debug("GPS: python gps module not installed (pip install gps)")
-        state.service_status["GPS"] = {"status": "degraded", "detail": "python gps module not installed"}
-        return False
-
-    session = None
-    last_track = 0.0
-    last_diag_log = 0.0
-    track_interval = CONFIG["gps_track_interval"]
-    connected = False
-    satellites_seen = 0
-    _reconnect_count = 0
-    _stop_iter_count = 0
-
-    while not state.shutdown.is_set():
-        try:
-            if session is None:
-                _reconnect_count += 1
-                if _reconnect_count <= 1:
-                    logger.info("GPS: connecting to gpsd...")
-                elif _reconnect_count % 15 == 0:
-                    logger.info(f"GPS: reconnecting to gpsd (attempt {_reconnect_count})...")
-                state.service_status["GPS"] = {"status": "waiting", "detail": "connecting to gpsd"}
-                session = gpsd_client(mode=WATCH_ENABLE | WATCH_NEWSTYLE)
-                if not connected:
-                    logger.info("GPS: connected to gpsd")
-                    connected = True
-                    _reconnect_count = 0
-                    _stop_iter_count = 0
-                    state.service_status["GPS"] = {"status": "running", "detail": "connected, waiting for fix"}
-
-            # Read next report — use read() if available (newer gps module),
-            # fall back to next() for older versions
-            if hasattr(session, 'read'):
-                # Newer gps module: read() returns 0 on success, -1 on error
-                if session.read() == -1:
-                    raise StopIteration("read() returned -1")
-                report = session.data
-            else:
-                report = session.next()
-
-            # Got data — reset StopIteration counter
-            _stop_iter_count = 0
-
-            # Ensure report is a dict
-            if not isinstance(report, dict):
-                # Some gps module versions return the session object itself
-                report = {
-                    "class": getattr(session, 'data', {}).get('class', ''),
-                } if hasattr(session, 'data') and isinstance(getattr(session, 'data', None), dict) else {}
-                if not report.get("class"):
-                    # Try reading attributes directly from session
-                    report = {}
-                    for attr in ('fix', 'data'):
-                        obj = getattr(session, attr, None)
-                        if isinstance(obj, dict) and obj.get("class"):
-                            report = obj
-                            break
-
-            report_class = report.get("class", "")
-
-            # Track satellite info from SKY reports
-            if report_class == "SKY":
-                sats = report.get("satellites", [])
-                satellites_seen = len(sats)
-                sats_used = sum(1 for s in sats if s.get("used", False))
-                logger.debug(f"GPS: {satellites_seen} satellites in view, {sats_used} used")
-                with state.lock:
-                    state.gps_cache["satellites_seen"] = satellites_seen
-                    state.gps_cache["satellites_used"] = sats_used
-                state.service_status["GPS"] = {
-                    "status": "running",
-                    "detail": f"{sats_used}/{satellites_seen} sats used" if satellites_seen else "waiting for satellites",
-                }
-
-            elif report_class == "TPV":
-                lat = report.get("lat", 0.0)
-                lon = report.get("lon", 0.0)
-                alt = report.get("alt", 0.0)
-                speed = report.get("speed", 0.0)
-                heading = report.get("track", 0.0)
-                mode = report.get("mode", 0)
-
-                with state.lock:
-                    state.gps_cache.update({
-                        "lat": lat, "lon": lon, "alt": alt,
-                        "speed": speed, "heading": heading,
-                        "mode": mode, "timestamp": time.time(),
-                    })
-
-                # Periodic diagnostic logging for no-fix condition
-                now = time.time()
-                if mode < 2 and (now - last_diag_log) >= 30:
-                    logger.info(f"GPS: no fix yet (mode={mode}, sats={satellites_seen}). "
-                                f"Ensure antenna has clear sky view.")
-                    state.service_status["GPS"] = {
-                        "status": "degraded",
-                        "detail": f"no fix (mode={mode}, {satellites_seen} sats visible)",
-                    }
-                    last_diag_log = now
-                elif mode >= 2:
-                    fix_type = "3D" if mode == 3 else "2D"
-                    state.service_status["GPS"] = {
-                        "status": "running",
-                        "detail": f"{fix_type} fix, {lat:.6f},{lon:.6f}",
-                    }
-
-                # Log track point periodically
-                if mode >= 2 and (now - last_track) >= track_interval:
-                    tp = GPSTrackPoint(
-                        timestamp=now, lat=lat, lon=lon,
-                        alt=alt, speed=speed, heading=heading,
-                    )
-                    queue_track(tp)
-                    state.gps_track.append(tp)
-                    last_track = now
-
-            elif report_class == "DEVICES":
-                devices = report.get("devices", [])
-                if devices:
-                    dev_paths = [d.get("path", "?") for d in devices]
-                    logger.info(f"GPS: gpsd devices: {', '.join(dev_paths)}")
-                else:
-                    logger.warning("GPS: gpsd reports no devices attached")
-                    state.service_status["GPS"] = {
-                        "status": "degraded",
-                        "detail": "gpsd running but no GPS devices attached",
-                    }
-
-        except StopIteration:
-            _stop_iter_count += 1
-            if _stop_iter_count == 1:
-                logger.warning("GPS: gpsd session ended (StopIteration) — will retry")
-            elif _stop_iter_count % 30 == 0:
-                logger.warning(f"GPS: gpsd StopIteration x{_stop_iter_count} — "
-                               f"check: gpsd running? GPS device attached? "
-                               f"Try: gpsmon or cgps to verify gpsd data flow")
-            session = None
-            state.service_status["GPS"] = {
-                "status": "degraded",
-                "detail": f"gpsd not streaming data (retry {_stop_iter_count})",
-            }
-            # Backoff: 2s initially, up to 10s
-            time.sleep(min(2 + _stop_iter_count * 0.5, 10))
-        except ConnectionRefusedError:
-            logger.warning("GPS: gpsd connection refused — is gpsd running?")
-            state.service_status["GPS"] = {"status": "failed", "detail": "gpsd connection refused"}
-            return False
-        except OSError as e:
-            # Covers socket.error, ConnectionError, etc.
-            logger.warning(f"GPS: gpsd connection error: {e}")
-            session = None
-            if not connected:
-                state.service_status["GPS"] = {"status": "failed", "detail": f"gpsd: {e}"}
-                return False  # Never connected — fall back to serial
-            state.service_status["GPS"] = {"status": "degraded", "detail": f"reconnecting: {e}"}
-            time.sleep(5)     # Was connected, lost it — retry
-        except Exception as e:
-            err_str = str(e)
-            logger.warning(f"GPS: gpsd error: {type(e).__name__}: {err_str}")
-            session = None
-            # If we've never successfully connected, give up and try serial
-            if not connected:
-                if "Connection refused" in err_str or "No route" in err_str:
-                    state.service_status["GPS"] = {"status": "failed", "detail": err_str[:100]}
-                    return False
-                # Give gpsd a few seconds to start up
-                time.sleep(3)
-                state.service_status["GPS"] = {"status": "failed", "detail": err_str[:100]}
-                return False
-            time.sleep(2)
-
-    return True
-
-
-# ═══════════════════════════════════════════════════════════════════
-#  Fallback: direct serial NMEA (BU-353N, u-blox, etc.)
-# ═══════════════════════════════════════════════════════════════════
 
 def _find_gps_port() -> str:
     """Auto-detect GPS serial port."""
@@ -230,6 +55,280 @@ def _find_gps_port() -> str:
     )
     return candidates[0] if candidates else ""
 
+
+def _auto_add_device_to_gpsd() -> bool:
+    """Detect a GPS serial device and tell gpsd about it via gpsdctl / control socket.
+    Returns True if a device was successfully added."""
+    port = _find_gps_port()
+    if not port:
+        logger.info("GPS: no serial GPS device found to add to gpsd")
+        return False
+
+    logger.info(f"GPS: gpsd has no devices — auto-adding {port}")
+
+    # Method 1: gpsdctl (preferred)
+    try:
+        r = subprocess.run(
+            ["gpsdctl", "add", port],
+            capture_output=True, text=True, timeout=5,
+        )
+        if r.returncode == 0:
+            logger.info(f"GPS: added {port} to gpsd via gpsdctl")
+            return True
+        logger.debug(f"GPS: gpsdctl failed: {r.stderr.strip()}")
+    except FileNotFoundError:
+        logger.debug("GPS: gpsdctl not found")
+    except Exception as e:
+        logger.debug(f"GPS: gpsdctl error: {e}")
+
+    # Method 2: send ADD command to gpsd control socket
+    try:
+        ctrl = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        ctrl.settimeout(3)
+        ctrl.connect(GPSD_CONTROL_SOCK)
+        ctrl.sendall(f"+{port}\n".encode())
+        resp = ctrl.recv(256)
+        ctrl.close()
+        logger.info(f"GPS: added {port} to gpsd via control socket (resp: {resp.decode(errors='replace').strip()})")
+        return True
+    except FileNotFoundError:
+        logger.debug(f"GPS: control socket {GPSD_CONTROL_SOCK} not found")
+    except Exception as e:
+        logger.debug(f"GPS: control socket error: {e}")
+
+    # Method 3: restart gpsd with the device
+    try:
+        # Try to add device by restarting gpsd with it
+        subprocess.run(["systemctl", "stop", "gpsd"], capture_output=True, timeout=5)
+        time.sleep(0.5)
+        subprocess.run(
+            ["gpsd", port, "-F", GPSD_CONTROL_SOCK],
+            capture_output=True, timeout=5,
+        )
+        logger.info(f"GPS: restarted gpsd with {port}")
+        time.sleep(1)  # let gpsd initialize
+        return True
+    except Exception as e:
+        logger.debug(f"GPS: gpsd restart failed: {e}")
+
+    logger.warning(f"GPS: found device {port} but could not add it to gpsd. "
+                   f"Try manually: sudo gpsd {port} -F {GPSD_CONTROL_SOCK}")
+    return False
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  Primary: gpsd via raw TCP JSON protocol (no 'gps' module needed)
+# ═══════════════════════════════════════════════════════════════════
+
+def _try_gpsd() -> bool:
+    """Poll gpsd for position data using raw TCP JSON protocol.
+    Returns False if gpsd is unavailable so caller can fall back to serial."""
+    sock = None
+    buf = b""
+    last_track = 0.0
+    last_diag_log = 0.0
+    track_interval = CONFIG["gps_track_interval"]
+    connected = False
+    satellites_seen = 0
+    _reconnect_count = 0
+    _last_auto_add_attempt = 0.0  # cooldown for _auto_add_device_to_gpsd
+
+    def _connect():
+        nonlocal sock, buf, connected, _reconnect_count
+        _reconnect_count += 1
+        if _reconnect_count <= 1:
+            logger.info("GPS: connecting to gpsd (raw TCP)...")
+        elif _reconnect_count % 15 == 0:
+            logger.info(f"GPS: reconnecting to gpsd (attempt {_reconnect_count})...")
+        state.service_status["GPS"] = {"status": "waiting", "detail": "connecting to gpsd"}
+
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.settimeout(5.0)
+        s.connect((GPSD_HOST, GPSD_PORT))
+        # Read the version banner
+        s.recv(4096)
+        # Enable JSON watch mode
+        s.sendall(GPSD_WATCH_CMD)
+        s.settimeout(10.0)  # read timeout for ongoing data
+        buf = b""
+        sock = s
+        if not connected:
+            logger.info("GPS: connected to gpsd (raw TCP JSON)")
+            connected = True
+            _reconnect_count = 0
+            state.service_status["GPS"] = {"status": "running", "detail": "connected, waiting for fix"}
+
+    while not state.shutdown.is_set():
+        try:
+            if sock is None:
+                _connect()
+
+            # Read data from gpsd
+            chunk = sock.recv(4096)
+            if not chunk:
+                # Connection closed
+                logger.warning("GPS: gpsd closed connection")
+                sock.close()
+                sock = None
+                time.sleep(2)
+                continue
+
+            buf += chunk
+
+            # Process complete JSON lines
+            while b"\n" in buf:
+                line, buf = buf.split(b"\n", 1)
+                line = line.strip()
+                if not line:
+                    continue
+
+                try:
+                    report = json.loads(line.decode("utf-8", errors="replace"))
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    continue
+
+                if not isinstance(report, dict):
+                    continue
+
+                report_class = report.get("class", "")
+
+                # Track satellite info from SKY reports
+                if report_class == "SKY":
+                    sats = report.get("satellites", [])
+                    satellites_seen = len(sats)
+                    sats_used = sum(1 for s in sats if s.get("used", False))
+                    logger.debug(f"GPS: {satellites_seen} satellites in view, {sats_used} used")
+                    with state.lock:
+                        state.gps_cache["satellites_seen"] = satellites_seen
+                        state.gps_cache["satellites_used"] = sats_used
+                    state.service_status["GPS"] = {
+                        "status": "running",
+                        "detail": f"{sats_used}/{satellites_seen} sats used" if satellites_seen else "waiting for satellites",
+                    }
+
+                elif report_class == "TPV":
+                    lat = report.get("lat", 0.0)
+                    lon = report.get("lon", 0.0)
+                    alt = report.get("alt", report.get("altHAE", 0.0))
+                    speed = report.get("speed", 0.0)
+                    heading = report.get("track", 0.0)
+                    mode = report.get("mode", 0)
+
+                    with state.lock:
+                        state.gps_cache.update({
+                            "lat": lat, "lon": lon, "alt": alt,
+                            "speed": speed, "heading": heading,
+                            "mode": mode, "timestamp": time.time(),
+                        })
+
+                    now = time.time()
+                    if mode < 2 and (now - last_diag_log) >= 30:
+                        logger.info(f"GPS: no fix yet (mode={mode}, sats={satellites_seen}). "
+                                    f"Ensure antenna has clear sky view.")
+                        state.service_status["GPS"] = {
+                            "status": "degraded",
+                            "detail": f"no fix (mode={mode}, {satellites_seen} sats visible)",
+                        }
+                        last_diag_log = now
+                    elif mode >= 2:
+                        fix_type = "3D" if mode == 3 else "2D"
+                        state.service_status["GPS"] = {
+                            "status": "running",
+                            "detail": f"{fix_type} fix, {lat:.6f},{lon:.6f}",
+                        }
+
+                    # Log track point periodically
+                    if mode >= 2 and (now - last_track) >= track_interval:
+                        tp = GPSTrackPoint(
+                            timestamp=now, lat=lat, lon=lon,
+                            alt=alt, speed=speed, heading=heading,
+                        )
+                        queue_track(tp)
+                        state.gps_track.append(tp)
+                        last_track = now
+
+                elif report_class == "DEVICES":
+                    devices = report.get("devices", [])
+                    if devices:
+                        dev_paths = [d.get("path", "?") for d in devices]
+                        logger.info(f"GPS: gpsd devices: {', '.join(dev_paths)}")
+                    else:
+                        now_ts = time.time()
+                        # Cooldown: only try auto-add every 30s to avoid spamming
+                        if (now_ts - _last_auto_add_attempt) >= 30:
+                            _last_auto_add_attempt = now_ts
+                            logger.warning("GPS: gpsd reports no devices — auto-detecting...")
+                            state.service_status["GPS"] = {
+                                "status": "degraded",
+                                "detail": "gpsd has no devices — auto-detecting",
+                            }
+                            added = _auto_add_device_to_gpsd()
+                            if added:
+                                # Method 3 restarts gpsd, killing our socket —
+                                # close it so the main loop reconnects cleanly
+                                try:
+                                    sock.close()
+                                except Exception:
+                                    pass
+                                sock = None
+                                buf = b""
+                                time.sleep(2)  # give gpsd time to initialize
+                            else:
+                                state.service_status["GPS"] = {
+                                    "status": "degraded",
+                                    "detail": "no GPS device found — connect a USB GPS receiver",
+                                }
+
+        except ConnectionRefusedError:
+            if not connected:
+                logger.info("GPS: gpsd not running (connection refused) — will try serial")
+                state.service_status["GPS"] = {"status": "failed", "detail": "gpsd not running"}
+                return False
+            logger.warning("GPS: gpsd connection refused — retrying")
+            sock = None
+            time.sleep(5)
+        except socket.timeout:
+            # No data in 10s — gpsd might be idle (no GPS device), keep trying
+            continue
+        except OSError as e:
+            if sock:
+                try:
+                    sock.close()
+                except Exception:
+                    pass
+                sock = None
+            if not connected:
+                logger.info(f"GPS: gpsd connection failed ({e}) — will try serial")
+                state.service_status["GPS"] = {"status": "failed", "detail": f"gpsd: {e}"}
+                return False
+            logger.warning(f"GPS: gpsd connection error: {e} — reconnecting")
+            state.service_status["GPS"] = {"status": "degraded", "detail": f"reconnecting: {e}"}
+            time.sleep(5)
+        except Exception as e:
+            logger.warning(f"GPS: gpsd error: {type(e).__name__}: {e}")
+            if sock:
+                try:
+                    sock.close()
+                except Exception:
+                    pass
+                sock = None
+            if not connected:
+                state.service_status["GPS"] = {"status": "failed", "detail": str(e)[:100]}
+                return False
+            time.sleep(2)
+
+    # Clean up on shutdown
+    if sock:
+        try:
+            sock.close()
+        except Exception:
+            pass
+    return True
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  Fallback: direct serial NMEA (BU-353N, u-blox, etc.)
+# ═══════════════════════════════════════════════════════════════════
 
 def _try_serial_gps() -> bool:
     """
