@@ -874,6 +874,30 @@ def handle_data_frame(pkt):
                 dst.lower() != "ff:ff:ff:ff:ff:ff"):
             _track_potential_gateway(addr3, dst)
 
+    # ── Track ALL source MACs in device_history (data frames) ────
+    # Beacons populate APs; data frames populate clients/stations.
+    # Without this, data-only devices never appear in the dashboard list.
+    if src and src != "ff:ff:ff:ff:ff:ff":
+        with state.lock:
+            if src in state.device_history:
+                dev = state.device_history[src]
+                dev.last_seen = timestamp
+                dev.frame_count += 1
+                dev.signals.append(signal_dbm)
+                if hasattr(dev, 'times'):
+                    dev.times.append(timestamp)
+            else:
+                dev = DeviceState(
+                    first_seen=timestamp, last_seen=timestamp,
+                )
+                dev.times.append(timestamp)
+                dev.signals.append(signal_dbm)
+                dev.frame_count = 1
+                dev.vendor = get_vendor(src)
+                dev.device_type = "WIFI"
+                dev.last_ssid = ""
+                state.device_history[src] = dev
+
     # #4: Track unassociated data devices
     if src and src != "ff:ff:ff:ff:ff:ff":
         with state.lock:
@@ -1495,6 +1519,11 @@ def _ensure_monitor_mode(iface: str, is_6g: bool = False) -> tuple:
                 return False, f"{iface} is hardware rfkill blocked (check physical switch)", diagnostics
         except Exception as e:
             logger.debug(f"rfkill check failed: {e}")
+        # Mark monitor mode active in state so dashboard reflects reality
+        if is_6g:
+            state.monitor_mode_6g_active = True
+        else:
+            state.monitor_mode_active = True
         return True, f"{iface} already in monitor mode", diagnostics
 
     # Get driver info for diagnostics

@@ -154,9 +154,11 @@ def _try_gpsd() -> bool:
         sock = s
         if not connected:
             logger.info("GPS: connected to gpsd (raw TCP JSON)")
-            connected = True
-            _reconnect_count = 0
-            state.service_status["GPS"] = {"status": "running", "detail": "connected, waiting for fix"}
+        else:
+            logger.info("GPS: reconnected to gpsd")
+        connected = True
+        _reconnect_count = 0
+        state.service_status["GPS"] = {"status": "running", "detail": "connected, waiting for fix"}
 
     while not state.shutdown.is_set():
         try:
