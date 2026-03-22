@@ -1,12 +1,12 @@
 @import "tailwindcss";
 
 :root {
-  --aegis-bg: #0a0a0f;
-  --aegis-bg2: #12121a;
-  --aegis-bg3: #1a1a26;
-  --aegis-border: #2a2a3a;
-  --aegis-text: #e0e0e8;
-  --aegis-muted: #808090;
+  --aegis-bg: #0b0b12;
+  --aegis-bg2: #131320;
+  --aegis-bg3: #1c1c2e;
+  --aegis-border: #2e2e42;
+  --aegis-text: #e4e4ec;
+  --aegis-muted: #8888a0;
   --aegis-accent: #6366f1;
   --aegis-danger: #ef4444;
   --aegis-warning: #f59e0b;
@@ -14,6 +14,21 @@
   --aegis-info: #3b82f6;
   --aegis-purple: #8b5cf6;
   --aegis-cyan: #06b6d4;
+
+  /* Typographic scale */
+  --aegis-font-xs: 9px;
+  --aegis-font-sm: 10px;
+  --aegis-font-base: 11px;
+  --aegis-font-md: 12px;
+  --aegis-font-lg: 14px;
+
+  /* Risk severity ramp */
+  --aegis-risk-low: #10b981;
+  --aegis-risk-med-low: #84cc16;
+  --aegis-risk-med: #f59e0b;
+  --aegis-risk-med-high: #f97316;
+  --aegis-risk-high: #ef4444;
+  --aegis-risk-critical: #dc2626;
 }
 
 [data-theme="light"] {
@@ -23,6 +38,12 @@
   --aegis-border: #d0d0da;
   --aegis-text: #1a1a2e;
   --aegis-muted: #606070;
+  --aegis-risk-low: #059669;
+  --aegis-risk-med-low: #65a30d;
+  --aegis-risk-med: #d97706;
+  --aegis-risk-med-high: #ea580c;
+  --aegis-risk-high: #dc2626;
+  --aegis-risk-critical: #b91c1c;
 }
 
 body {
@@ -78,6 +99,43 @@ body {
     transform: translateX(0);
     opacity: 1;
   }
+}
+
+/* Fade-in animation for context menus */
+@keyframes fadeIn {
+  from { opacity: 0; transform: scale(0.95); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+/* Status indicator pulse */
+@keyframes statusPulse {
+  0%, 100% { opacity: 1; box-shadow: 0 0 4px currentColor; }
+  50% { opacity: 0.7; box-shadow: 0 0 8px currentColor; }
+}
+
+/* Skeleton loading shimmer */
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+.skeleton {
+  background: linear-gradient(90deg, var(--aegis-bg3) 25%, var(--aegis-border) 50%, var(--aegis-bg3) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.5s ease-in-out infinite;
+  border-radius: 4px;
+}
+
+/* Focus-visible for keyboard navigation */
+*:focus-visible {
+  outline: 2px solid var(--aegis-accent);
+  outline-offset: 1px;
+}
+
+/* Active row highlight for device list keyboard nav */
+.device-row-active {
+  background: var(--aegis-bg3) !important;
+  outline: 1px solid var(--aegis-accent);
+  outline-offset: -1px;
 }
 
 /* Responsive: stack panels vertically on narrow screens */

@@ -390,6 +390,20 @@ def db_batch_writer():
                         "DELETE FROM device_identities WHERE identity_id = ?",
                         [data["identity_id"]]
                     )
+                elif wtype == "retention_prune":
+                    hours = data.get("retention_hours", 24)
+                    try:
+                        con.execute(
+                            "DELETE FROM signals WHERE timestamp < "
+                            f"CURRENT_TIMESTAMP - INTERVAL '{int(hours)} hours'"
+                        )
+                        con.execute(
+                            "DELETE FROM alerts WHERE timestamp < "
+                            f"CURRENT_TIMESTAMP - INTERVAL '{int(hours)} hours'"
+                        )
+                        logger.debug(f"DB retention: pruned records older than {hours}h")
+                    except Exception as e:
+                        logger.debug(f"DB retention error: {e}")
 
                 else:
                     logger.warning(f"Unknown write type: {wtype}")
@@ -744,6 +758,52 @@ def memory_pruner():
                         pruned += 1
 
                 # gateway_to_ds_events: already a deque(maxlen=1000), self-pruning
+
+            # ── Prune alert cooldowns (outside state.lock) ────────────
+            MAX_COOLDOWN_AGE = 300  # 5 minutes
+            with state.alert_lock:
+                stale_cooldowns = [
+                    k for k, t in state._alert_cooldowns.items()
+                    if now - t > MAX_COOLDOWN_AGE
+                ]
+                for k in stale_cooldowns:
+                    del state._alert_cooldowns[k]
+                pruned += len(stale_cooldowns)
+
+            # Prune Rule._last_fired dicts (outside state.lock — rules have own locks)
+            try:
+                if state.rules_engine:
+                    MAX_RULE_FIRED_AGE = 600  # 10 minutes
+                    for rule in state.rules_engine.rules:
+                        with rule._lock:
+                            stale_fired = [
+                                b for b, t in rule._last_fired.items()
+                                if now - t > MAX_RULE_FIRED_AGE
+                            ]
+                            for b in stale_fired:
+                                del rule._last_fired[b]
+                            pruned += len(stale_fired)
+            except Exception as e:
+                logger.debug(f"Rule pruning error: {e}")
+
+            # Prune DistributedBurstDetector stale entries (outside state.lock)
+            try:
+                if state.burst_detector:
+                    bd = state.burst_detector
+                    cutoff = now - CONFIG.get("distributed_burst_window", 10)
+                    bd._global_prune(cutoff)
+            except Exception as e:
+                logger.debug(f"Burst detector pruning error: {e}")
+
+            # DB retention: queue deletion of old signals (configurable, default 24h)
+            try:
+                retention_hours = CONFIG.get("signal_retention_hours", 24)
+                if retention_hours > 0:
+                    state.write_queue.put(("retention_prune", {
+                        "retention_hours": retention_hours,
+                    }))
+            except Exception as e:
+                logger.debug(f"DB retention queue error: {e}")
 
             # Prune wifi_handler alert throttle cache (outside state.lock)
             try:

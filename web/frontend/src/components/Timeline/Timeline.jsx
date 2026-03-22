@@ -14,6 +14,13 @@ const FILTER_TABS = [
   { key: 'p2p', label: 'P2P' },
 ]
 
+const SEVERITY_CHIPS = [
+  { key: 'CRITICAL', label: 'CRIT', color: 'var(--aegis-danger)' },
+  { key: 'HIGH', label: 'HIGH', color: '#f97316' },
+  { key: 'MEDIUM', label: 'MED', color: 'var(--aegis-warning)' },
+  { key: 'LOW', label: 'LOW', color: 'var(--aegis-muted)' },
+]
+
 export function Timeline() {
   const panelCollapsed = useEventStore(s => s.panelCollapsed)
   const setPanelCollapsed = useEventStore(s => s.setPanelCollapsed)
@@ -22,6 +29,15 @@ export function Timeline() {
   const selectedMacFilter = useEventStore(s => s.selectedMacFilter)
   const setSelectedMacFilter = useEventStore(s => s.setSelectedMacFilter)
   const alerts = useEventStore(s => s.alerts)
+  const paused = useEventStore(s => s.paused)
+  const setPaused = useEventStore(s => s.setPaused)
+  const newEventCount = useEventStore(s => s.newEventCount)
+  const severityFilters = useEventStore(s => s.severityFilters)
+  const toggleSeverityFilter = useEventStore(s => s.toggleSeverityFilter)
+  const autoScroll = useEventStore(s => s.autoScroll)
+  const setAutoScroll = useEventStore(s => s.setAutoScroll)
+  const notesSearchQuery = useEventStore(s => s.notesSearchQuery)
+  const setNotesSearchQuery = useEventStore(s => s.setNotesSearchQuery)
   const [agentOpen, setAgentOpen] = useState(false)
   const [chartsOpen, setChartsOpen] = useState(false)
 
@@ -41,7 +57,7 @@ export function Timeline() {
         <button onClick={() => setPanelCollapsed(false)}
                 className="text-xs px-1 py-2 rounded"
                 style={{ color: 'var(--aegis-muted)', writingMode: 'vertical-rl' }}>
-          ◀ Timeline
+          ◀ Event Log
         </button>
       </div>
     )
@@ -53,16 +69,45 @@ export function Timeline() {
       <div className="flex items-center justify-between px-3 py-2 border-b shrink-0"
            style={{ borderColor: 'var(--aegis-border)' }}>
         <div className="flex items-center gap-2">
-          <span className="font-semibold text-sm">Operations Timeline</span>
+          <span className="font-semibold text-sm">Event Log</span>
           <span className="text-[10px] px-1.5 py-0.5 rounded"
                 style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)', color: 'var(--aegis-muted)' }}>
             ~{eventsPerMin}/min
           </span>
         </div>
+        <div className="flex items-center gap-1.5">
+          {/* Auto-scroll toggle */}
+          <button onClick={() => setAutoScroll(!autoScroll)}
+                  className="px-1.5 py-0.5 rounded border text-[10px] font-medium"
+                  title={autoScroll ? 'Auto-scroll ON' : 'Auto-scroll OFF'}
+                  style={{
+                    background: autoScroll ? 'var(--aegis-accent)' : 'var(--aegis-bg)',
+                    borderColor: autoScroll ? 'var(--aegis-accent)' : 'var(--aegis-border)',
+                    color: autoScroll ? '#fff' : 'var(--aegis-muted)',
+                  }}>
+            ↓
+          </button>
+          {/* Pause/Resume */}
+          <button onClick={() => setPaused(!paused)}
+                  className="px-2 py-0.5 rounded border text-[10px] font-medium flex items-center gap-1"
+                  style={{
+                    background: paused ? 'var(--aegis-warning)' : 'var(--aegis-bg)',
+                    borderColor: paused ? 'var(--aegis-warning)' : 'var(--aegis-border)',
+                    color: paused ? '#000' : 'var(--aegis-muted)',
+                  }}>
+            {paused ? '▶ Resume' : '⏸ Pause'}
+            {paused && newEventCount > 0 && (
+              <span className="px-1 rounded-full text-[9px] font-bold"
+                    style={{ background: 'var(--aegis-danger)', color: '#fff' }}>
+                +{newEventCount}
+              </span>
+            )}
+          </button>
+        </div>
       </div>
 
       {/* Filter bar */}
-      <div className="flex items-center gap-1 px-3 py-1.5 border-b shrink-0"
+      <div className="flex items-center gap-1 px-3 py-1.5 border-b shrink-0 flex-wrap"
            style={{ borderColor: 'var(--aegis-border)' }}>
         {FILTER_TABS.map(f => (
           <button key={f.key}
@@ -77,6 +122,28 @@ export function Timeline() {
           </button>
         ))}
 
+        {/* Severity filter chips — only show when alerts tab or all */}
+        {(timelineFilter === 'all' || timelineFilter === 'alerts') && (
+          <>
+            <span className="text-[9px] ml-1" style={{ color: 'var(--aegis-border)' }}>│</span>
+            {SEVERITY_CHIPS.map(s => {
+              const isActive = severityFilters.has(s.key)
+              return (
+                <button key={s.key}
+                        onClick={() => toggleSeverityFilter(s.key)}
+                        className="px-1.5 py-0.5 text-[9px] rounded border font-bold"
+                        style={{
+                          background: isActive ? s.color : 'var(--aegis-bg)',
+                          borderColor: isActive ? s.color : 'var(--aegis-border)',
+                          color: isActive ? '#fff' : 'var(--aegis-muted)',
+                        }}>
+                  {s.label}
+                </button>
+              )
+            })}
+          </>
+        )}
+
         {/* Cross-filter indicator */}
         {selectedMacFilter && (
           <span className="ml-2 px-2 py-0.5 rounded text-[10px] font-medium flex items-center gap-1"
@@ -87,6 +154,34 @@ export function Timeline() {
           </span>
         )}
       </div>
+
+      {/* Notes search bar — only when Notes tab active */}
+      {timelineFilter === 'notes' && (
+        <div className="px-3 py-1.5 border-b shrink-0" style={{ borderColor: 'var(--aegis-border)' }}>
+          <div className="relative">
+            <input
+              type="text"
+              value={notesSearchQuery}
+              onChange={e => setNotesSearchQuery(e.target.value)}
+              placeholder="Search notes..."
+              className="w-full px-2 py-1 text-xs rounded border outline-none pr-6"
+              style={{
+                background: 'var(--aegis-bg)',
+                borderColor: 'var(--aegis-border)',
+                color: 'var(--aegis-text)',
+              }}
+            />
+            {notesSearchQuery && (
+              <button
+                onClick={() => setNotesSearchQuery('')}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] font-bold"
+                style={{ color: 'var(--aegis-muted)' }}>
+                ✕
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Note compose */}
       <NoteCompose />

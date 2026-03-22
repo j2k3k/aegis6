@@ -3,7 +3,7 @@ import { useSystemStore } from '../stores/systemStore'
 import { useDeviceStore } from '../stores/deviceStore'
 import { useEventStore } from '../stores/eventStore'
 
-export function CommandBar() {
+export function CommandBar({ onHunt, onBaseline, onExport, soundEnabled, onToggleSound }) {
   const connected = useSystemStore(s => s.connected)
   const status = useSystemStore(s => s.status)
   const toggleSystemTray = useSystemStore(s => s.toggleSystemTray)
@@ -19,6 +19,7 @@ export function CommandBar() {
   const [searchResults, setSearchResults] = useState([])
   const [showResults, setShowResults] = useState(false)
   const debounceRef = useRef(null)
+  const searchContainerRef = useRef(null)
 
   const handleSearch = useCallback((value) => {
     setSearchQuery(value)
@@ -83,17 +84,21 @@ export function CommandBar() {
     }
   }
 
-  // Close search results on click outside
+  // Close search results on click outside (using ref to avoid closing on result clicks)
   useEffect(() => {
-    const handler = () => setShowResults(false)
-    document.addEventListener('click', handler)
-    return () => document.removeEventListener('click', handler)
+    const handler = (e) => {
+      if (searchContainerRef.current && !searchContainerRef.current.contains(e.target)) {
+        setShowResults(false)
+      }
+    }
+    document.addEventListener('mousedown', handler)
+    return () => document.removeEventListener('mousedown', handler)
   }, [])
 
-  const monitorActive = status?.monitor_active ?? false
+  const monitorActive = status?.monitor_mode ?? false
   const bleActive = status?.ble_active ?? false
-  const gpsFix = status?.gps_fix ?? false
-  const currentChannel = status?.current_channel ?? '-'
+  const gpsFix = status?.gps?.fix ?? false
+  const currentChannel = status?.channel ?? '-'
 
   return (
     <div className="flex items-center gap-2 px-3 py-1.5 border-b" role="toolbar"
@@ -115,17 +120,19 @@ export function CommandBar() {
       </div>
 
       {/* Compact status indicator */}
-      <div className="flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] mr-2 shrink-0"
+      <div className="flex items-center gap-2.5 px-2.5 py-1 rounded border text-[10px] mr-2 shrink-0"
            style={{ borderColor: 'var(--aegis-border)', background: 'var(--aegis-bg)' }}>
         <StatusDot active={monitorActive} label="MON" />
         <StatusDot active={bleActive} label="BLE" />
         <StatusDot active={gpsFix} label="GPS" />
-        <span style={{ color: monitorActive ? 'var(--aegis-text)' : 'var(--aegis-muted)' }}>CH {currentChannel}</span>
+        <span className="flex items-center gap-1" style={{ color: monitorActive ? 'var(--aegis-text)' : 'var(--aegis-muted)', fontWeight: monitorActive ? 600 : 400 }}>
+          <span style={{ color: 'var(--aegis-accent)', fontFamily: 'monospace' }}>CH</span> {currentChannel}
+        </span>
         <StatusDot active={connected} label="SSE" />
       </div>
 
       {/* Omni-search */}
-      <div className="relative flex-1 max-w-md" onClick={e => e.stopPropagation()}>
+      <div className="relative flex-1 max-w-md" ref={searchContainerRef}>
         <input
           id="omni-search"
           type="text"
@@ -175,6 +182,42 @@ export function CommandBar() {
         {pcapRecording ? '● REC' : '○ PCAP'}
       </button>
 
+      {/* Hunt mode */}
+      <button onClick={onHunt}
+              className="px-2 py-1 text-xs rounded border font-bold shrink-0"
+              style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-accent)', color: 'var(--aegis-accent)' }}
+              title="Hunt Mode (full-screen device tracking)">
+        🎯
+      </button>
+
+      {/* Baseline */}
+      <button onClick={onBaseline}
+              className="px-2 py-1 text-xs rounded border shrink-0"
+              style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-muted)' }}
+              title="Baseline Management">
+        📊
+      </button>
+
+      {/* Export */}
+      <button onClick={onExport}
+              className="px-2 py-1 text-xs rounded border shrink-0"
+              style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-muted)' }}
+              title="Export & Reports">
+        📤
+      </button>
+
+      {/* Sound toggle */}
+      <button onClick={onToggleSound}
+              className="px-2 py-1 text-xs rounded border shrink-0"
+              style={{
+                background: soundEnabled ? 'var(--aegis-warning)' : 'var(--aegis-bg)',
+                borderColor: soundEnabled ? 'var(--aegis-warning)' : 'var(--aegis-border)',
+                color: soundEnabled ? '#fff' : 'var(--aegis-muted)',
+              }}
+              title={soundEnabled ? 'Sound alerts ON — click to mute' : 'Sound alerts OFF — click to enable'}>
+        {soundEnabled ? '🔊' : '🔇'}
+      </button>
+
       {/* System Tray toggle */}
       <button onClick={toggleSystemTray} aria-pressed={systemTrayOpen}
               className="px-2 py-1 text-xs rounded border shrink-0"
@@ -204,11 +247,17 @@ export function CommandBar() {
   )
 }
 
-function StatusDot({ active, label }) {
+function StatusDot({ active, label, danger }) {
+  const color = danger && active ? 'var(--aegis-danger)' : active ? 'var(--aegis-success)' : 'var(--aegis-border)'
   return (
-    <span className="flex items-center gap-0.5" style={{ color: active ? 'var(--aegis-success)' : 'var(--aegis-muted)' }}>
-      <span style={{ width: 6, height: 6, borderRadius: '50%', display: 'inline-block', background: active ? 'var(--aegis-success)' : 'var(--aegis-border)' }} />
-      {label}
+    <span className="flex items-center gap-1" style={{ color: active ? 'var(--aegis-text)' : 'var(--aegis-muted)' }}>
+      <span style={{
+        width: 8, height: 8, borderRadius: '50%', display: 'inline-block',
+        background: color,
+        boxShadow: active ? `0 0 6px ${color}` : 'none',
+        animation: active ? 'statusPulse 2s ease-in-out infinite' : 'none',
+      }} />
+      <span style={{ fontWeight: active ? 600 : 400, letterSpacing: '0.02em' }}>{label}</span>
     </span>
   )
 }

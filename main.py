@@ -17,11 +17,38 @@ from config import CONFIG
 from state import state
 
 logger = logging.getLogger("aegis6")
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
-    datefmt="%H:%M:%S",
-)
+
+
+class _JSONFormatter(logging.Formatter):
+    """Structured JSON log formatter for machine-parseable output."""
+    import json as _json
+
+    def format(self, record):
+        import json
+        entry = {
+            "ts": self.formatTime(record, "%Y-%m-%dT%H:%M:%S"),
+            "level": record.levelname,
+            "logger": record.name,
+            "msg": record.getMessage(),
+            "thread": record.threadName,
+        }
+        if record.exc_info and record.exc_info[0]:
+            entry["exception"] = self.formatException(record.exc_info)
+        return json.dumps(entry, default=str)
+
+
+_log_json = CONFIG.get("log_json", False)
+if _log_json:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(_JSONFormatter())
+    logging.root.addHandler(_handler)
+    logging.root.setLevel(logging.INFO)
+else:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
+        datefmt="%H:%M:%S",
+    )
 
 IS_WINDOWS = platform.system() == "Windows"
 IS_ROOT = True  # Will be checked properly below

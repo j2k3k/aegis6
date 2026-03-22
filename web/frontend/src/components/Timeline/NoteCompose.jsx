@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useSystemStore } from '../../stores/systemStore'
+import { showToast } from '../ActionToast'
 
 export function NoteCompose() {
   const operator = useSystemStore(s => s.operator)
@@ -11,15 +12,21 @@ export function NoteCompose() {
     if (!note.trim()) return
     setSaving(true)
     try {
-      await fetch('/api/notes', {
+      const res = await fetch('/api/notes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ note: note.trim(), operator }),
       })
-      setNote('')
-      setExpanded(false)
+      if (res.ok) {
+        setNote('')
+        setExpanded(false)
+        showToast('Note saved')
+      } else {
+        showToast('Failed to save note', 'error')
+      }
     } catch (err) {
       console.error('[NoteCompose] post note failed:', err.message)
+      showToast('Failed to save note', 'error')
     }
     setSaving(false)
   }
@@ -30,7 +37,7 @@ export function NoteCompose() {
            style={{ borderColor: 'var(--aegis-border)' }}
            onClick={() => setExpanded(true)}>
         <span className="text-[11px]" style={{ color: 'var(--aegis-muted)' }}>
-          + Add note...
+          + Add note{operator ? ` as ${operator}` : '...'}
         </span>
       </div>
     )
@@ -38,6 +45,12 @@ export function NoteCompose() {
 
   return (
     <div className="px-3 py-2 border-b shrink-0" style={{ borderColor: 'var(--aegis-border)' }}>
+      {/* Operator label */}
+      {operator && (
+        <div className="text-[10px] mb-1" style={{ color: 'var(--aegis-muted)' }}>
+          Posting as <span className="font-bold" style={{ color: 'var(--aegis-success)' }}>{operator}</span>
+        </div>
+      )}
       <div className="flex items-start gap-2">
         <div className="flex-1">
           <textarea
@@ -58,15 +71,29 @@ export function NoteCompose() {
             }}
           />
         </div>
-        <button onClick={handleSave} disabled={saving || !note.trim()}
-                className="px-3 py-1 text-xs rounded font-medium mt-1 shrink-0"
-                style={{
-                  background: note.trim() ? 'var(--aegis-accent)' : 'var(--aegis-bg3)',
-                  color: note.trim() ? '#fff' : 'var(--aegis-muted)',
-                  cursor: note.trim() ? 'pointer' : 'default',
-                }}>
-          {saving ? '...' : 'Save'}
-        </button>
+        <div className="flex flex-col gap-1 mt-1 shrink-0">
+          <button onClick={handleSave} disabled={saving || !note.trim()}
+                  className="px-3 py-1 text-xs rounded font-medium"
+                  style={{
+                    background: note.trim() ? 'var(--aegis-accent)' : 'var(--aegis-bg3)',
+                    color: note.trim() ? '#fff' : 'var(--aegis-muted)',
+                    cursor: note.trim() ? 'pointer' : 'default',
+                  }}>
+            {saving ? '...' : 'Save'}
+          </button>
+          <button onClick={() => { setExpanded(false); setNote('') }}
+                  className="px-3 py-1 text-xs rounded font-medium"
+                  style={{
+                    background: 'var(--aegis-bg)',
+                    color: 'var(--aegis-muted)',
+                    border: '1px solid var(--aegis-border)',
+                  }}>
+            Cancel
+          </button>
+        </div>
+      </div>
+      <div className="text-[9px] mt-1" style={{ color: 'var(--aegis-border)' }}>
+        Ctrl+Enter to save · Esc to cancel
       </div>
     </div>
   )

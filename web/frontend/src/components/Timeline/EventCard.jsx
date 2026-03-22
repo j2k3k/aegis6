@@ -1,5 +1,8 @@
+import { useState, useCallback } from 'react'
 import { useDeviceStore } from '../../stores/deviceStore'
 import { useEventStore } from '../../stores/eventStore'
+import { ContextMenu } from '../ContextMenu'
+import { showToast } from '../ActionToast'
 
 const TYPE_STYLES = {
   alert: { border: 'var(--aegis-danger)', icon: '▲', badge: 'ALERT' },
@@ -33,7 +36,15 @@ function MacLabel({ mac, vendor, onClick }) {
 
 export function EventCard({ event }) {
   const selectDevice = useDeviceStore(s => s.selectDevice)
+  const toggleAuthorize = useDeviceStore(s => s.toggleAuthorize)
+  const toggleMuteSsid = useDeviceStore(s => s.toggleMuteSsid)
   const setSelectedMacFilter = useEventStore(s => s.setSelectedMacFilter)
+
+  const [ctxMenu, setCtxMenu] = useState(null)
+  const [editing, setEditing] = useState(false)
+  const [editText, setEditText] = useState('')
+  const [deleted, setDeleted] = useState(false)
+  const [hovered, setHovered] = useState(false)
 
   const style = TYPE_STYLES[event.eventType] || TYPE_STYLES.alert
 
@@ -43,9 +54,111 @@ export function EventCard({ event }) {
     setSelectedMacFilter(mac)
   }
 
+  const handleContextMenu = useCallback((e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    setCtxMenu({ x: e.clientX, y: e.clientY })
+  }, [])
+
+  // --- Note actions ---
+  const handleEditNote = useCallback(() => {
+    setEditText(event.note || '')
+    setEditing(true)
+  }, [event.note])
+
+  const handleSaveNote = useCallback(async () => {
+    if (!editText.trim()) return
+    try {
+      const res = await fetch(`/api/notes/${event.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note: editText.trim() }),
+      })
+      if (res.ok) {
+        showToast('Note updated')
+        setEditing(false)
+      }
+    } catch { showToast('Failed to update note', 'error') }
+  }, [event.id, editText])
+
+  const handleDeleteNote = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/notes/${event.id}`, { method: 'DELETE' })
+      if (res.ok) {
+        setDeleted(true)
+        showToast('Note deleted — click Undo to restore', 'warning')
+      }
+    } catch { showToast('Failed to delete note', 'error') }
+  }, [event.id])
+
+  const handleRestoreNote = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/notes/${event.id}/restore`, { method: 'POST' })
+      if (res.ok) {
+        setDeleted(false)
+        showToast('Note restored')
+      }
+    } catch { showToast('Failed to restore note', 'error') }
+  }, [event.id])
+
+  // --- Alert context menu ---
+  const getAlertMenuItems = useCallback(() => {
+    const bssid = event.bssid
+    return [
+      { label: 'View Device', icon: '◎', onClick: () => { selectDevice(bssid); setSelectedMacFilter(bssid) }, disabled: !bssid },
+      { label: 'Filter by MAC', icon: '⊳', onClick: () => setSelectedMacFilter(bssid), disabled: !bssid },
+      { divider: true },
+      { label: 'Authorize Device', icon: '✓', onClick: () => { toggleAuthorize(bssid); showToast('Device authorized') }, disabled: !bssid },
+      { label: 'Mute SSID', icon: '🔇', onClick: () => {
+        const ssid = event.ssid || event.details?.match?.(/SSID[:\s]+(\S+)/)?.[1]
+        if (ssid) { toggleMuteSsid(ssid); showToast(`Muted ${ssid}`) }
+        else showToast('No SSID to mute', 'warning')
+      }},
+      { label: 'Copy MAC', icon: '⎘', onClick: () => { navigator.clipboard?.writeText(bssid); showToast('MAC copied') }, disabled: !bssid },
+    ]
+  }, [event, selectDevice, setSelectedMacFilter, toggleAuthorize, toggleMuteSsid])
+
+  // --- Note context menu ---
+  const getNoteMenuItems = useCallback(() => [
+    { label: 'Edit Note', icon: '✎', onClick: handleEditNote },
+    { label: 'Delete Note', icon: '✕', danger: true, onClick: handleDeleteNote },
+    { divider: true },
+    { label: 'Copy Text', icon: '⎘', onClick: () => { navigator.clipboard?.writeText(event.note); showToast('Copied') } },
+  ], [handleEditNote, handleDeleteNote, event.note])
+
+  const getMenuItems = useCallback(() => {
+    if (event.eventType === 'alert') return getAlertMenuItems()
+    if (event.eventType === 'note') return getNoteMenuItems()
+    return [
+      { label: 'Copy Details', icon: '⎘', onClick: () => {
+        const text = event.finding || event.note || event.details || JSON.stringify(event)
+        navigator.clipboard?.writeText(text)
+        showToast('Copied')
+      }},
+    ]
+  }, [event, getAlertMenuItems, getNoteMenuItems])
+
+  // Deleted note — show undo bar
+  if (deleted) {
+    return (
+      <div className="flex items-center gap-2 text-xs px-3 py-2"
+           style={{ borderLeft: '3px solid var(--aegis-border)', borderBottom: '1px solid var(--aegis-border)', opacity: 0.6 }}>
+        <span style={{ color: 'var(--aegis-muted)', fontStyle: 'italic' }}>Note deleted</span>
+        <button onClick={handleRestoreNote}
+                className="px-2 py-0.5 rounded text-[10px] font-medium"
+                style={{ background: 'var(--aegis-accent)', color: '#fff' }}>
+          Undo
+        </button>
+      </div>
+    )
+  }
+
   return (
     <div className="flex text-xs px-3 py-2"
-         style={{ borderLeft: `3px solid ${style.border}`, borderBottom: '1px solid var(--aegis-border)' }}>
+         style={{ borderLeft: `3px solid ${style.border}`, borderBottom: '1px solid var(--aegis-border)' }}
+         onContextMenu={handleContextMenu}
+         onMouseEnter={() => setHovered(true)}
+         onMouseLeave={() => setHovered(false)}>
       {/* Icon */}
       <div className="shrink-0 w-5 pt-0.5 text-center" style={{ color: style.border }}>
         {style.icon}
@@ -92,10 +205,64 @@ export function EventCard({ event }) {
 
         {event.eventType === 'note' && (
           <>
-            {event.operator && (
-              <span className="font-bold mr-1">{event.operator}:</span>
+            <div className="flex items-center gap-1.5 mb-0.5">
+              <span className="font-bold text-[10px]" style={{ color: 'var(--aegis-success)' }}>
+                {event.operator || 'Anonymous'}
+              </span>
+              {event.mission && (
+                <span className="text-[9px] px-1 rounded"
+                      style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)', color: 'var(--aegis-muted)' }}>
+                  {event.mission}
+                </span>
+              )}
+            </div>
+            {editing ? (
+              <div className="flex flex-col gap-1">
+                <textarea
+                  value={editText}
+                  onChange={e => setEditText(e.target.value)}
+                  className="w-full px-2 py-1 text-xs rounded border outline-none resize-none"
+                  style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-text)' }}
+                  rows={2}
+                  autoFocus
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleSaveNote()
+                    if (e.key === 'Escape') setEditing(false)
+                  }}
+                />
+                <div className="flex gap-1">
+                  <button onClick={handleSaveNote}
+                          className="px-2 py-0.5 rounded text-[10px] font-medium"
+                          style={{ background: 'var(--aegis-accent)', color: '#fff' }}>
+                    Save
+                  </button>
+                  <button onClick={() => setEditing(false)}
+                          className="px-2 py-0.5 rounded text-[10px] font-medium"
+                          style={{ background: 'var(--aegis-bg)', color: 'var(--aegis-muted)', border: '1px solid var(--aegis-border)' }}>
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-start gap-1">
+                <span className="flex-1" style={{ color: 'var(--aegis-text)' }}>{event.note}</span>
+                <div className="flex items-center gap-0.5 shrink-0"
+                     style={{ opacity: hovered ? 1 : 0, transition: 'opacity 0.15s' }}>
+                  <button onClick={(e) => { e.stopPropagation(); handleEditNote() }}
+                          className="px-1.5 py-0.5 rounded text-[9px]"
+                          style={{ color: 'var(--aegis-text)', background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)' }}
+                          title="Edit note">
+                    ✎
+                  </button>
+                  <button onClick={(e) => { e.stopPropagation(); handleDeleteNote() }}
+                          className="px-1.5 py-0.5 rounded text-[9px]"
+                          style={{ color: 'var(--aegis-danger)', background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)' }}
+                          title="Delete note">
+                    ✕
+                  </button>
+                </div>
+              </div>
             )}
-            <span>{event.note}</span>
           </>
         )}
 
@@ -115,6 +282,16 @@ export function EventCard({ event }) {
           </div>
         )}
       </div>
+
+      {/* Context Menu */}
+      {ctxMenu && (
+        <ContextMenu
+          x={ctxMenu.x}
+          y={ctxMenu.y}
+          onClose={() => setCtxMenu(null)}
+          items={getMenuItems()}
+        />
+      )}
     </div>
   )
 }

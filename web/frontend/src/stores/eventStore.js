@@ -3,6 +3,8 @@ import { create } from 'zustand'
 export const useEventStore = create((set, get) => ({
   alerts: [],
   signals: [],
+  channelStats: {},
+  huntTelemetry: null,
   probes: [],
   chains: [],
   notes: [],
@@ -10,21 +12,65 @@ export const useEventStore = create((set, get) => ({
   p2pSessions: [],
   timelineFilter: 'all',
   selectedMacFilter: null,
+  notesSearchQuery: '',
   panelCollapsed: false,
 
-  setAlerts: (data) => set({ alerts: data }),
+  // --- Sprint 2: Pause, severity, dedup ---
+  paused: false,
+  pausedSnapshot: null,   // frozen copy of items when paused
+  severityFilters: new Set(), // empty = show all; otherwise only show matching
+  autoScroll: true,
+  newEventCount: 0, // events arrived while paused
+
+  setPaused: (v) => {
+    if (v) {
+      // Freeze current timeline
+      const items = get().getTimeline()
+      set({ paused: true, pausedSnapshot: items, newEventCount: 0 })
+    } else {
+      set({ paused: false, pausedSnapshot: null, newEventCount: 0 })
+    }
+  },
+  setAutoScroll: (v) => set({ autoScroll: v }),
+  toggleSeverityFilter: (sev) => set((s) => {
+    const next = new Set(s.severityFilters)
+    next.has(sev) ? next.delete(sev) : next.add(sev)
+    return { severityFilters: next }
+  }),
+  clearSeverityFilters: () => set({ severityFilters: new Set() }),
+
+  setAlerts: (data) => {
+    const { paused, newEventCount, alerts: prev } = get()
+    if (paused) {
+      const newCount = Math.max(0, data.length - prev.length)
+      set({ alerts: data, newEventCount: newEventCount + newCount })
+    } else {
+      set({ alerts: data })
+    }
+  },
   setSignals: (data) => set({ signals: data }),
+  setChannelStats: (data) => set({ channelStats: data }),
+  setHuntTelemetry: (data) => set({ huntTelemetry: data }),
   setProbes: (data) => set({ probes: data }),
   setChains: (data) => set({ chains: data }),
-  setNotes: (data) => set({ notes: data }),
+  setNotes: (data) => {
+    const { paused, newEventCount, notes: prev } = get()
+    if (paused) {
+      const newCount = Math.max(0, data.length - prev.length)
+      set({ notes: data, newEventCount: newEventCount + newCount })
+    } else {
+      set({ notes: data })
+    }
+  },
   setAgentFindings: (data) => set({ agentFindings: data }),
   setP2pSessions: (data) => set({ p2pSessions: data }),
   setTimelineFilter: (f) => set({ timelineFilter: f }),
   setSelectedMacFilter: (mac) => set({ selectedMacFilter: mac }),
+  setNotesSearchQuery: (q) => set({ notesSearchQuery: q }),
   setPanelCollapsed: (v) => set({ panelCollapsed: v }),
 
   getTimeline: () => {
-    const { alerts, notes, agentFindings, p2pSessions, timelineFilter, selectedMacFilter } = get()
+    const { alerts, notes, agentFindings, p2pSessions, timelineFilter, selectedMacFilter, severityFilters, notesSearchQuery } = get()
 
     let items = []
 
@@ -55,6 +101,15 @@ export const useEventStore = create((set, get) => ({
       })
     }
 
+    // Filter by severity (only applies to alerts)
+    if (severityFilters.size > 0) {
+      items = items.filter(i => {
+        if (i.eventType !== 'alert') return true // non-alerts pass through
+        const sev = (typeof i.severity === 'string' ? i.severity : '').toUpperCase()
+        return severityFilters.has(sev)
+      })
+    }
+
     // Cross-filter by MAC
     if (selectedMacFilter) {
       const mac = selectedMacFilter.toUpperCase()
@@ -65,9 +120,48 @@ export const useEventStore = create((set, get) => ({
       )
     }
 
+    // Notes text search (only when Notes tab active)
+    if (notesSearchQuery && timelineFilter === 'notes') {
+      const q = notesSearchQuery.toLowerCase()
+      items = items.filter(i =>
+        (i.note || '').toLowerCase().includes(q) ||
+        (i.operator || '').toLowerCase().includes(q) ||
+        (i.mission || '').toLowerCase().includes(q)
+      )
+    }
+
     // Sort newest first
     items.sort((a, b) => (b.sortTime > a.sortTime ? 1 : -1))
 
     return items.slice(0, 200)
+  },
+
+  // Get deduplicated timeline for rendering
+  getDeduplicatedTimeline: () => {
+    const { paused, pausedSnapshot } = get()
+    const raw = paused && pausedSnapshot ? pausedSnapshot : get().getTimeline()
+
+    // Group consecutive identical alert types from same BSSID
+    const deduped = []
+    for (let i = 0; i < raw.length; i++) {
+      const item = raw[i]
+      if (item.eventType === 'alert' && deduped.length > 0) {
+        const prev = deduped[deduped.length - 1]
+        if (prev.eventType === 'alert' &&
+            prev.anomaly_type === item.anomaly_type &&
+            prev.bssid === item.bssid) {
+          // Group with previous
+          if (!prev._grouped) {
+            prev._grouped = [prev]
+            prev._groupCount = 1
+          }
+          prev._grouped.push(item)
+          prev._groupCount++
+          continue
+        }
+      }
+      deduped.push({ ...item })
+    }
+    return deduped
   },
 }))

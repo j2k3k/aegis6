@@ -23,12 +23,15 @@ class CorrelationTestBase(unittest.TestCase):
             state.reported_chains.clear()
             state.detected_chains.clear()
             state.recent_alerts.clear()
-            state._alert_cooldowns.clear()
             state.p2p_sessions.clear()
             state.p2p_graph.clear()
+        with state.alert_lock:
+            state._alert_cooldowns.clear()
         # Drain alert queue
         while not state.alert_queue.empty():
             state.alert_queue.get_nowait()
+        # Push start_time into the past so startup grace period doesn't suppress alerts
+        state.start_time = time.time() - 120
 
 
 class TestCorrelationEngineBasic(CorrelationTestBase):

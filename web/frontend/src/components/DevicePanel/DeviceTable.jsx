@@ -1,12 +1,17 @@
-import { useMemo, useCallback } from 'react'
+import { useMemo, useCallback, useState, useRef } from 'react'
 import {
   useReactTable,
   getCoreRowModel,
   getSortedRowModel,
   flexRender,
 } from '@tanstack/react-table'
+import { useVirtualizer } from '@tanstack/react-virtual'
 import { useDeviceStore } from '../../stores/deviceStore'
 import { useEventStore } from '../../stores/eventStore'
+import { ContextMenu } from '../ContextMenu'
+import { showToast } from '../ActionToast'
+
+const ROW_HEIGHT = 32 // px per row
 
 function formatAge(sec) {
   if (sec == null) return '-'
@@ -17,11 +22,12 @@ function formatAge(sec) {
 }
 
 function riskColor(score) {
-  if (score >= 80) return 'var(--aegis-danger)'
-  if (score >= 60) return '#f97316'
-  if (score >= 40) return 'var(--aegis-warning)'
-  if (score >= 20) return '#eab308'
-  return 'var(--aegis-success)'
+  if (score >= 90) return 'var(--aegis-risk-critical)'
+  if (score >= 70) return 'var(--aegis-risk-high)'
+  if (score >= 50) return 'var(--aegis-risk-med-high)'
+  if (score >= 30) return 'var(--aegis-risk-med)'
+  if (score >= 15) return 'var(--aegis-risk-med-low)'
+  return 'var(--aegis-risk-low)'
 }
 
 function SignalBars({ dbm }) {
@@ -51,7 +57,13 @@ export function DeviceTable() {
   const mutedSsids = useDeviceStore(s => s.mutedSsids)
   const selectedBssid = useDeviceStore(s => s.selectedBssid)
   const selectDevice = useDeviceStore(s => s.selectDevice)
+  const toggleAuthorize = useDeviceStore(s => s.toggleAuthorize)
+  const toggleMuteSsid = useDeviceStore(s => s.toggleMuteSsid)
   const setSelectedMacFilter = useEventStore(s => s.setSelectedMacFilter)
+
+  const [ctxMenu, setCtxMenu] = useState(null) // { x, y, device }
+  const [focusedIdx, setFocusedIdx] = useState(-1)   // keyboard focus
+  const [hoveredIdx, setHoveredIdx] = useState(-1)    // mouse hover (separate from keyboard)
 
   const data = useMemo(
     () => getUnifiedDevices(),
@@ -68,10 +80,85 @@ export function DeviceTable() {
     }
   }, [selectedBssid, selectDevice, setSelectedMacFilter])
 
+  const handleContextMenu = useCallback((e, device) => {
+    e.preventDefault()
+    e.stopPropagation()
+    setCtxMenu({ x: e.clientX, y: e.clientY, device })
+  }, [])
+
   const copyMac = useCallback((e, mac) => {
     e.stopPropagation()
     navigator.clipboard?.writeText(mac)
+    showToast('MAC copied')
   }, [])
+
+  const handleMuteOui = useCallback(async (bssid) => {
+    try {
+      const prefix = bssid.replace(/[:-]/g, '').substring(0, 6)
+      const res = await fetch('/api/oui/mute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prefix }),
+      })
+      if (res.ok) showToast('OUI muted')
+    } catch (err) {
+      showToast('Failed to mute OUI', 'error')
+    }
+  }, [])
+
+  const getContextMenuItems = useCallback((device) => {
+    const isAuth = device.authorized
+    const ssid = device.ssid
+    const hasSsid = ssid && ssid !== '<hidden>'
+    const isMuted = device.isMuted
+
+    return [
+      {
+        label: 'View Detail',
+        icon: '◎',
+        onClick: () => { selectDevice(device.bssid); setSelectedMacFilter(device.bssid) },
+      },
+      {
+        label: 'Filter Events by MAC',
+        icon: '⊳',
+        onClick: () => setSelectedMacFilter(device.bssid),
+      },
+      { divider: true },
+      {
+        label: isAuth ? 'Unauthorize' : 'Authorize',
+        icon: isAuth ? '✕' : '✓',
+        active: isAuth,
+        onClick: () => {
+          toggleAuthorize(device.bssid)
+          showToast(isAuth ? 'Device unauthorized' : 'Device authorized')
+        },
+      },
+      {
+        label: isMuted ? 'Unmute SSID' : 'Mute SSID',
+        icon: isMuted ? '🔊' : '🔇',
+        hidden: !hasSsid,
+        onClick: () => {
+          toggleMuteSsid(ssid)
+          showToast(isMuted ? `Unmuted ${ssid}` : `Muted ${ssid}`)
+        },
+      },
+      {
+        label: 'Mute OUI',
+        icon: 'Ø',
+        onClick: () => handleMuteOui(device.bssid),
+      },
+      { divider: true },
+      {
+        label: 'Copy MAC',
+        icon: '⎘',
+        shortcut: 'Click MAC',
+        onClick: () => {
+          navigator.clipboard?.writeText(device.bssid)
+          showToast('MAC copied')
+        },
+      },
+    ]
+  }, [selectDevice, setSelectedMacFilter, toggleAuthorize, toggleMuteSsid, handleMuteOui])
 
   const columns = useMemo(() => [
     {
@@ -197,10 +284,40 @@ export function DeviceTable() {
     },
   })
 
+  const handleKeyDown = useCallback((e) => {
+    const rows = table.getRowModel().rows
+    if (!rows.length) return
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      setFocusedIdx(prev => Math.min(prev + 1, rows.length - 1))
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      setFocusedIdx(prev => Math.max(prev - 1, 0))
+    } else if (e.key === 'Enter' && focusedIdx >= 0 && focusedIdx < rows.length) {
+      e.preventDefault()
+      handleRowClick(rows[focusedIdx].original.bssid)
+    } else if (e.key === 'Escape') {
+      setFocusedIdx(-1)
+    }
+  }, [focusedIdx, table, handleRowClick])
+
+  const tableContainerRef = useRef(null)
+  const rows = table.getRowModel().rows
+
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => tableContainerRef.current,
+    estimateSize: () => ROW_HEIGHT,
+    overscan: 15,
+  })
+
   return (
-    <div className="text-xs">
-      <table className="w-full" role="grid">
-        <thead className="sticky top-0" style={{ background: 'var(--aegis-bg3)' }}>
+    <div ref={tableContainerRef}
+         className="text-xs overflow-auto"
+         tabIndex={0} onKeyDown={handleKeyDown}
+         style={{ outline: 'none', maxHeight: '100%' }}>
+      <table className="w-full" role="grid" style={{ tableLayout: 'fixed' }}>
+        <thead className="sticky top-0" style={{ background: 'var(--aegis-bg3)', zIndex: 1 }}>
           {table.getHeaderGroups().map(hg => (
             <tr key={hg.id}>
               {hg.headers.map(header => {
@@ -221,35 +338,78 @@ export function DeviceTable() {
             </tr>
           ))}
         </thead>
-        <tbody>
-          {table.getRowModel().rows.map(row => (
-            <tr key={row.id}
-                className="cursor-pointer"
-                onClick={() => handleRowClick(row.original.bssid)}
-                aria-selected={row.original.bssid === selectedBssid}
-                style={{
-                  background: row.original.bssid === selectedBssid ? 'var(--aegis-bg3)' : 'transparent',
-                  borderBottom: '1px solid var(--aegis-border)',
-                }}
-                onMouseEnter={e => e.currentTarget.style.background = 'var(--aegis-bg3)'}
-                onMouseLeave={e => e.currentTarget.style.background = row.original.bssid === selectedBssid ? 'var(--aegis-bg3)' : 'transparent'}>
-              {row.getVisibleCells().map(cell => (
-                <td key={cell.id} className="px-2 py-1.5" style={{ width: cell.column.getSize() }}>
-                  {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                </td>
-              ))}
-            </tr>
-          ))}
-          {data.length === 0 && (
+        <tbody style={{ height: `${virtualizer.getTotalSize()}px`, position: 'relative' }}>
+          {rows.length === 0 ? (
             <tr>
-              <td colSpan={columns.length} className="px-4 py-8 text-center"
-                  style={{ color: 'var(--aegis-muted)' }}>
-                No devices detected — waiting for data...
+              <td colSpan={columns.length} className="px-4 py-12 text-center">
+                <div className="flex flex-col items-center gap-2">
+                  <div className="text-2xl" style={{ opacity: 0.2 }}>📡</div>
+                  <div className="text-xs font-medium" style={{ color: 'var(--aegis-muted)' }}>
+                    No devices detected
+                  </div>
+                  <div className="text-[10px]" style={{ color: 'var(--aegis-border)' }}>
+                    Waiting for WiFi and BLE data...
+                  </div>
+                  <div className="w-full mt-3 space-y-2 px-4">
+                    {[1, 2, 3].map(i => (
+                      <div key={i} className="flex gap-3 items-center" style={{ opacity: 0.4 - i * 0.1 }}>
+                        <div className="skeleton" style={{ width: 32, height: 16 }} />
+                        <div className="skeleton" style={{ width: 120, height: 12 }} />
+                        <div className="skeleton flex-1" style={{ height: 12 }} />
+                        <div className="skeleton" style={{ width: 40, height: 12 }} />
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </td>
             </tr>
+          ) : (
+            virtualizer.getVirtualItems().map((virtualRow) => {
+              const row = rows[virtualRow.index]
+              const rowIdx = virtualRow.index
+              const isSelected = row.original.bssid === selectedBssid
+              const isFocused = rowIdx === focusedIdx
+              const isHovered = rowIdx === hoveredIdx
+              return (
+                <tr key={row.id}
+                    className={`cursor-pointer${isFocused ? ' device-row-active' : ''}`}
+                    onClick={() => handleRowClick(row.original.bssid)}
+                    onContextMenu={(e) => handleContextMenu(e, row.original)}
+                    aria-selected={isSelected}
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      width: '100%',
+                      height: `${virtualRow.size}px`,
+                      transform: `translateY(${virtualRow.start}px)`,
+                      display: 'table-row',
+                      background: isSelected || isFocused || isHovered ? 'var(--aegis-bg3)' : 'transparent',
+                      borderBottom: '1px solid var(--aegis-border)',
+                    }}
+                    onMouseEnter={() => setHoveredIdx(rowIdx)}
+                    onMouseLeave={() => setHoveredIdx(-1)}>
+                  {row.getVisibleCells().map(cell => (
+                    <td key={cell.id} className="px-2 py-1.5" style={{ width: cell.column.getSize() }}>
+                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                    </td>
+                  ))}
+                </tr>
+              )
+            })
           )}
         </tbody>
       </table>
+
+      {/* Context Menu */}
+      {ctxMenu && (
+        <ContextMenu
+          x={ctxMenu.x}
+          y={ctxMenu.y}
+          onClose={() => setCtxMenu(null)}
+          items={getContextMenuItems(ctxMenu.device)}
+        />
+      )}
     </div>
   )
 }

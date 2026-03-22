@@ -4,8 +4,8 @@ export const useSystemStore = create((set) => ({
   connected: false,
   status: null,
   services: {},
-  theme: localStorage.getItem('aegis-theme') || 'dark',
-  operator: localStorage.getItem('aegis-operator') || '',
+  theme: (() => { try { return localStorage.getItem('aegis-theme') || 'dark' } catch { return 'dark' } })(),
+  operator: (() => { try { return localStorage.getItem('aegis-operator') || '' } catch { return '' } })(),
   systemTrayOpen: false,
   systemTrayTab: null,
 
@@ -22,13 +22,13 @@ export const useSystemStore = create((set) => ({
   setServices: (data) => set({ services: data }),
 
   setTheme: (t) => {
-    localStorage.setItem('aegis-theme', t)
+    try { localStorage.setItem('aegis-theme', t) } catch { /* private browsing */ }
     document.documentElement.setAttribute('data-theme', t)
     set({ theme: t })
   },
 
   setOperator: (name) => {
-    localStorage.setItem('aegis-operator', name)
+    try { localStorage.setItem('aegis-operator', name) } catch { /* private browsing */ }
     try {
       fetch('/api/auth/set_operator', {
         method: 'POST',

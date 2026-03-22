@@ -3,8 +3,14 @@ import { useSystemStore } from '../stores/systemStore'
 import { useDeviceStore } from '../stores/deviceStore'
 import { useEventStore } from '../stores/eventStore'
 
+const BASE_DELAY = 1000
+const MAX_DELAY = 30000
+const KEEPALIVE_TIMEOUT = 45000 // server sends keepalive every 30s
+
 export function useSSE() {
   const esRef = useRef(null)
+  const retryRef = useRef(0)
+  const keepaliveTimer = useRef(null)
   const setConnected = useSystemStore(s => s.setConnected)
   const setStatus = useSystemStore(s => s.setStatus)
   const setServices = useSystemStore(s => s.setServices)
@@ -21,6 +27,8 @@ export function useSSE() {
   const setNotes = useEventStore(s => s.setNotes)
   const setAgentFindings = useEventStore(s => s.setAgentFindings)
   const setP2pSessions = useEventStore(s => s.setP2pSessions)
+  const setChannelStats = useEventStore(s => s.setChannelStats)
+  const setHuntTelemetry = useEventStore(s => s.setHuntTelemetry)
 
   useEffect(() => {
     // Fetch initial data immediately so the UI isn't empty
@@ -38,6 +46,7 @@ export function useSSE() {
         ['/api/signals', setSignals],
         ['/api/mesh/status', setMeshStatus],
         ['/api/airsnitch/seq_tracker', setAirsnitch],
+        ['/api/channels/stats', setChannelStats],
       ]
       await Promise.allSettled(
         fetches.map(async ([url, setter]) => {
@@ -56,16 +65,38 @@ export function useSSE() {
     // Fetch muted SSIDs for inline badges
     fetchMutedSsids()
 
+    function resetKeepaliveTimer() {
+      clearTimeout(keepaliveTimer.current)
+      keepaliveTimer.current = setTimeout(() => {
+        // No data received within timeout — connection is stale
+        console.warn('[useSSE] Keepalive timeout — reconnecting')
+        esRef.current?.close()
+        setConnected(false)
+        scheduleReconnect()
+      }, KEEPALIVE_TIMEOUT)
+    }
+
+    function scheduleReconnect() {
+      const delay = Math.min(MAX_DELAY, BASE_DELAY * Math.pow(2, retryRef.current))
+      retryRef.current += 1
+      console.log(`[useSSE] Reconnecting in ${delay}ms (attempt ${retryRef.current})`)
+      setTimeout(connect, delay)
+    }
+
     // Then connect SSE for real-time updates
     function connect() {
       const es = new EventSource('/api/stream')
       esRef.current = es
 
-      es.onopen = () => setConnected(true)
+      es.onopen = () => {
+        setConnected(true)
+        retryRef.current = 0 // reset backoff on successful connect
+        resetKeepaliveTimer()
+      }
       es.onerror = () => {
         setConnected(false)
         es.close()
-        setTimeout(connect, 3000)
+        scheduleReconnect()
       }
 
       const handlers = {
@@ -83,10 +114,13 @@ export function useSSE() {
         risk_scores: setRiskScores,
         airsnitch: setAirsnitch,
         mesh_status: setMeshStatus,
+        channel_stats: setChannelStats,
+        hunt_telemetry: setHuntTelemetry,
       }
 
       Object.entries(handlers).forEach(([event, handler]) => {
         es.addEventListener(event, (e) => {
+          resetKeepaliveTimer() // any data = connection alive
           try { handler(JSON.parse(e.data)) } catch (err) {
             console.warn(`[useSSE] Failed to parse ${event} event: ${err.message}`)
           }
@@ -95,6 +129,11 @@ export function useSSE() {
     }
 
     connect()
-    return () => esRef.current?.close()
+    return () => {
+      clearTimeout(keepaliveTimer.current)
+      esRef.current?.close()
+    }
+  // All setter functions are stable Zustand selectors — safe to omit from deps.
+  // This effect should only run once on mount.
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 }

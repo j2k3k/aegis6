@@ -79,6 +79,7 @@ DEFAULTS = {
     "pcap_dir": "captures",
     "db_batch_interval": 2.0,
     "db_batch_size": 100,
+    "signal_retention_hours": 24,
 
     # PCAP rotation
     "pcap_max_size_mb": 100,
@@ -107,6 +108,9 @@ DEFAULTS = {
     "web_host": "0.0.0.0",
     "web_port": 5000,
     "api_key": "",              # set to require X-API-Key header on all API requests
+    "log_json": False,          # set to true for structured JSON log output
+    "api_rate_limit": 10,       # requests/sec per IP (0 to disable)
+    "api_rate_burst": 30,       # max burst allowance per IP
 
     # Setup
     "setup_complete": False,

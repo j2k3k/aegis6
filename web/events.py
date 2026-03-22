@@ -346,8 +346,7 @@ def _emit_chains():
 def _emit_services():
     """Push service health status."""
     try:
-        with state.lock:
-            data = dict(state.service_status)
+        data = state.get_service_status_snapshot()
         _broadcast("services", data)
     except Exception as e:
         logger.debug(f"Service emit error: {e}")

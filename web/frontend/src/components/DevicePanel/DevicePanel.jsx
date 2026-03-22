@@ -64,7 +64,7 @@ export function DevicePanel() {
               {liveCount}
             </span>
           </button>
-          {/* Tab: All Devices (History) */}
+          {/* Tab: History */}
           <button
             onClick={() => handleTabSwitch('history')}
             className="px-2.5 py-1 text-[11px] font-semibold rounded-t border-b-2 transition-colors"
@@ -73,7 +73,7 @@ export function DevicePanel() {
               borderColor: viewMode === 'history' ? 'var(--aegis-accent)' : 'transparent',
               background: viewMode === 'history' ? 'var(--aegis-bg3)' : 'transparent',
             }}>
-            All Devices
+            History
             <span className="ml-1 px-1 py-0.5 rounded text-[9px] font-medium"
                   style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)', color: 'var(--aegis-muted)' }}>
               {historyCount}
@@ -119,7 +119,7 @@ export function DevicePanel() {
       {/* Mesh Graph (collapsible + resizable) - only in live view */}
       {viewMode === 'live' && (
         <ResizableSection title="Mesh Topology" open={meshOpen} onToggle={() => setMeshOpen(!meshOpen)}
-                          defaultHeight={200} minHeight={100} maxHeight={500}>
+                          defaultHeight={320} minHeight={150} maxHeight={700}>
           <MeshGraph />
         </ResizableSection>
       )}

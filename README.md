@@ -4,7 +4,7 @@
 
 Real-time wireless threat detection with a web dashboard, 37-rule detection engine, device identity tracking, behavioral analysis, RF hunt mode, and optional BLE radar/map integration via [btrpa-scan](https://github.com/HackingDave/btrpa-scan).
 
-![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue) ![License: MIT](https://img.shields.io/badge/license-MIT-green)
+![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue) ![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial-purple)
 
 ---
 
@@ -398,7 +398,9 @@ btrpa_gui_port: 8089
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+**PolyForm Noncommercial 1.0.0** — free for personal, educational, and non-commercial use. Commercial use requires a separate license from the author. See [LICENSE](LICENSE) for full terms.
+
+For commercial licensing inquiries, contact Jacob Knowlton.
 
 ---
 

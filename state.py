@@ -18,8 +18,14 @@ logger = logging.getLogger("aegis6.state")
 
 class GlobalState:
     def __init__(self):
-        # ── Thread lock ──────────────────────────────────────────
+        # ── Thread locks ─────────────────────────────────────────
+        # Primary lock — guards all shared dicts not covered by a domain lock.
+        # See THREADING.md for lock hierarchy and acquisition rules.
         self.lock = threading.Lock()
+        # Domain locks — reduce contention on hot paths.
+        # Acquire order: alert_lock → lock (never hold lock then acquire alert_lock)
+        self.alert_lock = threading.Lock()       # alert_queue, recent_alerts, _alert_cooldowns
+        self.service_lock = threading.Lock()      # service_status dict
 
         # ── Shutdown event ───────────────────────────────────────
         self.shutdown = threading.Event()
@@ -257,6 +263,18 @@ class GlobalState:
         # bssid → sha256 hex of ordered IE content
         self.beacon_hash_baseline: Dict[str, str] = {}
 
+    # ── Service status helper (thread-safe) ─────────────────────
+
+    def set_service_status(self, name: str, status: dict):
+        """Thread-safe update to service_status[name]."""
+        with self.service_lock:
+            self.service_status[name] = status
+
+    def get_service_status_snapshot(self) -> dict:
+        """Thread-safe copy of all service statuses."""
+        with self.service_lock:
+            return dict(self.service_status)
+
     # ── Alert helper ─────────────────────────────────────────────
 
     def emit_alert(self, anomaly_type: str, bssid: str, severity: str,
@@ -269,6 +287,7 @@ class GlobalState:
         # ── Startup grace period ──────────────────────────────
         # Suppress non-CRITICAL alerts during first N seconds so the
         # rules engine can build baselines before flooding the user.
+        from config import CONFIG
         grace_sec = CONFIG.get("startup_grace_period", 60)
         if grace_sec > 0 and severity != "CRITICAL":
             uptime = time.time() - self.start_time
@@ -299,7 +318,7 @@ class GlobalState:
         key = f"{anomaly_type}:{bssid}"
         now = time.time()
 
-        with self.lock:
+        with self.alert_lock:
             last = self._alert_cooldowns.get(key, 0)
             if now - last < cooldown:
                 return  # Still in cooldown

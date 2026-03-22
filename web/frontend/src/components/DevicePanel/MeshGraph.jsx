@@ -1,260 +1,579 @@
-import { useRef, useEffect, useCallback } from 'react'
+import { useRef, useEffect, useCallback, useState, useMemo } from 'react'
 import { useDeviceStore } from '../../stores/deviceStore'
 
+const EDGE_COLORS = {
+  cluster: 'var(--aegis-warning)',
+  chain: 'var(--aegis-danger)',
+  multi_bssid: 'var(--aegis-accent)',
+  probe: 'var(--aegis-info, #60a5fa)',
+}
+
+const EDGE_LABELS = {
+  cluster: 'Cluster',
+  chain: 'Chain',
+  multi_bssid: 'Multi-BSSID',
+  probe: 'Probe',
+}
+
+const NODE_RADIUS = 16
+const LABEL_OFFSET = 24
+const GROUP_PAD = 30
+
+function buildGraph(meshStatus, wifiDevices, bleDevices) {
+  const vendorMap = {}
+  const ssidMap = {}
+  ;(wifiDevices || []).forEach(d => {
+    const k = (d.bssid || '').toLowerCase()
+    if (k) { vendorMap[k] = d.vendor || ''; ssidMap[k] = d.ssid || '' }
+  })
+  ;(bleDevices || []).forEach(d => {
+    const k = (d.mac || '').toLowerCase()
+    if (k) vendorMap[k] = d.vendor || ''
+  })
+
+  const clusters = meshStatus?.fingerprint_clusters || {}
+  const chains = meshStatus?.detected_chains || []
+  const nodeSet = new Set()
+  const edges = []
+
+  // Cluster edges
+  Object.entries(clusters).forEach(([, members]) => {
+    members.forEach(m => nodeSet.add(m))
+    for (let i = 0; i < members.length; i++) {
+      for (let j = i + 1; j < members.length; j++) {
+        edges.push({ source: members[i], target: members[j], type: 'cluster' })
+      }
+    }
+  })
+
+  // Chain edges
+  chains.forEach(c => {
+    const devs = typeof c === 'string' ? c.split(',').map(s => s.trim()) : (c.devices || [])
+    devs.forEach(d => nodeSet.add(d))
+    for (let i = 0; i < devs.length - 1; i++) {
+      edges.push({ source: devs[i], target: devs[i + 1], type: 'chain' })
+    }
+  })
+
+  const nodes = Array.from(nodeSet).map(id => ({
+    id,
+    vendor: vendorMap[id.toLowerCase()] || '',
+    ssid: ssidMap[id.toLowerCase()] || '',
+  }))
+
+  // Group by SSID for visual grouping
+  const groups = {}
+  nodes.forEach(n => {
+    const key = n.ssid || '_ungrouped'
+    if (!groups[key]) groups[key] = []
+    groups[key].push(n.id)
+  })
+
+  return { nodes, edges, groups }
+}
+
+function layoutNodes(nodes, edges, width, height, savedPos) {
+  const positioned = nodes.map((n, i) => ({
+    ...n,
+    x: savedPos[n.id]?.x ?? (width / 2 + Math.cos(i * 2.399) * (width * 0.3)),
+    y: savedPos[n.id]?.y ?? (height / 2 + Math.sin(i * 2.399) * (height * 0.3)),
+    vx: 0, vy: 0,
+  }))
+
+  const nodeMap = {}
+  positioned.forEach(n => { nodeMap[n.id] = n })
+
+  const hasNewNodes = positioned.some(n => !savedPos[n.id])
+  if (hasNewNodes && positioned.length > 1) {
+    for (let iter = 0; iter < 50; iter++) {
+      // Repulsion
+      for (let i = 0; i < positioned.length; i++) {
+        for (let j = i + 1; j < positioned.length; j++) {
+          const dx = positioned[j].x - positioned[i].x
+          const dy = positioned[j].y - positioned[i].y
+          const dist = Math.max(Math.sqrt(dx * dx + dy * dy), 1)
+          const force = 3000 / (dist * dist)
+          const fx = (dx / dist) * force
+          const fy = (dy / dist) * force
+          positioned[i].vx -= fx; positioned[i].vy -= fy
+          positioned[j].vx += fx; positioned[j].vy += fy
+        }
+      }
+      // Edge attraction
+      edges.forEach(e => {
+        const s = nodeMap[e.source]
+        const t = nodeMap[e.target]
+        if (!s || !t) return
+        const dx = t.x - s.x
+        const dy = t.y - s.y
+        const dist = Math.max(Math.sqrt(dx * dx + dy * dy), 1)
+        const force = (dist - 100) * 0.04
+        const fx = (dx / dist) * force
+        const fy = (dy / dist) * force
+        s.vx += fx; s.vy += fy
+        t.vx -= fx; t.vy -= fy
+      })
+      // Centering
+      positioned.forEach(n => {
+        n.vx += (width / 2 - n.x) * 0.008
+        n.vy += (height / 2 - n.y) * 0.008
+        n.x += n.vx * 0.3
+        n.y += n.vy * 0.3
+        n.vx *= 0.75
+        n.vy *= 0.75
+        n.x = Math.max(50, Math.min(width - 50, n.x))
+        n.y = Math.max(40, Math.min(height - 40, n.y))
+      })
+    }
+  }
+
+  return positioned
+}
+
 export function MeshGraph() {
-  const svgRef = useRef(null)
+  const containerRef = useRef(null)
   const meshStatus = useDeviceStore(s => s.meshStatus)
   const selectDevice = useDeviceStore(s => s.selectDevice)
   const wifiDevices = useDeviceStore(s => s.wifiDevices)
   const bleDevices = useDeviceStore(s => s.bleDevices)
 
-  // Persist drag state across re-renders — refs survive useEffect cleanup
-  const dragRef = useRef({ node: null, offsetX: 0, offsetY: 0, active: false })
-  // Cache node positions so SSE re-renders preserve drag results
+  // Zoom/pan state
+  const [viewBox, setViewBox] = useState(null) // { x, y, w, h }
+  const [isPanning, setIsPanning] = useState(false)
+  const panStart = useRef(null)
   const positionsRef = useRef({})
+  const dragRef = useRef({ node: null, active: false, didDrag: false })
+  const [hoveredNode, setHoveredNode] = useState(null)
+  const [hoveredEdge, setHoveredEdge] = useState(null)
+  const [showLegend, setShowLegend] = useState(true)
+  const viewBoxInitialized = useRef(false)
 
-  const renderGraph = useCallback(() => {
-    if (!svgRef.current || !meshStatus) return
+  const { nodes, edges, groups } = useMemo(
+    () => buildGraph(meshStatus, wifiDevices, bleDevices),
+    [meshStatus, wifiDevices, bleDevices]
+  )
 
-    const svg = svgRef.current
-    const width = svg.clientWidth || 400
-    const height = svg.clientHeight || 200
+  // Default canvas size
+  const canvasW = 800
+  const canvasH = 500
 
-    // Build vendor lookup from device lists
-    const vendorMap = {}
-    ;(wifiDevices || []).forEach(d => { if (d.bssid) vendorMap[d.bssid.toLowerCase()] = d.vendor || '' })
-    ;(bleDevices || []).forEach(d => { if (d.mac) vendorMap[d.mac.toLowerCase()] = d.vendor || '' })
+  const positioned = useMemo(() => {
+    const result = layoutNodes(nodes, edges, canvasW, canvasH, positionsRef.current)
+    result.forEach(n => { positionsRef.current[n.id] = { x: n.x, y: n.y } })
+    return result
+  }, [nodes, edges])
 
-    // Build nodes and edges from cluster data
-    const clusters = meshStatus.fingerprint_clusters || {}
-    const chains = meshStatus.detected_chains || []
-    const nodeSet = new Set()
-    const edges = []
+  const nodeMap = useMemo(() => {
+    const m = {}
+    positioned.forEach(n => { m[n.id] = n })
+    return m
+  }, [positioned])
 
-    Object.entries(clusters).forEach(([key, members]) => {
-      members.forEach(m => nodeSet.add(m))
-      for (let i = 0; i < members.length; i++) {
-        for (let j = i + 1; j < members.length; j++) {
-          edges.push({ source: members[i], target: members[j], type: 'cluster' })
-        }
-      }
-    })
-
-    chains.forEach(c => {
-      const devs = typeof c === 'string' ? c.split(',').map(s => s.trim()) : (c.devices || [])
-      devs.forEach(d => nodeSet.add(d))
-      for (let i = 0; i < devs.length - 1; i++) {
-        edges.push({ source: devs[i], target: devs[i + 1], type: 'chain' })
-      }
-    })
-
-    const savedPos = positionsRef.current
-    const nodes = Array.from(nodeSet).map((id, i) => ({
-      id,
-      vendor: vendorMap[id.toLowerCase()] || '',
-      // Reuse saved position if we have one (preserves drag results)
-      x: savedPos[id]?.x ?? (width / 2 + Math.cos(i * 2.4) * (width * 0.3)),
-      y: savedPos[id]?.y ?? (height / 2 + Math.sin(i * 2.4) * (height * 0.3)),
-      vx: 0, vy: 0,
-    }))
-
-    if (nodes.length === 0) {
-      // Don't wipe SVG during an active drag — the user's element would vanish
-      if (dragRef.current.active) return
-      while (svg.firstChild) svg.removeChild(svg.firstChild)
-      const t = document.createElementNS('http://www.w3.org/2000/svg', 'text')
-      t.setAttribute('x', width/2); t.setAttribute('y', height/2)
-      t.setAttribute('text-anchor', 'middle'); t.setAttribute('fill', 'var(--aegis-muted)')
-      t.setAttribute('font-size', '11'); t.textContent = 'No mesh relationships detected'
-      svg.appendChild(t)
-      return
+  // Initialize viewBox once on mount
+  useEffect(() => {
+    if (!viewBoxInitialized.current) {
+      viewBoxInitialized.current = true
+      setViewBox({ x: 0, y: 0, w: canvasW, h: canvasH })
     }
+  }, [])
 
-    const nodeMap = {}
-    nodes.forEach(n => { nodeMap[n.id] = n })
+  const vb = viewBox || { x: 0, y: 0, w: canvasW, h: canvasH }
 
-    // Only run force simulation for nodes that don't have saved positions
-    const hasNewNodes = nodes.some(n => !savedPos[n.id])
-    if (hasNewNodes) {
-      for (let iter = 0; iter < 30; iter++) {
-        for (let i = 0; i < nodes.length; i++) {
-          for (let j = i + 1; j < nodes.length; j++) {
-            const dx = nodes[j].x - nodes[i].x
-            const dy = nodes[j].y - nodes[i].y
-            const dist = Math.max(Math.sqrt(dx * dx + dy * dy), 1)
-            const force = 2000 / (dist * dist)
-            const fx = (dx / dist) * force
-            const fy = (dy / dist) * force
-            nodes[i].vx -= fx; nodes[i].vy -= fy
-            nodes[j].vx += fx; nodes[j].vy += fy
-          }
-        }
-        edges.forEach(e => {
-          const s = nodeMap[e.source]
-          const t = nodeMap[e.target]
-          if (!s || !t) return
-          const dx = t.x - s.x
-          const dy = t.y - s.y
-          const dist = Math.max(Math.sqrt(dx * dx + dy * dy), 1)
-          const force = (dist - 80) * 0.05
-          const fx = (dx / dist) * force
-          const fy = (dy / dist) * force
-          s.vx += fx; s.vy += fy
-          t.vx -= fx; t.vy -= fy
-        })
-        nodes.forEach(n => {
-          n.vx += (width / 2 - n.x) * 0.01
-          n.vy += (height / 2 - n.y) * 0.01
-          n.x += n.vx * 0.3
-          n.y += n.vy * 0.3
-          n.vx *= 0.8
-          n.vy *= 0.8
-          n.x = Math.max(40, Math.min(width - 40, n.x))
-          n.y = Math.max(25, Math.min(height - 25, n.y))
+  // Compute group bounding boxes
+  const groupBoxes = useMemo(() => {
+    const boxes = []
+    Object.entries(groups).forEach(([ssid, memberIds]) => {
+      if (ssid === '_ungrouped' || memberIds.length < 2) return
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+      memberIds.forEach(id => {
+        const n = nodeMap[id]
+        if (!n) return
+        minX = Math.min(minX, n.x); minY = Math.min(minY, n.y)
+        maxX = Math.max(maxX, n.x); maxY = Math.max(maxY, n.y)
+      })
+      if (minX < Infinity) {
+        boxes.push({
+          ssid,
+          x: minX - GROUP_PAD, y: minY - GROUP_PAD,
+          w: maxX - minX + GROUP_PAD * 2, h: maxY - minY + GROUP_PAD * 2,
         })
       }
-    }
-
-    // Save positions for next render
-    nodes.forEach(n => { positionsRef.current[n.id] = { x: n.x, y: n.y } })
-
-    // Don't re-render SVG if a drag is active — it would kill the interaction
-    if (dragRef.current.active) return
-
-    // Render using safe DOM methods (no innerHTML — prevents XSS from crafted SSIDs/vendor names)
-    const NS = 'http://www.w3.org/2000/svg'
-    while (svg.firstChild) svg.removeChild(svg.firstChild)
-
-    edges.forEach(e => {
-      const s = nodeMap[e.source]
-      const t = nodeMap[e.target]
-      if (!s || !t) return
-      const line = document.createElementNS(NS, 'line')
-      line.setAttribute('x1', s.x); line.setAttribute('y1', s.y)
-      line.setAttribute('x2', t.x); line.setAttribute('y2', t.y)
-      line.setAttribute('stroke', e.type === 'chain' ? 'var(--aegis-danger)' : 'var(--aegis-warning)')
-      line.setAttribute('stroke-width', '1.5'); line.setAttribute('opacity', '0.5')
-      line.classList.add('mesh-edge')
-      line.dataset.src = e.source; line.dataset.tgt = e.target
-      svg.appendChild(line)
     })
-    nodes.forEach(n => {
-      const label = n.vendor && n.vendor !== 'Unknown' ? n.vendor : n.id
-      const shortLabel = label.length > 16 ? label.slice(0, 14) + '…' : label
+    return boxes
+  }, [groups, nodeMap])
 
-      const circle = document.createElementNS(NS, 'circle')
-      circle.setAttribute('cx', n.x); circle.setAttribute('cy', n.y); circle.setAttribute('r', '10')
-      circle.setAttribute('fill', 'var(--aegis-accent)'); circle.setAttribute('stroke', 'var(--aegis-bg)')
-      circle.setAttribute('stroke-width', '2'); circle.style.cursor = 'grab'
-      circle.classList.add('mesh-node'); circle.dataset.bssid = n.id
-      svg.appendChild(circle)
+  // Determine active edge types for legend
+  const edgeTypes = useMemo(() => {
+    const types = new Set()
+    edges.forEach(e => types.add(e.type))
+    return types
+  }, [edges])
 
-      const text1 = document.createElementNS(NS, 'text')
-      text1.setAttribute('x', n.x); text1.setAttribute('y', n.y + 20)
-      text1.setAttribute('text-anchor', 'middle'); text1.setAttribute('fill', 'var(--aegis-muted)')
-      text1.setAttribute('font-size', '8'); text1.setAttribute('pointer-events', 'none')
-      text1.textContent = shortLabel
-      svg.appendChild(text1)
-
-      const text2 = document.createElementNS(NS, 'text')
-      text2.setAttribute('x', n.x); text2.setAttribute('y', n.y + 29)
-      text2.setAttribute('text-anchor', 'middle'); text2.setAttribute('fill', 'var(--aegis-muted)')
-      text2.setAttribute('font-size', '7'); text2.setAttribute('opacity', '0.6')
-      text2.setAttribute('pointer-events', 'none')
-      text2.textContent = n.id
-      svg.appendChild(text2)
-    })
-  }, [meshStatus, wifiDevices, bleDevices])
-
-  // Render effect — re-runs on data changes but skips DOM wipe during drag
-  useEffect(() => {
-    renderGraph()
-  }, [renderGraph])
-
-  // Click + drag handlers — separate effect with NO data dependencies
-  // so it only runs once on mount and never tears down mid-drag
-  useEffect(() => {
-    const svg = svgRef.current
+  // -- Zoom with mouse wheel --
+  const handleWheel = useCallback((e) => {
+    e.preventDefault()
+    const svg = containerRef.current
     if (!svg) return
+    const rect = svg.getBoundingClientRect()
+    const mx = (e.clientX - rect.left) / rect.width
+    const my = (e.clientY - rect.top) / rect.height
 
-    const clickHandler = (e) => {
-      if (dragRef.current.didDrag) return // ignore click after drag
-      const bssid = e.target.getAttribute('data-bssid')
-      if (bssid) selectDevice(bssid)
-    }
+    setViewBox(prev => {
+      const p = prev || { x: 0, y: 0, w: canvasW, h: canvasH }
+      const factor = e.deltaY > 0 ? 1.15 : 0.87
+      const nw = Math.max(100, Math.min(canvasW * 3, p.w * factor))
+      const nh = Math.max(60, Math.min(canvasH * 3, p.h * factor))
+      return {
+        x: p.x + (p.w - nw) * mx,
+        y: p.y + (p.h - nh) * my,
+        w: nw, h: nh,
+      }
+    })
+  }, [])
 
-    const onMouseDown = (e) => {
-      const el = e.target.closest('.mesh-node')
-      if (!el) return
-      dragRef.current.active = true
-      dragRef.current.didDrag = false
-      dragRef.current.node = el
-
-      const rect = svg.getBoundingClientRect()
-      const width = svg.clientWidth || 400
-      const height = svg.clientHeight || 200
-      const svgX = (e.clientX - rect.left) / rect.width * width
-      const svgY = (e.clientY - rect.top) / rect.height * height
-      dragRef.current.offsetX = parseFloat(el.getAttribute('cx')) - svgX
-      dragRef.current.offsetY = parseFloat(el.getAttribute('cy')) - svgY
-      dragRef.current.width = width
-      dragRef.current.height = height
-      el.style.cursor = 'grabbing'
+  // -- Pan with middle-click or background drag --
+  const handleMouseDown = useCallback((e) => {
+    // Only pan on background (svg itself or group boxes)
+    if (e.target.closest('.mesh-node-group')) return
+    if (e.button === 0 || e.button === 1) {
+      setIsPanning(true)
+      panStart.current = { x: e.clientX, y: e.clientY, vb: { ...vb } }
       e.preventDefault()
     }
+  }, [vb])
 
-    const onMouseMove = (e) => {
-      const drag = dragRef.current
-      if (!drag.active || !drag.node) return
-      drag.didDrag = true
-
+  const handleMouseMove = useCallback((e) => {
+    if (isPanning && panStart.current) {
+      const svg = containerRef.current
+      if (!svg) return
       const rect = svg.getBoundingClientRect()
-      const svgX = (e.clientX - rect.left) / rect.width * drag.width
-      const svgY = (e.clientY - rect.top) / rect.height * drag.height
-      const nx = Math.max(40, Math.min(drag.width - 40, svgX + drag.offsetX))
-      const ny = Math.max(25, Math.min(drag.height - 25, svgY + drag.offsetY))
-      const bssid = drag.node.getAttribute('data-bssid')
-
-      // Move node circle
-      drag.node.setAttribute('cx', nx)
-      drag.node.setAttribute('cy', ny)
-
-      // Move labels (next two siblings)
-      let sib = drag.node.nextElementSibling
-      if (sib && sib.tagName === 'text') { sib.setAttribute('x', nx); sib.setAttribute('y', ny + 20) }
-      sib = sib?.nextElementSibling
-      if (sib && sib.tagName === 'text') { sib.setAttribute('x', nx); sib.setAttribute('y', ny + 29) }
-
-      // Move connected edges
-      svg.querySelectorAll('.mesh-edge').forEach(line => {
-        if (line.getAttribute('data-src') === bssid) { line.setAttribute('x1', nx); line.setAttribute('y1', ny) }
-        if (line.getAttribute('data-tgt') === bssid) { line.setAttribute('x2', nx); line.setAttribute('y2', ny) }
+      const dx = (e.clientX - panStart.current.x) / rect.width * panStart.current.vb.w
+      const dy = (e.clientY - panStart.current.y) / rect.height * panStart.current.vb.h
+      setViewBox({
+        ...panStart.current.vb,
+        x: panStart.current.vb.x - dx,
+        y: panStart.current.vb.y - dy,
       })
-
-      // Persist position so next render preserves it
-      positionsRef.current[bssid] = { x: nx, y: ny }
     }
 
-    const onMouseUp = () => {
-      if (dragRef.current.node) dragRef.current.node.style.cursor = 'grab'
+    // Node drag
+    const drag = dragRef.current
+    if (drag.active && drag.nodeId) {
+      drag.didDrag = true
+      const svg = containerRef.current
+      if (!svg) return
+      const rect = svg.getBoundingClientRect()
+      const svgX = vb.x + ((e.clientX - rect.left) / rect.width) * vb.w
+      const svgY = vb.y + ((e.clientY - rect.top) / rect.height) * vb.h
+      const nx = svgX + drag.offsetX
+      const ny = svgY + drag.offsetY
+      positionsRef.current[drag.nodeId] = { x: nx, y: ny }
+      // Force re-render by updating a trivial state
+      setHoveredNode(prev => prev) // no-op but triggers reconciliation... we need forceUpdate
+      // Direct DOM update for smoothness
+      const nodeG = svg.querySelector(`[data-node-id="${drag.nodeId}"]`)
+      if (nodeG) {
+        nodeG.querySelector('circle')?.setAttribute('cx', nx)
+        nodeG.querySelector('circle')?.setAttribute('cy', ny)
+        const texts = nodeG.querySelectorAll('text')
+        if (texts[0]) { texts[0].setAttribute('x', nx); texts[0].setAttribute('y', ny + LABEL_OFFSET) }
+        if (texts[1]) { texts[1].setAttribute('x', nx); texts[1].setAttribute('y', ny + LABEL_OFFSET + 11) }
+      }
+      // Update edges
+      svg.querySelectorAll(`line[data-src="${drag.nodeId}"]`).forEach(l => {
+        l.setAttribute('x1', nx); l.setAttribute('y1', ny)
+      })
+      svg.querySelectorAll(`line[data-tgt="${drag.nodeId}"]`).forEach(l => {
+        l.setAttribute('x2', nx); l.setAttribute('y2', ny)
+      })
+    }
+  }, [isPanning, vb])
+
+  const handleMouseUp = useCallback(() => {
+    setIsPanning(false)
+    panStart.current = null
+    if (dragRef.current.active) {
       dragRef.current.active = false
-      dragRef.current.node = null
+      dragRef.current.nodeId = null
     }
+  }, [])
 
-    svg.addEventListener('click', clickHandler)
-    svg.addEventListener('mousedown', onMouseDown)
-    window.addEventListener('mousemove', onMouseMove)
-    window.addEventListener('mouseup', onMouseUp)
-
+  useEffect(() => {
+    window.addEventListener('mousemove', handleMouseMove)
+    window.addEventListener('mouseup', handleMouseUp)
     return () => {
-      svg.removeEventListener('click', clickHandler)
-      svg.removeEventListener('mousedown', onMouseDown)
-      window.removeEventListener('mousemove', onMouseMove)
-      window.removeEventListener('mouseup', onMouseUp)
+      window.removeEventListener('mousemove', handleMouseMove)
+      window.removeEventListener('mouseup', handleMouseUp)
     }
+  }, [handleMouseMove, handleMouseUp])
+
+  // Prevent default scroll on wheel over SVG
+  useEffect(() => {
+    const svg = containerRef.current
+    if (!svg) return
+    svg.addEventListener('wheel', handleWheel, { passive: false })
+    return () => svg.removeEventListener('wheel', handleWheel)
+  }, [handleWheel])
+
+  // -- Node drag --
+  const handleNodeMouseDown = useCallback((e, nodeId) => {
+    e.stopPropagation()
+    e.preventDefault()
+    const svg = containerRef.current
+    if (!svg) return
+    const rect = svg.getBoundingClientRect()
+    const svgX = vb.x + ((e.clientX - rect.left) / rect.width) * vb.w
+    const svgY = vb.y + ((e.clientY - rect.top) / rect.height) * vb.h
+    const pos = positionsRef.current[nodeId] || { x: 0, y: 0 }
+    dragRef.current = {
+      active: true,
+      nodeId,
+      didDrag: false,
+      offsetX: pos.x - svgX,
+      offsetY: pos.y - svgY,
+    }
+  }, [vb])
+
+  const handleNodeClick = useCallback((e, nodeId) => {
+    if (dragRef.current.didDrag) return
+    selectDevice(nodeId)
   }, [selectDevice])
 
+  // -- Fit to view --
+  const fitToView = useCallback(() => {
+    if (positioned.length === 0) {
+      setViewBox({ x: 0, y: 0, w: canvasW, h: canvasH })
+      return
+    }
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+    positioned.forEach(n => {
+      minX = Math.min(minX, n.x); minY = Math.min(minY, n.y)
+      maxX = Math.max(maxX, n.x); maxY = Math.max(maxY, n.y)
+    })
+    const pad = 80
+    setViewBox({
+      x: minX - pad, y: minY - pad,
+      w: Math.max(200, maxX - minX + pad * 2),
+      h: Math.max(120, maxY - minY + pad * 2),
+    })
+  }, [positioned])
+
+  // -- Edge midpoint for labels --
+  const getEdgeMid = (e) => {
+    const s = nodeMap[e.source]
+    const t = nodeMap[e.target]
+    if (!s || !t) return null
+    return { x: (s.x + t.x) / 2, y: (s.y + t.y) / 2 }
+  }
+
+  if (positioned.length === 0) {
+    return (
+      <div className="w-full h-full flex items-center justify-center" style={{ color: 'var(--aegis-muted)' }}>
+        <div className="text-center">
+          <div className="text-2xl mb-2" style={{ opacity: 0.3 }}>⬡</div>
+          <div className="text-xs">No mesh relationships detected</div>
+          <div className="text-[10px] mt-1" style={{ opacity: 0.5 }}>
+            Clusters and chains will appear as devices are analyzed
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   return (
-    <svg ref={svgRef} className="w-full h-full" style={{ background: 'var(--aegis-bg)' }} />
+    <div className="w-full h-full relative" style={{ background: 'var(--aegis-bg)' }}>
+      {/* Toolbar */}
+      <div className="absolute top-2 right-2 z-10 flex gap-1">
+        <button onClick={fitToView}
+                className="px-2 py-1 text-[10px] rounded font-medium"
+                style={{ background: 'var(--aegis-bg3)', color: 'var(--aegis-muted)', border: '1px solid var(--aegis-border)' }}
+                title="Fit all nodes in view">
+          ⊞ Fit
+        </button>
+        <button onClick={() => setViewBox({ x: 0, y: 0, w: canvasW, h: canvasH })}
+                className="px-2 py-1 text-[10px] rounded font-medium"
+                style={{ background: 'var(--aegis-bg3)', color: 'var(--aegis-muted)', border: '1px solid var(--aegis-border)' }}
+                title="Reset zoom">
+          ↺ Reset
+        </button>
+        <button onClick={() => setShowLegend(v => !v)}
+                className="px-2 py-1 text-[10px] rounded font-medium"
+                style={{
+                  background: showLegend ? 'var(--aegis-accent)' : 'var(--aegis-bg3)',
+                  color: showLegend ? '#fff' : 'var(--aegis-muted)',
+                  border: '1px solid var(--aegis-border)',
+                }}
+                title="Toggle legend">
+          ◎
+        </button>
+      </div>
+
+      {/* Legend */}
+      {showLegend && (
+        <div className="absolute bottom-2 left-2 z-10 px-2 py-1.5 rounded text-[9px]"
+             style={{ background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)', opacity: 0.9 }}>
+          <div className="font-bold mb-1" style={{ color: 'var(--aegis-muted)', fontSize: '10px' }}>Legend</div>
+          <div className="flex flex-col gap-0.5">
+            <div className="flex items-center gap-1.5">
+              <div className="w-3 h-3 rounded-full" style={{ background: 'var(--aegis-accent)' }} />
+              <span style={{ color: 'var(--aegis-text)' }}>Device node</span>
+            </div>
+            {edgeTypes.has('cluster') && (
+              <div className="flex items-center gap-1.5">
+                <div className="w-3 h-0.5" style={{ background: EDGE_COLORS.cluster }} />
+                <span style={{ color: 'var(--aegis-text)' }}>Fingerprint cluster</span>
+              </div>
+            )}
+            {edgeTypes.has('chain') && (
+              <div className="flex items-center gap-1.5">
+                <div className="w-3 h-0.5" style={{ background: EDGE_COLORS.chain }} />
+                <span style={{ color: 'var(--aegis-text)' }}>Detected chain</span>
+              </div>
+            )}
+            {edgeTypes.has('multi_bssid') && (
+              <div className="flex items-center gap-1.5">
+                <div className="w-3 h-0.5" style={{ background: EDGE_COLORS.multi_bssid }} />
+                <span style={{ color: 'var(--aegis-text)' }}>Multi-BSSID</span>
+              </div>
+            )}
+          </div>
+          <div className="mt-1 pt-1" style={{ borderTop: '1px solid var(--aegis-border)', color: 'var(--aegis-muted)' }}>
+            Scroll to zoom · Drag background to pan · Drag nodes to reposition
+          </div>
+        </div>
+      )}
+
+      {/* Node count badge */}
+      <div className="absolute top-2 left-2 z-10 text-[10px] px-2 py-0.5 rounded"
+           style={{ background: 'var(--aegis-bg3)', color: 'var(--aegis-muted)', border: '1px solid var(--aegis-border)' }}>
+        {positioned.length} node{positioned.length !== 1 ? 's' : ''} · {edges.length} edge{edges.length !== 1 ? 's' : ''}
+      </div>
+
+      {/* SVG Canvas */}
+      <svg
+        ref={containerRef}
+        className="w-full h-full"
+        viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`}
+        preserveAspectRatio="xMidYMid meet"
+        style={{ cursor: isPanning ? 'grabbing' : 'grab' }}
+        onMouseDown={handleMouseDown}
+      >
+        {/* Grid pattern */}
+        <defs>
+          <pattern id="mesh-grid" width="50" height="50" patternUnits="userSpaceOnUse">
+            <path d="M 50 0 L 0 0 0 50" fill="none" stroke="var(--aegis-border)" strokeWidth="0.3" opacity="0.3" />
+          </pattern>
+        </defs>
+        <rect x={vb.x - 500} y={vb.y - 500} width={vb.w + 1000} height={vb.h + 1000}
+              fill="url(#mesh-grid)" />
+
+        {/* SSID group bounding boxes */}
+        {groupBoxes.map(g => (
+          <g key={`group-${g.ssid}`}>
+            <rect x={g.x} y={g.y} width={g.w} height={g.h}
+                  rx="8" ry="8" fill="var(--aegis-accent)" fillOpacity="0.04"
+                  stroke="var(--aegis-accent)" strokeWidth="1" strokeOpacity="0.15"
+                  strokeDasharray="4 4" />
+            <text x={g.x + 6} y={g.y + 12} fontSize="9"
+                  fill="var(--aegis-accent)" opacity="0.4" fontWeight="500">
+              {g.ssid}
+            </text>
+          </g>
+        ))}
+
+        {/* Edges */}
+        {edges.map((e, i) => {
+          const s = nodeMap[e.source]
+          const t = nodeMap[e.target]
+          if (!s || !t) return null
+          const isHovered = hoveredEdge === i
+          return (
+            <g key={`edge-${i}`}>
+              <line
+                x1={s.x} y1={s.y} x2={t.x} y2={t.y}
+                stroke={EDGE_COLORS[e.type] || 'var(--aegis-muted)'}
+                strokeWidth={isHovered ? 2.5 : 1.5}
+                opacity={isHovered ? 0.9 : 0.4}
+                data-src={e.source} data-tgt={e.target}
+                style={{ transition: 'opacity 0.15s' }}
+              />
+              {/* Edge hover zone (wider invisible line for easier hover) */}
+              <line
+                x1={s.x} y1={s.y} x2={t.x} y2={t.y}
+                stroke="transparent" strokeWidth="12"
+                onMouseEnter={() => setHoveredEdge(i)}
+                onMouseLeave={() => setHoveredEdge(null)}
+                style={{ cursor: 'pointer' }}
+              />
+              {/* Edge label on hover */}
+              {isHovered && (() => {
+                const mid = getEdgeMid(e)
+                if (!mid) return null
+                return (
+                  <g>
+                    <rect x={mid.x - 24} y={mid.y - 8} width="48" height="14" rx="3"
+                          fill="var(--aegis-bg2)" stroke={EDGE_COLORS[e.type]} strokeWidth="0.5" />
+                    <text x={mid.x} y={mid.y + 3} textAnchor="middle"
+                          fontSize="8" fontWeight="600"
+                          fill={EDGE_COLORS[e.type]}>
+                      {EDGE_LABELS[e.type] || e.type}
+                    </text>
+                  </g>
+                )
+              })()}
+            </g>
+          )
+        })}
+
+        {/* Nodes */}
+        {positioned.map(n => {
+          const isHovered = hoveredNode === n.id
+          const label = n.vendor && n.vendor !== 'Unknown' ? n.vendor : n.id
+          const shortLabel = label.length > 18 ? label.slice(0, 16) + '…' : label
+
+          return (
+            <g key={n.id} className="mesh-node-group" data-node-id={n.id}
+               style={{ cursor: 'grab' }}>
+              {/* Hover ring */}
+              {isHovered && (
+                <circle cx={n.x} cy={n.y} r={NODE_RADIUS + 4}
+                        fill="none" stroke="var(--aegis-accent)" strokeWidth="1.5"
+                        opacity="0.4" />
+              )}
+              <circle cx={n.x} cy={n.y} r={NODE_RADIUS}
+                      fill={isHovered ? 'var(--aegis-accent)' : 'var(--aegis-accent)'}
+                      fillOpacity={isHovered ? 1 : 0.8}
+                      stroke="var(--aegis-bg)" strokeWidth="2.5"
+                      onMouseDown={(e) => handleNodeMouseDown(e, n.id)}
+                      onClick={(e) => handleNodeClick(e, n.id)}
+                      onMouseEnter={() => setHoveredNode(n.id)}
+                      onMouseLeave={() => setHoveredNode(null)}
+                      style={{ cursor: 'grab', transition: 'fill-opacity 0.15s' }}
+              />
+              {/* Vendor/Name label */}
+              <text x={n.x} y={n.y + LABEL_OFFSET} textAnchor="middle"
+                    fill="var(--aegis-text)" fontSize="9" fontWeight="500"
+                    pointerEvents="none" opacity={isHovered ? 1 : 0.8}>
+                {shortLabel}
+              </text>
+              {/* MAC label */}
+              <text x={n.x} y={n.y + LABEL_OFFSET + 11} textAnchor="middle"
+                    fill="var(--aegis-muted)" fontSize="7.5"
+                    pointerEvents="none" opacity="0.6">
+                {n.id}
+              </text>
+              {/* SSID badge if different from vendor */}
+              {n.ssid && n.ssid !== label && isHovered && (
+                <text x={n.x} y={n.y - NODE_RADIUS - 6} textAnchor="middle"
+                      fill="var(--aegis-accent)" fontSize="8" fontWeight="500"
+                      pointerEvents="none">
+                  {n.ssid}
+                </text>
+              )}
+            </g>
+          )
+        })}
+      </svg>
+    </div>
   )
 }

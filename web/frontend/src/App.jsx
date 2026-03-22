@@ -4,8 +4,13 @@ import { DevicePanel } from './components/DevicePanel/DevicePanel'
 import { Timeline } from './components/Timeline/Timeline'
 import { SystemTray } from './components/SystemTray/SystemTray'
 import { AlertToast } from './components/AlertToast'
+import { ActionToast } from './components/ActionToast'
 import { ResizeHandle } from './components/ResizeHandle'
 import { ErrorBoundary } from './components/ErrorBoundary'
+import { HuntOverlay } from './components/HuntOverlay'
+import { BaselinePanel } from './components/BaselinePanel'
+import { ExportPanel } from './components/ExportPanel'
+import { useSoundAlerts } from './components/SoundAlerts'
 import { useSystemStore } from './stores/systemStore'
 import { useDeviceStore } from './stores/deviceStore'
 import { useEventStore } from './stores/eventStore'
@@ -13,10 +18,30 @@ import { useState, useCallback, useEffect } from 'react'
 
 export default function App() {
   useSSE()
+  const connected = useSystemStore(s => s.connected)
   const systemTrayOpen = useSystemStore(s => s.systemTrayOpen)
   const deviceCollapsed = useDeviceStore(s => s.panelCollapsed)
   const timelineCollapsed = useEventStore(s => s.panelCollapsed)
   const [splitPercent, setSplitPercent] = useState(55)
+
+  // Sprint 7 overlay states
+  const [huntOpen, setHuntOpen] = useState(false)
+  const [baselineOpen, setBaselineOpen] = useState(false)
+  const [exportOpen, setExportOpen] = useState(false)
+  const [soundEnabled, setSoundEnabled] = useState(() => {
+    try { return localStorage.getItem('aegis-sound') !== 'false' } catch { return true }
+  })
+
+  // Sound alerts hook
+  useSoundAlerts(soundEnabled)
+
+  const toggleSound = useCallback(() => {
+    setSoundEnabled(prev => {
+      const next = !prev
+      try { localStorage.setItem('aegis-sound', String(next)) } catch { /* private browsing */ }
+      return next
+    })
+  }, [])
 
   const handleResize = useCallback((percent) => {
     setSplitPercent(Math.min(80, Math.max(20, percent)))
@@ -30,8 +55,10 @@ export default function App() {
         e.preventDefault()
         document.getElementById('omni-search')?.focus()
       }
-      // Escape → clear selection + close system tray
+      // Escape → close overlays first (they have their own handlers), then clear selection
       if (e.key === 'Escape') {
+        // If any overlay is open, let the overlay's own Escape handler close it — don't also clear state
+        if (huntOpen || baselineOpen || exportOpen) return
         useDeviceStore.getState().selectDevice(null)
         useDeviceStore.getState().setSearchQuery('')
         useEventStore.getState().setSelectedMacFilter(null)
@@ -54,14 +81,10 @@ export default function App() {
         const store = useDeviceStore.getState()
         if (!store.activeFilters.has('high_risk')) store.toggleFilter('high_risk')
       }
-      // R → toggle PCAP
-      if (e.key === 'r' || e.key === 'R') {
-        // Handled by CommandBar's PCAP button
-      }
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [])
+  }, [huntOpen, baselineOpen, exportOpen])
 
   const leftWidth = deviceCollapsed ? '48px' : timelineCollapsed ? 'calc(100% - 48px)' : `${splitPercent}%`
   const rightWidth = timelineCollapsed ? '48px' : deviceCollapsed ? 'calc(100% - 48px)' : `${100 - splitPercent}%`
@@ -69,8 +92,22 @@ export default function App() {
   return (
     <div className="flex flex-col h-screen overflow-hidden">
       <ErrorBoundary name="CommandBar">
-        <CommandBar />
+        <CommandBar
+          onHunt={() => setHuntOpen(true)}
+          onBaseline={() => setBaselineOpen(true)}
+          onExport={() => setExportOpen(true)}
+          soundEnabled={soundEnabled}
+          onToggleSound={toggleSound}
+        />
       </ErrorBoundary>
+      {!connected && (
+        <div className="flex items-center justify-center gap-2 px-3 py-1 text-xs font-medium"
+             style={{ background: 'var(--aegis-danger)', color: '#fff' }}
+             role="alert">
+          <span style={{ animation: 'statusPulse 1.5s ease-in-out infinite', width: 6, height: 6, borderRadius: '50%', background: '#fff', display: 'inline-block' }} />
+          Connection lost — reconnecting...
+        </div>
+      )}
       <div className="flex flex-1 overflow-hidden" id="main-panels" role="main" aria-live="polite">
         <div style={{ width: leftWidth, transition: deviceCollapsed || timelineCollapsed ? 'width 0.2s' : 'none' }}
              className="overflow-hidden flex flex-col">
@@ -89,11 +126,17 @@ export default function App() {
         </div>
       </div>
       <AlertToast />
+      <ActionToast />
       {systemTrayOpen && (
         <ErrorBoundary name="SystemTray">
           <SystemTray />
         </ErrorBoundary>
       )}
+
+      {/* Sprint 7 overlays */}
+      {huntOpen && <HuntOverlay onClose={() => setHuntOpen(false)} />}
+      {baselineOpen && <BaselinePanel onClose={() => setBaselineOpen(false)} />}
+      {exportOpen && <ExportPanel onClose={() => setExportOpen(false)} />}
     </div>
   )
 }

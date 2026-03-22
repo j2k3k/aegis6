@@ -104,9 +104,49 @@ def validate_config(config: dict) -> Tuple[bool, List[str]]:
             elif not all(isinstance(c, int) for c in config[ch_key]):
                 warnings.append(f"Config '{ch_key}': all channel numbers must be integers")
 
-    # Logical checks
+    # ── Cross-field logical checks ───────────────────────────────
     if config.get("min_dwell", 0) > config.get("max_dwell", 999):
         warnings.append("Config: min_dwell > max_dwell — dwell times are inverted")
+
+    # Correlation window should be longer than BLE scan duration
+    corr_win = config.get("correlation_window", 60)
+    ble_dur = config.get("ble_scan_duration", 10)
+    if corr_win < ble_dur:
+        warnings.append(
+            f"Config: correlation_window ({corr_win}s) < ble_scan_duration ({ble_dur}s) "
+            f"— BLE events may not be captured within the correlation window"
+        )
+
+    # Alert cooldown of 0 disables all rate limiting (valid but notable)
+    if config.get("alert_cooldown", 30) == 0:
+        logger.info(
+            "Config: alert_cooldown is 0 — alert rate limiting disabled"
+        )
+
+    # Startup grace period shouldn't be too long
+    grace = config.get("startup_grace_period", 60)
+    if grace > 300:
+        warnings.append(
+            f"Config: startup_grace_period ({grace}s) is very long — "
+            f"non-CRITICAL alerts will be suppressed for {grace // 60}+ minutes"
+        )
+
+    # DB batch interval shouldn't exceed retention
+    retention = config.get("signal_retention_hours", 24)
+    if retention > 0 and retention < 1:
+        warnings.append(
+            f"Config: signal_retention_hours ({retention}) is very short — "
+            f"signals will be pruned within an hour"
+        )
+
+    # Rate limit burst should be >= rate
+    rate = config.get("api_rate_limit", 10)
+    burst = config.get("api_rate_burst", 30)
+    if rate > 0 and burst < rate:
+        warnings.append(
+            f"Config: api_rate_burst ({burst}) < api_rate_limit ({rate}) — "
+            f"legitimate requests may be immediately throttled"
+        )
 
     all_valid = len(warnings) == 0
 

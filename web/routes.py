@@ -15,6 +15,7 @@ from flask import jsonify, request, send_file
 # ── Input validation helpers ──────────────────────────────────────
 _MAC_RE = re.compile(r'^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$')
 _IFACE_RE = re.compile(r'^[a-zA-Z0-9_-]{1,20}(mon)?$')
+_BASELINE_NAME_RE = re.compile(r'^[a-zA-Z0-9_\-]{1,64}$')
 
 
 def _valid_mac(mac: str) -> bool:
@@ -23,6 +24,10 @@ def _valid_mac(mac: str) -> bool:
 
 def _valid_iface(iface: str) -> bool:
     return bool(iface and _IFACE_RE.match(iface))
+
+
+def _valid_baseline_name(name: str) -> bool:
+    return bool(name and _BASELINE_NAME_RE.match(name))
 
 
 def _clamp_int(val, lo, hi, default=0) -> int:
@@ -89,26 +94,44 @@ def register_routes(app):
         if write_queue_depth > 1000:
             status = "degraded"
 
-        # Check expected threads (look for thread names containing keywords)
-        expected_threads = {'rules', 'batch', 'scanner', 'ble', 'channel', 'pruner'}
+        # Check tracked threads from main.py registry
         running_threads = {}
-        thread_names = {t.name for t in threading.enumerate()}
+        try:
+            from main import _tracked_threads
+            for name, t in _tracked_threads:
+                running_threads[name] = t.is_alive()
+                if not t.is_alive():
+                    status = "degraded"
+        except ImportError:
+            # Fallback: scan threading.enumerate() for known names
+            expected = {'rules', 'batch', 'scanner', 'ble', 'channel', 'pruner'}
+            thread_names = {t.name for t in threading.enumerate()}
+            for exp in expected:
+                found = any(exp.lower() in n.lower() for n in thread_names)
+                running_threads[exp] = found
+                if not found:
+                    status = "degraded"
 
-        for expected in expected_threads:
-            found = any(expected.lower() in name.lower() for name in thread_names)
-            running_threads[expected] = found
-            if not found:
-                status = "degraded"
+        # Service status snapshot
+        services = state.get_service_status_snapshot()
 
         # Snapshot state under a single lock acquisition
         with state.lock:
             gps_fix = state.gps_cache.get("mode", 0) >= 2
             device_count = len(state.device_history)
             ble_count = len(state.ble_devices)
+            probe_count = len(state.probe_tracker)
+            alert_cooldown_count = 0
+
+        with state.alert_lock:
+            alert_cooldown_count = len(state._alert_cooldowns)
 
         memory_info = {
-            'device_history_count': device_count,
-            'ble_devices_count': ble_count,
+            'device_history': device_count,
+            'ble_devices': ble_count,
+            'probe_tracker': probe_count,
+            'alert_cooldowns': alert_cooldown_count,
+            'write_queue': write_queue_depth,
         }
 
         health_data = {
@@ -123,6 +146,7 @@ def register_routes(app):
             'gps_fix': gps_fix,
             'memory': memory_info,
             'threads': running_threads,
+            'services': services,
         }
 
         return jsonify(health_data)
@@ -358,6 +382,8 @@ def register_routes(app):
         note_text = data.get('note', '').strip()
         if not note_text:
             return jsonify({"error": "note required"}), 400
+        if len(note_text) > 10000:
+            return jsonify({"error": "note too long (max 10000 chars)"}), 400
 
         operator = data.get('operator', '') or getattr(state, 'operator_name', '')
         mission = ''
@@ -381,6 +407,8 @@ def register_routes(app):
         note_text = data.get('note', '').strip()
         if not note_text:
             return jsonify({"error": "note required"}), 400
+        if len(note_text) > 10000:
+            return jsonify({"error": "note too long (max 10000 chars)"}), 400
 
         state.write_queue.put(("note_update", {
             "id": note_id,
@@ -551,13 +579,19 @@ def register_routes(app):
             return jsonify({"error": "bssid required"}), 400
         if not _valid_mac(bssid):
             return jsonify({"error": "Invalid MAC address format"}), 400
-        state.write_queue.put(("authorize", {
-            "bssid": bssid,
-            "vendor": get_vendor(bssid),
-            "ssid": request.json.get('ssid', ''),
-        }))
-        state.authorized_devices.add(bssid)
-        return jsonify({"status": "queued", "bssid": bssid})
+        # Support explicit authorized=false to un-authorize
+        authorized = request.json.get('authorized', True)
+        if authorized:
+            state.write_queue.put(("authorize", {
+                "bssid": bssid,
+                "vendor": get_vendor(bssid),
+                "ssid": request.json.get('ssid', ''),
+            }))
+            state.authorized_devices.add(bssid)
+        else:
+            state.authorized_devices.discard(bssid)
+            state.write_queue.put(("unauthorize", {"bssid": bssid}))
+        return jsonify({"status": "ok", "bssid": bssid, "authorized": authorized})
 
     @app.route('/api/mission_log', methods=['POST'])
     def save_mission_log():
@@ -1665,3 +1699,62 @@ def register_routes(app):
         if not hm:
             return jsonify([])
         return jsonify(hm._heatmap.get_trail())
+
+    # ── Baseline Management ────────────────────────────────────
+
+    @app.route('/api/baselines')
+    def api_baselines_list():
+        """List all saved baselines."""
+        from baseline import list_baselines
+        return jsonify(list_baselines())
+
+    @app.route('/api/baselines/capture', methods=['POST'])
+    def api_baselines_capture():
+        """Capture current environment as a new baseline."""
+        from baseline import capture_baseline
+        data = request.get_json(silent=True) or {}
+        name = data.get('name', f'baseline-{int(time.time())}')
+        if not _valid_baseline_name(name):
+            return jsonify({"error": "Invalid baseline name (alphanumeric, hyphens, underscores only, max 64 chars)"}), 400
+        ok = capture_baseline(name)
+        if ok:
+            return jsonify({"status": "captured", "name": name})
+        return jsonify({"error": "Capture failed"}), 500
+
+    @app.route('/api/baselines/<name>/activate', methods=['POST'])
+    def api_baselines_activate(name):
+        """Activate a baseline for comparison."""
+        if not _valid_baseline_name(name):
+            return jsonify({"error": "Invalid baseline name"}), 400
+        from baseline import activate_baseline
+        ok = activate_baseline(name)
+        if ok:
+            return jsonify({"status": "activated", "name": name})
+        return jsonify({"error": "Baseline not found"}), 404
+
+    @app.route('/api/baselines/deactivate', methods=['POST'])
+    def api_baselines_deactivate():
+        """Deactivate baseline comparison."""
+        from baseline import deactivate_baseline
+        deactivate_baseline()
+        return jsonify({"status": "deactivated"})
+
+    @app.route('/api/baselines/compare')
+    def api_baselines_compare():
+        """Compare current environment to active baseline."""
+        from baseline import compare_to_baseline
+        result = compare_to_baseline()
+        if result is None:
+            return jsonify({"error": "No active baseline"}), 400
+        return jsonify(result)
+
+    @app.route('/api/baselines/<name>', methods=['DELETE'])
+    def api_baselines_delete(name):
+        """Delete a saved baseline."""
+        if not _valid_baseline_name(name):
+            return jsonify({"error": "Invalid baseline name"}), 400
+        from baseline import delete_baseline
+        ok = delete_baseline(name)
+        if ok:
+            return jsonify({"status": "deleted"})
+        return jsonify({"error": "Baseline not found"}), 404

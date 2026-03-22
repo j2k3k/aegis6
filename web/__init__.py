@@ -4,10 +4,46 @@ Flask + Server-Sent Events for real-time dashboard updates.
 """
 import os
 import hmac
+import time
+import threading
 import logging
 from flask import Flask, request as flask_request, jsonify
 
 logger = logging.getLogger("aegis6.web")
+
+
+# ── Simple per-IP token bucket rate limiter ────────────────────────
+class _RateLimiter:
+    """Token bucket rate limiter. Thread-safe."""
+
+    def __init__(self, rate: float = 10.0, burst: int = 30):
+        self._rate = rate       # tokens per second
+        self._burst = burst     # max bucket size
+        self._buckets: dict = {}
+        self._lock = threading.Lock()
+
+    def allow(self, key: str) -> bool:
+        now = time.time()
+        with self._lock:
+            if key not in self._buckets:
+                self._buckets[key] = [self._burst - 1, now]
+                return True
+            tokens, last = self._buckets[key]
+            elapsed = now - last
+            tokens = min(self._burst, tokens + elapsed * self._rate)
+            self._buckets[key] = [tokens - 1, now]
+            if tokens < 1:
+                self._buckets[key][0] = 0
+                return False
+            return True
+
+    def prune(self, max_age: float = 300):
+        """Remove stale entries."""
+        now = time.time()
+        with self._lock:
+            stale = [k for k, (_, t) in self._buckets.items() if now - t > max_age]
+            for k in stale:
+                del self._buckets[k]
 
 
 def create_app() -> Flask:
@@ -19,10 +55,30 @@ def create_app() -> Flask:
     app.config["JSON_SORT_KEYS"] = False
     app.config["SECRET_KEY"] = os.urandom(24)
 
+    from config import CONFIG
+
+    # ── Rate limiting ──────────────────────────────────────────────
+    rate_limit = CONFIG.get("api_rate_limit", 10)  # requests/sec per IP
+    rate_burst = CONFIG.get("api_rate_burst", 30)   # burst allowance
+    if rate_limit > 0:
+        _limiter = _RateLimiter(rate=rate_limit, burst=rate_burst)
+
+        @app.before_request
+        def check_rate_limit():
+            # Don't rate-limit SSE stream or static assets
+            if (flask_request.path == "/api/stream"
+                    or flask_request.path == "/"
+                    or flask_request.path.startswith("/assets/")):
+                return None
+            ip = flask_request.remote_addr or "unknown"
+            if not _limiter.allow(ip):
+                return jsonify({"error": "Rate limit exceeded"}), 429
+
+        logger.info(f"API rate limiting enabled: {rate_limit}/s burst={rate_burst}")
+
     # ── Optional API key authentication ──────────────────────────
     # Set api_key in aegis6.yaml to require authentication.
     # Without it, the API is open (suitable for localhost-only use).
-    from config import CONFIG
     api_key = CONFIG.get("api_key", "")
 
     if api_key:

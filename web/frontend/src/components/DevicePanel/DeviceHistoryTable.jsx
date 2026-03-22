@@ -1,4 +1,4 @@
-import { useMemo, useCallback } from 'react'
+import { useMemo, useCallback, useState } from 'react'
 import {
   useReactTable,
   getCoreRowModel,
@@ -7,6 +7,8 @@ import {
 } from '@tanstack/react-table'
 import { useDeviceStore } from '../../stores/deviceStore'
 import { useEventStore } from '../../stores/eventStore'
+import { ContextMenu } from '../ContextMenu'
+import { showToast } from '../ActionToast'
 
 function formatTimestamp(ts) {
   if (!ts) return '-'
@@ -24,11 +26,12 @@ function formatTimestamp(ts) {
 }
 
 function riskColor(score) {
-  if (score >= 80) return 'var(--aegis-danger)'
-  if (score >= 60) return '#f97316'
-  if (score >= 40) return 'var(--aegis-warning)'
-  if (score >= 20) return '#eab308'
-  return 'var(--aegis-success)'
+  if (score >= 90) return 'var(--aegis-risk-critical)'
+  if (score >= 70) return 'var(--aegis-risk-high)'
+  if (score >= 50) return 'var(--aegis-risk-med-high)'
+  if (score >= 30) return 'var(--aegis-risk-med)'
+  if (score >= 15) return 'var(--aegis-risk-med-low)'
+  return 'var(--aegis-risk-low)'
 }
 
 export function DeviceHistoryTable() {
@@ -40,7 +43,11 @@ export function DeviceHistoryTable() {
   const mutedSsids = useDeviceStore(s => s.mutedSsids)
   const selectedBssid = useDeviceStore(s => s.selectedBssid)
   const selectDevice = useDeviceStore(s => s.selectDevice)
+  const toggleAuthorize = useDeviceStore(s => s.toggleAuthorize)
+  const toggleMuteSsid = useDeviceStore(s => s.toggleMuteSsid)
   const setSelectedMacFilter = useEventStore(s => s.setSelectedMacFilter)
+
+  const [ctxMenu, setCtxMenu] = useState(null)
 
   const data = useMemo(
     () => getHistoryDevices(),
@@ -56,6 +63,41 @@ export function DeviceHistoryTable() {
       setSelectedMacFilter(bssid)
     }
   }, [selectedBssid, selectDevice, setSelectedMacFilter])
+
+  const handleContextMenu = useCallback((e, device) => {
+    e.preventDefault()
+    e.stopPropagation()
+    setCtxMenu({ x: e.clientX, y: e.clientY, device })
+  }, [])
+
+  const handleMuteOui = useCallback(async (bssid) => {
+    try {
+      const prefix = bssid.replace(/[:-]/g, '').substring(0, 6)
+      const res = await fetch('/api/oui/mute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prefix }),
+      })
+      if (res.ok) showToast('OUI muted')
+    } catch { showToast('Failed to mute OUI', 'error') }
+  }, [])
+
+  const getContextMenuItems = useCallback((device) => {
+    const isAuth = device.authorized
+    const ssid = device.ssid
+    const hasSsid = ssid && ssid !== '<hidden>'
+    const isMuted = device.isMuted
+    return [
+      { label: 'View Detail', icon: '◎', onClick: () => { selectDevice(device.bssid); setSelectedMacFilter(device.bssid) } },
+      { label: 'Filter Events by MAC', icon: '⊳', onClick: () => setSelectedMacFilter(device.bssid) },
+      { divider: true },
+      { label: isAuth ? 'Unauthorize' : 'Authorize', icon: isAuth ? '✕' : '✓', active: isAuth, onClick: () => { toggleAuthorize(device.bssid); showToast(isAuth ? 'Unauthorized' : 'Authorized') } },
+      { label: isMuted ? 'Unmute SSID' : 'Mute SSID', icon: isMuted ? '🔊' : '🔇', hidden: !hasSsid, onClick: () => { toggleMuteSsid(ssid); showToast(isMuted ? `Unmuted ${ssid}` : `Muted ${ssid}`) } },
+      { label: 'Mute OUI', icon: 'Ø', onClick: () => handleMuteOui(device.bssid) },
+      { divider: true },
+      { label: 'Copy MAC', icon: '⎘', onClick: () => { navigator.clipboard?.writeText(device.bssid); showToast('MAC copied') } },
+    ]
+  }, [selectDevice, setSelectedMacFilter, toggleAuthorize, toggleMuteSsid, handleMuteOui])
 
   const copyMac = useCallback((e, mac) => {
     e.stopPropagation()
@@ -221,6 +263,7 @@ export function DeviceHistoryTable() {
             <tr key={row.id}
                 className="cursor-pointer"
                 onClick={() => handleRowClick(row.original.bssid)}
+                onContextMenu={(e) => handleContextMenu(e, row.original)}
                 aria-selected={row.original.bssid === selectedBssid}
                 style={{
                   background: row.original.bssid === selectedBssid ? 'var(--aegis-bg3)' : 'transparent',
@@ -245,6 +288,15 @@ export function DeviceHistoryTable() {
           )}
         </tbody>
       </table>
+
+      {ctxMenu && (
+        <ContextMenu
+          x={ctxMenu.x}
+          y={ctxMenu.y}
+          onClose={() => setCtxMenu(null)}
+          items={getContextMenuItems(ctxMenu.device)}
+        />
+      )}
     </div>
   )
 }

@@ -5,6 +5,7 @@ All alerts go through state.emit_alert() for rate limiting.
 
 import time
 import logging
+import threading
 import numpy as np
 from collections import defaultdict
 from typing import Dict, List, Set, Tuple, Optional
@@ -27,6 +28,7 @@ class CorrelationEngine:
     """
 
     def __init__(self):
+        self._lock = threading.Lock()  # Guards tx_events iteration/mutation
         self.tx_events: Dict[str, List[TransmitEvent]] = defaultdict(list)
         self.last_analysis: float = 0.0
         self.last_prune: float = 0.0
@@ -35,7 +37,8 @@ class CorrelationEngine:
         self.max_events_per_device: int = 500
 
     def add_event(self, evt: TransmitEvent):
-        self.tx_events[evt.bssid].append(evt)
+        with self._lock:
+            self.tx_events[evt.bssid].append(evt)
 
         now = time.time()
 
@@ -51,29 +54,30 @@ class CorrelationEngine:
     def _prune_events(self, now: float):
         """Remove stale events and stale device keys."""
         cutoff = now - CONFIG["correlation_window"]
-        stale_keys = []
-        for bssid in list(self.tx_events):
-            events = self.tx_events[bssid]
-            # Fast trim: find first event after cutoff
-            trim_idx = 0
-            for i, e in enumerate(events):
-                if e.timestamp > cutoff:
-                    trim_idx = i
-                    break
-            else:
-                # All events are stale
-                stale_keys.append(bssid)
-                continue
+        with self._lock:
+            stale_keys = []
+            for bssid in list(self.tx_events):
+                events = self.tx_events[bssid]
+                # Fast trim: find first event after cutoff
+                trim_idx = 0
+                for i, e in enumerate(events):
+                    if e.timestamp > cutoff:
+                        trim_idx = i
+                        break
+                else:
+                    # All events are stale
+                    stale_keys.append(bssid)
+                    continue
 
-            if trim_idx > 0:
-                self.tx_events[bssid] = events[trim_idx:]
+                if trim_idx > 0:
+                    self.tx_events[bssid] = events[trim_idx:]
 
-            # Cap per-device
-            if len(self.tx_events[bssid]) > self.max_events_per_device:
-                self.tx_events[bssid] = self.tx_events[bssid][-self.max_events_per_device:]
+                # Cap per-device
+                if len(self.tx_events[bssid]) > self.max_events_per_device:
+                    self.tx_events[bssid] = self.tx_events[bssid][-self.max_events_per_device:]
 
-        for k in stale_keys:
-            del self.tx_events[k]
+            for k in stale_keys:
+                del self.tx_events[k]
 
     def _analyze(self):
         """
@@ -96,7 +100,11 @@ class CorrelationEngine:
         Returns: alerts emitted via state.emit_alert() for CROSS_CHANNEL_RELAY (HIGH) and
         CHAIN_EXFIL_MULTI_HOP (CRITICAL if 3+ hops or corr > 0.9, else HIGH).
         """
-        devices = [b for b, evts in self.tx_events.items() if len(evts) >= 5]
+        # Snapshot tx_events under lock to prevent TOCTOU races
+        with self._lock:
+            snapshot = {b: list(evts) for b, evts in self.tx_events.items() if len(evts) >= 5}
+
+        devices = list(snapshot.keys())
         if len(devices) < 2:
             return
 
@@ -116,7 +124,7 @@ class CorrelationEngine:
         for bssid in devices:
             v = np.zeros(n_bins)
             channels = set()
-            for evt in self.tx_events[bssid]:
+            for evt in snapshot[bssid]:
                 idx = int((now - evt.timestamp) / bin_size)
                 if 0 <= idx < n_bins:
                     v[idx] += evt.frame_size
@@ -148,7 +156,8 @@ class CorrelationEngine:
                         if ch_a and ch_b and not ch_a.intersection(ch_b):
                             # Different channels but correlated timing = relay
                             relay_score = self._compute_relay_score(
-                                bssids[i], bssids[j], corr)
+                                snapshot.get(bssids[i], []),
+                                snapshot.get(bssids[j], []), corr)
                             if relay_score > 0.5:
                                 relay_candidates[(bssids[i], bssids[j])] = {
                                     "relay_score": relay_score,
@@ -186,11 +195,14 @@ class CorrelationEngine:
                 ])
                 self._report_chain(chain, float(avg_corr), "MULTI_HOP")
 
-    def _compute_relay_score(self, device_a: str, device_b: str,
+    def _compute_relay_score(self, a_or_events, b_or_events,
                               base_corr: float) -> float:
         """
         Multi-factor relay likelihood score (0.0–1.0) for cross-channel device pairs
         showing correlated timing despite operating on different channels.
+
+        Args can be pre-snapshotted event lists (from _analyze) or device name strings
+        (for backward compat / tests). Using event lists avoids TOCTOU races.
 
         Scoring approach (multiplicative factors on base correlation):
         - Base: Pearson correlation from _analyze() (range ~0.7–1.0 for relay candidates).
@@ -210,8 +222,14 @@ class CorrelationEngine:
 
         Returns: float in [0.0, 1.0]; >0.5 (default threshold) signals relay behavior.
         """
-        events_a = self.tx_events.get(device_a, [])
-        events_b = self.tx_events.get(device_b, [])
+        # Accept either event lists or device name strings (backward compat)
+        if isinstance(a_or_events, str):
+            with self._lock:
+                events_a = list(self.tx_events.get(a_or_events, []))
+                events_b = list(self.tx_events.get(b_or_events, []))
+        else:
+            events_a = a_or_events
+            events_b = b_or_events
 
         if len(events_a) < 10 or len(events_b) < 10:
             return base_corr * 0.5
@@ -244,6 +262,11 @@ class CorrelationEngine:
                 score *= 1.1
 
         return min(score, 1.0)
+
+    def get_chains(self) -> list:
+        """Return detected chains for SSE broadcast. Thread-safe snapshot."""
+        with state.lock:
+            return list(state.detected_chains)
 
     def _find_chains(self, graph: Dict[str, Set[str]]) -> List[List[str]]:
         """Find linear chains + connected components in the correlation graph."""
