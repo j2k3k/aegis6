@@ -40,22 +40,58 @@ def _try_gpsd() -> bool:
     track_interval = CONFIG["gps_track_interval"]
     connected = False
     satellites_seen = 0
+    _reconnect_count = 0
+    _stop_iter_count = 0
 
     while not state.shutdown.is_set():
         try:
             if session is None:
-                logger.info("GPS: connecting to gpsd...")
+                _reconnect_count += 1
+                if _reconnect_count <= 1:
+                    logger.info("GPS: connecting to gpsd...")
+                elif _reconnect_count % 15 == 0:
+                    logger.info(f"GPS: reconnecting to gpsd (attempt {_reconnect_count})...")
                 state.service_status["GPS"] = {"status": "waiting", "detail": "connecting to gpsd"}
                 session = gpsd_client(mode=WATCH_ENABLE | WATCH_NEWSTYLE)
                 if not connected:
                     logger.info("GPS: connected to gpsd")
                     connected = True
+                    _reconnect_count = 0
+                    _stop_iter_count = 0
                     state.service_status["GPS"] = {"status": "running", "detail": "connected, waiting for fix"}
 
-            report = session.next()
+            # Read next report — use read() if available (newer gps module),
+            # fall back to next() for older versions
+            if hasattr(session, 'read'):
+                # Newer gps module: read() returns 0 on success, -1 on error
+                if session.read() == -1:
+                    raise StopIteration("read() returned -1")
+                report = session.data
+            else:
+                report = session.next()
+
+            # Got data — reset StopIteration counter
+            _stop_iter_count = 0
+
+            # Ensure report is a dict
+            if not isinstance(report, dict):
+                # Some gps module versions return the session object itself
+                report = {
+                    "class": getattr(session, 'data', {}).get('class', ''),
+                } if hasattr(session, 'data') and isinstance(getattr(session, 'data', None), dict) else {}
+                if not report.get("class"):
+                    # Try reading attributes directly from session
+                    report = {}
+                    for attr in ('fix', 'data'):
+                        obj = getattr(session, attr, None)
+                        if isinstance(obj, dict) and obj.get("class"):
+                            report = obj
+                            break
+
+            report_class = report.get("class", "")
 
             # Track satellite info from SKY reports
-            if report.get("class") == "SKY":
+            if report_class == "SKY":
                 sats = report.get("satellites", [])
                 satellites_seen = len(sats)
                 sats_used = sum(1 for s in sats if s.get("used", False))
@@ -68,7 +104,7 @@ def _try_gpsd() -> bool:
                     "detail": f"{sats_used}/{satellites_seen} sats used" if satellites_seen else "waiting for satellites",
                 }
 
-            if report.get("class") == "TPV":
+            elif report_class == "TPV":
                 lat = report.get("lat", 0.0)
                 lon = report.get("lon", 0.0)
                 alt = report.get("alt", 0.0)
@@ -110,9 +146,33 @@ def _try_gpsd() -> bool:
                     state.gps_track.append(tp)
                     last_track = now
 
+            elif report_class == "DEVICES":
+                devices = report.get("devices", [])
+                if devices:
+                    dev_paths = [d.get("path", "?") for d in devices]
+                    logger.info(f"GPS: gpsd devices: {', '.join(dev_paths)}")
+                else:
+                    logger.warning("GPS: gpsd reports no devices attached")
+                    state.service_status["GPS"] = {
+                        "status": "degraded",
+                        "detail": "gpsd running but no GPS devices attached",
+                    }
+
         except StopIteration:
+            _stop_iter_count += 1
+            if _stop_iter_count == 1:
+                logger.warning("GPS: gpsd session ended (StopIteration) — will retry")
+            elif _stop_iter_count % 30 == 0:
+                logger.warning(f"GPS: gpsd StopIteration x{_stop_iter_count} — "
+                               f"check: gpsd running? GPS device attached? "
+                               f"Try: gpsmon or cgps to verify gpsd data flow")
             session = None
-            time.sleep(2)
+            state.service_status["GPS"] = {
+                "status": "degraded",
+                "detail": f"gpsd not streaming data (retry {_stop_iter_count})",
+            }
+            # Backoff: 2s initially, up to 10s
+            time.sleep(min(2 + _stop_iter_count * 0.5, 10))
         except ConnectionRefusedError:
             logger.warning("GPS: gpsd connection refused — is gpsd running?")
             state.service_status["GPS"] = {"status": "failed", "detail": "gpsd connection refused"}
@@ -128,7 +188,7 @@ def _try_gpsd() -> bool:
             time.sleep(5)     # Was connected, lost it — retry
         except Exception as e:
             err_str = str(e)
-            logger.debug(f"GPS gpsd error: {err_str}")
+            logger.warning(f"GPS: gpsd error: {type(e).__name__}: {err_str}")
             session = None
             # If we've never successfully connected, give up and try serial
             if not connected:

@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import subprocess
+import time
 from typing import Dict, List, Optional
 
 from config import CONFIG, save_config
@@ -575,25 +576,42 @@ def start_monitor_mode(iface=None, phy=None, is_6g=False) -> tuple:
     if not iface:
         return False, f"No {'6GHz ' if is_6g else ''}interface configured"
 
+    # ALWAYS unblock rfkill first — interface can be in monitor mode but rfkill-blocked
+    rfkill_was_blocked = False
+    try:
+        r = subprocess.run(["rfkill", "list", "wifi"], capture_output=True, text=True, timeout=5)
+        if "Soft blocked: yes" in r.stdout:
+            rfkill_was_blocked = True
+            logger.info(f"WiFi rfkill soft-blocked — unblocking")
+        subprocess.run(["rfkill", "unblock", "wifi"], capture_output=True, timeout=5)
+        if rfkill_was_blocked:
+            # Give the kernel a moment to re-enable the interface
+            time.sleep(0.5)
+    except Exception as e:
+        logger.debug(f"rfkill check/unblock: {e}")
+
     # Already in monitor?
     try:
         r = subprocess.run(
             ["iw", "dev", iface, "info"], capture_output=True, text=True, timeout=5
         )
         if "monitor" in r.stdout.lower():
+            # Verify interface is actually UP after rfkill unblock
+            try:
+                subprocess.run(["ip", "link", "set", iface, "up"],
+                               capture_output=True, timeout=5)
+            except Exception:
+                pass
             if is_6g:
                 state.monitor_mode_6g_active = True
             else:
                 state.monitor_mode_active = True
-            return True, f"{iface} already in monitor mode"
+            msg = f"{iface} already in monitor mode"
+            if rfkill_was_blocked:
+                msg += " (rfkill unblocked)"
+            return True, msg
     except Exception as e:
         logger.error(f"Failed to check monitor mode status for {iface}: {e}")
-
-    # Unblock rfkill before attempting monitor mode
-    try:
-        subprocess.run(["rfkill", "unblock", "wifi"], capture_output=True, timeout=5)
-    except Exception:
-        pass  # rfkill may not be present on all systems
 
     # Method 1: iw (preferred)
     try:

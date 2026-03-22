@@ -1477,6 +1477,24 @@ def _ensure_monitor_mode(iface: str, is_6g: bool = False) -> tuple:
         return False, f"iw timed out querying {iface}", diagnostics
 
     if current_mode == "monitor":
+        # Check rfkill — interface can be in monitor mode but soft-blocked
+        try:
+            r = subprocess.run(["rfkill", "list", "wifi"],
+                               capture_output=True, text=True, timeout=5)
+            if "Soft blocked: yes" in r.stdout:
+                logger.info(f"WiFi sniffer: {iface} in monitor mode but rfkill soft-blocked — unblocking")
+                subprocess.run(["rfkill", "unblock", "wifi"], capture_output=True, timeout=5)
+                import time as _time
+                _time.sleep(0.5)
+                # Bring interface back up after unblock
+                subprocess.run(["ip", "link", "set", iface, "up"],
+                               capture_output=True, timeout=5)
+                diagnostics["rfkill_unblocked"] = True
+            if "Hard blocked: yes" in r.stdout:
+                diagnostics["rfkill_hard_blocked"] = True
+                return False, f"{iface} is hardware rfkill blocked (check physical switch)", diagnostics
+        except Exception as e:
+            logger.debug(f"rfkill check failed: {e}")
         return True, f"{iface} already in monitor mode", diagnostics
 
     # Get driver info for diagnostics
@@ -1544,12 +1562,14 @@ def wifi_sniffer():
     BASE_DELAY = 2            # starting delay in seconds
     MAX_DELAY = 30            # cap backoff at 30s
     retry_count = 0
+    _consecutive_net_down = 0  # tracks "Network is down" across monitor-check cycles
 
     while not state.shutdown.is_set():
         # ── Ensure monitor mode before sniffing ──────────────────
         success, msg, diag = _ensure_monitor_mode(iface)
         if not success:
             retry_count += 1
+            _consecutive_net_down = 0
             delay = min(BASE_DELAY * (2 ** min(retry_count - 1, 4)), MAX_DELAY)
 
             if retry_count == 1:
@@ -1583,12 +1603,14 @@ def wifi_sniffer():
             state.shutdown.wait(delay)
             continue
 
-        # ── Monitor mode confirmed — reset retry counter ─────────
-        if retry_count > 0:
-            logger.info(f"WiFi sniffer: {iface} ready after {retry_count} retries")
-        retry_count = 0
-        with state.lock:
-            state.service_status["WiFiSniffer"] = {"status": "running", "reason": ""}
+        # ── Monitor mode confirmed ────────────────────────────────
+        # Only reset retry counter if we haven't been in a net-down loop
+        if _consecutive_net_down == 0:
+            if retry_count > 0:
+                logger.info(f"WiFi sniffer: {iface} ready after {retry_count} retries")
+            retry_count = 0
+            with state.lock:
+                state.service_status["WiFiSniffer"] = {"status": "running", "reason": ""}
 
         # ── Sniff ────────────────────────────────────────────────
         try:
@@ -1596,30 +1618,46 @@ def wifi_sniffer():
                 iface=iface, prn=packet_handler, store=0,
                 stop_filter=lambda _: state.shutdown.is_set(),
             )
+            # Normal exit (shutdown) — reset counters
+            _consecutive_net_down = 0
         except OSError as e:
             err_str = str(e)
             if "Network is down" in err_str or "No such device" in err_str:
-                retry_count += 1
-                delay = min(BASE_DELAY * (2 ** min(retry_count - 1, 4)), MAX_DELAY)
-                if retry_count == 1:
+                _consecutive_net_down += 1
+                retry_count = _consecutive_net_down  # use persistent counter for backoff
+                delay = min(BASE_DELAY * (2 ** min(_consecutive_net_down - 1, 4)), MAX_DELAY)
+                if _consecutive_net_down == 1:
                     logger.warning(f"WiFi sniffer: {iface} lost during capture — {e}")
-                elif retry_count % 10 == 0:
+                elif _consecutive_net_down % 10 == 0:
                     logger.warning(
-                        f"WiFi sniffer: {iface} still down after {retry_count} attempts "
+                        f"WiFi sniffer: {iface} still down after {_consecutive_net_down} attempts "
                         f"(next retry in {delay}s)"
                     )
                 with state.lock:
                     state.service_status["WiFiSniffer"] = {
                         "status": "waiting",
                         "reason": f"Interface lost: {e}",
-                        "retries": retry_count,
+                        "retries": _consecutive_net_down,
                     }
+                if _consecutive_net_down >= MAX_RETRIES:
+                    logger.error(
+                        f"WiFi sniffer: giving up on {iface} — network down for "
+                        f"{_consecutive_net_down} attempts. Check rfkill and adapter."
+                    )
+                    with state.lock:
+                        state.service_status["WiFiSniffer"] = {
+                            "status": "failed",
+                            "reason": f"Network persistently down on {iface}",
+                        }
+                    return
                 state.shutdown.wait(delay)
             else:
                 logger.error(f"WiFi sniffer OS error: {e}")
+                _consecutive_net_down = 0
                 state.shutdown.wait(BASE_DELAY)
         except Exception as e:
             logger.error(f"WiFi sniffer error: {e}")
+            _consecutive_net_down = 0
             state.shutdown.wait(BASE_DELAY)
 
 

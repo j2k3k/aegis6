@@ -160,8 +160,14 @@ def start_deferred_services():
         except Exception:
             pass
 
+    # Check which threads are already running to avoid duplicates
+    running_names = {n for n, t in _tracked_threads if t.is_alive()}
+
     started = []
     for name, target in thread_defs:
+        if name in running_names:
+            logger.debug(f"  {name} already running — skipping")
+            continue
         wrapped = _safe_thread_target(name, target)
         t = threading.Thread(target=wrapped, daemon=True, name=name)
         t.start()
