@@ -106,6 +106,8 @@ Real-time wireless threat detection with a web dashboard, 37-rule detection engi
 - Risk scoring per device
 
 **Resilient Startup**
+- First-run setup wizard auto-detects hardware, downloads OUI database, configures interfaces
+- Hardware services deferred until setup completes — no wasted retry loops on unconfigured adapters
 - Boots and runs the dashboard even when hardware isn't available
 - Each subsystem starts independently with graceful degradation
 - Service status panel shows what's up, what's down, and why
@@ -144,6 +146,10 @@ python main.py
 
 Open `http://localhost:5000` in your browser.
 
+### First-Run Setup
+
+On first boot, Aegis-6 launches only the web dashboard — hardware services (WiFi, BLE, GPS) are deferred until you complete the setup wizard. The wizard opens automatically and walks through four steps: **Detect Hardware** (scans for WiFi adapters, BLE interfaces, GPS), **Review & Configure** (selects primary adapter, enables monitor mode, unblocks rfkill), **Download OUI Database** (downloads the IEEE MAC vendor database for device identification), and **Finish Setup** (persists config and starts all services). You can re-run setup anytime from System Tray → Setup tab. To reset, delete `aegis6.yaml` and restart.
+
 ---
 
 ## Testing
@@ -159,7 +165,7 @@ python -m pytest tests/test_aegis6.py tests/test_identity.py tests/test_behavior
 python -m pytest tests/ -v
 ```
 
-### Test Coverage
+### Test Coverage (1,146 tests)
 
 | Test File | Tests | Coverage |
 |---|---|---|
@@ -170,6 +176,9 @@ python -m pytest tests/ -v
 | `test_channel_scheduler.py` | 10 | MAB scheduler: exploration, exploitation, persistence |
 | `test_zone_engine.py` | 17 | Zone estimation: distance, EMA, geofence, suppression |
 | `test_phase_integration.py` | 51 | WiFi 6 fingerprinting, clock skew, MAC de-randomization |
+| `test_config.py` | 39 | Config validation: types, ranges, channels, booleans |
+| `test_notifications.py` | 31 | Notification dispatch, audio probing, webhook delivery |
+| _+ 20 more test files_ | 892 | Database, SSE, memory, rules, quarantine, OUI, etc. |
 
 ### Simulation Mode
 
@@ -323,6 +332,10 @@ All endpoints are under `http://localhost:5000/api/`. Key endpoints:
 | `/api/hunt/bearing/start` | POST | Start bearing scan |
 | `/api/hunt/bearing/stop` | POST | Stop bearing scan + get result |
 | `/api/hunt/heatmap` | GET | GPS heatmap trail |
+| `/api/setup/detect` | GET | First-run hardware detection |
+| `/api/setup/complete` | POST | Mark setup done, start services |
+| `/api/system/oui/download` | POST | Download IEEE OUI database |
+| `/api/system/oui/status` | GET | OUI database status |
 | `/api/stream` | GET | SSE real-time events |
 
 ---

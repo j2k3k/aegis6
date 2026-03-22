@@ -866,13 +866,25 @@ def register_routes(app):
 
     @app.route('/api/setup/complete', methods=['POST'])
     def api_setup_complete():
-        """Mark first-run setup as complete and persist to config."""
+        """Mark first-run setup as complete, persist config, and start deferred services."""
         from config import save_config
         CONFIG["setup_complete"] = True
         saved = save_config(CONFIG)
+
+        # Start hardware services that were deferred during first-run
+        svc_result = {}
+        try:
+            from main import start_deferred_services
+            svc_result = start_deferred_services()
+        except Exception as e:
+            logger.error(f"Failed to start deferred services: {e}")
+            svc_result = {"status": "error", "message": str(e)}
+
         return jsonify({
             "status": "ok" if saved else "warning",
-            "message": "Setup complete" + ("" if saved else " (config not persisted to disk)"),
+            "message": "Setup complete — services starting"
+                       + ("" if saved else " (config not persisted to disk)"),
+            "services": svc_result,
         })
 
     # ── Antenna Profiles ──────────────────────────────────────────

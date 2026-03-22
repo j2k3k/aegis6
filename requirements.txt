@@ -16,11 +16,9 @@ scapy>=2.5
 # ── BLE scanning ────────────────────────────────────────────
 bleak>=0.21
 
-# ── GPS (optional — install what matches your setup) ────────
-# For gpsd backend:
-#   pip install gps
-# For direct serial NMEA (GlobalSat BU-353N, u-blox, etc.):
-pyserial>=3.5
+# ── GPS ──────────────────────────────────────────────────────
+gps>=3.19                # gpsd client library (Linux)
+pyserial>=3.5            # direct serial NMEA (GlobalSat BU-353N, u-blox, etc.)
 pynmea2>=1.18
 
 # ── AI Agent (optional) ─────────────────────────────────────

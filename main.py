@@ -104,6 +104,75 @@ def _safe_thread_target(name, target):
 
 
 # ══════════════════════════════════════════════════════════════════
+#  Deferred hardware service startup (called after setup wizard)
+# ══════════════════════════════════════════════════════════════════
+
+_deferred_started = False
+
+
+def start_deferred_services():
+    """Start WiFi/BLE/GPS services that were deferred during first-run setup.
+    Called by /api/setup/complete once the wizard finishes."""
+    global _deferred_started
+    if _deferred_started:
+        return {"status": "already_started"}
+    _deferred_started = True
+
+    thread_defs = []
+
+    # GPS
+    try:
+        from gps_handler import gps_poller
+        if not IS_WINDOWS:
+            thread_defs.append(("GPS", gps_poller))
+    except ImportError:
+        pass
+
+    # WiFi
+    try:
+        from wifi_handler import channel_hopper, wifi_sniffer
+        if IS_ROOT and not IS_WINDOWS:
+            thread_defs.append(("ChannelHop", channel_hopper))
+            thread_defs.append(("WiFiSniffer", wifi_sniffer))
+            if CONFIG.get("wifi_interface_6g"):
+                try:
+                    from wifi_handler import channel_hopper_6g, wifi_sniffer_6g
+                    thread_defs.append(("ChannelHop6G", channel_hopper_6g))
+                    thread_defs.append(("WiFiSniffer6G", wifi_sniffer_6g))
+                except ImportError:
+                    pass
+    except ImportError:
+        pass
+
+    # BLE
+    try:
+        from ble_handler import ble_scanner
+        if CONFIG.get("ble_enabled", True) and not IS_WINDOWS:
+            thread_defs.append(("BLEScanner", ble_scanner))
+    except ImportError:
+        pass
+
+    # Discovery scan
+    if not IS_WINDOWS and IS_ROOT:
+        try:
+            # Re-use the discovery loop from main
+            thread_defs.append(("DiscoveryScan", _discovery_scan_loop))
+        except Exception:
+            pass
+
+    started = []
+    for name, target in thread_defs:
+        wrapped = _safe_thread_target(name, target)
+        t = threading.Thread(target=wrapped, daemon=True, name=name)
+        t.start()
+        _tracked_threads.append((name, t))
+        started.append(name)
+        logger.info(f"  ▸ {name} (post-setup)")
+
+    return {"status": "ok", "started": started}
+
+
+# ══════════════════════════════════════════════════════════════════
 #  Web Server (SSE)
 # ══════════════════════════════════════════════════════════════════
 
@@ -522,10 +591,21 @@ def main():
         logger.warning(db_err)
         state.service_status["DBWriter"] = {"status": "down", "reason": db_err}
 
+    # -- Hardware services: deferred if setup not complete --
+    _setup_done = CONFIG.get("setup_complete", False)
+    if not _setup_done:
+        logger.info("First-run setup pending — hardware services deferred until setup completes")
+        logger.info("  Open the dashboard to complete first-run setup")
+        for svc in ("GPS", "WiFiSniffer", "ChannelHop", "BLEScanner"):
+            state.service_status[svc] = {
+                "status": "waiting",
+                "reason": "Waiting for first-run setup",
+            }
+
     # -- GPS poller --
     gps_mod, gps_err = _safe_import("GPS handler",
         lambda: __import__("gps_handler", fromlist=["gps_poller"]))
-    if gps_mod and not IS_WINDOWS:
+    if gps_mod and not IS_WINDOWS and _setup_done:
         thread_defs.append(("GPS", gps_mod.gps_poller))
     elif IS_WINDOWS:
         state.service_status["GPS"] = {
@@ -539,7 +619,7 @@ def main():
     # -- WiFi sniffer & channel hopper --
     wifi_mod, wifi_err = _safe_import("WiFi handler",
         lambda: __import__("wifi_handler", fromlist=["channel_hopper", "wifi_sniffer"]))
-    if wifi_mod and IS_ROOT and not IS_WINDOWS:
+    if wifi_mod and IS_ROOT and not IS_WINDOWS and _setup_done:
         thread_defs.append(("ChannelHop", wifi_mod.channel_hopper))
         thread_defs.append(("WiFiSniffer", wifi_mod.wifi_sniffer))
 
@@ -552,14 +632,14 @@ def main():
                 logger.info(f"Dual-interface: 6GHz on {CONFIG['wifi_interface_6g']}")
             except ImportError:
                 logger.warning("6GHz handler functions not found")
-    else:
+    elif _setup_done:
         reason = wifi_err or ("Windows" if IS_WINDOWS else "Not root")
         logger.warning(f"WiFi sniffing unavailable: {reason}")
         state.service_status["WiFiSniffer"] = {"status": "unavailable", "reason": reason}
         state.service_status["ChannelHop"] = {"status": "unavailable", "reason": reason}
 
     # -- BLE scanner --
-    if CONFIG.get("ble_enabled", True) and not IS_WINDOWS:
+    if CONFIG.get("ble_enabled", True) and not IS_WINDOWS and _setup_done:
         ble_mod, ble_err = _safe_import("BLE handler",
             lambda: __import__("ble_handler", fromlist=["ble_scanner"]))
         if ble_mod:
@@ -630,7 +710,7 @@ def main():
         logger.info(f"  ▸ {name}")
 
     # ── Discovery scan thread (#6) ───────────────────────────────
-    if not IS_WINDOWS and IS_ROOT:
+    if not IS_WINDOWS and IS_ROOT and _setup_done:
         discovery_thread = threading.Thread(
             target=_discovery_scan_loop,
             name="DiscoveryScan",
@@ -640,7 +720,7 @@ def main():
         _tracked_threads.append(("DiscoveryScan", discovery_thread))
         scan_interval = getattr(state, 'discovery_scan_interval', 300)
         logger.info(f"  ▸ DiscoveryScan (interval: {scan_interval}s, includes 6 GHz)")
-    else:
+    elif _setup_done:
         reason = "Windows" if IS_WINDOWS else "Not root"
         state.service_status["DiscoveryScan"] = {
             "status": "unavailable",

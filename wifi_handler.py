@@ -1599,14 +1599,22 @@ def wifi_sniffer():
         except OSError as e:
             err_str = str(e)
             if "Network is down" in err_str or "No such device" in err_str:
-                logger.warning(f"WiFi sniffer: {iface} lost during capture — {e}")
+                retry_count += 1
+                delay = min(BASE_DELAY * (2 ** min(retry_count - 1, 4)), MAX_DELAY)
+                if retry_count == 1:
+                    logger.warning(f"WiFi sniffer: {iface} lost during capture — {e}")
+                elif retry_count % 10 == 0:
+                    logger.warning(
+                        f"WiFi sniffer: {iface} still down after {retry_count} attempts "
+                        f"(next retry in {delay}s)"
+                    )
                 with state.lock:
                     state.service_status["WiFiSniffer"] = {
                         "status": "waiting",
                         "reason": f"Interface lost: {e}",
+                        "retries": retry_count,
                     }
-                retry_count += 1
-                state.shutdown.wait(BASE_DELAY)
+                state.shutdown.wait(delay)
             else:
                 logger.error(f"WiFi sniffer OS error: {e}")
                 state.shutdown.wait(BASE_DELAY)

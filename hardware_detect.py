@@ -589,6 +589,12 @@ def start_monitor_mode(iface=None, phy=None, is_6g=False) -> tuple:
     except Exception as e:
         logger.error(f"Failed to check monitor mode status for {iface}: {e}")
 
+    # Unblock rfkill before attempting monitor mode
+    try:
+        subprocess.run(["rfkill", "unblock", "wifi"], capture_output=True, timeout=5)
+    except Exception:
+        pass  # rfkill may not be present on all systems
+
     # Method 1: iw (preferred)
     try:
         for cmd in [
