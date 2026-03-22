@@ -705,12 +705,12 @@ def _print_status_summary():
     if degraded:
         logger.warning("Degraded subsystems:")
         for name, info in degraded.items():
-            logger.warning(f"  ⚠ {name}: {info['reason']}")
+            logger.warning(f"  ⚠ {name}: {info.get('reason', info.get('status', 'unknown'))}")
 
     if down:
         logger.error("Down subsystems:")
         for name, info in down.items():
-            logger.error(f"  ✗ {name}: {info['reason']}")
+            logger.error(f"  ✗ {name}: {info.get('reason', info.get('status', 'unknown'))}")
 
 
 if __name__ == "__main__":
