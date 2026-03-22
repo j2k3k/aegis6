@@ -583,6 +583,7 @@ def init_sim_environment():
     # Mark monitor mode as "active" so handlers don't skip
     state.monitor_mode_active = True
     state.setup_complete = True
+    CONFIG["setup_complete"] = True
 
     logger.info("Simulation environment initialized (no hardware required)")
 

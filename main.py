@@ -261,23 +261,17 @@ def main():
               CONFIG.get("baseline_dir", "baselines")]:
         os.makedirs(d, exist_ok=True)
 
-    # ── Hardware auto-detection (non-fatal) ──────────────────────
+    # ── Hardware status (non-fatal) ──────────────────────────────
     try:
-        from hardware_detect import get_hardware_status, run_auto_setup
-        if not CONFIG.get("setup_complete"):
-            logger.info("First run — auto-detecting hardware...")
-            result = run_auto_setup()
-            for change in result.get("changes", []):
-                logger.info(f"  {change}")
-        else:
-            hw = get_hardware_status()
-            n_wifi = len(hw.get("wifi_adapters", []))
-            n_ble = len(hw.get("ble_interfaces", []))
-            logger.info(
-                f"Hardware: {n_wifi} WiFi adapter(s), {n_ble} BLE, "
-                f"GPS: {'yes' if hw.get('gps', {}).get('found') else 'no'}, "
-                f"Antenna: {hw.get('antenna', {}).get('name', '?')}"
-            )
+        from hardware_detect import get_hardware_status
+        hw = get_hardware_status()
+        n_wifi = len(hw.get("wifi_adapters", []))
+        n_ble = len(hw.get("ble_interfaces", []))
+        logger.info(
+            f"Hardware: {n_wifi} WiFi adapter(s), {n_ble} BLE, "
+            f"GPS: {'yes' if hw.get('gps', {}).get('found') else 'no'}, "
+            f"Antenna: {hw.get('antenna', {}).get('name', '?')}"
+        )
     except Exception as e:
         logger.warning(f"Hardware detection failed (using defaults): {e}")
         state.service_status["Hardware"] = {

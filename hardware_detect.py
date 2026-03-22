@@ -784,8 +784,6 @@ def run_auto_setup() -> Dict:
 
     if IS_WINDOWS:
         changes.append("Windows: hardware auto-detection skipped")
-        CONFIG["setup_complete"] = True
-        save_config(CONFIG)
         state.hw_status = get_hardware_status()
         return {
             "success": False,
@@ -869,9 +867,7 @@ def run_auto_setup() -> Dict:
         if success:
             changes.append(f"BLE started: {msg}")
 
-    # ── Persist ──────────────────────────────────────────────
-    CONFIG["setup_complete"] = True
-    save_config(CONFIG)
+    # ── Persist hardware status (setup_complete set by wizard) ──
 
     # Build steps list matching frontend expectations
     steps = []
