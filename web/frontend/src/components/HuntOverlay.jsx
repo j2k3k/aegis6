@@ -95,7 +95,7 @@ export function HuntOverlay({ onClose, initialMac }) {
       <div className="flex items-center justify-between px-4 py-2 border-b"
            style={{ background: 'var(--aegis-bg2)', borderColor: 'var(--aegis-border)' }}>
         <div className="flex items-center gap-3">
-          <span className="text-lg font-bold" style={{ color: 'var(--aegis-accent)' }}>🎯 HUNT MODE</span>
+          <span className="text-lg font-bold" style={{ color: 'var(--aegis-accent)' }}>⊕ HUNT MODE</span>
           {isActive && (
             <span className="px-2 py-0.5 rounded text-xs font-bold"
                   style={{ background: STATE_COLORS[telemetry.state], color: '#fff' }}>
@@ -177,7 +177,7 @@ export function HuntOverlay({ onClose, initialMac }) {
                             borderColor: audioOn ? 'var(--aegis-success)' : 'var(--aegis-border)',
                             color: audioOn ? '#fff' : 'var(--aegis-muted)',
                           }}>
-                    {audioOn ? '🔊 Audio ON' : '🔇 Audio OFF'}
+                    {audioOn ? '♪ Audio ON' : '♩ Audio OFF'}
                   </button>
                 </div>
               </div>

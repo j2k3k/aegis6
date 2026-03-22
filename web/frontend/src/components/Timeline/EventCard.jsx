@@ -109,7 +109,7 @@ export function EventCard({ event }) {
       { label: 'Filter by MAC', icon: '⊳', onClick: () => setSelectedMacFilter(bssid), disabled: !bssid },
       { divider: true },
       { label: 'Authorize Device', icon: '✓', onClick: () => { toggleAuthorize(bssid); showToast('Device authorized') }, disabled: !bssid },
-      { label: 'Mute SSID', icon: '🔇', onClick: () => {
+      { label: 'Mute SSID', icon: '♩', onClick: () => {
         const ssid = event.ssid || event.details?.match?.(/SSID[:\s]+(\S+)/)?.[1]
         if (ssid) { toggleMuteSsid(ssid); showToast(`Muted ${ssid}`) }
         else showToast('No SSID to mute', 'warning')

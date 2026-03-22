@@ -92,7 +92,7 @@ export function DeviceHistoryTable() {
       { label: 'Filter Events by MAC', icon: '⊳', onClick: () => setSelectedMacFilter(device.bssid) },
       { divider: true },
       { label: isAuth ? 'Unauthorize' : 'Authorize', icon: isAuth ? '✕' : '✓', active: isAuth, onClick: () => { toggleAuthorize(device.bssid); showToast(isAuth ? 'Unauthorized' : 'Authorized') } },
-      { label: isMuted ? 'Unmute SSID' : 'Mute SSID', icon: isMuted ? '🔊' : '🔇', hidden: !hasSsid, onClick: () => { toggleMuteSsid(ssid); showToast(isMuted ? `Unmuted ${ssid}` : `Muted ${ssid}`) } },
+      { label: isMuted ? 'Unmute SSID' : 'Mute SSID', icon: isMuted ? '♪' : '♩', hidden: !hasSsid, onClick: () => { toggleMuteSsid(ssid); showToast(isMuted ? `Unmuted ${ssid}` : `Muted ${ssid}`) } },
       { label: 'Mute OUI', icon: 'Ø', onClick: () => handleMuteOui(device.bssid) },
       { divider: true },
       { label: 'Copy MAC', icon: '⎘', onClick: () => { navigator.clipboard?.writeText(device.bssid); showToast('MAC copied') } },

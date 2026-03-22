@@ -42,7 +42,7 @@ export function EventFeed() {
       <div ref={scrollRef} className="flex items-center justify-center h-full">
         <div className="text-center px-4">
           <div className="text-2xl mb-2" style={{ opacity: 0.2 }}>
-            {paused ? '⏸' : '📋'}
+            {paused ? '‖' : '≡'}
           </div>
           <div className="text-xs font-medium" style={{ color: 'var(--aegis-muted)' }}>
             {paused ? 'Feed paused' : 'No events yet'}

@@ -187,7 +187,7 @@ export function CommandBar({ onHunt, onBaseline, onExport, soundEnabled, onToggl
               className="px-2 py-1 text-xs rounded border font-bold shrink-0"
               style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-accent)', color: 'var(--aegis-accent)' }}
               title="Hunt Mode (full-screen device tracking)">
-        🎯
+        ⊕
       </button>
 
       {/* Baseline */}
@@ -195,7 +195,7 @@ export function CommandBar({ onHunt, onBaseline, onExport, soundEnabled, onToggl
               className="px-2 py-1 text-xs rounded border shrink-0"
               style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-muted)' }}
               title="Baseline Management">
-        📊
+        ☰
       </button>
 
       {/* Export */}
@@ -203,7 +203,7 @@ export function CommandBar({ onHunt, onBaseline, onExport, soundEnabled, onToggl
               className="px-2 py-1 text-xs rounded border shrink-0"
               style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-muted)' }}
               title="Export & Reports">
-        📤
+        ↥
       </button>
 
       {/* Sound toggle */}
@@ -215,7 +215,7 @@ export function CommandBar({ onHunt, onBaseline, onExport, soundEnabled, onToggl
                 color: soundEnabled ? '#fff' : 'var(--aegis-muted)',
               }}
               title={soundEnabled ? 'Sound alerts ON — click to mute' : 'Sound alerts OFF — click to enable'}>
-        {soundEnabled ? '🔊' : '🔇'}
+        {soundEnabled ? '♪' : '♩'}
       </button>
 
       {/* System Tray toggle */}

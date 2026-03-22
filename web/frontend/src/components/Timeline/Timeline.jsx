@@ -95,7 +95,7 @@ export function Timeline() {
                     borderColor: paused ? 'var(--aegis-warning)' : 'var(--aegis-border)',
                     color: paused ? '#000' : 'var(--aegis-muted)',
                   }}>
-            {paused ? '▶ Resume' : '⏸ Pause'}
+            {paused ? '▶ Resume' : '‖ Pause'}
             {paused && newEventCount > 0 && (
               <span className="px-1 rounded-full text-[9px] font-bold"
                     style={{ background: 'var(--aegis-danger)', color: '#fff' }}>

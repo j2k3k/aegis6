@@ -72,7 +72,7 @@ export function ExportPanel({ onClose }) {
            onClick={e => e.stopPropagation()}>
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b" style={{ borderColor: 'var(--aegis-border)' }}>
-          <span className="text-sm font-bold" style={{ color: 'var(--aegis-text)' }}>📤 Export & Reports</span>
+          <span className="text-sm font-bold" style={{ color: 'var(--aegis-text)' }}>↥ Export & Reports</span>
           <button onClick={onClose} className="px-2 py-0.5 rounded text-xs"
                   style={{ color: 'var(--aegis-muted)', border: '1px solid var(--aegis-border)' }}>Close</button>
         </div>

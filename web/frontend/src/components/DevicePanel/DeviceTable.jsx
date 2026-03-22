@@ -135,7 +135,7 @@ export function DeviceTable() {
       },
       {
         label: isMuted ? 'Unmute SSID' : 'Mute SSID',
-        icon: isMuted ? '🔊' : '🔇',
+        icon: isMuted ? '♪' : '♩',
         hidden: !hasSsid,
         onClick: () => {
           toggleMuteSsid(ssid)
@@ -343,7 +343,7 @@ export function DeviceTable() {
             <tr>
               <td colSpan={columns.length} className="px-4 py-12 text-center">
                 <div className="flex flex-col items-center gap-2">
-                  <div className="text-2xl" style={{ opacity: 0.2 }}>📡</div>
+                  <div className="text-2xl" style={{ opacity: 0.2 }}>◇</div>
                   <div className="text-xs font-medium" style={{ color: 'var(--aegis-muted)' }}>
                     No devices detected
                   </div>
