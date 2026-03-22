@@ -86,6 +86,61 @@ def calculate_distance(signal_dbm, freq_mhz: int,
         return 0.0
 
 
+def estimate_distance_ft(signal_dbm: int, freq_mhz: int = 2437) -> Optional[float]:
+    """Simple FSPL distance estimate in feet. No antenna gain adjustment.
+
+    Used by dashboard endpoints that don't have per-device frequency data.
+    For the full version with antenna gain, use calculate_distance().
+    """
+    try:
+        dist_m = 10 ** ((27.55 - 20 * math.log10(freq_mhz) + abs(signal_dbm)) / 20)
+        return round(dist_m * 3.281, 1)
+    except (ValueError, ZeroDivisionError):
+        return None
+
+
+def serialize_device(bssid: str, dev, now: float, authorized_set: set) -> dict:
+    """Build a device dict from a DeviceState for API/SSE output.
+
+    Provides a single source of truth so routes.py and events.py
+    don't drift. Callers may add extra fields (custom_name, etc.).
+    """
+    ssid = ""
+    if hasattr(dev, "last_ssid") and dev.last_ssid:
+        ssid = dev.last_ssid
+    elif dev.ssids_probed:
+        try:
+            ssid = next(iter(dev.ssids_probed))
+        except StopIteration:
+            pass
+
+    signal_dbm = list(dev.signal_history)[-1] if dev.signal_history else -100
+
+    return {
+        "bssid": bssid,
+        "ssid": ssid,
+        "vendor": dev.vendor or "",
+        "signal_dbm": signal_dbm,
+        "dist_ft": estimate_distance_ft(signal_dbm),
+        "channel": list(dev.channels_seen)[-1] if dev.channels_seen else 0,
+        "first_seen": dev.first_seen,
+        "last_seen": dev.last_seen,
+        "security": getattr(dev, "security", "OPEN"),
+        "he_capable": getattr(dev, "he_capable", False),
+        "anomaly_type": getattr(dev, "last_anomaly", "") or "STABLE",
+        "authorized": bssid in authorized_set,
+        "age_sec": round(now - dev.last_seen, 1),
+    }
+
+
+def normalize_oui_prefix(mac: str) -> str:
+    """Normalize a MAC to its 6-char uppercase OUI prefix (no separators).
+
+    Example: 'aa:bb:cc:dd:ee:ff' → 'AABBCC'
+    """
+    return mac.upper().replace(':', '').replace('-', '')[:6]
+
+
 # ── Entropy (still useful for unencrypted traffic) ────────────────
 
 def calculate_entropy(data: bytes) -> float:
@@ -174,7 +229,8 @@ def parse_mfp(pkt) -> bool:
         rsn_caps = struct.unpack("<H", info[idx:idx+2])[0]
         mfp_capable = bool(rsn_caps & 0x0080)
         return mfp_capable
-    except Exception:
+    except Exception as e:
+        logger.debug(f"MFP parsing failed: {e}")
         return False
 
 
@@ -214,7 +270,8 @@ def get_ssid(pkt) -> str:
         try:
             ssid = elt.info.decode("utf-8", errors="replace")
             return ssid if ssid else "<HIDDEN>"
-        except Exception:
+        except Exception as e:
+            logger.debug(f"SSID decode failed: {e}")
             return "<HIDDEN>"
     return "<HIDDEN>"
 
@@ -1793,8 +1850,8 @@ def parse_radiotap_he(pkt) -> dict:
                 result["nsts"] = getattr(he_layer, 'NSTS', 0)
                 result["coding"] = getattr(he_layer, 'coding', -1)
                 return result
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug(f"HE layer parsing failed: {e}")
 
     # Fallback: parse raw radiotap bytes for HE information field
     # Radiotap HE field ID = 23 in the present flags
@@ -1826,8 +1883,8 @@ def parse_radiotap_he(pkt) -> dict:
                 if 1 <= potential_color <= 63:
                     result["bss_color"] = potential_color
                     break
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug(f"Radiotap HE parsing failed: {e}")
 
     return result
 
@@ -2209,8 +2266,8 @@ def check_duration_nav_anomaly(pkt) -> Optional[str]:
         if 32768 <= duration <= 49151:
             return f"Reserved Duration/ID range: {duration} — possible covert channel"
 
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug(f"Duration/ID anomaly check failed: {e}")
     return None
 
 

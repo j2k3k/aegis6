@@ -235,8 +235,8 @@ class AudioClicker:
                 try:
                     if self._click_obj:
                         self._click_obj.play()
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.error(f"Failed to play hunt mode click sound: {e}")
 
     def stop(self):
         """Stop all audio."""
@@ -449,8 +449,8 @@ class HuntModeEngine:
                 gps = _st.gps_cache
                 if gps.get("lat") and gps.get("lon"):
                     self._heatmap.record(gps["lat"], gps["lon"], filtered, timestamp)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.error(f"Failed to record GPS heatmap position: {e}")
 
             # Audio update
             self._audio.update_interval(filtered)

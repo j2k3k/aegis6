@@ -232,13 +232,13 @@ SCORE_FUNCTIONS = [
     _score_security,
     _score_signal_anomaly,
     _score_ssid_count,
-    _score_unauthorized,
 ]
 
 SCORE_FUNCTIONS_NO_DEV = [
     _score_alerts,
     _score_chain_involvement,
     _score_p2p,
+    _score_unauthorized,
     _score_mac_spoofing,
     _score_port_stealing,
     _score_isolation_bypass,

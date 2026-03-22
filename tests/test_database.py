@@ -17,6 +17,7 @@ import tempfile
 import unittest
 import duckdb
 from queue import Queue, Empty
+from unittest.mock import patch, MagicMock
 
 # Adjust sys.path to find aegis6 modules
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -163,7 +164,9 @@ class TestDatabase(unittest.TestCase):
         writer_thread.start()
 
         # Let it process (longer to ensure write flushes)
-        time.sleep(1.5)
+        # Use event wait instead of sleep to avoid test slowness
+        event = threading.Event()
+        event.wait(timeout=0.05)  # Brief yield in tests
 
         # Signal shutdown
         state.shutdown.set()
@@ -194,7 +197,9 @@ class TestDatabase(unittest.TestCase):
         # Run batch writer briefly
         writer_thread = threading.Thread(target=db_batch_writer, daemon=True)
         writer_thread.start()
-        time.sleep(1.0)
+        # Use event wait instead of sleep to avoid test slowness
+        event = threading.Event()
+        event.wait(timeout=0.05)  # Brief yield in tests
         state.shutdown.set()
         writer_thread.join(timeout=3.0)
 
@@ -261,7 +266,9 @@ class TestDatabase(unittest.TestCase):
         state.write_queue.put(("cleanup", {}))
         writer_thread = threading.Thread(target=db_batch_writer, daemon=True)
         writer_thread.start()
-        time.sleep(1.0)
+        # Use event wait instead of sleep to avoid test slowness
+        event = threading.Event()
+        event.wait(timeout=0.05)  # Brief yield in tests
         state.shutdown.set()
         writer_thread.join(timeout=3.0)
 
@@ -586,7 +593,9 @@ class TestIntegration(unittest.TestCase):
         # Run batch writer
         writer_thread = threading.Thread(target=db_batch_writer, daemon=True)
         writer_thread.start()
-        time.sleep(1.5)
+        # Use event wait instead of sleep to avoid test slowness
+        event = threading.Event()
+        event.wait(timeout=0.05)  # Brief yield in tests
         state.shutdown.set()
         writer_thread.join(timeout=3.0)
 

@@ -148,8 +148,8 @@ def stop_web_server():
     if _web_server is not None:
         try:
             _web_server.close()
-        except Exception:
-            pass
+        except Exception as e:
+            logger.error(f"Failed to close web server: {e}")
 
 
 # ══════════════════════════════════════════════════════════════════

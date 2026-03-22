@@ -16,6 +16,8 @@ import sys
 import os
 import json
 import time
+import shutil
+import subprocess
 import threading
 import unittest
 from unittest.mock import patch, MagicMock, mock_open
@@ -895,6 +897,156 @@ class TestLoadBtrpaModule(unittest.TestCase):
         finally:
             btrpa_bridge._init_done = old_init
             btrpa_bridge._btrpa_available = old_avail
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  BtrpaLiveScanner — start/stop/find_script
+# ═══════════════════════════════════════════════════════════════════
+
+class TestBtrpaLiveScannerLifecycle(unittest.TestCase):
+    """Test scanner start, stop, and script discovery."""
+
+    def setUp(self):
+        self.scanner = BtrpaLiveScanner()
+
+    def test_find_script_returns_none_when_missing(self):
+        with patch('os.path.isfile', return_value=False), \
+             patch('shutil.which', return_value=None):
+            self.assertIsNone(self.scanner._find_script())
+
+    def test_find_script_returns_path_when_found(self):
+        def isfile_side(path):
+            return "btrpa-scan.py" in path and "/opt/" in path
+        with patch('os.path.isfile', side_effect=isfile_side), \
+             patch('btrpa_bridge.CONFIG', {"btrpa_scan_path": ""}):
+            result = self.scanner._find_script()
+            self.assertIsNotNone(result)
+            self.assertIn("btrpa-scan.py", result)
+
+    def test_find_script_checks_which(self):
+        with patch('os.path.isfile', return_value=False), \
+             patch('shutil.which', return_value="/usr/local/bin/btrpa-scan"):
+            result = self.scanner._find_script()
+            self.assertEqual(result, "/usr/local/bin/btrpa-scan")
+
+    def test_start_fails_when_no_script(self):
+        with patch.object(self.scanner, '_find_script', return_value=None):
+            self.assertFalse(self.scanner.start())
+
+    def test_start_already_running(self):
+        self.scanner._running = True
+        self.scanner._proc = MagicMock()
+        self.scanner._proc.poll.return_value = None
+        result = self.scanner.start()
+        self.assertTrue(result)  # Returns True if already running
+
+    @patch('subprocess.Popen')
+    def test_start_success(self, mock_popen):
+        mock_proc = MagicMock()
+        mock_proc.pid = 12345
+        mock_popen.return_value = mock_proc
+        with patch.object(self.scanner, '_find_script', return_value="/opt/btrpa-scan/btrpa-scan.py"), \
+             patch('os.makedirs'), \
+             patch('btrpa_bridge.CONFIG', {
+                 "btrpa_scan_path": "", "baseline_dir": "/tmp/baselines",
+                 "btrpa_gui_port": 8089, "btrpa_gui_host": "0.0.0.0",
+                 "btrpa_environment": "outdoor", "btrpa_rssi_window": 5,
+                 "btrpa_alert_within": 0.0, "btrpa_active_scan": False,
+                 "gps_enabled": True, "btrpa_extra_args": [],
+             }):
+            result = self.scanner.start()
+        self.assertTrue(result)
+        self.assertTrue(self.scanner._running)
+        mock_popen.assert_called_once()
+
+    def test_stop_when_not_running(self):
+        self.scanner.stop()  # Should not raise
+
+    def test_stop_sends_sigint(self):
+        mock_proc = MagicMock()
+        mock_proc.poll.return_value = None
+        mock_proc.pid = 12345
+        self.scanner._proc = mock_proc
+        self.scanner._running = True
+        with patch('os.killpg'), patch('os.getpgid', return_value=12345):
+            self.scanner.stop()
+        self.assertFalse(self.scanner._running)
+
+    def test_stop_kills_on_timeout(self):
+        mock_proc = MagicMock()
+        mock_proc.poll.return_value = None
+        mock_proc.pid = 12345
+        mock_proc.wait.side_effect = subprocess.TimeoutExpired(cmd="btrpa", timeout=5)
+        self.scanner._proc = mock_proc
+        self.scanner._running = True
+        with patch('os.killpg'), patch('os.getpgid', return_value=12345):
+            self.scanner.stop()
+        mock_proc.kill.assert_called_once()
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  BtrpaBridge — run_scan, start/stop live scanner, is_primary
+# ═══════════════════════════════════════════════════════════════════
+
+class TestBtrpaBridgeScanOps(unittest.TestCase):
+    """Test bridge-level scan operations."""
+
+    def setUp(self):
+        with patch.object(BtrpaBridge, '_load'), \
+             patch.object(BtrpaBridge, '_save'), \
+             patch('btrpa_bridge._load_btrpa_module', return_value=False):
+            self.bridge = BtrpaBridge()
+            self.bridge.irks = {}
+
+    def test_run_scan_no_script_returns_none(self):
+        with patch.object(self.bridge.live_scanner, '_find_script', return_value=None):
+            result = self.bridge.run_scan()
+        self.assertIsNone(result)
+
+    @patch('subprocess.run')
+    def test_run_scan_returns_json(self, mock_run):
+        mock_run.return_value = MagicMock(stdout='{"devices": []}', stderr='')
+        with patch.object(self.bridge.live_scanner, '_find_script',
+                          return_value="/opt/btrpa/btrpa-scan.py"):
+            result = self.bridge.run_scan(timeout=10, output_format="json")
+        self.assertIsNotNone(result)
+        self.assertIn("devices", result)
+
+    @patch('subprocess.run')
+    def test_run_scan_timeout_returns_none(self, mock_run):
+        mock_run.side_effect = subprocess.TimeoutExpired(cmd="btrpa", timeout=40)
+        with patch.object(self.bridge.live_scanner, '_find_script',
+                          return_value="/opt/btrpa/btrpa-scan.py"):
+            result = self.bridge.run_scan(timeout=30)
+        self.assertIsNone(result)
+
+    @patch('subprocess.run')
+    def test_run_scan_with_irk(self, mock_run):
+        mock_run.return_value = MagicMock(stdout='{}', stderr='')
+        with patch.object(self.bridge.live_scanner, '_find_script',
+                          return_value="/opt/btrpa/btrpa-scan.py"):
+            self.bridge.run_scan(irk_hex="aabbccdd11223344aabbccdd11223344")
+        call_args = mock_run.call_args[0][0]
+        self.assertIn("--irk", call_args)
+
+    def test_is_primary_true_when_configured(self):
+        with patch('btrpa_bridge.CONFIG', {"btrpa_scan_primary": True}):
+            self.bridge.available = True
+            self.assertTrue(self.bridge.is_primary)
+
+    def test_is_primary_false_when_not_configured(self):
+        with patch('btrpa_bridge.CONFIG', {"btrpa_scan_primary": False}):
+            self.assertFalse(self.bridge.is_primary)
+
+    def test_start_live_scanner_when_not_primary(self):
+        with patch('btrpa_bridge.CONFIG', {"btrpa_scan_primary": False}):
+            result = self.bridge.start_live_scanner()
+        self.assertFalse(result)
+
+    def test_stop_live_scanner(self):
+        with patch.object(self.bridge.live_scanner, 'stop') as mock_stop:
+            self.bridge.stop_live_scanner()
+        mock_stop.assert_called_once()
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ Processes all 802.11 frame types with rules engine integration.
 import os
 import time
 import logging
+import threading
 import subprocess
 import numpy as np
 import scapy.all as scapy
@@ -81,22 +82,24 @@ IGNORE_AUTHORIZED = False
 # ── AirSnitch alert throttling ────────────────────────────────────
 # Prevents alert flooding: one alert per (detector, MAC) per cooldown period.
 _AIRSNITCH_ALERT_COOLDOWN = 30  # seconds
-_AIRSNITCH_ALERT_MAX_SIZE = 5000
+_AIRSNITCH_ALERT_MAX_SIZE = 1000
 _airsnitch_last_alert: dict = {}  # (detector_name, mac) → timestamp
+_airsnitch_lock = threading.Lock()
 
 
 def _airsnitch_throttled(detector: str, mac: str, timestamp: float) -> bool:
     """Return True if this alert should be suppressed (too recent)."""
     key = (detector, mac)
-    last = _airsnitch_last_alert.get(key, 0)
-    if timestamp - last < _AIRSNITCH_ALERT_COOLDOWN:
-        return True
-    _airsnitch_last_alert[key] = timestamp
-    # Evict oldest entries if cache grows too large
-    if len(_airsnitch_last_alert) > _AIRSNITCH_ALERT_MAX_SIZE:
-        oldest = sorted(_airsnitch_last_alert, key=_airsnitch_last_alert.get)[:500]
-        for k in oldest:
-            del _airsnitch_last_alert[k]
+    with _airsnitch_lock:
+        last = _airsnitch_last_alert.get(key, 0)
+        if timestamp - last < _AIRSNITCH_ALERT_COOLDOWN:
+            return True
+        _airsnitch_last_alert[key] = timestamp
+        # Evict oldest entries if cache grows too large
+        if len(_airsnitch_last_alert) > _AIRSNITCH_ALERT_MAX_SIZE:
+            oldest = sorted(_airsnitch_last_alert, key=_airsnitch_last_alert.get)[:500]
+            for k in oldest:
+                del _airsnitch_last_alert[k]
     return False
 
 
@@ -104,10 +107,18 @@ def prune_airsnitch_throttle_cache(now: float = None):
     """Remove stale entries from _airsnitch_last_alert. Called by memory_pruner."""
     if now is None:
         now = time.time()
-    cutoff = now - _AIRSNITCH_ALERT_COOLDOWN * 10  # keep 10x cooldown window
-    stale = [k for k, ts in _airsnitch_last_alert.items() if ts < cutoff]
-    for k in stale:
-        del _airsnitch_last_alert[k]
+    with _airsnitch_lock:
+        # Prune entries older than one cooldown period for more aggressive cleanup
+        cutoff = now - _AIRSNITCH_ALERT_COOLDOWN
+        stale = [k for k, ts in _airsnitch_last_alert.items() if ts < cutoff]
+        for k in stale:
+            del _airsnitch_last_alert[k]
+        # If still above 500 entries, keep only the 500 most recent
+        if len(_airsnitch_last_alert) > 500:
+            sorted_entries = sorted(_airsnitch_last_alert.items(), key=lambda x: x[1])
+            excess = sorted_entries[:-500]
+            for k, _ in excess:
+                del _airsnitch_last_alert[k]
 
 
 # ── Beacon Handler ────────────────────────────────────────────────
@@ -367,8 +378,8 @@ def handle_beacon(pkt):
     if state.zone_engine:
         try:
             state.zone_engine.update_zone(bssid, signal_dbm)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.error(f"Failed to update zone for BSSID {bssid}: {e}")
 
     # Baseline learning mode: record device during learning phase
     learn_device(bssid, ssid, vendor, security, he_capable, channel, timestamp)
@@ -493,8 +504,8 @@ def handle_probe_request(pkt):
         uuid_e = extract_wps_uuid(pkt)
         if uuid_e:
             logger.debug(f"WPS UUID-E for {client_mac}: {uuid_e.hex()}")
-    except Exception:
-        pass
+    except Exception as e:
+        logger.error(f"Failed to extract WPS UUID for {client_mac}: {e}")
 
     # ── Identity Engine: observe client ───────────────────────────
     if state.identity_engine:
@@ -531,8 +542,8 @@ def handle_probe_request(pkt):
         try:
             state.zone_engine.update_zone(
                 client_mac, pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else -100)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.error(f"Failed to update zone for client MAC {client_mac}: {e}")
 
     # Correlation engine
     if state.correlation_engine:
@@ -837,8 +848,8 @@ def handle_data_frame(pkt):
                     hdr_len += 6
                 if len(raw) > hdr_len + 3:
                     key_id = (raw[hdr_len + 3] >> 6) & 0x03
-            except Exception:
-                pass
+            except Exception as e:
+                logger.error(f"Failed to extract key_id from raw bytes for {src or dst}: {e}")
 
     # Phase 1B: Radiotap HE per-frame metadata on data frames
     rt_he_data = parse_radiotap_he(pkt)
@@ -1034,8 +1045,8 @@ def handle_data_frame(pkt):
     if state.zone_engine and src and src != "ff:ff:ff:ff:ff:ff":
         try:
             state.zone_engine.update_zone(src, signal_dbm)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.error(f"Failed to update zone for source MAC {src}: {e}")
 
     # Burst detector
     if state.burst_detector:
@@ -1139,8 +1150,8 @@ def handle_association(pkt):
         if fp.supported_rates or fp.he_capabilities:
             mac_to_fp = client_mac if subtype in (0, 2) else ap_bssid
             cluster_mac(mac_to_fp, fp)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.error(f"Failed to extract fingerprint for association frame ({client_mac}): {e}")
 
     # ── Identity Engine: observe both client and AP ───────────────
     if state.identity_engine:
@@ -1264,8 +1275,8 @@ def packet_handler(pkt):
                         if addr and addr.lower() == state.hunt_mode.target_mac:
                             state.hunt_mode.feed_rssi(addr, rssi, float(pkt.time))
                             break
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug(f"Hunt mode address matching error: {e}")
 
     except Exception as e:
         logger.debug(f"Packet error: {e}")
@@ -1430,8 +1441,8 @@ def _set_channel(iface: str, ch: int):
                 capture_output=True, timeout=2,
             )
         state.current_channel = ch
-    except Exception:
-        pass
+    except Exception as e:
+        logger.error(f"Failed to set channel {ch} on interface {iface}: {e}")
 
 
 def _ensure_monitor_mode(iface: str, is_6g: bool = False) -> tuple:
@@ -1472,7 +1483,8 @@ def _ensure_monitor_mode(iface: str, is_6g: bool = False) -> tuple:
     try:
         driver_link = os.readlink(f"/sys/class/net/{iface}/device/driver")
         diagnostics["driver"] = os.path.basename(driver_link)
-    except Exception:
+    except Exception as e:
+        logger.debug(f"Failed to read driver for {iface}: {e}")
         diagnostics["driver"] = "unknown"
 
     # Attempt to set monitor mode
@@ -1507,8 +1519,8 @@ def _dump_sniffer_diagnostics(iface: str, diagnostics: dict):
             logger.error(f"  ip_link: {r.stdout.strip()}")
         else:
             logger.error(f"  ip_link: {r.stderr.strip()}")
-    except Exception:
-        pass
+    except Exception as e:
+        logger.error(f"Failed to run ip link show for {iface}: {e}")
 
     # Check if interface is rfkill-blocked
     try:
@@ -1516,8 +1528,8 @@ def _dump_sniffer_diagnostics(iface: str, diagnostics: dict):
                            capture_output=True, text=True, timeout=5)
         if "Soft blocked: yes" in r.stdout or "Hard blocked: yes" in r.stdout:
             logger.error(f"  rfkill: WiFi is blocked! Run: rfkill unblock wifi")
-    except Exception:
-        pass
+    except Exception as e:
+        logger.error(f"Failed to check rfkill status: {e}")
 
 
 def wifi_sniffer():
@@ -1699,8 +1711,8 @@ def channel_hopper_6g():
                 capture_output=True, timeout=2,
             )
             state.current_channel_6g = ch
-        except Exception:
-            pass
+        except Exception as e:
+            logger.error(f"Failed to set 6GHz channel {ch} on {iface}: {e}")
 
         state.shutdown.wait(base_dwell)
         idx += 1
@@ -1755,8 +1767,8 @@ def run_discovery_scan(interface: str = None, band: str = "all",
             capture_output=True, timeout=2,
         )
         state.current_channel = original_channel
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug(f"Failed to restore channel {original_channel}: {e}")
 
     logger.info(f"Discovery scan complete: swept {len(channels)} channels")
     return {"channels_scanned": len(channels), "band": band}

@@ -166,8 +166,8 @@ class AlertPcapCapture:
                 addr = getattr(pkt, attr, None)
                 if addr and addr.lower() == bssid.lower():
                     return True
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"Packet match check failed for {bssid}: {e}")
         return False
 
     def get_stats(self) -> dict:

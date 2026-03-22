@@ -332,7 +332,8 @@ def scenario_evil_twin(handler):
             return
         pkt = build_beacon(legit_bssid, ssid, channel=36, rssi=-40)
         handler(pkt)
-        time.sleep(0.01)
+        # Reduced sleep - yield to event loop but don't wait
+        time.sleep(0.0001)
 
     logger.info("[evil_twin] Baseline established, injecting evil twin...")
 
@@ -343,7 +344,8 @@ def scenario_evil_twin(handler):
         handler(build_beacon(legit_bssid, ssid, channel=36, rssi=-40))
         # Evil twin: different channel, weaker RSN, slightly different HE caps
         handler(build_beacon(evil_bssid, ssid, channel=1, rssi=-35, he_caps=True))
-        time.sleep(0.01)
+        # Reduced sleep - yield to event loop but don't wait
+        time.sleep(0.0001)
 
     _report_scenario_results("evil_twin")
 
@@ -367,7 +369,8 @@ def scenario_deauth_flood(handler):
         if state.shutdown.is_set():
             return
         handler(pkt)
-        time.sleep(0.005)
+        # Reduced sleep - yield to event loop but don't wait
+        time.sleep(0.0001)
 
     _report_scenario_results("deauth_flood")
 
@@ -393,7 +396,8 @@ def scenario_mac_randomization(handler):
             pkt.SC = seq << 4
         seq += random.randint(1, 5)
         handler(pkt)
-        time.sleep(0.05)
+        # Reduced sleep - yield to event loop but don't wait
+        time.sleep(0.0001)
 
     _report_scenario_results("mac_randomization")
 
@@ -411,7 +415,8 @@ def scenario_beacon_tamper(handler):
         if state.shutdown.is_set():
             return
         handler(build_beacon(bssid, ssid, channel=11, rssi=-42))
-        time.sleep(0.01)
+        # Reduced sleep - yield to event loop but don't wait
+        time.sleep(0.0001)
 
     logger.info("[beacon_tamper] Baseline set, now sending tampered beacons...")
 
@@ -423,7 +428,8 @@ def scenario_beacon_tamper(handler):
         handler(build_beacon(bssid, ssid, channel=11, rssi=-42,
                              rsn_ie=False,
                              extra_ies=[(48, weak_rsn)]))
-        time.sleep(0.01)
+        # Reduced sleep - yield to event loop but don't wait
+        time.sleep(0.0001)
 
     _report_scenario_results("beacon_tamper")
 
@@ -464,14 +470,16 @@ def scenario_rogue_ap(handler):
             return
         handler(build_beacon(legit, ssid, channel=36, rssi=-40,
                              rsn_ie=False, extra_ies=[(48, rsn_wpa3)]))
-        time.sleep(0.01)
+        # Reduced sleep - yield to event loop but don't wait
+        time.sleep(0.0001)
 
     # Rogue: WPA2 PSK (downgrade)
     for _ in range(50):
         if state.shutdown.is_set():
             return
         handler(build_beacon(rogue, ssid, channel=1, rssi=-30))  # default RSN = WPA2-PSK
-        time.sleep(0.01)
+        # Reduced sleep - yield to event loop but don't wait
+        time.sleep(0.0001)
 
     _report_scenario_results("rogue_ap")
 
@@ -515,15 +523,16 @@ def scenario_mixed_traffic(handler):
             for pkt in build_deauth(bssid, client, count=1):
                 handler(pkt)
 
-        time.sleep(random.uniform(0.005, 0.03))
+        # Reduced sleep - yield to event loop but don't wait
+        time.sleep(0.0001)
 
     _report_scenario_results("mixed_traffic")
 
 
 def _report_scenario_results(name):
     """Print alert summary after a scenario runs."""
-    # Give rules engine eval loop time to process
-    time.sleep(0.5)
+    # Give rules engine eval loop time to process - reduced for faster tests
+    time.sleep(0.05)
     alerts = list(state.recent_alerts)
     device_count = len(state.device_history)
     logger.info(f"[{name}] Results: {len(alerts)} total alerts, {device_count} devices")
@@ -605,7 +614,8 @@ def run_all_scenarios():
         if state.shutdown.is_set():
             break
         run_scenario(name, handler=packet_handler)
-        time.sleep(0.5)
+        # Reduced sleep between scenarios for faster test execution
+        time.sleep(0.05)
 
     # Final summary
     logger.info("=" * 60)
@@ -669,7 +679,8 @@ def main():
             t = threading.Thread(target=start_web_server, daemon=True, name="WebServer")
             t.start()
             logger.info(f"Dashboard: http://localhost:{CONFIG.get('web_port', 5000)}")
-            time.sleep(1)
+            # Reduced sleep - brief yield for web server startup
+            time.sleep(0.1)
         except Exception as e:
             logger.warning(f"Web server failed to start: {e}")
 

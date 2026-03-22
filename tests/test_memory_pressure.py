@@ -169,8 +169,10 @@ class TestAlertDedupMemory(unittest.TestCase):
             dedup = AlertDeduplicator()
             for i in range(200):
                 dedup.record(f"TYPE_{i % 5}", f"BSSID_{i % 10}", "HIGH", f"detail {i}")
-            time.sleep(0.2)
-            dedup.flush()
+            # Mock time to simulate window expiry without sleeping
+            with patch("alert_dedup.time.time") as mock_time:
+                mock_time.return_value = time.time() + 0.3  # Simulate time passed
+                dedup.flush()
             self.assertEqual(len(dedup.get_active_groups()), 0)
 
     def test_many_unique_keys_bounded_after_flush(self):
@@ -183,8 +185,10 @@ class TestAlertDedupMemory(unittest.TestCase):
             dedup = AlertDeduplicator()
             for i in range(1000):
                 dedup.record(f"T{i}", f"B{i}", "LOW", "d")
-            time.sleep(0.05)
-            dedup.flush()
+            # Mock time to simulate window expiry without sleeping
+            future = time.time() + 0.1
+            with patch("alert_dedup.time.time", return_value=future):
+                dedup.flush()
             self.assertEqual(len(dedup.get_active_groups()), 0)
 
 
@@ -201,8 +205,10 @@ class TestEscalatorMemory(unittest.TestCase):
             esc = AlertEscalator()
             for i in range(100):
                 esc.on_alert(f"BSSID_{i % 10}", f"TYPE_{i}", "HIGH")
-            time.sleep(0.2)
-            esc.prune()
+            # Mock time to simulate window expiry without sleeping
+            future = time.time() + 0.3
+            with patch("alert_escalation.time.time", return_value=future):
+                esc.prune()
             stats = esc.get_stats()
             self.assertEqual(stats["tracked_devices"], 0)
 
@@ -227,8 +233,10 @@ class TestQuarantineMemory(unittest.TestCase):
                 bssid = f"BSSID_{i}"
                 q.on_alert(bssid, "EVIL_TWIN", "HIGH")
                 q.on_alert(bssid, "EVIL_TWIN", "HIGH")
-            time.sleep(0.2)
-            q._prune_expired()
+            # Mock time to simulate expiry without sleeping
+            future = time.time() + 1.0
+            with patch("auto_quarantine.time.time", return_value=future):
+                q._prune_expired()
             self.assertEqual(len(q._quarantined), 0)
 
 

@@ -17,7 +17,9 @@ export function DiscoveryScan() {
     try {
       const res = await fetch('/api/scan/discovery/status')
       setStatus(await res.json())
-    } catch {}
+    } catch (err) {
+      console.warn('[DiscoveryScan] status load error: ' + err.message)
+    }
   }
 
   const triggerScan = async () => {

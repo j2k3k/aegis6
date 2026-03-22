@@ -43,7 +43,10 @@ export function useSSE() {
           try {
             const res = await fetch(url)
             if (res.ok) setter(await res.json())
-          } catch {}
+            else console.warn(`[useSSE] ${url} returned ${res.status}`)
+          } catch (err) {
+            console.warn(`[useSSE] ${url} fetch failed: ${err.message}`)
+          }
         })
       )
     }
@@ -80,7 +83,9 @@ export function useSSE() {
 
       Object.entries(handlers).forEach(([event, handler]) => {
         es.addEventListener(event, (e) => {
-          try { handler(JSON.parse(e.data)) } catch {}
+          try { handler(JSON.parse(e.data)) } catch (err) {
+            console.warn(`[useSSE] Failed to parse ${event} event: ${err.message}`)
+          }
         })
       })
     }

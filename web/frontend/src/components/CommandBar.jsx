@@ -6,10 +6,6 @@ import { useEventStore } from '../stores/eventStore'
 export function CommandBar() {
   const connected = useSystemStore(s => s.connected)
   const status = useSystemStore(s => s.status)
-  const theme = useSystemStore(s => s.theme)
-  const setTheme = useSystemStore(s => s.setTheme)
-  const operator = useSystemStore(s => s.operator)
-  const setOperator = useSystemStore(s => s.setOperator)
   const toggleSystemTray = useSystemStore(s => s.toggleSystemTray)
   const systemTrayOpen = useSystemStore(s => s.systemTrayOpen)
   const setSearchQuery = useDeviceStore(s => s.setSearchQuery)
@@ -20,8 +16,6 @@ export function CommandBar() {
   const setTimelineCollapsed = useEventStore(s => s.setPanelCollapsed)
 
   const [pcapRecording, setPcapRecording] = useState(false)
-  const [editingOperator, setEditingOperator] = useState(false)
-  const [operatorInput, setOperatorInput] = useState(operator)
   const [searchResults, setSearchResults] = useState([])
   const [showResults, setShowResults] = useState(false)
   const debounceRef = useRef(null)
@@ -84,12 +78,9 @@ export function CommandBar() {
         await fetch('/api/pcap/start', { method: 'POST' })
         setPcapRecording(true)
       }
-    } catch {}
-  }
-
-  const saveOperator = () => {
-    setOperator(operatorInput)
-    setEditingOperator(false)
+    } catch (err) {
+      console.error('[CommandBar] pcap toggle failed:', err.message)
+    }
   }
 
   // Close search results on click outside
@@ -105,7 +96,7 @@ export function CommandBar() {
   const currentChannel = status?.current_channel ?? '-'
 
   return (
-    <div className="flex items-center gap-2 px-3 py-1.5 border-b"
+    <div className="flex items-center gap-2 px-3 py-1.5 border-b" role="toolbar"
          style={{ background: 'var(--aegis-bg2)', borderColor: 'var(--aegis-border)' }}>
       {/* Branding */}
       <div className="flex items-center gap-2 mr-3 shrink-0">
@@ -123,13 +114,14 @@ export function CommandBar() {
         </span>
       </div>
 
-      {/* Status pills */}
-      <div className="flex items-center gap-1.5 mr-2">
-        <StatusPill label="MON" active={monitorActive} />
-        <StatusPill label="BLE" active={bleActive} />
-        <StatusPill label="GPS" active={gpsFix} />
-        <StatusPill label={`CH ${currentChannel}`} active={monitorActive} />
-        <StatusPill label="SSE" active={connected} pulse={connected} />
+      {/* Compact status indicator */}
+      <div className="flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] mr-2 shrink-0"
+           style={{ borderColor: 'var(--aegis-border)', background: 'var(--aegis-bg)' }}>
+        <StatusDot active={monitorActive} label="MON" />
+        <StatusDot active={bleActive} label="BLE" />
+        <StatusDot active={gpsFix} label="GPS" />
+        <span style={{ color: monitorActive ? 'var(--aegis-text)' : 'var(--aegis-muted)' }}>CH {currentChannel}</span>
+        <StatusDot active={connected} label="SSE" />
       </div>
 
       {/* Omni-search */}
@@ -138,6 +130,7 @@ export function CommandBar() {
           id="omni-search"
           type="text"
           placeholder="Search devices, alerts, notes... (Cmd+K)"
+          aria-label="Search devices, alerts, and notes"
           value={searchQuery}
           onChange={e => handleSearch(e.target.value)}
           onFocus={() => searchResults.length > 0 && setShowResults(true)}
@@ -172,7 +165,7 @@ export function CommandBar() {
       </div>
 
       {/* PCAP toggle */}
-      <button onClick={togglePcap}
+      <button onClick={togglePcap} aria-pressed={pcapRecording}
               className="px-2 py-1 text-xs rounded border font-medium shrink-0"
               style={{
                 background: pcapRecording ? 'var(--aegis-danger)' : 'var(--aegis-bg)',
@@ -182,36 +175,8 @@ export function CommandBar() {
         {pcapRecording ? '● REC' : '○ PCAP'}
       </button>
 
-      {/* Theme toggle */}
-      <button onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-              className="px-2 py-1 text-xs rounded border shrink-0"
-              style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-text)' }}
-              title="Toggle theme">
-        {theme === 'dark' ? '☀' : '☾'}
-      </button>
-
-      {/* Operator */}
-      <div className="shrink-0">
-        {editingOperator ? (
-          <input value={operatorInput}
-                 onChange={e => setOperatorInput(e.target.value)}
-                 onBlur={saveOperator}
-                 onKeyDown={e => e.key === 'Enter' && saveOperator()}
-                 autoFocus
-                 className="px-2 py-1 text-xs rounded border w-24 outline-none"
-                 style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-accent)', color: 'var(--aegis-text)' }}
-                 placeholder="Operator" />
-        ) : (
-          <button onClick={() => { setOperatorInput(operator); setEditingOperator(true) }}
-                  className="px-2 py-1 text-xs rounded border truncate max-w-[100px]"
-                  style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-muted)' }}>
-            {operator || 'Set Operator'}
-          </button>
-        )}
-      </div>
-
       {/* System Tray toggle */}
-      <button onClick={toggleSystemTray}
+      <button onClick={toggleSystemTray} aria-pressed={systemTrayOpen}
               className="px-2 py-1 text-xs rounded border shrink-0"
               style={{
                 background: systemTrayOpen ? 'var(--aegis-accent)' : 'var(--aegis-bg)',
@@ -239,15 +204,10 @@ export function CommandBar() {
   )
 }
 
-function StatusPill({ label, active, pulse }) {
+function StatusDot({ active, label }) {
   return (
-    <span className="px-1.5 py-0.5 rounded text-[10px] font-medium"
-          style={{
-            background: active ? 'var(--aegis-success)' : 'var(--aegis-bg)',
-            color: active ? '#fff' : 'var(--aegis-muted)',
-            border: `1px solid ${active ? 'var(--aegis-success)' : 'var(--aegis-border)'}`,
-            animation: pulse ? 'pulse 2s infinite' : 'none',
-          }}>
+    <span className="flex items-center gap-0.5" style={{ color: active ? 'var(--aegis-success)' : 'var(--aegis-muted)' }}>
+      <span style={{ width: 6, height: 6, borderRadius: '50%', display: 'inline-block', background: active ? 'var(--aegis-success)' : 'var(--aegis-border)' }} />
       {label}
     </span>
   )

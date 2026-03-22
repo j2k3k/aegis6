@@ -33,7 +33,9 @@ export const useDeviceStore = create((set, get) => ({
       const res = await fetch(`/api/device/${encodeURIComponent(bssid)}/detail`)
       const data = await res.json()
       set({ selectedDetail: data })
-    } catch {}
+    } catch (err) {
+      console.error('[deviceStore] fetch device detail failed:', err.message)
+    }
   },
 
   getUnifiedDevices: () => {

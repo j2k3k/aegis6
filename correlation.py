@@ -76,7 +76,26 @@ class CorrelationEngine:
             del self.tx_events[k]
 
     def _analyze(self):
-        """Cross-correlate timing of all tracked devices, including cross-channel relay detection."""
+        """
+        Cross-correlate timing patterns across tracked devices to detect coordinated
+        multi-hop relay chains and cross-channel exfiltration.
+
+        Scoring approach:
+        - Bins transmission events into 500ms windows over a 60s correlation window
+          (120 bins per device to reduce computational overhead on resource-constrained systems).
+        - Computes Pearson correlation coefficient between device pairs using binned
+          frame size vectors (higher correlation = more synchronized timing).
+        - Threshold: correlation >= CONFIG["correlation_threshold"] (~0.7) signals potential coordination.
+        - Cross-channel detection: devices on different channels with corr >= 0.7 trigger
+          relay scoring using inter-packet arrival time (IPAT) bimodal distribution test and
+          RSSI consistency checks (score > 0.5 signals relay behavior).
+        - Builds correlation graph and extracts linear chains (via endpoint traversal) and
+          cliques (connected components), reporting chains of 2+ devices with avg correlation
+          as MULTI_HOP alerts.
+
+        Returns: alerts emitted via state.emit_alert() for CROSS_CHANNEL_RELAY (HIGH) and
+        CHAIN_EXFIL_MULTI_HOP (CRITICAL if 3+ hops or corr > 0.9, else HIGH).
+        """
         devices = [b for b, evts in self.tx_events.items() if len(evts) >= 5]
         if len(devices) < 2:
             return
@@ -170,9 +189,26 @@ class CorrelationEngine:
     def _compute_relay_score(self, device_a: str, device_b: str,
                               base_corr: float) -> float:
         """
-        Phase 3A: Compute relay likelihood score for two cross-channel devices.
-        Uses Pearson correlation of A's rx_times vs B's tx_times,
-        IPAT bimodal distribution test, and RSSI consistency check.
+        Multi-factor relay likelihood score (0.0–1.0) for cross-channel device pairs
+        showing correlated timing despite operating on different channels.
+
+        Scoring approach (multiplicative factors on base correlation):
+        - Base: Pearson correlation from _analyze() (range ~0.7–1.0 for relay candidates).
+        - IPAT bimodal test (1.2x multiplier if triggered):
+            Computes inter-packet arrival times (time deltas) for recent 50 packets per device.
+            Coefficient of variation (CV) = std(IPAT) / mean(IPAT); high CV > 1.5 indicates
+            bimodal distribution (relay bursts + idle), characteristic of relay forwarding.
+            Both devices must show CV > 1.5 to apply 1.2x boost.
+        - RSSI stability test (1.1x multiplier if triggered):
+            Expects relay devices to have consistent signal strength (stationary position).
+            Computes variance of RSSI over recent 20 packets (filtered > -100 dBm).
+            Threshold: variance < 25 dB² for both devices indicates stable positioning.
+            Both must meet threshold to apply 1.1x boost.
+        - Final score: base_corr * (1.2 if IPAT triggered) * (1.1 if RSSI triggered), capped at 1.0.
+
+        Minimum requirements: >= 10 events per device (returns base_corr * 0.5 if insufficient data).
+
+        Returns: float in [0.0, 1.0]; >0.5 (default threshold) signals relay behavior.
         """
         events_a = self.tx_events.get(device_a, [])
         events_b = self.tx_events.get(device_b, [])

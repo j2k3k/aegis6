@@ -29,13 +29,13 @@ def export_alerts_csv(output_path: str, hours: int = 24) -> int:
         Number of rows exported
     """
     try:
-        query = f"""
+        query = """
             SELECT timestamp, bssid, anomaly_type, severity, details
             FROM alerts
-            WHERE timestamp > now() - interval '1 hours' * {int(hours)}
+            WHERE timestamp > now() - interval '1 hours' * $1
             ORDER BY timestamp DESC
         """
-        rows = db_read(query)
+        rows = db_read(query, [int(hours)])
 
         if not rows:
             logger.info(f"No alerts found in last {hours} hours")
@@ -69,13 +69,13 @@ def export_alerts_json(output_path: str, hours: int = 24) -> int:
         Number of rows exported
     """
     try:
-        query = f"""
+        query = """
             SELECT timestamp, bssid, anomaly_type, severity, details
             FROM alerts
-            WHERE timestamp > now() - interval '1 hours' * {int(hours)}
+            WHERE timestamp > now() - interval '1 hours' * $1
             ORDER BY timestamp DESC
         """
-        rows = db_read(query)
+        rows = db_read(query, [int(hours)])
 
         if not rows:
             logger.info(f"No alerts found in last {hours} hours")
@@ -118,15 +118,15 @@ def export_signals_csv(output_path: str, hours: int = 24) -> int:
         Number of rows exported
     """
     try:
-        query = f"""
+        query = """
             SELECT timestamp, bssid, ssid, vendor, signal_dbm, dist_ft,
                    jitter_ms, entropy, anomaly_type, lat, lon, channel,
                    frequency, frame_type, he_capable, security, device_type
             FROM signals
-            WHERE timestamp > now() - interval '1 hours' * {int(hours)}
+            WHERE timestamp > now() - interval '1 hours' * $1
             ORDER BY timestamp DESC
         """
-        rows = db_read(query)
+        rows = db_read(query, [int(hours)])
 
         if not rows:
             logger.info(f"No signals found in last {hours} hours")

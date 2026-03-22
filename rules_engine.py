@@ -314,43 +314,11 @@ def _eval_rapid_channel_hop(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bo
         return True, f"{unique_channels} channels in {time_span:.1f}s"
     return False, ""
 
-def _eval_rogue_mesh(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
-    """
-    Composite rule: detect rogue mesh networks including ESP-MESH-LITE.
-
-    Triggers when multiple indicators converge. Covers both standard
-    802.11s mesh AND proprietary mesh platforms (ESP-MESH-LITE, etc.)
-    that hide as normal SoftAP+STA combos.
-
-    ESP-MESH-LITE methodology:
-    - Multiple Espressif (or same-vendor) devices appear together
-    - Coordinated broadcast + unicast relay patterns
-    - Periodic heartbeat frames at regular intervals
-    - Vendor-specific IEs (IE 221 with Espressif OUI)
-    - No standard 802.11s mesh IEs — hides in plain sight
-    """
-    if not dev:
-        return False, ""
-
-    # Must not be authorized
-    with state.lock:
-        is_authorized = bssid in state.authorized_devices
-    if is_authorized:
-        return False, ""
-
-    he_capable = ctx.get("he_capable", False) or getattr(dev, 'he_capable', False)
-
-    ssid = ctx.get("ssid", "")
-    is_hidden = ssid in ("", "<hidden>", "<HIDDEN>")
-    if not is_hidden:
-        with state.lock:
-            is_hidden = bssid in state.hidden_ssid_map
-
-    # Score-based detection: accumulate evidence
+def _mesh_standard_indicators(bssid: str, dev: DeviceState,
+                               is_hidden: bool, he_capable: bool) -> Tuple[int, list]:
+    """Score standard 802.11s mesh indicators. Returns (points, evidence)."""
     score = 0
     evidence = []
-
-    # ── Standard mesh indicators ──────────────────────────────────
 
     if is_hidden:
         score += 25
@@ -409,45 +377,45 @@ def _eval_rogue_mesh(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str
         score += 15
         evidence.append(f"{hidden_he_nearby} other hidden WiFi 6 APs nearby")
 
-    # ── Proprietary mesh indicators (vendor-agnostic) ────────────
+    return score, evidence
 
-    # OUI cluster: multiple same-OUI devices (any vendor)
+
+def _mesh_proprietary_indicators(bssid: str, oui: str) -> Tuple[int, list]:
+    """Score proprietary mesh indicators (vendor-agnostic). Returns (points, evidence)."""
     from analysis import (_get_oui_prefix, _MESH_PLATFORM_OUIS,
                           is_known_mesh_oui, _KNOWN_MESH_IE_OUIS)
-    oui = _get_oui_prefix(bssid)
+    score = 0
+    evidence = []
+
+    # OUI cluster: multiple same-OUI devices (any vendor)
     with state.lock:
         cluster = state.vendor_cluster_tracker.get(oui)
         if cluster and len(cluster["macs"]) >= 2:
             n = len(cluster["macs"])
             vendor = cluster.get("vendor") or "unknown"
             is_known = cluster.get("known_mesh", False)
-            # Base score for any OUI cluster
             score += 25
             evidence.append(f"OUI cluster: {n} {vendor} devices")
-            # Bonus for known mesh platform vendor
             if is_known:
                 score += 10
                 evidence.append("known mesh vendor OUI")
-            # 3+ same-OUI devices is very strong signal
             if n >= 3:
                 score += 15
                 evidence.append(f"{n}-node topology")
 
-    # Vendor IEs in beacons (any repeated vendor IE across APs)
+    # Vendor IEs in beacons
     with state.lock:
         vie_set = state.esp_vendor_ies.get(bssid)
         if vie_set:
-            # Check if any of these IEs are from known mesh vendors
             known_ie = any(
                 bytes.fromhex(oh) in _KNOWN_MESH_IE_OUIS
                 for oh, _ in vie_set
-                if len(oh) == 6  # 3 bytes = 6 hex chars
+                if len(oh) == 6
             ) if vie_set else False
             if known_ie:
                 score += 25
                 evidence.append(f"known mesh vendor IEs ({len(vie_set)} types)")
             else:
-                # Unknown vendor IEs shared across APs = coordinated infra
                 shared = False
                 for sig in vie_set:
                     count = sum(
@@ -503,7 +471,7 @@ def _eval_rogue_mesh(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str
                                 f"sustained flow ({rate:.0f} fps for {dur:.0f}s)")
                             break
 
-    # Coordinated periodic heartbeat (any OUI, not just known vendors)
+    # Coordinated periodic heartbeat
     with state.lock:
         periodic_peers = 0
         for mac, frames in state.periodic_frame_tracker.items():
@@ -524,7 +492,13 @@ def _eval_rogue_mesh(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str
             evidence.append(
                 f"coordinated heartbeat ({periodic_peers} periodic devices)")
 
-    # ── Features 1-6: Advanced detection layers ──────────────────
+    return score, evidence
+
+
+def _mesh_advanced_indicators(bssid: str) -> Tuple[int, list]:
+    """Score advanced detection layers (Features 1-6). Returns (points, evidence)."""
+    score = 0
+    evidence = []
 
     # Feature 1: IE fingerprint cluster (MAC randomization evasion)
     with state.lock:
@@ -590,6 +564,50 @@ def _eval_rogue_mesh(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str
                 score += len(recent_types) * 5
                 evidence.append(
                     f"cross-detection ({len(recent_types)} types)")
+
+    return score, evidence
+
+
+def _eval_rogue_mesh(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """
+    Composite rule: detect rogue mesh networks including ESP-MESH-LITE.
+
+    Triggers when multiple indicators converge. Covers both standard
+    802.11s mesh AND proprietary mesh platforms (ESP-MESH-LITE, etc.)
+    that hide as normal SoftAP+STA combos.
+
+    Scoring is split into three sub-evaluators:
+      _mesh_standard_indicators   — hidden SSID, HE, chains, clusters, WDS
+      _mesh_proprietary_indicators — OUI clusters, vendor IEs, relay, dual-role
+      _mesh_advanced_indicators   — fingerprint clusters, multi-channel, bimodal
+    """
+    if not dev:
+        return False, ""
+
+    # Must not be authorized
+    with state.lock:
+        is_authorized = bssid in state.authorized_devices
+    if is_authorized:
+        return False, ""
+
+    he_capable = ctx.get("he_capable", False) or getattr(dev, 'he_capable', False)
+
+    ssid = ctx.get("ssid", "")
+    is_hidden = ssid in ("", "<hidden>", "<HIDDEN>")
+    if not is_hidden:
+        with state.lock:
+            is_hidden = bssid in state.hidden_ssid_map
+
+    from analysis import _get_oui_prefix
+    oui = _get_oui_prefix(bssid)
+
+    # Accumulate scores from all three indicator groups
+    s1, e1 = _mesh_standard_indicators(bssid, dev, is_hidden, he_capable)
+    s2, e2 = _mesh_proprietary_indicators(bssid, oui)
+    s3, e3 = _mesh_advanced_indicators(bssid)
+
+    score = s1 + s2 + s3
+    evidence = e1 + e2 + e3
 
     # ── Threshold evaluation ───────────────────────────────────────
     threshold = CONFIG.get("rogue_mesh_threshold", 50)

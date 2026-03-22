@@ -31,23 +31,43 @@ def _try_gpsd() -> bool:
         from gps import gps as gpsd_client, WATCH_ENABLE, WATCH_NEWSTYLE
     except ImportError:
         logger.debug("GPS: python gps module not installed (pip install gps)")
+        state.service_status["GPS"] = {"status": "degraded", "detail": "python gps module not installed"}
         return False
 
     session = None
     last_track = 0.0
+    last_diag_log = 0.0
     track_interval = CONFIG["gps_track_interval"]
     connected = False
+    satellites_seen = 0
 
     while not state.shutdown.is_set():
         try:
             if session is None:
                 logger.info("GPS: connecting to gpsd...")
+                state.service_status["GPS"] = {"status": "waiting", "detail": "connecting to gpsd"}
                 session = gpsd_client(mode=WATCH_ENABLE | WATCH_NEWSTYLE)
                 if not connected:
                     logger.info("GPS: connected to gpsd")
                     connected = True
+                    state.service_status["GPS"] = {"status": "running", "detail": "connected, waiting for fix"}
 
             report = session.next()
+
+            # Track satellite info from SKY reports
+            if report.get("class") == "SKY":
+                sats = report.get("satellites", [])
+                satellites_seen = len(sats)
+                sats_used = sum(1 for s in sats if s.get("used", False))
+                logger.debug(f"GPS: {satellites_seen} satellites in view, {sats_used} used")
+                with state.lock:
+                    state.gps_cache["satellites_seen"] = satellites_seen
+                    state.gps_cache["satellites_used"] = sats_used
+                state.service_status["GPS"] = {
+                    "status": "running",
+                    "detail": f"{sats_used}/{satellites_seen} sats used" if satellites_seen else "waiting for satellites",
+                }
+
             if report.get("class") == "TPV":
                 lat = report.get("lat", 0.0)
                 lon = report.get("lon", 0.0)
@@ -63,8 +83,24 @@ def _try_gpsd() -> bool:
                         "mode": mode, "timestamp": time.time(),
                     })
 
-                # Log track point periodically
+                # Periodic diagnostic logging for no-fix condition
                 now = time.time()
+                if mode < 2 and (now - last_diag_log) >= 30:
+                    logger.info(f"GPS: no fix yet (mode={mode}, sats={satellites_seen}). "
+                                f"Ensure antenna has clear sky view.")
+                    state.service_status["GPS"] = {
+                        "status": "degraded",
+                        "detail": f"no fix (mode={mode}, {satellites_seen} sats visible)",
+                    }
+                    last_diag_log = now
+                elif mode >= 2:
+                    fix_type = "3D" if mode == 3 else "2D"
+                    state.service_status["GPS"] = {
+                        "status": "running",
+                        "detail": f"{fix_type} fix, {lat:.6f},{lon:.6f}",
+                    }
+
+                # Log track point periodically
                 if mode >= 2 and (now - last_track) >= track_interval:
                     tp = GPSTrackPoint(
                         timestamp=now, lat=lat, lon=lon,
@@ -79,13 +115,16 @@ def _try_gpsd() -> bool:
             time.sleep(2)
         except ConnectionRefusedError:
             logger.warning("GPS: gpsd connection refused — is gpsd running?")
+            state.service_status["GPS"] = {"status": "failed", "detail": "gpsd connection refused"}
             return False
         except OSError as e:
             # Covers socket.error, ConnectionError, etc.
             logger.warning(f"GPS: gpsd connection error: {e}")
             session = None
             if not connected:
+                state.service_status["GPS"] = {"status": "failed", "detail": f"gpsd: {e}"}
                 return False  # Never connected — fall back to serial
+            state.service_status["GPS"] = {"status": "degraded", "detail": f"reconnecting: {e}"}
             time.sleep(5)     # Was connected, lost it — retry
         except Exception as e:
             err_str = str(e)
@@ -94,9 +133,11 @@ def _try_gpsd() -> bool:
             # If we've never successfully connected, give up and try serial
             if not connected:
                 if "Connection refused" in err_str or "No route" in err_str:
+                    state.service_status["GPS"] = {"status": "failed", "detail": err_str[:100]}
                     return False
                 # Give gpsd a few seconds to start up
                 time.sleep(3)
+                state.service_status["GPS"] = {"status": "failed", "detail": err_str[:100]}
                 return False
             time.sleep(2)
 
@@ -191,8 +232,8 @@ def _try_serial_gps() -> bool:
                         if valid_count >= 2:
                             working_baud = baud
                             break
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.error(f"Failed to parse GPS NMEA sentence on {port} at {baud}baud: {e}")
             test_ser.close()
             if working_baud:
                 break
@@ -206,11 +247,15 @@ def _try_serial_gps() -> bool:
         return False
 
     logger.info(f"GPS: using serial NMEA on {port} at {working_baud} baud")
+    state.service_status["GPS"] = {"status": "running", "detail": f"serial {port} @ {working_baud}"}
 
     last_track = 0.0
+    last_diag_log = 0.0
     track_interval = CONFIG["gps_track_interval"]
     speed_kt = 0.0
     heading = 0.0
+    nmea_count = 0
+    gsa_fix_mode = 0  # 0=none, 2=2D, 3=3D — from GSA sentences
 
     ser = None
     try:
@@ -232,6 +277,7 @@ def _try_serial_gps() -> bool:
             except pynmea2.ParseError:
                 continue
 
+            nmea_count += 1
             lat = lon = alt = 0.0
             mode = 0
             updated = False
@@ -241,7 +287,11 @@ def _try_serial_gps() -> bool:
                     lat = msg.latitude
                     lon = msg.longitude
                     alt = msg.altitude or 0.0
-                    mode = 3 if msg.gps_qual and msg.gps_qual > 0 else 0
+                    # GGA gps_qual: 0=invalid, 1=GPS fix, 2=DGPS, etc.
+                    # Use GSA fix type if available for 2D/3D distinction,
+                    # otherwise default to 2D (safe minimum) for any valid fix
+                    if msg.gps_qual and msg.gps_qual > 0:
+                        mode = gsa_fix_mode if gsa_fix_mode >= 2 else 2
                     updated = True
 
             elif isinstance(msg, pynmea2.types.talker.RMC):
@@ -250,19 +300,31 @@ def _try_serial_gps() -> bool:
                     lon = msg.longitude
                     speed_kt = msg.spd_over_grnd or 0.0
                     heading = msg.true_course or 0.0
-                    mode = 3 if msg.status == "A" else 0
+                    mode = (gsa_fix_mode if gsa_fix_mode >= 2 else 2) if msg.status == "A" else 0
                     updated = True
+                elif msg.status == "V":
+                    # Void/no fix — still update timestamp so debug panel
+                    # knows the receiver is alive
+                    now = time.time()
+                    with state.lock:
+                        state.gps_cache.update({
+                            "mode": 0, "timestamp": now,
+                        })
 
             elif hasattr(pynmea2.types.talker, 'GSA') and isinstance(msg, pynmea2.types.talker.GSA):
                 fix_mode = getattr(msg, 'mode_fix_type', '1')
                 if fix_mode in ('2', '3'):
+                    gsa_fix_mode = int(fix_mode)
                     with state.lock:
-                        state.gps_cache["mode"] = int(fix_mode)
+                        state.gps_cache["mode"] = gsa_fix_mode
+                else:
+                    gsa_fix_mode = 0
                 continue
+
+            now = time.time()
 
             if updated and mode >= 2:
                 speed_ms = speed_kt * 0.514444
-                now = time.time()
 
                 with state.lock:
                     state.gps_cache.update({
@@ -270,6 +332,12 @@ def _try_serial_gps() -> bool:
                         "speed": speed_ms, "heading": heading,
                         "mode": mode, "timestamp": now,
                     })
+
+                fix_type = "3D" if mode == 3 else "2D"
+                state.service_status["GPS"] = {
+                    "status": "running",
+                    "detail": f"{fix_type} fix, {lat:.6f},{lon:.6f} (serial)",
+                }
 
                 if (now - last_track) >= track_interval:
                     tp = GPSTrackPoint(
@@ -279,6 +347,15 @@ def _try_serial_gps() -> bool:
                     queue_track(tp)
                     state.gps_track.append(tp)
                     last_track = now
+
+            elif updated and mode < 2 and (now - last_diag_log) >= 30:
+                logger.info(f"GPS serial: no fix yet ({nmea_count} NMEA sentences received). "
+                            f"Ensure antenna has clear sky view.")
+                state.service_status["GPS"] = {
+                    "status": "degraded",
+                    "detail": f"no fix ({nmea_count} NMEA sentences, serial)",
+                }
+                last_diag_log = now
 
         return True
 
@@ -292,8 +369,8 @@ def _try_serial_gps() -> bool:
         if ser is not None:
             try:
                 ser.close()
-            except Exception:
-                pass
+            except Exception as e:
+                logger.error(f"Failed to close GPS serial connection: {e}")
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -318,6 +395,7 @@ def gps_poller():
         logger.info("GPS: no backend available — retrying in 10s. "
                      "Start gpsd or connect a USB GPS receiver. "
                      "If using BU-353N, ensure you're in the 'dialout' group.")
+        state.service_status["GPS"] = {"status": "failed", "detail": "no GPS backend — start gpsd or connect USB GPS"}
         state.shutdown.wait(10)
 
 

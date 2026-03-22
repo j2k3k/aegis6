@@ -208,8 +208,8 @@ def _get_usb_id(iface_name: str) -> tuple:
                     pid = f.read().strip()
                 return vid, pid
             path = os.path.dirname(path)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.error(f"Failed to get VID/PID for interface {iface_name}: {e}")
     return "", ""
 
 
@@ -220,7 +220,8 @@ def _get_driver(iface_name: str) -> str:
     try:
         link = os.readlink(f"/sys/class/net/{iface_name}/device/driver")
         return os.path.basename(link)
-    except Exception:
+    except Exception as e:
+        logger.error(f"Failed to get driver for interface {iface_name}: {e}")
         return ""
 
 
@@ -240,8 +241,8 @@ def _get_phy_for_iface(iface_name: str) -> str:
             if "wiphy" in line:
                 idx = line.strip().split()[-1]
                 return f"phy{idx}"
-    except Exception:
-        pass
+    except Exception as e:
+        logger.error(f"Failed to get PHY for interface {iface_name}: {e}")
     return ""
 
 
@@ -256,8 +257,8 @@ def _get_iface_mode(iface_name: str) -> str:
         for line in r.stdout.splitlines():
             if "type" in line:
                 return line.strip().split()[-1]
-    except Exception:
-        pass
+    except Exception as e:
+        logger.error(f"Failed to get interface mode for {iface_name}: {e}")
     return "unknown"
 
 
@@ -272,8 +273,8 @@ def _get_iface_mac(iface_name: str) -> str:
         for line in r.stdout.splitlines():
             if "addr" in line:
                 return line.strip().split()[-1]
-    except Exception:
-        pass
+    except Exception as e:
+        logger.error(f"Failed to get MAC address for interface {iface_name}: {e}")
     return ""
 
 
@@ -288,8 +289,8 @@ def _supports_monitor(iface_name: str) -> bool:
                 ["iw", phy, "info"], capture_output=True, text=True, timeout=5
             )
             return "monitor" in r.stdout.lower()
-    except Exception:
-        pass
+    except Exception as e:
+        logger.error(f"Failed to check monitor mode support for {iface_name}: {e}")
     return True  # Assume yes if can't check
 
 
@@ -304,8 +305,8 @@ def _supports_6ghz(iface_name: str) -> bool:
                 ["iw", phy, "info"], capture_output=True, text=True, timeout=5
             )
             return "5955" in r.stdout or "6 GHz" in r.stdout
-    except Exception:
-        pass
+    except Exception as e:
+        logger.error(f"Failed to check 6GHz support for {iface_name}: {e}")
     return False
 
 
@@ -473,8 +474,8 @@ def detect_ble_interfaces() -> List[Dict]:
                 try:
                     with open(addr_file) as f:
                         mac = f.read().strip()
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.error(f"Failed to read MAC address from {addr_file}: {e}")
                 interfaces.append(
                     {
                         "name": name,
@@ -534,8 +535,8 @@ def detect_gps_device() -> Dict:
                     result["name"] = name
                     result["method"] = "usb_id"
                     break
-    except Exception:
-        pass
+    except Exception as e:
+        logger.error(f"Failed to scan GPS devices via USB ID: {e}")
 
     # Method 3: Check serial ports
     if not result["found"]:
@@ -585,8 +586,8 @@ def start_monitor_mode(iface=None, phy=None, is_6g=False) -> tuple:
             else:
                 state.monitor_mode_active = True
             return True, f"{iface} already in monitor mode"
-    except Exception:
-        pass
+    except Exception as e:
+        logger.error(f"Failed to check monitor mode status for {iface}: {e}")
 
     # Method 1: iw (preferred)
     try:

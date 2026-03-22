@@ -24,30 +24,42 @@ export function DeviceDetail() {
   const airsnitch = detail.airsnitch || {}
 
   const handleAuthorize = async () => {
-    await fetch('/api/authorize', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ bssid: selectedBssid }),
-    })
+    try {
+      await fetch('/api/authorize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bssid: selectedBssid }),
+      })
+    } catch (err) {
+      console.error('[DeviceDetail] authorize request failed:', err.message)
+    }
   }
 
   const handleSetName = async () => {
-    await fetch('/api/device_names', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mac: selectedBssid, name: nameInput }),
-    })
-    setShowNameInput(false)
-    setNameInput('')
+    try {
+      await fetch('/api/device_names', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mac: selectedBssid, name: nameInput }),
+      })
+      setShowNameInput(false)
+      setNameInput('')
+    } catch (err) {
+      console.error('[DeviceDetail] set device name failed:', err.message)
+    }
   }
 
   const handleMuteOui = async () => {
-    const prefix = selectedBssid.replace(/[:-]/g, '').substring(0, 6)
-    await fetch('/api/oui/mute', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prefix }),
-    })
+    try {
+      const prefix = selectedBssid.replace(/[:-]/g, '').substring(0, 6)
+      await fetch('/api/oui/mute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prefix }),
+      })
+    } catch (err) {
+      console.error('[DeviceDetail] mute OUI failed:', err.message)
+    }
   }
 
   const copyMac = () => {

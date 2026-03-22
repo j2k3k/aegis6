@@ -185,7 +185,148 @@ DEFAULTS = {
 
     # UI frontend
     "ui_frontend": "kernelcon",  # "kernelcon" or "legacy"
+
+    # ── Alert PCAP capture ────────────────────────────────────
+    "alert_pcap_enabled": False,
+    "alert_pcap_dir": "captures/alerts",
+    "alert_pcap_max_mb": 10,
+    "alert_pcap_pre_sec": 5,
+    "alert_pcap_post_sec": 10,
+    "alert_pcap_ring_size": 5000,
+    "alert_pcap_cooldown": 30,
+
+    # ── Alert dedup / grouping / escalation ───────────────────
+    "alert_group_window": 60,
+    "alert_group_min_size": 3,
+    "escalation_threshold": 5,
+    "escalation_window": 300,
+    "escalation_cooldown": 600,
+
+    # ── Auto-quarantine ───────────────────────────────────────
+    "quarantine_threshold": 3,
+    "quarantine_threshold_multiplier": 0.5,
+    "quarantine_window": 300,
+    "quarantine_duration": 600,
+
+    # ── Cross-detection correlation ───────────────────────────
+    "cross_detection_window": 60,
+    "cross_detection_min_types": 3,
+
+    # ── Heartbeat / periodic beacon detection ─────────────────
+    "heartbeat_window": 60,
+    "heartbeat_tolerance": 0.15,
+    "heartbeat_min_devices": 2,
+
+    # ── Sustained flow detection ──────────────────────────────
+    "sustained_flow_window": 30,
+    "sustained_flow_min_rate": 5,
+    "sustained_flow_min_frames": 50,
+
+    # ── Slow-burn accumulation ────────────────────────────────
+    "slow_burn_window": 600,
+    "slow_burn_min_hits": 5,
+
+    # ── Broadcast relay detection ─────────────────────────────
+    "broadcast_relay_window": 60,
+    "broadcast_relay_bc_threshold": 5,
+    "broadcast_relay_uc_threshold": 5,
+
+    # ── Multi-channel / mesh ──────────────────────────────────
+    "multi_channel_window": 30,
+    "rogue_mesh_threshold": 50,
+    "vendor_cluster_window": 300,
+
+    # ── Bimodal frame analysis ────────────────────────────────
+    "bimodal_min_frames": 50,
+
+    # ── State eviction TTLs ───────────────────────────────────
+    "eviction_device_ttl": 3600,
+    "eviction_mac_bssid_ttl": 600,
+    "eviction_burst_ttl": 60,
+    "eviction_ble_ttl": 3600,
+    "eviction_seq_tracker_ttl": 600,
+
+    # ── OUI auto-update ───────────────────────────────────────
+    "oui_auto_update": False,
+    "oui_check_interval": 86400,
+    "oui_max_age_days": 90,
+
+    # ── Baseline learning ─────────────────────────────────────
+    "learning_stable_beacons": 10,
+
+    # ── Webhook batching ──────────────────────────────────────
+    "webhook_batch_interval": 5,
+    "webhook_format": "json",
+    "webhook_max_batch": 50,
+
+    # ── Auth ──────────────────────────────────────────────────
+    "auth_provider": "",
+
+    # ── AI Agent (nested dict — empty means disabled) ─────────
+    "agent": {},
+
+    # ── Antenna profile ───────────────────────────────────────
+    "antenna_profile": "omnidirectional",
+
+    # ── Auto monitor mode on startup ──────────────────────────
+    "auto_monitor": False,
+
+    # ── 6 GHz channel dwell ───────────────────────────────────
+    "channel_dwell_6g": 0.5,
+
+    # ── Visualization ─────────────────────────────────────────
+    "viz_timeline_window": 300,
 }
+
+
+def _validate_config(cfg: dict) -> dict:
+    """Validate and coerce config values. Logs warnings for invalid values and falls back to defaults."""
+    # Type-check numeric fields: must be int or float, positive where appropriate
+    _positive_numbers = [
+        "hop_interval", "ble_scan_duration", "deauth_threshold", "deauth_window",
+        "burst_threshold", "jitter_threshold", "correlation_window", "correlation_threshold",
+        "alert_cooldown", "db_batch_interval", "db_batch_size", "pcap_max_size_mb",
+        "pcap_max_duration_sec", "gps_track_interval", "web_port",
+    ]
+    for key in _positive_numbers:
+        val = cfg.get(key)
+        if val is not None and (not isinstance(val, (int, float)) or val <= 0):
+            logger.warning(f"Config '{key}' must be a positive number, got {val!r} — using default")
+            cfg[key] = DEFAULTS[key]
+
+    # Port range
+    port = cfg.get("web_port")
+    if port is not None and (not isinstance(port, int) or port < 1 or port > 65535):
+        logger.warning(f"Config 'web_port' out of range (1-65535), got {port} — using default")
+        cfg["web_port"] = DEFAULTS["web_port"]
+
+    # Channel lists must be lists of ints
+    for key in ("channels_2g", "channels_5g", "channels_6g", "psc_channels_6g"):
+        val = cfg.get(key)
+        if val is not None:
+            if not isinstance(val, list) or not all(isinstance(c, int) for c in val):
+                logger.warning(f"Config '{key}' must be a list of ints — using default")
+                cfg[key] = DEFAULTS[key]
+
+    # known_gateway_macs must be list of strings
+    gw = cfg.get("known_gateway_macs")
+    if gw is not None and (not isinstance(gw, list) or not all(isinstance(m, str) for m in gw)):
+        logger.warning("Config 'known_gateway_macs' must be a list of MAC strings — using default")
+        cfg["known_gateway_macs"] = DEFAULTS["known_gateway_macs"]
+
+    # Boolean fields
+    _booleans = [
+        "ble_enabled", "gps_enabled", "audio_alerts", "enable_6g", "adaptive_dwell",
+        "ble_rpa_enabled", "mab_enabled", "auto_monitor", "setup_complete",
+        "alert_pcap_enabled", "mesh_viz_enabled", "oui_auto_update",
+    ]
+    for key in _booleans:
+        val = cfg.get(key)
+        if val is not None and not isinstance(val, bool):
+            logger.warning(f"Config '{key}' must be boolean, got {val!r} — using default")
+            cfg[key] = DEFAULTS[key]
+
+    return cfg
 
 
 def load_config() -> dict:
@@ -206,10 +347,11 @@ def load_config() -> dict:
     else:
         logger.info("No aegis6.yaml — using defaults")
 
+    cfg = _validate_config(cfg)
     return cfg
 
 
-def save_config(cfg: dict):
+def save_config(cfg: dict) -> bool:
     """Save config to aegis6.yaml."""
     yaml_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aegis6.yaml")
     try:

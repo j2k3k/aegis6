@@ -13,6 +13,7 @@ export function DevicePanel() {
   const wifiDevices = useDeviceStore(s => s.wifiDevices)
   const bleDevices = useDeviceStore(s => s.bleDevices)
   const selectedBssid = useDeviceStore(s => s.selectedBssid)
+  const selectDevice = useDeviceStore(s => s.selectDevice)
   const [meshOpen, setMeshOpen] = useState(false)
   const [mapOpen, setMapOpen] = useState(false)
 
@@ -48,10 +49,9 @@ export function DevicePanel() {
       {/* Quick filters */}
       <QuickFilters />
 
-      {/* Device table */}
+      {/* Device table - now gets full scroll area */}
       <div className="flex-1 overflow-auto min-h-0">
         <DeviceTable />
-        {selectedBssid && <DeviceDetail />}
       </div>
 
       {/* Mesh Graph (collapsible + resizable) */}
@@ -65,6 +65,25 @@ export function DevicePanel() {
                         defaultHeight={250} minHeight={120} maxHeight={600}>
         <MapView />
       </ResizableSection>
+
+      {/* Device detail drawer */}
+      {selectedBssid && (
+        <div className="fixed top-0 right-0 h-full z-50 flex" style={{ pointerEvents: 'none' }}>
+          {/* Click-away backdrop */}
+          <div className="flex-1" style={{ pointerEvents: 'auto' }} onClick={() => selectDevice(null)} />
+          {/* Drawer panel */}
+          <div className="w-96 h-full overflow-auto shadow-2xl"
+               style={{ background: 'var(--aegis-bg2)', borderLeft: '2px solid var(--aegis-accent)', pointerEvents: 'auto' }}>
+            <div className="flex items-center justify-between px-3 py-2 border-b sticky top-0"
+                 style={{ borderColor: 'var(--aegis-border)', background: 'var(--aegis-bg2)' }}>
+              <span className="font-mono text-xs">{selectedBssid}</span>
+              <button onClick={() => selectDevice(null)} className="text-sm px-1"
+                      style={{ color: 'var(--aegis-muted)' }}>✕</button>
+            </div>
+            <DeviceDetail />
+          </div>
+        </div>
+      )}
     </div>
   )
 }

@@ -4,18 +4,18 @@ Background emitter thread pushes real-time data to all connected clients
 via the /api/stream endpoint. Replaces the old SocketIO emitter.
 """
 import json
-import math
 import time
 import logging
 import threading
 from queue import Queue, Empty
 
-from flask import Response, request
+from flask import Response
 
 from state import state
 from system_control import get_system_status
 from database import db_read
 from oui import get_vendor
+from analysis import estimate_distance_ft, normalize_oui_prefix, serialize_device
 from risk_scoring import get_top_risks
 
 logger = logging.getLogger("aegis6.events")
@@ -230,41 +230,12 @@ def _emit_devices():
                 if bssid.startswith("deauth_"):
                     continue
                 # Skip muted OUI prefixes
-                bssid_clean = bssid.upper().replace(':', '').replace('-', '')
-                if bssid_clean[:6] in muted_ouis:
+                if normalize_oui_prefix(bssid) in muted_ouis:
                     continue
-                ssid = ""
-                if hasattr(dev, "last_ssid") and dev.last_ssid:
-                    ssid = dev.last_ssid
-                elif dev.ssids_probed:
-                    try:
-                        ssid = next(iter(dev.ssids_probed))
-                    except StopIteration:
-                        pass
-
-                signal_dbm = list(dev.signal_history)[-1] if dev.signal_history else -100
-                # FSPL distance estimate (2.4 GHz / 2437 MHz)
-                try:
-                    dist_m = 10 ** ((27.55 - 20 * math.log10(2437) + abs(signal_dbm)) / 20)
-                    dist_ft = round(dist_m * 3.281, 1)
-                except (ValueError, ZeroDivisionError):
-                    dist_ft = None
-
-                devices.append({
-                    "bssid": bssid,
-                    "ssid": ssid,
-                    "vendor": dev.vendor or get_vendor(bssid),
-                    "custom_name": custom_names.get(bssid.upper(), ""),
-                    "signal_dbm": signal_dbm,
-                    "dist_ft": dist_ft,
-                    "channel": list(dev.channels_seen)[-1] if dev.channels_seen else 0,
-                    "security": dev.security,
-                    "he_capable": dev.he_capable,
-                    "anomaly_type": dev.last_anomaly or "STABLE",
-                    "authorized": bssid in state.authorized_devices,
-                    "last_seen": dev.last_seen,
-                    "age_sec": round(now - dev.last_seen, 1),
-                })
+                d = serialize_device(bssid, dev, now, state.authorized_devices)
+                d["vendor"] = d["vendor"] or get_vendor(bssid)
+                d["custom_name"] = custom_names.get(bssid.upper(), "")
+                devices.append(d)
 
         devices.sort(key=lambda d: d["last_seen"], reverse=True)
         _broadcast("devices", devices)
@@ -281,8 +252,7 @@ def _emit_ble():
         with state.lock:
             for mac, d in state.ble_devices.items():
                 # Skip muted OUI prefixes
-                mac_clean = mac.upper().replace(':', '').replace('-', '')
-                if mac_clean[:6] in muted_ouis:
+                if normalize_oui_prefix(mac) in muted_ouis:
                     continue
                 devs.append({
                     "mac": mac,

@@ -118,21 +118,21 @@ class TestAlertsEndpoint(APITestBase):
         mock_con.execute.return_value.fetchall.return_value = rows
         return mock_con
 
-    @patch("web.routes.get_read_connection")
-    def test_alerts_empty(self, mock_get_con):
-        mock_get_con.return_value = self._mock_alerts_connection([])
+    @patch("web.routes.db_read")
+    def test_alerts_empty(self, mock_db_read):
+        mock_db_read.return_value = []
         resp = self.client.get("/api/alerts")
         self.assertEqual(resp.status_code, 200)
         data = json.loads(resp.data)
         self.assertIsInstance(data, list)
         self.assertEqual(len(data), 0)
 
-    @patch("web.routes.get_read_connection")
-    def test_alerts_returns_from_db(self, mock_get_con):
-        mock_get_con.return_value = self._mock_alerts_connection([
+    @patch("web.routes.db_read")
+    def test_alerts_returns_from_db(self, mock_db_read):
+        mock_db_read.return_value = [
             ("2024-01-01 12:00:00", "AA:BB:CC:DD:EE:01", "EVIL_TWIN",
              "CRITICAL", "Duplicate SSID"),
-        ])
+        ]
         resp = self.client.get("/api/alerts")
         data = json.loads(resp.data)
         self.assertEqual(len(data), 1)

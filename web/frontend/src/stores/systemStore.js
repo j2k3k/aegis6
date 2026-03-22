@@ -29,11 +29,17 @@ export const useSystemStore = create((set) => ({
 
   setOperator: (name) => {
     localStorage.setItem('aegis-operator', name)
-    fetch('/api/auth/set_operator', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name }),
-    })
+    try {
+      fetch('/api/auth/set_operator', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      }).catch(err => {
+        console.error('[systemStore] set operator failed:', err.message)
+      })
+    } catch (err) {
+      console.error('[systemStore] set operator exception:', err.message)
+    }
     set({ operator: name })
   },
 

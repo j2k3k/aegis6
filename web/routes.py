@@ -5,7 +5,6 @@ All DB reads use read_only connections. All writes go through state.write_queue.
 import os
 import re
 import csv
-import math
 import time
 import uuid
 import logging
@@ -35,6 +34,7 @@ from config import CONFIG
 from state import state
 from database import db_read
 from oui import get_vendor
+from analysis import estimate_distance_ft, normalize_oui_prefix, serialize_device
 from risk_scoring import score_all_devices, get_top_risks
 from system_control import (
     stop_monitor_mode, stop_ble, get_system_status,
@@ -100,11 +100,9 @@ def register_routes(app):
             if not found:
                 status = "degraded"
 
-        # Get GPS data status
-        gps_fix = state.gps_cache.get("mode", 0) >= 2
-
-        # Calculate approximate memory sizes
+        # Snapshot state under a single lock acquisition
         with state.lock:
+            gps_fix = state.gps_cache.get("mode", 0) >= 2
             device_count = len(state.device_history)
             ble_count = len(state.ble_devices)
 
@@ -139,39 +137,9 @@ def register_routes(app):
             for bssid, dev in state.device_history.items():
                 if bssid.startswith("deauth_"):
                     continue
-
-                ssid = ""
-                if hasattr(dev, 'last_ssid') and dev.last_ssid:
-                    ssid = dev.last_ssid
-                elif dev.ssids_probed:
-                    try:
-                        ssid = next(iter(dev.ssids_probed))
-                    except StopIteration:
-                        pass
-
-                signal_dbm = list(dev.signal_history)[-1] if dev.signal_history else -100
-                # FSPL distance estimate (simplified for 2.4 GHz / 2437 MHz)
-                try:
-                    dist_m = 10 ** ((27.55 - 20 * math.log10(2437) + abs(signal_dbm)) / 20)
-                    dist_ft = round(dist_m * 3.281, 1)
-                except (ValueError, ZeroDivisionError):
-                    dist_ft = None
-
-                devices.append({
-                    "bssid": bssid,
-                    "ssid": ssid,
-                    "vendor": dev.vendor or get_vendor(bssid),
-                    "signal_dbm": signal_dbm,
-                    "dist_ft": dist_ft,
-                    "channel": list(dev.channels_seen)[-1] if dev.channels_seen else 0,
-                    "first_seen": dev.first_seen,
-                    "last_seen": dev.last_seen,
-                    "anomaly_type": getattr(dev, 'last_anomaly', ''),
-                    "authorized": bssid in state.authorized_devices,
-                    "age_sec": round(now - dev.last_seen, 1),
-                    "he_capable": getattr(dev, 'he_capable', False),
-                    "security": getattr(dev, 'security', 'OPEN'),
-                })
+                d = serialize_device(bssid, dev, now, state.authorized_devices)
+                d["vendor"] = d["vendor"] or get_vendor(bssid)
+                devices.append(d)
         return jsonify(devices)
 
     @app.route('/api/signals')
@@ -264,7 +232,8 @@ def register_routes(app):
                 }
                 for r in reversed(rows)
             ])
-        except Exception:
+        except Exception as e:
+            logger.error(f"gps_track query failed: {e}")
             return jsonify([])
 
     @app.route('/api/p2p_sessions')
@@ -572,6 +541,8 @@ def register_routes(app):
         bssid = request.json.get('bssid') if request.json else None
         if not bssid:
             return jsonify({"error": "bssid required"}), 400
+        if not _valid_mac(bssid):
+            return jsonify({"error": "Invalid MAC address format"}), 400
         state.write_queue.put(("authorize", {
             "bssid": bssid,
             "vendor": get_vendor(bssid),
@@ -642,7 +613,7 @@ def register_routes(app):
                 "jitter_ms", "entropy", "anomaly_type", "lat", "lon", "channel",
                 "frequency", "frame_type", "he_capable", "security", "device_type",
             ]
-            rows = db_read("SELECT * FROM signals")
+            rows = db_read("SELECT * FROM signals ORDER BY timestamp DESC LIMIT 100000")
             if not rows:
                 return jsonify({"error": "No signal data yet"}), 404
         except Exception as e:
@@ -755,7 +726,8 @@ def register_routes(app):
             )
             result["alerts"] = [{"timestamp": str(r[0]), "anomaly_type": r[1],
                                  "severity": r[2], "details": r[3]} for r in alerts]
-        except Exception:
+        except Exception as e:
+            logger.error(f"alerts query for {bssid} failed: {e}")
             result["alerts"] = []
 
         # Probes
@@ -819,7 +791,7 @@ def register_routes(app):
     def api_oui_mute():
         """Mute an OUI prefix (hide from device lists)."""
         data = request.get_json(silent=True) or {}
-        prefix = data.get('prefix', '').upper().replace(':', '').replace('-', '')[:6]
+        prefix = normalize_oui_prefix(data.get('prefix', ''))
         if len(prefix) < 6:
             return jsonify({"error": "OUI prefix must be 6 hex chars (e.g. 'AABBCC')"}), 400
         if not hasattr(state, 'muted_ouis'):
@@ -831,7 +803,7 @@ def register_routes(app):
     def api_oui_unmute():
         """Unmute an OUI prefix."""
         data = request.get_json(silent=True) or {}
-        prefix = data.get('prefix', '').upper().replace(':', '').replace('-', '')[:6]
+        prefix = normalize_oui_prefix(data.get('prefix', ''))
         muted = getattr(state, 'muted_ouis', set())
         muted.discard(prefix)
         return jsonify({"status": "unmuted", "prefix": prefix})
@@ -891,6 +863,17 @@ def register_routes(app):
             "gps": detect_gps_device(),
         }
         return jsonify(result)
+
+    @app.route('/api/setup/complete', methods=['POST'])
+    def api_setup_complete():
+        """Mark first-run setup as complete and persist to config."""
+        from config import save_config
+        CONFIG["setup_complete"] = True
+        saved = save_config(CONFIG)
+        return jsonify({
+            "status": "ok" if saved else "warning",
+            "message": "Setup complete" + ("" if saved else " (config not persisted to disk)"),
+        })
 
     # ── Antenna Profiles ──────────────────────────────────────────
 
@@ -980,6 +963,191 @@ def register_routes(app):
     def api_service_status():
         with state.lock:
             return jsonify(dict(state.service_status))
+
+    # ── Diagnostics cache (avoid shelling out on every 5s poll) ──
+    _diag_cache = {"data": None, "ts": 0}
+    _DIAG_TTL = 5  # seconds
+
+    @app.route('/api/system/diagnostics')
+    def api_system_diagnostics():
+        """Detailed sensor/subsystem diagnostics for debug panel."""
+        import subprocess as _sp
+
+        now = time.time()
+        if _diag_cache["data"] and (now - _diag_cache["ts"]) < _DIAG_TTL:
+            return jsonify(_diag_cache["data"])
+
+        diag = {
+            "sensors": {},
+            "subsystems": {},
+            "config": {},
+        }
+
+        # ── WiFi sensor diagnostics ──
+        wifi_iface = CONFIG.get("wifi_interface", "")
+        wifi_diag = {
+            "interface": wifi_iface,
+            "monitor_mode": getattr(state, "monitor_mode_active", False),
+            "current_channel": getattr(state, "current_channel", 0),
+            "status": "not_configured",
+        }
+        if wifi_iface and _valid_iface(wifi_iface):
+            # Check if interface exists and get mode
+            try:
+                r = _sp.run(["iw", "dev", wifi_iface, "info"],
+                            capture_output=True, text=True, timeout=3)
+                if r.returncode == 0:
+                    for line in r.stdout.splitlines():
+                        line = line.strip()
+                        if line.startswith("type "):
+                            wifi_diag["hw_mode"] = line.split("type ", 1)[1]
+                        elif line.startswith("channel "):
+                            wifi_diag["hw_channel"] = line.split("channel ", 1)[1]
+                    wifi_diag["status"] = "monitor" if wifi_diag.get("hw_mode") == "monitor" else "managed"
+                else:
+                    wifi_diag["status"] = "missing"
+                    wifi_diag["error"] = r.stderr.strip()[:200]
+            except Exception as e:
+                wifi_diag["status"] = "error"
+                wifi_diag["error"] = str(e)[:200]
+
+            # Check rfkill
+            try:
+                r = _sp.run(["rfkill", "list", "wifi"], capture_output=True, text=True, timeout=3)
+                if "Soft blocked: yes" in r.stdout or "Hard blocked: yes" in r.stdout:
+                    wifi_diag["rfkill_blocked"] = True
+                    wifi_diag["status"] = "blocked"
+            except Exception as e:
+                logger.error(f"Failed to check rfkill status in diagnostics: {e}")
+        elif wifi_iface:
+            wifi_diag["status"] = "error"
+            wifi_diag["error"] = f"Invalid interface name: {wifi_iface[:20]}"
+
+        # Service status from state (read under lock for thread safety)
+        with state.lock:
+            svc = dict(state.service_status.get("WiFiSniffer", {}))
+        wifi_diag["service_status"] = svc.get("status", "unknown")
+        wifi_diag["service_detail"] = svc.get("detail", "")
+        diag["sensors"]["wifi_2g5g"] = wifi_diag
+
+        # ── WiFi 6GHz sensor ──
+        wifi6g_iface = CONFIG.get("wifi_interface_6g", "")
+        wifi6g_diag = {
+            "interface": wifi6g_iface or "(none)",
+            "monitor_mode": getattr(state, "monitor_mode_6g_active", False),
+            "current_channel": getattr(state, "current_channel_6g", 0),
+        }
+        with state.lock:
+            svc6 = dict(state.service_status.get("WiFiSniffer6G", {}))
+        wifi6g_diag["service_status"] = svc6.get("status", "not_configured" if not wifi6g_iface else "unknown")
+        diag["sensors"]["wifi_6g"] = wifi6g_diag
+
+        # ── BLE sensor ──
+        ble_iface = CONFIG.get("ble_interface", "hci0")
+        with state.lock:
+            ble_dev_count = len(getattr(state, "ble_devices", {}))
+        ble_diag = {
+            "interface": ble_iface,
+            "active": getattr(state, "ble_active", False),
+            "devices_seen": ble_dev_count,
+            "status": "unknown",
+        }
+        if _valid_iface(ble_iface):
+            try:
+                r = _sp.run(["btmgmt", "info"], capture_output=True, text=True, timeout=3)
+                if r.returncode == 0:
+                    ble_diag["status"] = "available"
+                    if "current settings: powered" in r.stdout.lower():
+                        ble_diag["powered"] = True
+                else:
+                    ble_diag["status"] = "unavailable"
+            except FileNotFoundError:
+                ble_diag["status"] = "btmgmt_missing"
+            except Exception as e:
+                ble_diag["error"] = str(e)[:200]
+        with state.lock:
+            svc_ble = dict(state.service_status.get("BLEScanner", {}))
+        ble_diag["service_status"] = svc_ble.get("status", "unknown")
+        diag["sensors"]["ble"] = ble_diag
+
+        # ── GPS sensor ──
+        with state.lock:
+            gps = state.gps_cache.copy()
+            gps_track_len = len(state.gps_track)
+        gps_diag = {
+            "lat": gps.get("lat", 0),
+            "lon": gps.get("lon", 0),
+            "mode": gps.get("mode", 0),
+            "mode_label": {0: "No Fix", 1: "No Fix", 2: "2D Fix", 3: "3D Fix"}.get(gps.get("mode", 0), "Unknown"),
+            "last_update_ago": round(now - gps.get("timestamp", 0), 1) if gps.get("timestamp") else None,
+            "track_points": gps_track_len,
+            "speed": gps.get("speed", 0),
+            "altitude": gps.get("alt", 0),
+            "satellites_seen": gps.get("satellites_seen", 0),
+            "satellites_used": gps.get("satellites_used", 0),
+        }
+        with state.lock:
+            svc_gps = dict(state.service_status.get("GPS", {}))
+        gps_diag["service_status"] = svc_gps.get("status", "unknown")
+        gps_diag["service_detail"] = svc_gps.get("detail", "")
+        # Check if gpsd is running
+        try:
+            r = _sp.run(["pgrep", "-x", "gpsd"], capture_output=True, timeout=2)
+            gps_diag["gpsd_running"] = r.returncode == 0
+        except Exception as e:
+            logger.error(f"gpsd check failed: {e}")
+            gps_diag["gpsd_running"] = None
+        diag["sensors"]["gps"] = gps_diag
+
+        # ── Subsystem status (read under lock for thread safety) ──
+        with state.lock:
+            chains_detected = len(state.reported_chains)
+            chain_candidates = len(state.chain_candidates)
+            identity_count = len(state.mac_to_identity)
+
+        diag["subsystems"]["database"] = {
+            "active": True,
+            "write_queue_size": state.write_queue.qsize(),
+            "write_queue_max": state.write_queue.maxsize,
+        }
+        diag["subsystems"]["correlation"] = {
+            "active": state.correlation_engine is not None,
+            "chains_detected": chains_detected,
+            "chain_candidates": chain_candidates,
+        }
+        diag["subsystems"]["rules_engine"] = {
+            "active": state.rules_engine is not None,
+        }
+        if state.rules_engine:
+            try:
+                rs = state.rules_engine.get_rules_status()
+                diag["subsystems"]["rules_engine"]["rules_loaded"] = rs.get("total_rules", 0)
+                diag["subsystems"]["rules_engine"]["trigger_counts"] = rs.get("trigger_counts", {})
+            except Exception as e:
+                logger.error(f"Failed to get rules engine status in diagnostics: {e}")
+        diag["subsystems"]["agent"] = {
+            "active": state.agent is not None,
+        }
+        diag["subsystems"]["identity_engine"] = {
+            "active": state.identity_engine is not None,
+            "identities": identity_count,
+        }
+        diag["subsystems"]["pcap"] = {
+            "active": getattr(state, "pcap_active", False),
+            "file": getattr(state, "pcap_file", None),
+        }
+
+        # ── Config summary ──
+        diag["config"] = {
+            "setup_complete": CONFIG.get("setup_complete", False),
+            "wifi_interface": wifi_iface,
+            "wifi_interface_6g": wifi6g_iface,
+            "ble_interface": ble_iface,
+        }
+
+        _diag_cache["data"] = diag
+        _diag_cache["ts"] = now
+        return jsonify(diag)
 
     @app.route("/api/scan/discovery", methods=["POST"])
     def trigger_discovery_scan():

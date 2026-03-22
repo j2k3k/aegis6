@@ -225,8 +225,25 @@ class MACFingerprint:
 
     def similarity(self, other: "MACFingerprint") -> float:
         """
-        Compare two fingerprints. Returns 0.0–1.0.
-        Used to cluster randomized MACs to physical devices.
+        Multi-axis fingerprint similarity score (0.0–1.0) for clustering randomized MACs
+        to the same physical device despite MAC rotation.
+
+        Scoring approach:
+        - Compares 7 capability axes (binary exact-match scoring):
+          1. supported_rates (80211b/g rates list)
+          2. ht_capabilities (802.11n/HT 26-byte struct)
+          3. vht_capabilities (802.11ac/VHT 12-byte struct)
+          4. he_capabilities (802.11ax/HE 26-byte struct)
+          5. vendor_ies (proprietary information element tuple)
+          6. he_mac_cap_hash (SHA256 of HE MAC capability bits)
+          7. he_phy_cap_hash (SHA256 of HE PHY capability bits)
+        - Each axis contributes +1.0 if both FPs have it AND values match exactly; +0.0 otherwise.
+        - Checks = number of axes both FPs can compare (both non-None).
+        - Returns score / max(checks, 1) → range [0.0, 1.0].
+        - Threshold: >= 0.75 (default _FP_SIMILARITY_THRESHOLD in identity.py) triggers merge.
+
+        Returns: float in [0.0, 1.0]; 1.0 = perfect match on all comparable axes,
+        0.0 = no matching axes or insufficient data to compare.
         """
         score = 0.0
         checks = 0

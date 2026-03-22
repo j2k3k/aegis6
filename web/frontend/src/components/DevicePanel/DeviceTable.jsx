@@ -89,16 +89,6 @@ export function DeviceTable() {
       },
     },
     {
-      accessorKey: 'type',
-      header: '',
-      size: 30,
-      cell: ({ getValue }) => (
-        <span className="text-[10px]" style={{ color: 'var(--aegis-muted)' }}>
-          {getValue() === 'ble' ? 'BLE' : 'WiFi'}
-        </span>
-      ),
-    },
-    {
       accessorKey: 'bssid',
       header: 'MAC',
       size: 160,
@@ -133,16 +123,6 @@ export function DeviceTable() {
           </div>
         )
       },
-    },
-    {
-      accessorKey: 'vendor',
-      header: 'Vendor',
-      size: 100,
-      cell: ({ getValue }) => (
-        <span className="truncate block text-[11px]" style={{ color: 'var(--aegis-muted)' }}>
-          {getValue() || '-'}
-        </span>
-      ),
     },
     {
       accessorKey: 'signal_dbm',
@@ -207,20 +187,25 @@ export function DeviceTable() {
 
   return (
     <div className="text-xs">
-      <table className="w-full">
+      <table className="w-full" role="grid">
         <thead className="sticky top-0" style={{ background: 'var(--aegis-bg3)' }}>
           {table.getHeaderGroups().map(hg => (
             <tr key={hg.id}>
-              {hg.headers.map(header => (
-                <th key={header.id}
-                    className="px-2 py-1.5 text-left font-medium cursor-pointer select-none"
-                    style={{ color: 'var(--aegis-muted)', width: header.getSize() }}
-                    onClick={header.column.getToggleSortingHandler()}>
-                  {flexRender(header.column.columnDef.header, header.getContext())}
-                  {header.column.getIsSorted() === 'asc' ? ' ▴' :
-                   header.column.getIsSorted() === 'desc' ? ' ▾' : ''}
-                </th>
-              ))}
+              {hg.headers.map(header => {
+                const sortState = header.column.getIsSorted()
+                const ariaSortValue = sortState === 'asc' ? 'ascending' : sortState === 'desc' ? 'descending' : 'none'
+                return (
+                  <th key={header.id}
+                      className="px-2 py-1.5 text-left font-medium cursor-pointer select-none"
+                      style={{ color: 'var(--aegis-muted)', width: header.getSize() }}
+                      onClick={header.column.getToggleSortingHandler()}
+                      aria-sort={ariaSortValue}>
+                    {flexRender(header.column.columnDef.header, header.getContext())}
+                    {sortState === 'asc' ? ' ▴' :
+                     sortState === 'desc' ? ' ▾' : ''}
+                  </th>
+                )
+              })}
             </tr>
           ))}
         </thead>
@@ -229,6 +214,7 @@ export function DeviceTable() {
             <tr key={row.id}
                 className="cursor-pointer"
                 onClick={() => handleRowClick(row.original.bssid)}
+                aria-selected={row.original.bssid === selectedBssid}
                 style={{
                   background: row.original.bssid === selectedBssid ? 'var(--aegis-bg3)' : 'transparent',
                   borderBottom: '1px solid var(--aegis-border)',

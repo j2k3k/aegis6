@@ -21,9 +21,13 @@ class TestQuarantineEntry(unittest.TestCase):
         self.assertGreater(e.remaining_sec, 3500)
 
     def test_expired_after_duration(self):
-        e = QuarantineEntry("AA:BB", "test", 5, set(), 0.01)
-        time.sleep(0.05)
-        self.assertTrue(e.expired)
+        # Mock time.time to simulate expiry without sleeping
+        with patch("auto_quarantine.time.time") as mock_time:
+            # First call: creation time (0.0)
+            # Second call: check time after duration (0.1)
+            mock_time.side_effect = [0.0, 0.1]
+            e = QuarantineEntry("AA:BB", "test", 5, set(), 0.01)
+            self.assertTrue(e.expired)
 
     def test_manual_never_expires(self):
         e = QuarantineEntry("AA:BB", "manual", 0, set(), 0, manual=True)
@@ -114,10 +118,14 @@ class TestAutoQuarantine(unittest.TestCase):
 
     def test_is_quarantined_prunes_expired(self):
         bssid = "AA:BB:CC:DD:EE:04"
-        self.q._quarantined[bssid] = QuarantineEntry(
-            bssid, "test", 5, set(), 0.01)
-        time.sleep(0.05)
-        self.assertFalse(self.q.is_quarantined(bssid))
+        # Mock time.time to simulate expiry without sleeping
+        with patch("auto_quarantine.time.time") as mock_time:
+            # First call: creation time (0.0)
+            # Second call: check time after duration (0.1)
+            mock_time.side_effect = [0.0, 0.1]
+            self.q._quarantined[bssid] = QuarantineEntry(
+                bssid, "test", 5, set(), 0.01)
+            self.assertFalse(self.q.is_quarantined(bssid))
 
     def test_threshold_multiplier_normal(self):
         self.assertEqual(self.q.get_threshold_multiplier("NORMAL"), 1.0)
@@ -149,8 +157,10 @@ class TestAutoQuarantine(unittest.TestCase):
 
             # Another alert should extend expiry
             original_expiry = self.q._quarantined[bssid].expires_at
-            time.sleep(0.01)
-            self.q.on_alert("Y", bssid, "HIGH")
+            # Mock time to simulate time passing without sleeping
+            future_time = time.time() + 5.0
+            with patch("auto_quarantine.time.time", return_value=future_time):
+                self.q.on_alert("Y", bssid, "HIGH")
             new_expiry = self.q._quarantined[bssid].expires_at
             self.assertGreaterEqual(new_expiry, original_expiry)
 

@@ -97,7 +97,9 @@ export function MapView() {
         maxZoom: 19,
       }).addTo(mapRef.current)
       tileRef.current = newTile
-    } catch {}
+    } catch (err) {
+      console.warn('[MapView] tile layer switch error: ' + err.message)
+    }
   }, [theme])
 
   // Update track on map
@@ -116,7 +118,9 @@ export function MapView() {
         L.polyline(points, { color: '#6366f1', weight: 3, opacity: 0.7 }).addTo(mapRef.current)
         mapRef.current.fitBounds(L.latLngBounds(points).pad(0.1))
       }
-    } catch {}
+    } catch (err) {
+      console.warn('[MapView] track update error: ' + err.message)
+    }
   }, [track])
 
   if (error) {

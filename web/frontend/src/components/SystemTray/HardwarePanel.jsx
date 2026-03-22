@@ -26,7 +26,9 @@ export function HardwarePanel() {
         setGps(await gpsRes.json())
         setAntennaProfiles(await antRes.json())
         setActiveAntenna(await actRes.json())
-      } catch {}
+      } catch (err) {
+        console.warn('[HardwarePanel] load hardware status failed:', err.message)
+      }
     }
     load()
   }, [])

@@ -11,7 +11,10 @@ export function SettingsPanel() {
       const res = await fetch('/api/countermeasures/toggle', { method: 'POST' })
       const data = await res.json()
       flash(`Countermeasures: ${data.active ? 'ACTIVE' : 'INACTIVE'}`)
-    } catch {}
+    } catch (err) {
+      console.error('[SettingsPanel] toggle countermeasures failed:', err.message)
+      flash('Error: ' + err.message)
+    }
   }
 
   const generateReport = async () => {
@@ -89,8 +92,13 @@ export function SettingsPanel() {
       <div>
         <div className="text-[10px] font-bold uppercase mb-1" style={{ color: 'var(--aegis-muted)' }}>Maintenance</div>
         <button onClick={async () => {
-                  await fetch('/api/cleanup', { method: 'POST' })
-                  flash('Cleanup queued')
+                  try {
+                    await fetch('/api/cleanup', { method: 'POST' })
+                    flash('Cleanup queued')
+                  } catch (err) {
+                    console.error('[SettingsPanel] cleanup failed:', err.message)
+                    flash('Error: ' + err.message)
+                  }
                 }}
                 className="px-2 py-0.5 rounded border text-[10px] font-medium"
                 style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-warning)', color: 'var(--aegis-warning)' }}>

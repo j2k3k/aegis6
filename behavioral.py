@@ -168,8 +168,17 @@ class BehavioralEngine:
         windows: list, daily: dict, min_windows: int
     ) -> Optional[dict]:
         """
-        CASING: Repeated appearances at similar times across sessions.
-        3+ appearance windows at the same hour (±1h) across different sessions.
+        CASING: Detects repeated temporal patterns — device appearing at predictable hours
+        across multiple sessions, indicating scheduled/automated behavior rather than random scanning.
+
+        Scoring approach:
+        - Extracts hour-of-day from each appearance window's start timestamp.
+        - Counts appearances in peak_hour ± 1h (3-hour window covering {hour-1, hour, hour+1}).
+        - Threshold: adjacent_count >= min_windows (default 3) triggers signature.
+        - Confidence: min(1.0, adjacent_count / 5.0) — scales linearly up to 5+ occurrences (100%).
+
+        Returns: dict with signature="CASING", confidence [0-1], details string describing
+        the peak hour and session count; or None if no pattern detected.
         """
         if len(windows) < min_windows:
             return None
@@ -181,8 +190,8 @@ class BehavioralEngine:
                 import datetime
                 dt = datetime.datetime.fromtimestamp(first)
                 hour_counts[dt.hour] += 1
-            except Exception:
-                pass
+            except Exception as e:
+                logger.error(f"Failed to extract hour from timestamp {first}: {e}")
 
         # Find peak hour
         if not hour_counts:
@@ -211,7 +220,18 @@ class BehavioralEngine:
         probe_times: list, associated: bool, min_minutes: int
     ) -> Optional[dict]:
         """
-        LOITERING: Sustained probe presence without association/data activity.
+        LOITERING: Detects sustained, unassociated scanning behavior — a device probing
+        networks continuously without ever associating or exchanging data (reconnaissance pattern).
+
+        Scoring approach:
+        - Requires non-associated device (no DATA or ASSOC frames seen) with 10+ probe observations.
+        - Identifies longest continuous probe window: consecutive probes with inter-probe gaps < 120s
+          are in same window; gaps >= 120s mark window boundaries.
+        - Threshold: span_minutes >= min_minutes (default 30) triggers signature.
+        - Confidence: min(1.0, span_minutes / 60.0) — reaches 100% at 60+ minute continuous scanning.
+
+        Returns: dict with signature="LOITERING", confidence [0-1], details describing span duration
+        and probe count; or None if span < min_minutes or device is associated.
         """
         if associated or len(probe_times) < 10:
             return None
@@ -250,8 +270,20 @@ class BehavioralEngine:
         change_factor: float,
     ) -> Optional[dict]:
         """
-        PROBE_CADENCE_ANOMALY: Sudden change in probe timing pattern.
-        Requires >20 observations to establish baseline cadence.
+        PROBE_CADENCE_ANOMALY: Detects sudden shifts in device probe request intervals,
+        indicating state changes (e.g., mode switching, attempted network re-entry after blocking).
+
+        Scoring approach:
+        - Requires established baseline: cadence_count >= 20 prior observations and at least 5 probes in observation window.
+        - Baseline cadence (established_cadence_ms): running median of inter-probe intervals from batches of 20,
+          computed every 20 observations and updated via _update_cadence().
+        - Recent cadence: median of last 10 probe intervals (ms), filtered to 0-60000ms range.
+        - Threshold: ratio = recent_cadence / established_cadence must exceed change_factor (default 3.0x)
+          in either direction (>3.0x speedup or <1/3x slowdown).
+        - Confidence: min(1.0, abs(log(ratio)) / 3.0) — reaches 100% at ~20x ratio change.
+
+        Returns: dict with signature="PROBE_CADENCE_ANOMALY", confidence [0-1], details showing
+        old/new cadence and ratio; or None if no anomaly detected.
         """
         if established_cadence is None or cadence_count < 20:
             return None
@@ -290,7 +322,18 @@ class BehavioralEngine:
         rssi_history: list, threshold: float
     ) -> Optional[dict]:
         """
-        ERRATIC_RSSI: Abnormal movement pattern — high RSSI variance in 60s window.
+        ERRATIC_RSSI: Detects rapid, erratic signal strength changes indicating abnormal
+        movement patterns or physical manipulation (e.g., device repositioning, antenna switching).
+
+        Scoring approach:
+        - Requires 10+ historical RSSI readings; only considers samples from last 60 seconds.
+        - Computes standard deviation of recent RSSI samples (dB).
+        - Threshold: std > threshold (default 15 dB) signals erratic behavior. Normal stationary
+          devices exhibit std < 5 dB; values 15+ dB indicate rapid signal fluctuation.
+        - Confidence: min(1.0, std / (threshold * 2)) — reaches 100% at std >= 30 dB.
+
+        Returns: dict with signature="ERRATIC_RSSI", confidence [0-1], details showing std dev,
+        sample count, and threshold; or None if std <= threshold or < 5 samples in 60s window.
         """
         if len(rssi_history) < 10:
             return None
@@ -319,8 +362,21 @@ class BehavioralEngine:
         identity_id: str, frame_types: set
     ) -> Optional[dict]:
         """
-        SHADOW_NETWORK: Device operating as both client and AP simultaneously.
-        Detected when identity sends both probe requests AND beacons.
+        SHADOW_NETWORK: Detects dual-role devices operating simultaneously as both WiFi client
+        and access point, a strong indicator of rogue AP/bridge/repeater deployment for network extension or relay.
+
+        Scoring approach:
+        - Frame type detection: is_client = PROBE_REQ | DATA frames present (client behavior);
+          is_ap = BEACON frames present (AP behavior).
+        - Threshold: both is_client AND is_ap triggers signature.
+        - Confidence calculation (two paths):
+          1) With identity details: base 0.4 + 0.2 per dual-role MAC in identity.known_macs
+             (confirmed via state.dual_role_tracker), capped at 1.0.
+          2) Fallback without identity: fixed 0.5 confidence if both roles detected.
+        - Details include MAC count and dual-role confirmation count.
+
+        Returns: dict with signature="SHADOW_NETWORK", confidence [0.4-1.0], details describing
+        MAC count and dual-role evidence; or None if device exhibits only one role.
         """
         is_client = "PROBE_REQ" in frame_types or "DATA" in frame_types
         is_ap = "BEACON" in frame_types
@@ -376,8 +432,8 @@ class BehavioralEngine:
         try:
             dt = datetime.datetime.fromtimestamp(timestamp)
             ts["daily_pattern"][dt.hour] += 1
-        except Exception:
-            pass
+        except Exception as e:
+            logger.error(f"Failed to update daily pattern for timestamp {timestamp}: {e}")
 
         windows = ts["appearance_windows"]
         gap_threshold = 300  # 5 min gap = new window

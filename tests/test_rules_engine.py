@@ -228,11 +228,18 @@ class TestRuleCooldown(unittest.TestCase):
         self.rule.mark_fired(bssid)
         self.assertFalse(self.rule.can_fire(bssid))
 
-        # Wait for cooldown to expire
-        time.sleep(0.15)
-
-        # Should be able to fire again
-        self.assertTrue(self.rule.can_fire(bssid))
+        # Mock time to simulate cooldown expiry instead of sleeping
+        with patch("rules_engine.time.time") as mock_time:
+            # First call: current time when marked_fired (0.0)
+            # Second call: time for can_fire check before expiry (0.05)
+            # Third call: time for can_fire check after expiry (0.2)
+            mock_time.side_effect = [0.0, 0.05, 0.2]
+            self.rule.mark_fired(bssid)
+            self.assertFalse(self.rule.can_fire(bssid))
+            # Reset side_effect for next can_fire call
+            mock_time.side_effect = [0.2]
+            # Should be able to fire again
+            self.assertTrue(self.rule.can_fire(bssid))
 
     def test_reset_cooldown(self):
         """reset_cooldown should clear all firing history."""

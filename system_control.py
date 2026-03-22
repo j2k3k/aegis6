@@ -147,8 +147,8 @@ def get_system_status():
         try:
             stats = state.rules_engine.get_rules_status()
             rules_triggered = sum(stats.get("trigger_counts", {}).values())
-        except Exception:
-            pass
+        except Exception as e:
+            logger.error(f"Failed to get rules engine status: {e}")
 
     return {
         # ── Counts (stat grid) ──

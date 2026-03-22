@@ -3,7 +3,9 @@ import { CommandBar } from './components/CommandBar'
 import { DevicePanel } from './components/DevicePanel/DevicePanel'
 import { Timeline } from './components/Timeline/Timeline'
 import { SystemTray } from './components/SystemTray/SystemTray'
+import { AlertToast } from './components/AlertToast'
 import { ResizeHandle } from './components/ResizeHandle'
+import { ErrorBoundary } from './components/ErrorBoundary'
 import { useSystemStore } from './stores/systemStore'
 import { useDeviceStore } from './stores/deviceStore'
 import { useEventStore } from './stores/eventStore'
@@ -66,21 +68,32 @@ export default function App() {
 
   return (
     <div className="flex flex-col h-screen overflow-hidden">
-      <CommandBar />
-      <div className="flex flex-1 overflow-hidden" id="main-panels">
+      <ErrorBoundary name="CommandBar">
+        <CommandBar />
+      </ErrorBoundary>
+      <div className="flex flex-1 overflow-hidden" id="main-panels" role="main" aria-live="polite">
         <div style={{ width: leftWidth, transition: deviceCollapsed || timelineCollapsed ? 'width 0.2s' : 'none' }}
              className="overflow-hidden flex flex-col">
-          <DevicePanel />
+          <ErrorBoundary name="DevicePanel">
+            <DevicePanel />
+          </ErrorBoundary>
         </div>
         {!deviceCollapsed && !timelineCollapsed && (
           <ResizeHandle onResize={handleResize} containerSelector="#main-panels" />
         )}
         <div style={{ width: rightWidth, transition: deviceCollapsed || timelineCollapsed ? 'width 0.2s' : 'none' }}
              className="overflow-hidden flex flex-col">
-          <Timeline />
+          <ErrorBoundary name="Timeline">
+            <Timeline />
+          </ErrorBoundary>
         </div>
       </div>
-      {systemTrayOpen && <SystemTray />}
+      <AlertToast />
+      {systemTrayOpen && (
+        <ErrorBoundary name="SystemTray">
+          <SystemTray />
+        </ErrorBoundary>
+      )}
     </div>
   )
 }

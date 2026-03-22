@@ -112,8 +112,8 @@ def init_db():
                 FROM mission_logs
             """)
             logger.info(f"Migrated {old_count} notes from mission_logs → mission_notes")
-    except Exception:
-        pass  # mission_logs might not exist on fresh install
+    except Exception as e:
+        logger.error(f"Failed to migrate mission_logs to mission_notes: {e}")
 
     # ── Migrate ble_devices: add distance_m if missing ──────────
     try:
@@ -138,7 +138,7 @@ def init_db():
 
 # ── Read-only helpers ─────────────────────────────────────────────
 
-def get_read_connection():
+def get_read_connection() -> duckdb.DuckDBPyConnection:
     """
     Return a thread-local DuckDB connection for reads.
     Reuses the same connection within a thread to avoid open/close overhead.
@@ -175,6 +175,29 @@ def db_read(query: str, params: list = None) -> list:
             return []
     except Exception as e:
         logger.error(f"db_read error: {e}")
+        return []
+
+
+def db_read_dict(query: str, params: list = None, columns: list = None) -> list:
+    """
+    Execute a read-only query and return rows as dicts.
+    If `columns` is provided, uses those as keys; otherwise uses the column
+    names from the query result description.
+    """
+    try:
+        con = get_read_connection()
+        if params:
+            result = con.execute(query, params)
+        else:
+            result = con.execute(query)
+        rows = result.fetchall()
+        if not rows:
+            return []
+        if columns is None:
+            columns = [desc[0] for desc in result.description]
+        return [dict(zip(columns, row)) for row in rows]
+    except Exception as e:
+        logger.error(f"db_read_dict error: {e}")
         return []
 
 
@@ -404,11 +427,9 @@ def db_batch_writer():
                         a.anomaly_type, a.severity, a.details
                     ) for a in alerts_batch]
                 )
-                # Push to recent_alerts so rules engine dedup, gateway bounce
-                # escalation, and risk scoring can see real-time alerts
-                with state.lock:
-                    for a in alerts_batch:
-                        state.recent_alerts.append(a)
+                # NOTE: emit_alert() already appends to recent_alerts.
+                # Only append here for alerts that bypassed emit_alert()
+                # (i.e. direct alert_queue inserts from legacy code paths).
                 alerts_batch.clear()
 
         except Exception as e:
@@ -620,6 +641,106 @@ def memory_pruner():
                     ]
                     for k in excess:
                         del state.mesh_action_sources[k]
+                        pruned += 1
+
+                # ── Prune unbounded tracking dicts ─────────────────────
+                MAX_TRACKING_SIZE = 10000  # prune to 5000 when exceeded
+
+                # suspicion_tracker: track suspicious devices
+                if len(state.suspicion_tracker) > MAX_TRACKING_SIZE:
+                    sorted_entries = sorted(
+                        state.suspicion_tracker.items(),
+                        key=lambda x: x[1].get("last_flagged", 0)
+                    )
+                    excess = sorted_entries[:-5000]
+                    for k, _ in excess:
+                        del state.suspicion_tracker[k]
+                        pruned += 1
+
+                # detection_hits: per-MAC detection type tracking
+                if len(state.detection_hits) > MAX_TRACKING_SIZE:
+                    sorted_entries = sorted(
+                        state.detection_hits.items(),
+                        key=lambda x: max(x[1].values()) if x[1] else 0
+                    )
+                    excess = sorted_entries[:-5000]
+                    for k, _ in excess:
+                        del state.detection_hits[k]
+                        pruned += 1
+
+                # vendor_cluster_tracker: rogue vendor clustering
+                if len(state.vendor_cluster_tracker) > MAX_TRACKING_SIZE:
+                    sorted_entries = sorted(
+                        state.vendor_cluster_tracker.items(),
+                        key=lambda x: x[1].get("last_seen", 0)
+                    )
+                    excess = sorted_entries[:-5000]
+                    for k, _ in excess:
+                        del state.vendor_cluster_tracker[k]
+                        pruned += 1
+
+                # new_ap_tracker: newly discovered APs
+                if len(state.new_ap_tracker) > MAX_TRACKING_SIZE:
+                    sorted_entries = sorted(
+                        state.new_ap_tracker.items(),
+                        key=lambda x: x[1].get("first_seen", 0)
+                    )
+                    excess = sorted_entries[:-5000]
+                    for k, _ in excess:
+                        del state.new_ap_tracker[k]
+                        pruned += 1
+
+                # learned_devices: baseline learning profiles
+                if len(state.learned_devices) > MAX_TRACKING_SIZE:
+                    sorted_entries = sorted(
+                        state.learned_devices.items(),
+                        key=lambda x: x[1].get("last_seen", 0) if isinstance(x[1], dict) else 0
+                    )
+                    excess = sorted_entries[:-5000]
+                    for k, _ in excess:
+                        del state.learned_devices[k]
+                        pruned += 1
+
+                # clock_skew_cache: WiFi 6 clock skew fingerprints
+                if len(state.clock_skew_cache) > MAX_TRACKING_SIZE:
+                    sorted_entries = sorted(
+                        state.clock_skew_cache.items(),
+                        key=lambda x: x[1].get("sample_count", 0) if isinstance(x[1], dict) else 0
+                    )
+                    excess = sorted_entries[:-5000]
+                    for k, _ in excess:
+                        del state.clock_skew_cache[k]
+                        pruned += 1
+
+                # sn_continuity_candidates: MAC de-randomization tracking
+                if len(state.sn_continuity_candidates) > MAX_TRACKING_SIZE:
+                    sorted_entries = sorted(
+                        state.sn_continuity_candidates.items(),
+                        key=lambda x: x[1].get("last_time", 0) if isinstance(x[1], dict) else 0
+                    )
+                    excess = sorted_entries[:-5000]
+                    for k, _ in excess:
+                        del state.sn_continuity_candidates[k]
+                        pruned += 1
+
+                # ie_fingerprint_to_macs: IE fingerprint clustering
+                if len(state.ie_fingerprint_to_macs) > MAX_TRACKING_SIZE:
+                    # Keep entries with the most MACs
+                    sorted_entries = sorted(
+                        state.ie_fingerprint_to_macs.items(),
+                        key=lambda x: len(x[1])
+                    )
+                    excess = sorted_entries[:-5000]
+                    for k, _ in excess:
+                        del state.ie_fingerprint_to_macs[k]
+                        pruned += 1
+
+                # beacon_hash_baseline: beacon IE hashes
+                if len(state.beacon_hash_baseline) > MAX_TRACKING_SIZE:
+                    # Keep first 5000 entries (oldest)
+                    excess = list(state.beacon_hash_baseline.keys())[5000:]
+                    for k in excess:
+                        del state.beacon_hash_baseline[k]
                         pruned += 1
 
                 # gateway_to_ds_events: already a deque(maxlen=1000), self-pruning

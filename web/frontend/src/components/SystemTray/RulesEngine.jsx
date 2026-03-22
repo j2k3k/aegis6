@@ -13,7 +13,9 @@ export function RulesEngine() {
       const res = await fetch('/api/rules')
       const data = await res.json()
       setRules(Array.isArray(data) ? data : data.rules || [])
-    } catch {}
+    } catch (err) {
+      console.warn('[RulesEngine] load error: ' + err.message)
+    }
   }
 
   useEffect(() => { loadRules() }, [])
@@ -22,7 +24,9 @@ export function RulesEngine() {
     try {
       await fetch(`/api/rules/${ruleId}/toggle`, { method: 'POST' })
       loadRules()
-    } catch {}
+    } catch (err) {
+      console.warn('[RulesEngine] toggle error: ' + err.message)
+    }
   }
 
   const resetCooldowns = async () => {
@@ -30,7 +34,9 @@ export function RulesEngine() {
       await fetch('/api/rules/reset_cooldowns', { method: 'POST' })
       setMsg('Cooldowns reset')
       setTimeout(() => setMsg(''), 2000)
-    } catch {}
+    } catch (err) {
+      console.warn('[RulesEngine] reset cooldowns error: ' + err.message)
+    }
   }
 
   const categories = ['all', ...new Set(rules.map(r => r.category).filter(Boolean))]

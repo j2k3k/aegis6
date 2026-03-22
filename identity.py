@@ -108,11 +108,29 @@ class IdentityEngine:
         timestamp: float = 0.0,
     ) -> DeviceIdentity:
         """
-        Record an observation of a MAC address. Returns the DeviceIdentity
-        this MAC belongs to (creating or merging as needed).
+        Record a MAC observation and assign/merge into a persistent DeviceIdentity,
+        handling MAC randomization via multi-axis matching.
 
-        Fast path (<1ms): MAC already known → dict lookup + update.
-        Slow path: scan for fingerprint/clock-skew/IE match → merge or create.
+        Fast path (< 1ms): MAC already tracked → O(1) dict lookup, update metadata.
+        Slow path: novel MAC → O(n) scan across identities for fingerprint/clock-skew/IE matches,
+        merge with best-scoring identity or create new one.
+
+        Matching axes (in order of priority):
+        1. Fingerprint hash match (exact): supported_rates + HT/VHT/HE capabilities, capped at 200 identity scans.
+          Similarity fallback if no exact match: score >= 0.75 (_FP_SIMILARITY_THRESHOLD).
+        2. Clock skew match: |ident.clock_skew_ppm - observation_ppm| <= 0.5 ppm tolerance
+          (measures oscillator frequency stability across time, persists across MAC rotations).
+        3. IE order hash match: SHA256(comma-joined IE type IDs) — stable across frames, O(1) lookup.
+
+        Confidence update (Bayesian merging):
+        - On first match: confidence = 0.1 (new identity).
+        - On subsequent matches via axis X: confidence = 1.0 - (1.0 - old_conf) * (1.0 - axis_weight[X]).
+          Axis weights: fingerprint=0.3, clock_skew=0.5, ie_order=0.2 → converges toward 1.0 with evidence.
+
+        Metadata updated: last_seen, observation_count, known_macs, probe_cadence (EMA), primary_mac.
+
+        Returns: DeviceIdentity object (newly created or merged); identity_id field uniquely identifies
+        the physical device across MAC rotations.
         """
         if not timestamp:
             timestamp = time.time()
@@ -428,8 +446,8 @@ class IdentityEngine:
             ident = self._identities.get(identity_id)
             if ident:
                 return state.mac_fingerprints.get(ident.primary_mac)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.error(f"Failed to get fingerprint for identity {identity_id}: {e}")
         return None
 
     def load_from_store(self, identities: Dict[str, DeviceIdentity]):

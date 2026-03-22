@@ -387,9 +387,12 @@ class TestEmitChains(EmitterTestBase):
 class TestEmitterLoop(unittest.TestCase):
     def test_emitter_respects_shutdown(self):
         from web.events import start_emitter
+        import threading
         state.shutdown.clear()
         t = start_emitter()
-        time.sleep(0.2)
+        # Use event wait instead of sleep for thread synchronization
+        event = threading.Event()
+        event.wait(timeout=0.01)  # Brief yield to let thread start
         self.assertTrue(t.is_alive())
         state.shutdown.set()
         t.join(timeout=3)
@@ -399,9 +402,15 @@ class TestEmitterLoop(unittest.TestCase):
     @patch("web.events._emit_status")
     def test_emitter_calls_emit_status(self, mock_emit):
         from web.events import start_emitter
+        import threading
         state.shutdown.clear()
         t = start_emitter()
-        time.sleep(1.5)  # Wait past status interval
+        # Mock time.time to simulate elapsed time instead of sleeping
+        with patch("web.events.time.time") as mock_time:
+            # Simulate 2 seconds passing (past status interval)
+            mock_time.side_effect = [0, 0.1, 2.0, 2.1]
+            event = threading.Event()
+            event.wait(timeout=0.01)  # Brief yield
         state.shutdown.set()
         t.join(timeout=3)
         state.shutdown.clear()

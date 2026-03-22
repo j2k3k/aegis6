@@ -20,7 +20,9 @@ export function BtrpaControls() {
           loadIrks()
           loadLiveStatus()
         }
-      } catch {}
+      } catch (err) {
+        console.warn('[BtrpaControls] check status failed:', err.message)
+      }
       setLoading(false)
     }
     checkStatus()
@@ -30,7 +32,9 @@ export function BtrpaControls() {
     try {
       const res = await fetch('/api/irk')
       setIrks(await res.json())
-    } catch {}
+    } catch (err) {
+      console.warn('[BtrpaControls] load IRKs failed:', err.message)
+    }
   }
 
   const loadLiveStatus = async () => {
@@ -39,11 +43,17 @@ export function BtrpaControls() {
       const data = await res.json()
       setLiveStatus(data)
       if (data.running) {
-        const guiRes = await fetch('/api/btrpa/gui_url')
-        const guiData = await guiRes.json()
-        setGuiUrl(guiData.url)
+        try {
+          const guiRes = await fetch('/api/btrpa/gui_url')
+          const guiData = await guiRes.json()
+          setGuiUrl(guiData.url)
+        } catch (err) {
+          console.warn('[BtrpaControls] fetch GUI URL failed:', err.message)
+        }
       }
-    } catch {}
+    } catch (err) {
+      console.warn('[BtrpaControls] load live status failed:', err.message)
+    }
   }
 
   const addIrk = async () => {
@@ -57,7 +67,9 @@ export function BtrpaControls() {
       setNewIrk('')
       setNewLabel('')
       loadIrks()
-    } catch {}
+    } catch (err) {
+      console.error('[BtrpaControls] add IRK failed:', err.message)
+    }
   }
 
   const removeIrk = async (irk) => {
@@ -68,7 +80,9 @@ export function BtrpaControls() {
         body: JSON.stringify({ irk }),
       })
       loadIrks()
-    } catch {}
+    } catch (err) {
+      console.error('[BtrpaControls] remove IRK failed:', err.message)
+    }
   }
 
   const startLive = async () => {
@@ -78,7 +92,10 @@ export function BtrpaControls() {
       const data = await res.json()
       setMsg(data.status || 'Started')
       loadLiveStatus()
-    } catch {}
+    } catch (err) {
+      console.error('[BtrpaControls] start live failed:', err.message)
+      setMsg('Error: ' + err.message)
+    }
     setTimeout(() => setMsg(''), 3000)
   }
 
@@ -88,7 +105,10 @@ export function BtrpaControls() {
       setMsg('Stopped')
       setGuiUrl(null)
       loadLiveStatus()
-    } catch {}
+    } catch (err) {
+      console.error('[BtrpaControls] stop live failed:', err.message)
+      setMsg('Error: ' + err.message)
+    }
     setTimeout(() => setMsg(''), 3000)
   }
 

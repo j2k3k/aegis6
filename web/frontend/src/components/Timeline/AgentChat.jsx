@@ -14,13 +14,15 @@ export function AgentChat() {
         const res = await fetch('/api/agent/status')
         const data = await res.json()
         setAvailable(data.available === true)
-      } catch {
+      } catch (err) {
+        console.warn('[AgentChat] status check error: ' + err.message)
         setAvailable(false)
       }
       setLoading(false)
     }
     checkStatus()
   }, [])
+
 
   // Load history
   useEffect(() => {
@@ -30,7 +32,9 @@ export function AgentChat() {
         const res = await fetch('/api/agent/history')
         const data = await res.json()
         setHistory(data)
-      } catch {}
+      } catch (err) {
+        console.warn('[AgentChat] history load error: ' + err.message)
+      }
     }
     loadHistory()
   }, [available])
@@ -51,7 +55,9 @@ export function AgentChat() {
       if (data.reply) {
         setHistory(prev => [...prev, { role: 'assistant', content: data.reply, timestamp: data.timestamp }])
       }
-    } catch {}
+    } catch (err) {
+      console.warn('[AgentChat] send error: ' + err.message)
+    }
     setSending(false)
   }
 

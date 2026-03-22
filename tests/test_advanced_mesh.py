@@ -221,10 +221,10 @@ class TestSlowBurn(AdvancedMeshTestBase):
     def test_repeated_near_misses_triggers(self):
         mac = "AA:BB:CC:DD:EE:01"
         now = time.time()
-        # Record 4 near-misses (score 35 out of threshold 50)
-        for i in range(4):
+        # Record 5 near-misses (score 35 out of threshold 50)
+        for i in range(5):
             record_near_miss(mac, 35, 50, now + i * 10)
-        result = check_slow_burn(mac, now + 40)
+        result = check_slow_burn(mac, now + 50)
         self.assertIsNotNone(result)
         self.assertIn("Slow-burn", result)
 

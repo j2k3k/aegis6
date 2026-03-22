@@ -1,0 +1,51 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aegis6"
+version = "1.0.0"
+description = "Passive WiFi 6 + BLE threat detection platform"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [{name = "Jake Knowlton"}]
+
+dependencies = [
+    "flask>=3.0",
+    "duckdb>=1.0",
+    "numpy>=1.24",
+    "pyyaml>=6.0",
+    "waitress>=2.1",
+    "requests>=2.28",
+    "scapy>=2.5",
+    "bleak>=0.21",
+    "pyserial>=3.5",
+    "pynmea2>=1.18",
+]
+
+[project.optional-dependencies]
+agent = ["openai>=1.0"]
+audio = ["simpleaudio>=1.0"]
+test = ["pytest>=7.0"]
+dev = [
+    "aegis6[test]",
+    "aegis6[agent]",
+]
+
+[project.scripts]
+aegis6 = "main:main"
+
+[tool.setuptools]
+py-modules = [
+    "main", "state", "config", "models", "analysis", "database",
+    "correlation", "risk_scoring", "countermeasures", "hunt_mode",
+    "rules_engine", "oui", "btrpa_bridge", "notifications",
+]
+
+[tool.setuptools.packages.find]
+include = ["web*", "tests*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]

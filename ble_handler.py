@@ -316,8 +316,8 @@ def _fallback_hci_scanner():
                 scan_proc.terminate()
             if dump_proc:
                 dump_proc.terminate()
-        except Exception:
-            pass
+        except Exception as e:
+            logger.error(f"Failed to terminate BLE scan processes: {e}")
 
 
 # ═══════════════════════════════════════════════════════════════════

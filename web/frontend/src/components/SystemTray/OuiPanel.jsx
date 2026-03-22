@@ -15,7 +15,9 @@ export function OuiPanel() {
     try {
       const res = await fetch('/api/system/oui/status')
       setOuiStatus(await res.json())
-    } catch {}
+    } catch (err) {
+      console.warn('[OuiPanel] status load error: ' + err.message)
+    }
   }
 
   const downloadOui = async () => {
@@ -52,7 +54,9 @@ export function OuiPanel() {
       try {
         const res = await fetch(`/api/oui/search?q=${encodeURIComponent(q)}`)
         setSearchResults(await res.json())
-      } catch {}
+      } catch (err) {
+        console.warn('[OuiPanel] search error: ' + err.message)
+      }
     }, 300)
   }
 

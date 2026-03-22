@@ -33,6 +33,7 @@ def _get_requests():
 # FIX #2/#3: Use explicit _audio_probed flag instead of False sentinel.
 _playsound_func = None
 _audio_probed = False
+_playsound_lock = threading.Lock()
 
 
 def _get_playsound():
@@ -45,47 +46,53 @@ def _get_playsound():
     if _audio_probed:
         return _playsound_func
 
-    _audio_probed = True
+    with _playsound_lock:
+        if _audio_probed:
+            return _playsound_func
 
-    # Try 1: subprocess aplay (Linux, no deps)
-    import subprocess
-    try:
-        subprocess.run(["which", "aplay"], capture_output=True, check=True)
-        def _play_aplay(path):
-            subprocess.Popen(["aplay", "-q", path],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        _playsound_func = _play_aplay
-        logger.info("Audio backend: aplay")
-        return _playsound_func
-    except Exception:
-        pass
+        # Try 1: subprocess aplay (Linux, no deps)
+        import subprocess
+        try:
+            subprocess.run(["which", "aplay"], capture_output=True, check=True)
+            def _play_aplay(path):
+                subprocess.Popen(["aplay", "-q", path],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            _playsound_func = _play_aplay
+            logger.info("Audio backend: aplay")
+            _audio_probed = True
+            return _playsound_func
+        except Exception as e:
+            logger.error(f"Failed to initialize aplay audio backend: {e}")
 
-    # Try 2: subprocess paplay (PulseAudio)
-    try:
-        subprocess.run(["which", "paplay"], capture_output=True, check=True)
-        def _play_paplay(path):
-            subprocess.Popen(["paplay", path],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        _playsound_func = _play_paplay
-        logger.info("Audio backend: paplay (PulseAudio)")
-        return _playsound_func
-    except Exception:
-        pass
+        # Try 2: subprocess paplay (PulseAudio)
+        try:
+            subprocess.run(["which", "paplay"], capture_output=True, check=True)
+            def _play_paplay(path):
+                subprocess.Popen(["paplay", path],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            _playsound_func = _play_paplay
+            logger.info("Audio backend: paplay (PulseAudio)")
+            _audio_probed = True
+            return _playsound_func
+        except Exception as e:
+            logger.error(f"Failed to initialize paplay audio backend: {e}")
 
-    # Try 3: pygame.mixer
-    try:
-        import pygame
-        pygame.mixer.init()
-        def _play_pygame(path):
-            pygame.mixer.Sound(path).play()
-        _playsound_func = _play_pygame
-        logger.info("Audio backend: pygame")
-        return _playsound_func
-    except Exception:
-        pass
+        # Try 3: pygame.mixer
+        try:
+            import pygame
+            pygame.mixer.init()
+            def _play_pygame(path):
+                pygame.mixer.Sound(path).play()
+            _playsound_func = _play_pygame
+            logger.info("Audio backend: pygame")
+            _audio_probed = True
+            return _playsound_func
+        except Exception as e:
+            logger.error(f"Failed to initialize pygame audio backend: {e}")
 
-    logger.debug("No audio backend available — audio alerts disabled")
-    return None
+        _audio_probed = True
+        logger.debug("No audio backend available — audio alerts disabled")
+        return None
 
 
 # ── Sound file mapping ────────────────────────────────────────────
