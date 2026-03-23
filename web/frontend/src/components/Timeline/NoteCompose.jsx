@@ -2,9 +2,19 @@ import { useState } from 'react'
 import { useSystemStore } from '../../stores/systemStore'
 import { showToast } from '../ActionToast'
 
+const NOTE_TAGS = ['observation', 'threat', 'action', 'follow-up']
+
+const TAG_COLORS = {
+  observation: 'var(--aegis-accent)',
+  threat: 'var(--aegis-danger)',
+  action: 'var(--aegis-warning)',
+  'follow-up': 'var(--aegis-success)',
+}
+
 export function NoteCompose() {
   const operator = useSystemStore(s => s.operator)
   const [note, setNote] = useState('')
+  const [tag, setTag] = useState('')
   const [expanded, setExpanded] = useState(false)
   const [saving, setSaving] = useState(false)
 
@@ -15,10 +25,11 @@ export function NoteCompose() {
       const res = await fetch('/api/notes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ note: note.trim(), operator }),
+        body: JSON.stringify({ note: note.trim(), operator, tag }),
       })
       if (res.ok) {
         setNote('')
+        setTag('')
         setExpanded(false)
         showToast('Note saved')
       } else {
@@ -67,9 +78,26 @@ export function NoteCompose() {
             }}
             onKeyDown={e => {
               if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleSave()
-              if (e.key === 'Escape') { setExpanded(false); setNote('') }
+              if (e.key === 'Escape') { setExpanded(false); setNote(''); setTag('') }
             }}
           />
+          {/* Tag chips */}
+          <div className="flex items-center gap-1 mt-1">
+            <span className="text-[9px]" style={{ color: 'var(--aegis-muted)' }}>Tag:</span>
+            {NOTE_TAGS.map(t => (
+              <button
+                key={t}
+                onClick={() => setTag(tag === t ? '' : t)}
+                className="px-1.5 py-0.5 rounded text-[9px] font-medium cursor-pointer"
+                style={{
+                  background: tag === t ? (TAG_COLORS[t] || 'var(--aegis-accent)') : 'var(--aegis-bg)',
+                  color: tag === t ? '#fff' : 'var(--aegis-muted)',
+                  border: `1px solid ${tag === t ? 'transparent' : 'var(--aegis-border)'}`,
+                }}>
+                {t}
+              </button>
+            ))}
+          </div>
         </div>
         <div className="flex flex-col gap-1 mt-1 shrink-0">
           <button onClick={handleSave} disabled={saving || !note.trim()}
@@ -81,7 +109,7 @@ export function NoteCompose() {
                   }}>
             {saving ? '...' : 'Save'}
           </button>
-          <button onClick={() => { setExpanded(false); setNote('') }}
+          <button onClick={() => { setExpanded(false); setNote(''); setTag('') }}
                   className="px-3 py-1 text-xs rounded font-medium"
                   style={{
                     background: 'var(--aegis-bg)',

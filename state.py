@@ -236,6 +236,18 @@ class GlobalState:
         # ── Hunt Mode Engine ───────────────────────────────────────
         self.hunt_mode = None  # Initialized in main.py
 
+        # ── Cross-Protocol WiFi×BLE Correlation ──────────────────
+        self.cross_protocol_engine = None  # Initialized in main.py
+
+        # ── Attack Chain Template Matching ────────────────────────
+        self.attack_chain_engine = None  # Initialized in main.py
+
+        # ── Probe Request Intelligence ────────────────────────────
+        self.probe_intel_engine = None  # Initialized in main.py
+
+        # ── BLE Identity Clustering ──────────────────────────────
+        self.ble_cluster_engine = None  # Initialized in main.py
+
         # ── Threat Tool Detection Tracking ─────────────────────────
         # src_mac → deque of (timestamp, target_mac) for deauth source tracking
         self.deauth_source_tracker: Dict[str, deque] = defaultdict(

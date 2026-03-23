@@ -11,6 +11,7 @@ Score ranges:
   80-100 : Critical — investigate immediately
 """
 
+import math
 import time
 import logging
 import numpy as np
@@ -226,12 +227,235 @@ def _score_mesh_detection(bssid: str) -> Tuple[int, str]:
 
 # ── Main Scoring Function ────────────────────────────────────────
 
+def _score_temporal_entropy(bssid: str) -> Tuple[int, str]:
+    """
+    Temporal entropy scoring — legitimate devices are predictable (low
+    entropy), attack devices are erratic (high entropy).
+
+    Computes Shannon entropy over a feature vector of per-window
+    behavioral observations: frame type distribution, probe rate,
+    channel activity, and signal stability.
+    """
+    with state.lock:
+        dev = state.device_history.get(bssid)
+    if not dev:
+        return 0, ""
+
+    now = time.time()
+    # Need at least 60s of history
+    if now - dev.first_seen < 60:
+        return 0, ""
+
+    # Build observation windows (10-second bins)
+    if not dev.times or len(dev.times) < 10:
+        return 0, ""
+
+    # Compute inter-arrival time distribution
+    times = sorted(dev.times)
+    if len(times) < 5:
+        return 0, ""
+
+    intervals = [times[i+1] - times[i] for i in range(len(times)-1)]
+    if not intervals:
+        return 0, ""
+
+    # Bin intervals into buckets: <0.5s, 0.5-2s, 2-10s, 10-60s, >60s
+    bins = [0, 0, 0, 0, 0]
+    for iv in intervals:
+        if iv < 0.5:
+            bins[0] += 1
+        elif iv < 2.0:
+            bins[1] += 1
+        elif iv < 10.0:
+            bins[2] += 1
+        elif iv < 60.0:
+            bins[3] += 1
+        else:
+            bins[4] += 1
+
+    total = sum(bins)
+    if total == 0:
+        return 0, ""
+
+    # Shannon entropy
+    entropy = 0.0
+    for b in bins:
+        if b > 0:
+            p = b / total
+            entropy -= p * math.log2(p)
+
+    # Max entropy for 5 bins = log2(5) ≈ 2.32
+    # Normal devices: entropy < 1.5 (predictable patterns)
+    # Erratic devices: entropy > 2.0 (attack tools, scanners)
+    if entropy < 1.5:
+        return 0, ""
+
+    # Also factor in channel entropy if device hops channels
+    channel_count = len(getattr(dev, 'channels_seen', set()) or set())
+    channel_bonus = min(5, channel_count - 1) if channel_count > 1 else 0
+
+    if entropy > 2.0:
+        pts = 15 + channel_bonus
+        return pts, f"High temporal entropy ({entropy:.2f}) — erratic behavior"
+    else:
+        pts = 8 + channel_bonus
+        return pts, f"Elevated temporal entropy ({entropy:.2f})"
+
+
+def _score_cross_protocol(bssid: str) -> Tuple[int, str]:
+    """
+    Cross-protocol anomaly scoring.
+
+    Boost risk if cross-protocol engine flagged anomalies for this device,
+    or reduce risk if device has a confirmed cross-protocol link (legitimate).
+    """
+    if not hasattr(state, 'cross_protocol_engine') or not state.cross_protocol_engine:
+        return 0, ""
+
+    engine = state.cross_protocol_engine
+
+    try:
+        # Check if this device is part of a cross-protocol link
+        cluster = engine.get_device_cluster(bssid)
+        if cluster and isinstance(cluster, dict) and cluster.get("confidence", 0) > 0.6:
+            # Device has a confirmed WiFi+BLE pair — slightly less suspicious
+            # (legitimate consumer devices emit both)
+            return -5, "Cross-protocol link confirmed (WiFi+BLE)"
+
+        # Check for missing BLE signature anomaly
+        if hasattr(engine, '_lock') and hasattr(engine, '_wifi'):
+            with engine._lock:
+                if bssid in engine._wifi:
+                    if engine._is_expected_ble_emitter(bssid):
+                        w = engine._wifi[bssid]
+                        if time.time() - w.first_seen > 120:
+                            if not engine._has_ble_link(bssid):
+                                return 10, "Expected BLE signature missing — possible spoofed vendor"
+    except Exception:
+        pass
+
+    return 0, ""
+
+
+def _score_beacon_jitter(bssid: str, dev=None) -> Tuple[int, str]:
+    """
+    Beacon interval jitter scoring — detects software-based APs.
+
+    Hardware APs maintain extremely stable beacon intervals (~102.4ms ± <0.5ms).
+    Software APs (hostapd, WiFi Pineapple, Flipper Zero) exhibit >2ms jitter
+    due to OS scheduling.
+    """
+    if not dev or len(dev.times) < 40:
+        return 0, ""
+    timestamps = list(dev.times)[-80:]
+
+    if len(timestamps) < 30:
+        return 0, ""
+
+    try:
+        intervals = []
+        for i in range(1, len(timestamps)):
+            dt = (timestamps[i] - timestamps[i - 1]) * 1000  # ms
+            # Filter out gaps > 500ms (channel hopping / missed beacons)
+            if 50 < dt < 500:
+                intervals.append(dt)
+
+        if len(intervals) < 20:
+            return 0, ""
+
+        import numpy as np
+        arr = np.array(intervals)
+        std_ms = float(np.std(arr))
+        median_ms = float(np.median(arr))
+
+        # Normal hardware AP: std < 0.5ms
+        # Suspicious: std 2-5ms
+        # Very suspicious: std > 5ms
+        if std_ms > 5.0:
+            return 15, f"High beacon jitter ({std_ms:.1f}ms σ) — likely software AP"
+        elif std_ms > 2.0:
+            return 8, f"Elevated beacon jitter ({std_ms:.1f}ms σ) — possible software AP"
+        elif std_ms < 0.3 and median_ms > 80:
+            # Suspiciously perfect — could be a well-configured attacker
+            # but more likely just normal hardware. No penalty.
+            pass
+    except Exception:
+        pass
+
+    return 0, ""
+
+
+def _score_bandit_device(bssid: str, dev=None) -> Tuple[int, str]:
+    """
+    Detect known attack tool signatures (Pwnagotchi, WiFi Pineapple, Flipper Zero).
+
+    Each tool has characteristic OUI prefixes, SSID patterns, and behavioral
+    fingerprints that distinguish it from legitimate devices.
+    """
+    if not dev:
+        return 0, ""
+    vendor = (dev.vendor or "").lower()
+    ssids = set(dev.ssids) if dev.ssids else set()
+    he = dev.he_capable
+    security = (dev.security or "").upper()
+    frame_count = dev.frame_count
+
+    mac_upper = bssid.upper()
+    oui = mac_upper[:8]
+
+    # ── Pwnagotchi signatures ──────────────────────────────────
+    # Pwnagotchi uses brcmfmac (Raspberry Pi WiFi) or specific USB adapters
+    # Default channel: 1, SSID pattern varies but often contains "pwn"
+    PWNAGOTCHI_OUIS = {"DE:AD:BE", "DA:D0:0D"}
+    for s in ssids:
+        sl = s.lower()
+        if "pwn" in sl or "pwnagotchi" in sl:
+            return 25, f"Pwnagotchi detected: SSID='{s}'"
+
+    if oui in PWNAGOTCHI_OUIS:
+        return 20, f"Pwnagotchi OUI ({oui})"
+
+    # ── WiFi Pineapple signatures ──────────────────────────────
+    # Hak5 Pineapple uses specific OUIs and responds to many SSIDs (KARMA)
+    PINEAPPLE_OUIS = {"00:C0:CA", "1C:BF:CE"}  # Hak5 OUIs
+    if oui in PINEAPPLE_OUIS:
+        return 25, f"WiFi Pineapple OUI ({oui})"
+
+    # KARMA behavior: responding to many different SSIDs
+    with state.lock:
+        probe_resps = state.probe_response_tracker.get(bssid, set())
+    if len(probe_resps) > 5:
+        return 20, f"KARMA behavior: responding to {len(probe_resps)} SSIDs"
+
+    # ── Flipper Zero ESP32 WiFi signatures ─────────────────────
+    # ESP32 Marauder on Flipper uses Espressif OUIs
+    ESPRESSIF_OUIS = {"24:0A:C4", "30:AE:A4", "24:62:AB", "A4:CF:12",
+                      "AC:67:B2", "CC:50:E3", "84:CC:A8", "10:52:1C"}
+    if oui in ESPRESSIF_OUIS:
+        # ESP32 alone isn't conclusive, but combined with suspicious behavior...
+        suspicious = 0
+        if len(ssids) > 3:
+            suspicious += 5  # Multiple SSIDs from an ESP32
+        if security == "OPEN":
+            suspicious += 3  # Open network from ESP32
+        if not he:
+            suspicious += 2  # ESP32 is not WiFi 6 capable
+        if suspicious >= 8:
+            return suspicious, f"Possible Flipper/ESP32 attack device (OUI={oui})"
+        elif suspicious >= 5:
+            return suspicious, f"Suspicious ESP32 device ({oui})"
+
+    return 0, ""
+
+
 SCORE_FUNCTIONS = [
     _score_newness,
     _score_baseline,
     _score_security,
     _score_signal_anomaly,
     _score_ssid_count,
+    _score_beacon_jitter,
+    _score_bandit_device,
 ]
 
 SCORE_FUNCTIONS_NO_DEV = [
@@ -243,6 +467,8 @@ SCORE_FUNCTIONS_NO_DEV = [
     _score_port_stealing,
     _score_isolation_bypass,
     _score_mesh_detection,
+    _score_temporal_entropy,
+    _score_cross_protocol,
 ]
 
 

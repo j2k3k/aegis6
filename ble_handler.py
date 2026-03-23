@@ -184,6 +184,28 @@ def _try_bleak_scanner():
 
                     queue_ble(state.ble_devices[mac], gps["lat"], gps["lon"])
 
+                    # ── Cross-protocol: record BLE observation ──────
+                    services = [str(s) for s in (adv.service_uuids or [])]
+                    mfr_data = dict(adv.manufacturer_data) if adv.manufacturer_data else None
+                    if state.cross_protocol_engine:
+                        try:
+                            state.cross_protocol_engine.record_ble(
+                                mac, now, rssi, vendor or "",
+                                services=services, mfr_data=mfr_data)
+                        except Exception as e:
+                            logger.debug(f"Cross-protocol record_ble error: {e}")
+
+                    # ── BLE cluster: record for identity clustering ──
+                    if state.ble_cluster_engine:
+                        try:
+                            tx_pwr = adv.tx_power if hasattr(adv, 'tx_power') else None
+                            state.ble_cluster_engine.record(
+                                mac, now, rssi, name=name,
+                                services=services, mfr_data=mfr_data,
+                                tx_power=tx_pwr)
+                        except Exception as e:
+                            logger.debug(f"BLE cluster record error: {e}")
+
             except Exception as e:
                 logger.debug(f"BLE scan error: {e}")
                 await asyncio.sleep(2)
@@ -301,6 +323,15 @@ def _fallback_hci_scanner():
                                     )
 
                             queue_ble(state.ble_devices[mac], gps["lat"], gps["lon"])
+
+                            # Cross-protocol: record BLE (hci fallback)
+                            if state.cross_protocol_engine:
+                                try:
+                                    state.cross_protocol_engine.record_ble(
+                                        mac, now, rssi, vendor or "")
+                                except Exception:
+                                    pass
+
                             offset += 9 + data_len + 1
                     except Exception:
                         continue

@@ -22,6 +22,25 @@ function formatTime(ts) {
   }
 }
 
+function formatRelativeTime(ts) {
+  if (!ts) return ''
+  try {
+    const now = Date.now()
+    const d = new Date(ts).getTime()
+    const diffSec = Math.floor((now - d) / 1000)
+    if (diffSec < 5) return 'just now'
+    if (diffSec < 60) return `${diffSec}s ago`
+    const diffMin = Math.floor(diffSec / 60)
+    if (diffMin < 60) return `${diffMin}m ago`
+    const diffHr = Math.floor(diffMin / 60)
+    if (diffHr < 24) return `${diffHr}h ago`
+    const diffDay = Math.floor(diffHr / 24)
+    return `${diffDay}d ago`
+  } catch {
+    return ''
+  }
+}
+
 function MacLabel({ mac, vendor, onClick }) {
   if (!mac) return null
   const v = vendor && vendor !== 'Unknown' ? vendor : null
@@ -209,6 +228,16 @@ export function EventCard({ event }) {
               <span className="font-bold text-[10px]" style={{ color: 'var(--aegis-success)' }}>
                 {event.operator || 'Anonymous'}
               </span>
+              <span className="text-[9px]" style={{ color: 'var(--aegis-muted)' }}
+                    title={formatTime(event.timestamp)}>
+                {formatRelativeTime(event.timestamp)}
+              </span>
+              {event.tag && (
+                <span className="px-1 rounded text-[9px] font-medium"
+                      style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)', color: 'var(--aegis-accent)' }}>
+                  {event.tag}
+                </span>
+              )}
               {event.mission && (
                 <span className="text-[9px] px-1 rounded"
                       style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)', color: 'var(--aegis-muted)' }}>

@@ -57,6 +57,8 @@ class TestAutoQuarantine(unittest.TestCase):
             state._alert_cooldowns.clear()
         while not state.alert_queue.empty():
             state.alert_queue.get_nowait()
+        # Move start_time to the past so startup grace period is expired
+        state.start_time = time.time() - 200
 
     def test_single_alert_no_quarantine(self):
         self.q.on_alert("EVIL_TWIN", "AA:BB", "HIGH")

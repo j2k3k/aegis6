@@ -44,6 +44,10 @@ INTERVALS = {
     "live_alerts": 5.0,
     "channel_stats": 15.0,
     "hunt_telemetry": 0.5,
+    "cross_protocol": 10.0,
+    "attack_chains": 5.0,
+    "probe_intel": 10.0,
+    "ble_clusters": 10.0,
 }
 
 
@@ -192,6 +196,22 @@ def start_emitter():
                 if now - last["hunt_telemetry"] >= INTERVALS["hunt_telemetry"]:
                     _emit_hunt_telemetry()
                     last["hunt_telemetry"] = now
+
+                if now - last["cross_protocol"] >= INTERVALS["cross_protocol"]:
+                    _emit_cross_protocol()
+                    last["cross_protocol"] = now
+
+                if now - last["attack_chains"] >= INTERVALS["attack_chains"]:
+                    _emit_attack_chains()
+                    last["attack_chains"] = now
+
+                if now - last["probe_intel"] >= INTERVALS["probe_intel"]:
+                    _emit_probe_intel()
+                    last["probe_intel"] = now
+
+                if now - last["ble_clusters"] >= INTERVALS["ble_clusters"]:
+                    _emit_ble_clusters()
+                    last["ble_clusters"] = now
 
             except Exception as e:
                 logger.error(f"Emitter error: {e}")
@@ -516,3 +536,60 @@ def _emit_hunt_telemetry():
         _broadcast("hunt_telemetry", data)
     except Exception as e:
         logger.debug(f"Hunt telemetry emit error: {e}")
+
+
+def _emit_cross_protocol():
+    """Push cross-protocol WiFi×BLE correlation links."""
+    try:
+        engine = getattr(state, 'cross_protocol_engine', None)
+        if not engine:
+            return
+        links = engine.get_links()
+        stats = engine.get_statistics()
+        _broadcast("cross_protocol", {"links": links[:50], "stats": stats})
+    except Exception as e:
+        logger.debug(f"Cross-protocol emit error: {e}")
+
+
+def _emit_attack_chains():
+    """Push attack chain detections."""
+    try:
+        engine = getattr(state, 'attack_chain_engine', None)
+        if not engine:
+            return
+        active = engine.get_active_chains()
+        stats = engine.get_statistics()
+        _broadcast("attack_chains_data", {"chains": active[:30], "stats": stats})
+    except Exception as e:
+        logger.debug(f"Attack chains emit error: {e}")
+
+
+def _emit_probe_intel():
+    """Push probe request intelligence data."""
+    try:
+        engine = getattr(state, 'probe_intel_engine', None)
+        if not engine:
+            return
+        clusters = engine.get_clusters()
+        rotations = engine.get_rotations(limit=20)
+        stats = engine.get_statistics()
+        _broadcast("probe_intel", {
+            "clusters": clusters[:20],
+            "rotations": rotations,
+            "stats": stats,
+        })
+    except Exception as e:
+        logger.debug(f"Probe intel emit error: {e}")
+
+
+def _emit_ble_clusters():
+    """Push BLE identity clustering data."""
+    try:
+        engine = getattr(state, 'ble_cluster_engine', None)
+        if not engine:
+            return
+        clusters = engine.get_clusters()
+        stats = engine.get_statistics()
+        _broadcast("ble_clusters", {"clusters": clusters[:30], "stats": stats})
+    except Exception as e:
+        logger.debug(f"BLE clusters emit error: {e}")

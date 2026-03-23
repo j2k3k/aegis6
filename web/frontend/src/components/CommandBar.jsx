@@ -252,7 +252,7 @@ function StatusDot({ active, label, danger }) {
   return (
     <span className="flex items-center gap-1" style={{ color: active ? 'var(--aegis-text)' : 'var(--aegis-muted)' }}>
       <span style={{
-        width: 8, height: 8, borderRadius: '50%', display: 'inline-block',
+        width: 10, height: 10, borderRadius: '50%', display: 'inline-block',
         background: color,
         boxShadow: active ? `0 0 6px ${color}` : 'none',
         animation: active ? 'statusPulse 2s ease-in-out infinite' : 'none',

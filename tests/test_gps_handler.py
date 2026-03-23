@@ -1,6 +1,6 @@
 """
 Aegis-6 GPS Handler Unit Tests
-Tests gpsd poller, serial NMEA parsing, fallback logic, service status
+Tests gpsd poller (raw TCP JSON), serial NMEA parsing, fallback logic, service status
 reporting, and edge cases. No hardware required — all I/O is mocked.
 
 Run: python -m pytest tests/test_gps_handler.py -v
@@ -11,8 +11,9 @@ import os
 import time
 import threading
 import unittest
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch, MagicMock, Mock
 from collections import deque
+import json
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -44,37 +45,73 @@ def _make_config(**overrides):
     return cfg
 
 
-def _make_gpsd_mocks(reports, st):
-    """Build mock gps module + session that yields reports then shuts down."""
-    mock_session = MagicMock()
-    it = iter(reports)
+class MockSocket:
+    """Mock socket that simulates gpsd raw TCP protocol."""
 
-    def _next():
-        try:
-            return next(it)
-        except StopIteration:
-            st.shutdown.set()
-            raise
+    def __init__(self, reports, shutdown_event):
+        """
+        reports: list of dicts to be sent as JSON lines
+        shutdown_event: threading.Event to set when we want to stop
+        """
+        # Prepend VERSION banner like real gpsd does
+        banner = b'{"class":"VERSION","release":"3.24","rev":"2024010101","proto_major":3,"proto_minor":14}\n'
+        self.buffer = banner
+        for report in reports:
+            self.buffer += (json.dumps(report) + "\n").encode('utf-8')
 
-    mock_session.next = _next
-    mock_mod = MagicMock()
-    mock_mod.gps = MagicMock(return_value=mock_session)
-    mock_mod.WATCH_ENABLE = 1
-    mock_mod.WATCH_NEWSTYLE = 2
-    return mock_mod
+        self.pos = 0
+        self.shutdown_event = shutdown_event
+        self.timeout_val = None
+        self.connected = False
+
+    def settimeout(self, timeout):
+        """Set socket timeout."""
+        self.timeout_val = timeout
+
+    def connect(self, addr):
+        """Connect to gpsd (mocked)."""
+        self.connected = True
+
+    def recv(self, size):
+        """Return one line at a time to simulate real TCP buffering.
+
+        gpsd sends newline-delimited JSON.  Returning one line per recv()
+        ensures _connect()'s banner read doesn't consume report data.
+        """
+        if self.pos >= len(self.buffer):
+            self.shutdown_event.set()
+            return b''
+        remaining = self.buffer[self.pos:]
+        newline_idx = remaining.find(b'\n')
+        if newline_idx >= 0:
+            chunk = remaining[:newline_idx + 1]
+        else:
+            chunk = remaining
+        self.pos += len(chunk)
+        return chunk
+
+    def close(self):
+        """Close socket (mocked)."""
+        pass
+
+    def sendall(self, data):
+        """Send data (mocked)."""
+        pass
 
 
 def _run_gpsd(reports, st=None, cfg=None):
     """Run _try_gpsd with mock reports, return (state, result)."""
     st = st or _fresh_state()
     cfg = cfg or _make_config()
-    mock_mod = _make_gpsd_mocks(reports, st)
 
-    with patch.dict('sys.modules', {'gps': mock_mod}), \
-         patch.object(gps_handler, 'state', st), \
+    mock_sock = MockSocket(reports, st.shutdown)
+
+    with patch.object(gps_handler, 'state', st), \
          patch.object(gps_handler, 'CONFIG', cfg), \
+         patch.object(gps_handler.socket, 'socket', return_value=mock_sock), \
          patch.object(gps_handler, 'queue_track'):
         result = gps_handler._try_gpsd()
+
     return st, result
 
 
@@ -179,14 +216,15 @@ class TestGpsdTrackLogging(unittest.TestCase):
     def test_track_logged_on_fix(self):
         st = _fresh_state()
         cfg = _make_config(gps_track_interval=0)
-        mock_mod = _make_gpsd_mocks([
+
+        mock_sock = MockSocket([
             {"class": "TPV", "lat": 41.0, "lon": -95.0, "alt": 100.0,
              "speed": 5.0, "track": 90.0, "mode": 3},
-        ], st)
+        ], st.shutdown)
 
-        with patch.dict('sys.modules', {'gps': mock_mod}), \
-             patch.object(gps_handler, 'state', st), \
+        with patch.object(gps_handler, 'state', st), \
              patch.object(gps_handler, 'CONFIG', cfg), \
+             patch.object(gps_handler.socket, 'socket', return_value=mock_sock), \
              patch.object(gps_handler, 'queue_track') as mock_qt:
             gps_handler._try_gpsd()
             mock_qt.assert_called_once()
@@ -198,13 +236,14 @@ class TestGpsdTrackLogging(unittest.TestCase):
     def test_no_track_without_fix(self):
         st = _fresh_state()
         cfg = _make_config(gps_track_interval=0)
-        mock_mod = _make_gpsd_mocks([
-            {"class": "TPV", "lat": 0.0, "lon": 0.0, "mode": 0},
-        ], st)
 
-        with patch.dict('sys.modules', {'gps': mock_mod}), \
-             patch.object(gps_handler, 'state', st), \
+        mock_sock = MockSocket([
+            {"class": "TPV", "lat": 0.0, "lon": 0.0, "mode": 0},
+        ], st.shutdown)
+
+        with patch.object(gps_handler, 'state', st), \
              patch.object(gps_handler, 'CONFIG', cfg), \
+             patch.object(gps_handler.socket, 'socket', return_value=mock_sock), \
              patch.object(gps_handler, 'queue_track') as mock_qt:
             gps_handler._try_gpsd()
             mock_qt.assert_not_called()
@@ -216,43 +255,24 @@ class TestGpsdTrackLogging(unittest.TestCase):
 
 class TestGpsdErrors(unittest.TestCase):
 
-    def test_gps_module_missing(self):
-        """If gps module can't be imported, return False."""
-        st = _fresh_state()
-        # Patch sys.modules so 'from gps import ...' raises ImportError
-        with patch.dict('sys.modules', {'gps': None}), \
-             patch.object(gps_handler, 'state', st), \
-             patch.object(gps_handler, 'CONFIG', _make_config()):
-            result = gps_handler._try_gpsd()
-        self.assertFalse(result)
-        self.assertEqual(st.service_status["GPS"]["status"], "degraded")
-
     def test_connection_refused(self):
         st = _fresh_state()
-        mock_mod = MagicMock()
-        mock_mod.gps = MagicMock(side_effect=ConnectionRefusedError("refused"))
-        mock_mod.WATCH_ENABLE = 1
-        mock_mod.WATCH_NEWSTYLE = 2
 
-        with patch.dict('sys.modules', {'gps': mock_mod}), \
-             patch.object(gps_handler, 'state', st), \
+        with patch.object(gps_handler, 'state', st), \
              patch.object(gps_handler, 'CONFIG', _make_config()), \
+             patch.object(gps_handler.socket, 'socket', side_effect=ConnectionRefusedError("refused")), \
              patch.object(gps_handler, 'queue_track'):
             result = gps_handler._try_gpsd()
         self.assertFalse(result)
         self.assertEqual(st.service_status["GPS"]["status"], "failed")
-        self.assertIn("refused", st.service_status["GPS"]["detail"])
+        self.assertIn("gpsd not running", st.service_status["GPS"]["detail"])
 
     def test_os_error_before_connect(self):
         st = _fresh_state()
-        mock_mod = MagicMock()
-        mock_mod.gps = MagicMock(side_effect=OSError("No route to host"))
-        mock_mod.WATCH_ENABLE = 1
-        mock_mod.WATCH_NEWSTYLE = 2
 
-        with patch.dict('sys.modules', {'gps': mock_mod}), \
-             patch.object(gps_handler, 'state', st), \
+        with patch.object(gps_handler, 'state', st), \
              patch.object(gps_handler, 'CONFIG', _make_config()), \
+             patch.object(gps_handler.socket, 'socket', side_effect=OSError("No route to host")), \
              patch.object(gps_handler, 'queue_track'):
             result = gps_handler._try_gpsd()
         self.assertFalse(result)

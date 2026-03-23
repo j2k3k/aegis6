@@ -38,6 +38,8 @@ export function Timeline() {
   const setAutoScroll = useEventStore(s => s.setAutoScroll)
   const notesSearchQuery = useEventStore(s => s.notesSearchQuery)
   const setNotesSearchQuery = useEventStore(s => s.setNotesSearchQuery)
+  const notesTagFilter = useEventStore(s => s.notesTagFilter)
+  const setNotesTagFilter = useEventStore(s => s.setNotesTagFilter)
   const [agentOpen, setAgentOpen] = useState(false)
   const [chartsOpen, setChartsOpen] = useState(false)
 
@@ -155,7 +157,7 @@ export function Timeline() {
         )}
       </div>
 
-      {/* Notes search bar — only when Notes tab active */}
+      {/* Notes search bar + tag filter — only when Notes tab active */}
       {timelineFilter === 'notes' && (
         <div className="px-3 py-1.5 border-b shrink-0" style={{ borderColor: 'var(--aegis-border)' }}>
           <div className="relative">
@@ -177,6 +179,30 @@ export function Timeline() {
                 className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] font-bold"
                 style={{ color: 'var(--aegis-muted)' }}>
                 ✕
+              </button>
+            )}
+          </div>
+          {/* Tag filter chips */}
+          <div className="flex items-center gap-1 mt-1.5">
+            {['observation', 'threat', 'action', 'follow-up'].map(t => (
+              <button
+                key={t}
+                onClick={() => setNotesTagFilter(notesTagFilter === t ? '' : t)}
+                className="px-1.5 py-0.5 rounded text-[9px] font-medium cursor-pointer"
+                style={{
+                  background: notesTagFilter === t ? 'var(--aegis-accent)' : 'var(--aegis-bg)',
+                  color: notesTagFilter === t ? '#fff' : 'var(--aegis-muted)',
+                  border: `1px solid ${notesTagFilter === t ? 'transparent' : 'var(--aegis-border)'}`,
+                }}>
+                {t}
+              </button>
+            ))}
+            {notesTagFilter && (
+              <button
+                onClick={() => setNotesTagFilter('')}
+                className="text-[9px] font-bold cursor-pointer"
+                style={{ color: 'var(--aegis-muted)' }}>
+                ✕ clear
               </button>
             )}
           </div>

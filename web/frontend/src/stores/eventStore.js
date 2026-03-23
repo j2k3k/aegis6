@@ -10,9 +10,14 @@ export const useEventStore = create((set, get) => ({
   notes: [],
   agentFindings: [],
   p2pSessions: [],
+  crossProtocol: null,
+  attackChains: null,
+  probeIntel: null,
+  bleClusters: null,
   timelineFilter: 'all',
   selectedMacFilter: null,
   notesSearchQuery: '',
+  notesTagFilter: '',
   panelCollapsed: false,
 
   // --- Sprint 2: Pause, severity, dedup ---
@@ -64,9 +69,14 @@ export const useEventStore = create((set, get) => ({
   },
   setAgentFindings: (data) => set({ agentFindings: data }),
   setP2pSessions: (data) => set({ p2pSessions: data }),
+  setCrossProtocol: (data) => set({ crossProtocol: data }),
+  setAttackChains: (data) => set({ attackChains: data }),
+  setProbeIntel: (data) => set({ probeIntel: data }),
+  setBleClusters: (data) => set({ bleClusters: data }),
   setTimelineFilter: (f) => set({ timelineFilter: f }),
   setSelectedMacFilter: (mac) => set({ selectedMacFilter: mac }),
   setNotesSearchQuery: (q) => set({ notesSearchQuery: q }),
+  setNotesTagFilter: (t) => set({ notesTagFilter: t }),
   setPanelCollapsed: (v) => set({ panelCollapsed: v }),
 
   getTimeline: () => {
@@ -128,6 +138,12 @@ export const useEventStore = create((set, get) => ({
         (i.operator || '').toLowerCase().includes(q) ||
         (i.mission || '').toLowerCase().includes(q)
       )
+    }
+
+    // Notes tag filter (only when Notes tab active)
+    const { notesTagFilter } = get()
+    if (notesTagFilter && timelineFilter === 'notes') {
+      items = items.filter(i => i.tag === notesTagFilter)
     }
 
     // Sort newest first

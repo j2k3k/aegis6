@@ -2,6 +2,16 @@ import { useMemo, useRef, useEffect, useState, useCallback } from 'react'
 import { useEventStore } from '../../stores/eventStore'
 import { EventCard } from './EventCard'
 
+function formatTimeBlock(ts) {
+  if (!ts) return ''
+  try {
+    const d = new Date(ts)
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  } catch {
+    return String(ts).slice(11, 16)
+  }
+}
+
 export function EventFeed() {
   const getDeduplicatedTimeline = useEventStore(s => s.getDeduplicatedTimeline)
   const alerts = useEventStore(s => s.alerts)
@@ -15,13 +25,14 @@ export function EventFeed() {
   const pausedSnapshot = useEventStore(s => s.pausedSnapshot)
   const autoScroll = useEventStore(s => s.autoScroll)
   const notesSearchQuery = useEventStore(s => s.notesSearchQuery)
+  const notesTagFilter = useEventStore(s => s.notesTagFilter)
 
   const scrollRef = useRef(null)
   const wasAtTopRef = useRef(true)
 
   const items = useMemo(
     () => getDeduplicatedTimeline(),
-    [getDeduplicatedTimeline, alerts, notes, agentFindings, p2pSessions, timelineFilter, selectedMacFilter, severityFilters, paused, pausedSnapshot, notesSearchQuery]
+    [getDeduplicatedTimeline, alerts, notes, agentFindings, p2pSessions, timelineFilter, selectedMacFilter, severityFilters, paused, pausedSnapshot, notesSearchQuery, notesTagFilter]
   )
 
   // Auto-scroll to top when new events arrive (events are newest-first)
@@ -62,15 +73,46 @@ export function EventFeed() {
     )
   }
 
+  // Group items by time block (HH:MM) for sticky headers
+  const groupedByTime = useMemo(() => {
+    const groups = []
+    let currentBlock = null
+    for (const item of items) {
+      const block = formatTimeBlock(item.timestamp || item.sortTime)
+      if (block !== currentBlock) {
+        groups.push({ type: 'header', time: block })
+        currentBlock = block
+      }
+      groups.push({ type: 'event', item })
+    }
+    return groups
+  }, [items])
+
   return (
     <div ref={scrollRef} className="h-full overflow-auto" onScroll={handleScroll}>
       <div className="divide-y" style={{ borderColor: 'var(--aegis-border)' }}>
-        {items.map((item, i) => (
-          <GroupedEventCard
-            key={`${item.eventType}-${item.timestamp}-${i}`}
-            event={item}
-          />
-        ))}
+        {groupedByTime.map((entry, i) => {
+          if (entry.type === 'header') {
+            return (
+              <div key={`hdr-${entry.time}-${i}`}
+                   className="sticky top-0 z-10 px-3 py-1 text-[10px] font-bold uppercase tracking-wider"
+                   style={{
+                     background: 'var(--aegis-bg2)',
+                     color: 'var(--aegis-muted)',
+                     borderBottom: '1px solid var(--aegis-border)',
+                   }}>
+                {entry.time}
+              </div>
+            )
+          }
+          const item = entry.item
+          return (
+            <GroupedEventCard
+              key={`${item.eventType}-${item.timestamp}-${i}`}
+              event={item}
+            />
+          )
+        })}
       </div>
     </div>
   )

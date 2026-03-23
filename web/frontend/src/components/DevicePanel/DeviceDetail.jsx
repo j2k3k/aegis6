@@ -1,6 +1,12 @@
 import { useDeviceStore } from '../../stores/deviceStore'
-import { AreaChart, Area, ResponsiveContainer, Tooltip } from 'recharts'
-import { useState, useMemo } from 'react'
+import { AreaChart, Area, BarChart, Bar, ResponsiveContainer, Tooltip, XAxis } from 'recharts'
+import { useState } from 'react'
+
+const BANDIT_META = {
+  pwnagotchi: { label: 'PWNAGOTCHI', color: '#a855f7' },
+  wifi_pineapple: { label: 'PINEAPPLE', color: '#f97316' },
+  flipper_zero: { label: 'FLIPPER', color: '#06b6d4' },
+}
 
 export function DeviceDetail() {
   const selectedBssid = useDeviceStore(s => s.selectedBssid)
@@ -29,6 +35,10 @@ export function DeviceDetail() {
   const isAuthorized = authorizedBssids.has(selectedBssid?.toUpperCase()) || detail.is_authorized
   const ssid = detail.ssid || detail.last_ssid || ''
   const isSsidMuted = ssid ? mutedSsids.has(ssid) : false
+  const bandit = detail.bandit
+  const jitter = detail.beacon_jitter
+  const deauth = detail.deauth_stats
+  const xproto = detail.cross_protocol
 
   const handleSetName = async () => {
     try {
@@ -82,7 +92,7 @@ export function DeviceDetail() {
           </div>
         )}
         {/* Status badges */}
-        <div className="flex items-center gap-1.5 mt-1">
+        <div className="flex items-center gap-1.5 mt-1 flex-wrap">
           {isAuthorized && (
             <span className="px-1.5 py-0.5 rounded text-[9px] font-bold"
                   style={{ background: 'var(--aegis-success)', color: '#fff' }}>AUTHORIZED</span>
@@ -107,6 +117,10 @@ export function DeviceDetail() {
           {detail.channel && (
             <span className="text-[10px]" style={{ color: 'var(--aegis-muted)' }}>Ch {detail.channel}</span>
           )}
+          {/* Bandit badge */}
+          {bandit && (
+            <BanditBadge type={bandit.type} confidence={bandit.confidence} />
+          )}
         </div>
       </div>
 
@@ -130,6 +144,33 @@ export function DeviceDetail() {
         </div>
       )}
 
+      {/* Beacon Jitter Sparkline */}
+      {jitter && jitter.intervals_ms?.length > 0 && (
+        <div className="mb-3">
+          <div className="flex items-center gap-2 mb-1">
+            <span className="text-[10px] font-medium" style={{ color: 'var(--aegis-muted)' }}>
+              Beacon Jitter
+            </span>
+            <span className="text-[9px] px-1 py-0.5 rounded" style={{
+              background: jitter.is_software_ap ? 'var(--aegis-danger)' : 'var(--aegis-success)',
+              color: '#fff',
+            }}>
+              {jitter.is_software_ap ? 'SOFTWARE AP' : 'HARDWARE AP'}
+            </span>
+            <span className="text-[9px] ml-auto" style={{ color: 'var(--aegis-muted)' }}>
+              σ={jitter.std_dev_ms}ms · μ={jitter.mean_interval_ms}ms
+            </span>
+          </div>
+          <ResponsiveContainer width="100%" height={40}>
+            <BarChart data={jitter.intervals_ms.map((v, i) => ({ i, ms: v }))}>
+              <Tooltip contentStyle={{ background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)', fontSize: '10px' }}
+                       formatter={(v) => [`${v} ms`, 'Interval']} />
+              <Bar dataKey="ms" fill={jitter.is_software_ap ? 'var(--aegis-danger)' : 'var(--aegis-accent)'} radius={[1,1,0,0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+
       {/* Indicator grid */}
       <div className="grid grid-cols-4 gap-2 mb-3">
         <Indicator label="Risk Score" value={risk?.score ?? 0} color={risk?.score >= 40 ? 'var(--aegis-danger)' : 'var(--aegis-success)'} />
@@ -142,6 +183,16 @@ export function DeviceDetail() {
         <Indicator label="Frames" value={detail.frame_count ?? 0} color="var(--aegis-muted)" />
         <Indicator label="Channels" value={(detail.channels_seen || []).join(', ') || '-'} color="var(--aegis-muted)" />
       </div>
+
+      {/* Deauth Statistics */}
+      {deauth && (deauth.rate_1m > 0 || deauth.rate_5m > 0 || deauth.rate_15m > 0) && (
+        <DeauthStats stats={deauth} />
+      )}
+
+      {/* Cross-Protocol Links */}
+      {xproto && (
+        <CrossProtocolLinks data={xproto} />
+      )}
 
       {/* Network relationships */}
       {(detail.chains?.length > 0 || airsnitch.multi_bssid?.length > 1) && (
@@ -169,17 +220,7 @@ export function DeviceDetail() {
 
       {/* Risk reasons */}
       {risk?.reasons?.length > 0 && (
-        <div className="mb-2">
-          <div className="text-[10px] font-medium mb-1" style={{ color: 'var(--aegis-muted)' }}>Risk Factors</div>
-          <div className="flex flex-wrap gap-1">
-            {risk.reasons.map((r, i) => (
-              <span key={i} className="px-1.5 py-0.5 rounded text-[10px]"
-                    style={{ background: 'var(--aegis-danger)', color: '#fff', opacity: 0.8 }}>
-                {r}
-              </span>
-            ))}
-          </div>
-        </div>
+        <RiskBreakdown score={risk.score} level={risk.level} reasons={risk.reasons} />
       )}
 
       {/* Probed SSIDs */}
@@ -253,6 +294,137 @@ export function DeviceDetail() {
     </div>
   )
 }
+
+/* ── Bandit Device Badge ─────────────────────────────── */
+function BanditBadge({ type, confidence }) {
+  const meta = BANDIT_META[type] || { label: type?.toUpperCase(), color: 'var(--aegis-danger)' }
+  return (
+    <span className="px-1.5 py-0.5 rounded text-[9px] font-bold inline-flex items-center gap-1"
+          style={{ background: meta.color, color: '#fff' }}>
+      <span>{meta.label}</span>
+      {confidence < 0.8 && (
+        <span style={{ opacity: 0.7 }}>{Math.round(confidence * 100)}%</span>
+      )}
+    </span>
+  )
+}
+
+/* ── Deauth Statistics Mini-Panel ────────────────────── */
+function DeauthStats({ stats }) {
+  const maxRate = Math.max(stats.rate_1m || 0, stats.rate_5m || 0, stats.rate_15m || 0, 1)
+  return (
+    <div className="mb-3 p-2 rounded" style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)' }}>
+      <div className="flex items-center gap-2 mb-1.5">
+        <span className="text-[10px] font-medium" style={{ color: 'var(--aegis-danger)' }}>
+          Deauth Activity
+        </span>
+        {stats.is_targeted && (
+          <span className="text-[9px] px-1 py-0.5 rounded"
+                style={{ background: 'var(--aegis-danger)', color: '#fff' }}>TARGETED</span>
+        )}
+        {stats.is_broadcast && (
+          <span className="text-[9px] px-1 py-0.5 rounded"
+                style={{ background: 'var(--aegis-warning)', color: '#fff' }}>BROADCAST</span>
+        )}
+      </div>
+      {/* Rate bars */}
+      <div className="space-y-1">
+        {[
+          { label: '1m', value: stats.rate_1m ?? 0 },
+          { label: '5m', value: stats.rate_5m ?? 0 },
+          { label: '15m', value: stats.rate_15m ?? 0 },
+        ].map(r => (
+          <div key={r.label} className="flex items-center gap-2">
+            <span className="text-[9px] w-6 text-right" style={{ color: 'var(--aegis-muted)' }}>{r.label}</span>
+            <div style={{ flex: 1, height: 4, borderRadius: 2, background: 'var(--aegis-border)' }}>
+              <div style={{
+                width: `${Math.min(100, (r.value / maxRate) * 100)}%`,
+                height: '100%', borderRadius: 2,
+                background: r.value > 10 ? 'var(--aegis-danger)' : 'var(--aegis-warning)',
+                transition: 'width 0.3s',
+              }} />
+            </div>
+            <span className="text-[9px] w-8 font-mono" style={{ color: 'var(--aegis-text)' }}>{r.value}</span>
+          </div>
+        ))}
+      </div>
+      {stats.unique_targets > 0 && (
+        <div className="text-[9px] mt-1" style={{ color: 'var(--aegis-muted)' }}>
+          {stats.unique_targets} unique target{stats.unique_targets > 1 ? 's' : ''}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/* ── Cross-Protocol Links ────────────────────────────── */
+function CrossProtocolLinks({ data }) {
+  const links = data.linked_macs || data.ble_macs || []
+  if (links.length === 0 && !data.confidence) return null
+  return (
+    <div className="mb-3 p-2 rounded" style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-accent)40' }}>
+      <div className="flex items-center gap-2 mb-1">
+        <span className="text-[10px] font-medium" style={{ color: 'var(--aegis-accent)' }}>
+          Cross-Protocol Links
+        </span>
+        {data.confidence != null && (
+          <span className="text-[9px]" style={{ color: 'var(--aegis-muted)' }}>
+            {Math.round(data.confidence * 100)}% confidence
+          </span>
+        )}
+      </div>
+      {links.length > 0 && (
+        <div className="flex flex-wrap gap-1">
+          {links.map((mac, i) => (
+            <span key={i} className="font-mono px-1.5 py-0.5 rounded text-[9px]"
+                  style={{ background: 'var(--aegis-accent)15', color: 'var(--aegis-accent)', border: '1px solid var(--aegis-accent)30' }}>
+              {mac}
+            </span>
+          ))}
+        </div>
+      )}
+      {data.evidence_count > 0 && (
+        <div className="text-[9px] mt-1" style={{ color: 'var(--aegis-muted)' }}>
+          {data.evidence_count} evidence point{data.evidence_count > 1 ? 's' : ''}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/* ── Risk Breakdown ──────────────────────────────────── */
+function RiskBreakdown({ score, level, reasons }) {
+  const scoreColor = score >= 70 ? 'var(--aegis-danger)' : score >= 40 ? 'var(--aegis-warning)' : 'var(--aegis-success)'
+  return (
+    <div className="mb-2">
+      <div className="flex items-center gap-2 mb-1">
+        <span className="text-[10px] font-medium" style={{ color: 'var(--aegis-muted)' }}>Risk Factors</span>
+        {/* Score gauge */}
+        <div className="flex items-center gap-1 ml-auto">
+          <div style={{ width: 50, height: 4, borderRadius: 2, background: 'var(--aegis-border)' }}>
+            <div style={{
+              width: `${Math.min(100, score)}%`, height: '100%', borderRadius: 2,
+              background: scoreColor,
+            }} />
+          </div>
+          <span className="text-[9px] font-bold" style={{ color: scoreColor }}>
+            {score} {level ? `(${level})` : ''}
+          </span>
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {reasons.map((r, i) => (
+          <span key={i} className="px-1.5 py-0.5 rounded text-[10px]"
+                style={{ background: 'var(--aegis-danger)', color: '#fff', opacity: 0.8 }}>
+            {r}
+          </span>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/* ── Helpers ─────────────────────────────────────────── */
 
 function Indicator({ label, value, color }) {
   return (

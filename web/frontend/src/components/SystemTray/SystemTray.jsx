@@ -9,6 +9,10 @@ import { SettingsPanel } from './SettingsPanel'
 import { SetupWizard } from './SetupWizard'
 import { HuntMode } from './HuntMode'
 import { DebugPanel } from './DebugPanel'
+import { CrossProtocolPanel } from './CrossProtocolPanel'
+import { AttackChainPanel } from './AttackChainPanel'
+import { ProbeIntelPanel } from './ProbeIntelPanel'
+import { BLEClusterPanel } from './BLEClusterPanel'
 import { useSystemStore } from '../../stores/systemStore'
 
 const TABS = [
@@ -20,6 +24,10 @@ const TABS = [
   { key: 'discovery', label: 'Discovery' },
   { key: 'btrpa', label: 'btrpa' },
   { key: 'settings', label: 'Settings' },
+  { key: 'xproto', label: 'X-Proto' },
+  { key: 'chains', label: 'Chains' },
+  { key: 'probes', label: 'Probes' },
+  { key: 'blecluster', label: 'BLE ID' },
   { key: 'setup', label: 'Setup' },
   { key: 'debug', label: 'Debug' },
 ]
@@ -50,6 +58,10 @@ export function SystemTray() {
       case 'btrpa': return <BtrpaControls />
       case 'settings': return <SettingsPanel />
       case 'setup': return <SetupWizard />
+      case 'xproto': return <CrossProtocolPanel />
+      case 'chains': return <AttackChainPanel />
+      case 'probes': return <ProbeIntelPanel />
+      case 'blecluster': return <BLEClusterPanel />
       case 'debug': return <DebugPanel />
       default: return null
     }

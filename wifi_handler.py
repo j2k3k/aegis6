@@ -167,6 +167,7 @@ def handle_beacon(pkt):
     rsn_details = parse_rsn_details(pkt)
 
     # ── Full device state update on EVERY beacon ──────────────────
+    is_new = False
     with state.lock:
         if bssid in state.device_history:
             dev = state.device_history[bssid]
@@ -219,6 +220,7 @@ def handle_beacon(pkt):
             if he_fp:
                 dev.he_fingerprint = he_fp
             state.device_history[bssid] = dev
+            is_new = True
 
         # Populate ssid_bssid_map for rules engine evil twin detection
         if ssid and ssid != "<HIDDEN>":
@@ -416,6 +418,39 @@ def handle_beacon(pkt):
     )
     state.signal_queue.put(record)
 
+    # ── Cross-protocol: record WiFi observation ─────────────────
+    if state.cross_protocol_engine:
+        try:
+            state.cross_protocol_engine.record_wifi(
+                bssid, timestamp, signal_dbm, vendor or "")
+        except Exception as e:
+            logger.debug(f"Cross-protocol record_wifi error: {e}")
+
+    # ── Attack chain: new AP event ────────────────────────────
+    if state.attack_chain_engine and is_new:
+        try:
+            from attack_chains import ChainEvent, EventType
+            evt = ChainEvent(
+                event_type=EventType.NEW_AP, timestamp=timestamp,
+                mac=bssid, bssid=bssid, details=f"New AP: {ssid}")
+            state.attack_chain_engine.push_event(evt)
+            # If AP appeared with a known SSID (evil twin indicator)
+            if ssid and ssid != "<HIDDEN>":
+                with state.lock:
+                    existing_bssids = state.ssid_bssid_map.get(ssid, set())
+                if len(existing_bssids) > 1:
+                    evt2 = ChainEvent(
+                        event_type=EventType.AP_SSID_MATCH, timestamp=timestamp,
+                        mac=bssid, bssid=bssid,
+                        details=f"SSID '{ssid}' also on {len(existing_bssids)-1} other BSSIDs")
+                    results = state.attack_chain_engine.push_event(evt2)
+                    for r in results:
+                        state.emit_alert(
+                            f"CHAIN_{r['chain_id']}", r["match_key"],
+                            r["severity"], r["chain_name"])
+        except Exception as e:
+            logger.debug(f"Attack chain new AP error: {e}")
+
     # ── Rules engine evaluation (sole alert path now) ─────────────
     triggered = []
     if state.rules_engine:
@@ -537,6 +572,23 @@ def handle_probe_request(pkt):
         except Exception as e:
             logger.debug(f"Behavioral record error (probe_req): {e}")
 
+    # ── Probe Intel: record directed probe ────────────────────────
+    if state.probe_intel_engine and ssid and ssid != "<HIDDEN>":
+        try:
+            state.probe_intel_engine.record_probe(client_mac, ssid, timestamp)
+        except Exception as e:
+            logger.debug(f"Probe intel record error: {e}")
+
+    # ── Cross-protocol: record WiFi client observation ─────────
+    if state.cross_protocol_engine:
+        try:
+            state.cross_protocol_engine.record_wifi(
+                client_mac, timestamp,
+                pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else -100,
+                get_vendor(client_mac) or "")
+        except Exception as e:
+            logger.debug(f"Cross-protocol record_wifi error (probe): {e}")
+
     # ── Zone Engine: update client zone ───────────────────────────
     if state.zone_engine:
         try:
@@ -618,6 +670,25 @@ def handle_probe_response(pkt):
         except Exception as e:
             logger.debug(f"Identity observe error (probe_resp): {e}")
 
+    # ── Attack chain: multi-SSID probe response (KARMA indicator) ──
+    if state.attack_chain_engine:
+        try:
+            with state.lock:
+                resp_ssids = state.probe_response_tracker.get(bssid, set())
+            if len(resp_ssids) > 2:
+                from attack_chains import ChainEvent, EventType
+                evt = ChainEvent(
+                    event_type=EventType.PROBE_RESPONSE_MULTI,
+                    timestamp=timestamp, mac=bssid, bssid=bssid,
+                    details=f"Responding to {len(resp_ssids)} SSIDs")
+                results = state.attack_chain_engine.push_event(evt)
+                for r in results:
+                    state.emit_alert(
+                        f"CHAIN_{r['chain_id']}", r["match_key"],
+                        r["severity"], r["chain_name"])
+        except Exception as e:
+            logger.debug(f"Attack chain probe_resp error: {e}")
+
     # Rules engine evaluation
     if state.rules_engine:
         ctx = {"ssid": ssid, "security": "", "vendor": get_vendor(bssid), "device_type": "WIFI"}
@@ -654,6 +725,44 @@ def handle_deauth(pkt):
         state.alert_queue.put(alert)
         execute_countermeasure(bssid, "DEAUTH_FLOOD")
 
+    # ── Attack chain: deauth event ───────────────────────────────
+    if state.attack_chain_engine:
+        try:
+            from attack_chains import ChainEvent, EventType
+            is_flood = check_deauth_flood(bssid, timestamp) if False else False
+            # Use DEAUTH_BURST if flood was detected, else DEAUTH_SINGLE
+            with state.lock:
+                tracker = state.deauth_tracker.get(bssid, (0, 0))
+                count = tracker[0] if tracker else 0
+            evt_type = EventType.DEAUTH_BURST if count > CONFIG.get("deauth_threshold", 10) else EventType.DEAUTH_SINGLE
+            evt = ChainEvent(
+                event_type=evt_type, timestamp=timestamp,
+                mac=src_mac or bssid, bssid=bssid,
+                details=f"Deauth: src={src_mac} target={target_mac}")
+            results = state.attack_chain_engine.push_event(evt)
+            for r in results:
+                state.emit_alert(
+                    f"CHAIN_{r['chain_id']}", r["match_key"],
+                    r["severity"], r["chain_name"])
+        except Exception as e:
+            logger.debug(f"Attack chain deauth error: {e}")
+
+    # ── Attack chain: disassociation (shared handler) ─────────
+    if state.attack_chain_engine and pkt.haslayer(Dot11Disas):
+        try:
+            from attack_chains import ChainEvent, EventType
+            evt = ChainEvent(
+                event_type=EventType.DISASSOC, timestamp=timestamp,
+                mac=src_mac or bssid, bssid=bssid,
+                details=f"Disassociation: {bssid}")
+            results = state.attack_chain_engine.push_event(evt)
+            for r in results:
+                state.emit_alert(
+                    f"CHAIN_{r['chain_id']}", r["match_key"],
+                    r["severity"], r["chain_name"])
+        except Exception as e:
+            logger.debug(f"Attack chain disassoc error: {e}")
+
     gps = get_gps()
     record = SignalRecord(
         timestamp=timestamp, bssid=bssid, ssid="", vendor=get_vendor(bssid),
@@ -687,6 +796,24 @@ def handle_eapol(pkt):
             severity="HIGH", details="Multiple EAPOL key exchanges",
         )
         state.alert_queue.put(alert)
+
+    # ── Attack chain: EAPOL event (PMKID sweep detection) ─────
+    if state.attack_chain_engine:
+        try:
+            from attack_chains import ChainEvent, EventType
+            # Single EAPOL msg1 with no completion = PMKID harvesting indicator
+            client_mac = pkt.addr2 or pkt.addr1
+            evt = ChainEvent(
+                event_type=EventType.EAPOL_1_ONLY, timestamp=timestamp,
+                mac=client_mac or bssid, bssid=bssid,
+                details=f"EAPOL attempt on {bssid}")
+            results = state.attack_chain_engine.push_event(evt)
+            for r in results:
+                state.emit_alert(
+                    f"CHAIN_{r['chain_id']}", r["match_key"],
+                    r["severity"], r["chain_name"])
+        except Exception as e:
+            logger.debug(f"Attack chain EAPOL error: {e}")
 
 
 # ── Action Frame Handler (P2P / WiFi Direct) ─────────────────────
@@ -1201,6 +1328,39 @@ def handle_association(pkt):
             )
         except Exception as e:
             logger.debug(f"Identity observe error (assoc): {e}")
+
+    # ── Attack chain: client association event ────────────────
+    if state.attack_chain_engine and subtype in (0, 2):
+        try:
+            from attack_chains import ChainEvent, EventType
+            # Check if client is associating to an open network (crypto downgrade)
+            sec = ""
+            with state.lock:
+                dev = state.device_history.get(ap_bssid)
+                if dev:
+                    sec = getattr(dev, 'security', '')
+            if sec == "OPEN":
+                evt = ChainEvent(
+                    event_type=EventType.OPEN_ASSOC, timestamp=timestamp,
+                    mac=client_mac, bssid=ap_bssid,
+                    details=f"Client {client_mac} associating to OPEN {ap_bssid}")
+                results = state.attack_chain_engine.push_event(evt)
+                for r in results:
+                    state.emit_alert(
+                        f"CHAIN_{r['chain_id']}", r["match_key"],
+                        r["severity"], r["chain_name"])
+            # General client association event
+            evt = ChainEvent(
+                event_type=EventType.CLIENT_ASSOC, timestamp=timestamp,
+                mac=client_mac, bssid=ap_bssid,
+                details=f"Association: {client_mac} → {ap_bssid}")
+            results = state.attack_chain_engine.push_event(evt)
+            for r in results:
+                state.emit_alert(
+                    f"CHAIN_{r['chain_id']}", r["match_key"],
+                    r["severity"], r["chain_name"])
+        except Exception as e:
+            logger.debug(f"Attack chain assoc error: {e}")
 
 
 def handle_auth(pkt):

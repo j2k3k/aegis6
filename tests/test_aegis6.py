@@ -269,6 +269,8 @@ class TestEmitAlert:
                 break
         state.recent_alerts.clear()
         state._alert_callbacks.clear()
+        # Move start_time to the past so startup grace period is expired
+        state.start_time = time.time() - 200
 
     def test_alert_emitted(self):
         from state import state

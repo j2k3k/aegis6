@@ -18,6 +18,8 @@ const EDGE_LABELS = {
 const NODE_RADIUS = 16
 const LABEL_OFFSET = 24
 const GROUP_PAD = 30
+const MINIMAP_W = 150
+const MINIMAP_H = 100
 
 function buildGraph(meshStatus, wifiDevices, bleDevices) {
   const vendorMap = {}
@@ -132,10 +134,31 @@ function layoutNodes(nodes, edges, width, height, savedPos) {
 
 export function MeshGraph() {
   const containerRef = useRef(null)
+  const wrapperRef = useRef(null)
   const meshStatus = useDeviceStore(s => s.meshStatus)
   const selectDevice = useDeviceStore(s => s.selectDevice)
   const wifiDevices = useDeviceStore(s => s.wifiDevices)
   const bleDevices = useDeviceStore(s => s.bleDevices)
+
+  // Responsive container size
+  const [containerSize, setContainerSize] = useState({ w: 800, h: 500 })
+  useEffect(() => {
+    const el = wrapperRef.current
+    if (!el) return
+    const ro = new ResizeObserver(entries => {
+      for (const entry of entries) {
+        const { width, height } = entry.contentRect
+        if (width > 0 && height > 0) {
+          setContainerSize({ w: Math.round(width), h: Math.round(height) })
+        }
+      }
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
+  const canvasW = containerSize.w
+  const canvasH = containerSize.h
 
   // Zoom/pan state
   const [viewBox, setViewBox] = useState(null) // { x, y, w, h }
@@ -146,6 +169,7 @@ export function MeshGraph() {
   const [hoveredNode, setHoveredNode] = useState(null)
   const [hoveredEdge, setHoveredEdge] = useState(null)
   const [showLegend, setShowLegend] = useState(true)
+  const [showMinimap, setShowMinimap] = useState(true)
   const viewBoxInitialized = useRef(false)
 
   const { nodes, edges, groups } = useMemo(
@@ -153,15 +177,11 @@ export function MeshGraph() {
     [meshStatus, wifiDevices, bleDevices]
   )
 
-  // Default canvas size
-  const canvasW = 800
-  const canvasH = 500
-
   const positioned = useMemo(() => {
     const result = layoutNodes(nodes, edges, canvasW, canvasH, positionsRef.current)
     result.forEach(n => { positionsRef.current[n.id] = { x: n.x, y: n.y } })
     return result
-  }, [nodes, edges])
+  }, [nodes, edges, canvasW, canvasH])
 
   const nodeMap = useMemo(() => {
     const m = {}
@@ -169,15 +189,33 @@ export function MeshGraph() {
     return m
   }, [positioned])
 
-  // Initialize viewBox once on mount
+  // Initialize viewBox once on mount or when canvas size changes
   useEffect(() => {
     if (!viewBoxInitialized.current) {
       viewBoxInitialized.current = true
       setViewBox({ x: 0, y: 0, w: canvasW, h: canvasH })
     }
-  }, [])
+  }, [canvasW, canvasH])
 
   const vb = viewBox || { x: 0, y: 0, w: canvasW, h: canvasH }
+
+  // Compute full extent of all nodes (for minimap)
+  const fullExtent = useMemo(() => {
+    if (positioned.length === 0) return { x: 0, y: 0, w: canvasW, h: canvasH }
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+    positioned.forEach(n => {
+      minX = Math.min(minX, n.x - NODE_RADIUS)
+      minY = Math.min(minY, n.y - NODE_RADIUS)
+      maxX = Math.max(maxX, n.x + NODE_RADIUS)
+      maxY = Math.max(maxY, n.y + NODE_RADIUS)
+    })
+    const pad = 40
+    return {
+      x: minX - pad, y: minY - pad,
+      w: Math.max(200, maxX - minX + pad * 2),
+      h: Math.max(120, maxY - minY + pad * 2),
+    }
+  }, [positioned, canvasW, canvasH])
 
   // Compute group bounding boxes
   const groupBoxes = useMemo(() => {
@@ -229,7 +267,7 @@ export function MeshGraph() {
         w: nw, h: nh,
       }
     })
-  }, [])
+  }, [canvasW, canvasH])
 
   // -- Pan with middle-click or background drag --
   const handleMouseDown = useCallback((e) => {
@@ -268,8 +306,6 @@ export function MeshGraph() {
       const nx = svgX + drag.offsetX
       const ny = svgY + drag.offsetY
       positionsRef.current[drag.nodeId] = { x: nx, y: ny }
-      // Force re-render by updating a trivial state
-      setHoveredNode(prev => prev) // no-op but triggers reconciliation... we need forceUpdate
       // Direct DOM update for smoothness
       const nodeG = svg.querySelector(`[data-node-id="${drag.nodeId}"]`)
       if (nodeG) {
@@ -356,7 +392,20 @@ export function MeshGraph() {
       w: Math.max(200, maxX - minX + pad * 2),
       h: Math.max(120, maxY - minY + pad * 2),
     })
-  }, [positioned])
+  }, [positioned, canvasW, canvasH])
+
+  // -- Minimap click to navigate --
+  const handleMinimapClick = useCallback((e) => {
+    const rect = e.currentTarget.getBoundingClientRect()
+    const mx = (e.clientX - rect.left) / rect.width
+    const my = (e.clientY - rect.top) / rect.height
+    const cx = fullExtent.x + mx * fullExtent.w
+    const cy = fullExtent.y + my * fullExtent.h
+    setViewBox(prev => {
+      const p = prev || { x: 0, y: 0, w: canvasW, h: canvasH }
+      return { ...p, x: cx - p.w / 2, y: cy - p.h / 2 }
+    })
+  }, [fullExtent, canvasW, canvasH])
 
   // -- Edge midpoint for labels --
   const getEdgeMid = (e) => {
@@ -368,7 +417,7 @@ export function MeshGraph() {
 
   if (positioned.length === 0) {
     return (
-      <div className="w-full h-full flex items-center justify-center" style={{ color: 'var(--aegis-muted)' }}>
+      <div ref={wrapperRef} className="w-full h-full flex items-center justify-center" style={{ color: 'var(--aegis-muted)' }}>
         <div className="text-center">
           <div className="text-2xl mb-2" style={{ opacity: 0.3 }}>⬡</div>
           <div className="text-xs">No mesh relationships detected</div>
@@ -380,8 +429,16 @@ export function MeshGraph() {
     )
   }
 
+  // Minimap viewport indicator (what portion of fullExtent is currently visible)
+  const minimapVP = {
+    x: ((vb.x - fullExtent.x) / fullExtent.w) * MINIMAP_W,
+    y: ((vb.y - fullExtent.y) / fullExtent.h) * MINIMAP_H,
+    w: (vb.w / fullExtent.w) * MINIMAP_W,
+    h: (vb.h / fullExtent.h) * MINIMAP_H,
+  }
+
   return (
-    <div className="w-full h-full relative" style={{ background: 'var(--aegis-bg)' }}>
+    <div ref={wrapperRef} className="w-full h-full relative" style={{ background: 'var(--aegis-bg)' }}>
       {/* Toolbar */}
       <div className="absolute top-2 right-2 z-10 flex gap-1">
         <button onClick={fitToView}
@@ -405,6 +462,16 @@ export function MeshGraph() {
                 }}
                 title="Toggle legend">
           ◎
+        </button>
+        <button onClick={() => setShowMinimap(v => !v)}
+                className="px-2 py-1 text-[10px] rounded font-medium"
+                style={{
+                  background: showMinimap ? 'var(--aegis-accent)' : 'var(--aegis-bg3)',
+                  color: showMinimap ? '#fff' : 'var(--aegis-muted)',
+                  border: '1px solid var(--aegis-border)',
+                }}
+                title="Toggle minimap">
+          ⊡
         </button>
       </div>
 
@@ -448,6 +515,44 @@ export function MeshGraph() {
            style={{ background: 'var(--aegis-bg3)', color: 'var(--aegis-muted)', border: '1px solid var(--aegis-border)' }}>
         {positioned.length} node{positioned.length !== 1 ? 's' : ''} · {edges.length} edge{edges.length !== 1 ? 's' : ''}
       </div>
+
+      {/* Minimap */}
+      {showMinimap && (
+        <div className="absolute bottom-2 right-2 z-10 rounded overflow-hidden cursor-crosshair"
+             style={{
+               width: MINIMAP_W, height: MINIMAP_H,
+               background: 'var(--aegis-bg2)',
+               border: '1px solid var(--aegis-border)',
+               opacity: 0.85,
+             }}
+             onClick={handleMinimapClick}>
+          <svg width={MINIMAP_W} height={MINIMAP_H}
+               viewBox={`${fullExtent.x} ${fullExtent.y} ${fullExtent.w} ${fullExtent.h}`}
+               preserveAspectRatio="xMidYMid meet">
+            {/* Edges in minimap */}
+            {edges.map((e, i) => {
+              const s = nodeMap[e.source]
+              const t = nodeMap[e.target]
+              if (!s || !t) return null
+              return (
+                <line key={`mm-e-${i}`}
+                      x1={s.x} y1={s.y} x2={t.x} y2={t.y}
+                      stroke={EDGE_COLORS[e.type] || 'var(--aegis-muted)'}
+                      strokeWidth={3} opacity={0.4} />
+              )
+            })}
+            {/* Nodes in minimap */}
+            {positioned.map(n => (
+              <circle key={`mm-${n.id}`} cx={n.x} cy={n.y} r={6}
+                      fill="var(--aegis-accent)" opacity={0.7} />
+            ))}
+            {/* Viewport indicator */}
+            <rect x={vb.x} y={vb.y} width={vb.w} height={vb.h}
+                  fill="var(--aegis-accent)" fillOpacity={0.08}
+                  stroke="var(--aegis-accent)" strokeWidth={2} strokeOpacity={0.6} />
+          </svg>
+        </div>
+      )}
 
       {/* SVG Canvas */}
       <svg

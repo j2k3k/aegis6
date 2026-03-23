@@ -29,6 +29,10 @@ export function useSSE() {
   const setP2pSessions = useEventStore(s => s.setP2pSessions)
   const setChannelStats = useEventStore(s => s.setChannelStats)
   const setHuntTelemetry = useEventStore(s => s.setHuntTelemetry)
+  const setCrossProtocol = useEventStore(s => s.setCrossProtocol)
+  const setAttackChains = useEventStore(s => s.setAttackChains)
+  const setProbeIntel = useEventStore(s => s.setProbeIntel)
+  const setBleClusters = useEventStore(s => s.setBleClusters)
 
   useEffect(() => {
     // Fetch initial data immediately so the UI isn't empty
@@ -116,6 +120,10 @@ export function useSSE() {
         mesh_status: setMeshStatus,
         channel_stats: setChannelStats,
         hunt_telemetry: setHuntTelemetry,
+        cross_protocol: setCrossProtocol,
+        attack_chains_data: setAttackChains,
+        probe_intel: setProbeIntel,
+        ble_clusters: setBleClusters,
       }
 
       Object.entries(handlers).forEach(([event, handler]) => {

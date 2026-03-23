@@ -354,22 +354,26 @@ def register_routes(app):
 
     @app.route('/api/notes', methods=['GET'])
     def api_notes_list():
-        """List mission notes. ?all=true includes soft-deleted."""
+        """List mission notes. ?all=true includes soft-deleted. ?tag=X filters by tag."""
         show_all = request.args.get('all', 'false').lower() == 'true'
-        query = (
-            "SELECT id, timestamp, operator, note, deleted, mission "
-            "FROM mission_notes ORDER BY timestamp DESC"
-        )
-        if not show_all:
-            query = (
-                "SELECT id, timestamp, operator, note, deleted, mission "
-                "FROM mission_notes WHERE deleted = false ORDER BY timestamp DESC"
-            )
+        tag_filter = request.args.get('tag', '').strip()
+        valid_tags = {'observation', 'threat', 'action', 'follow-up'}
+        if tag_filter and tag_filter not in valid_tags:
+            tag_filter = ''
+        if show_all and not tag_filter:
+            query = "SELECT id, timestamp, operator, note, deleted, mission, tag FROM mission_notes ORDER BY timestamp DESC"
+        elif show_all and tag_filter:
+            query = f"SELECT id, timestamp, operator, note, deleted, mission, tag FROM mission_notes WHERE tag = '{tag_filter}' ORDER BY timestamp DESC"
+        elif not show_all and not tag_filter:
+            query = "SELECT id, timestamp, operator, note, deleted, mission, tag FROM mission_notes WHERE deleted = false ORDER BY timestamp DESC"
+        else:
+            query = f"SELECT id, timestamp, operator, note, deleted, mission, tag FROM mission_notes WHERE deleted = false AND tag = '{tag_filter}' ORDER BY timestamp DESC"
         try:
             rows = db_read(query)
             return jsonify([{
                 "id": r[0], "timestamp": str(r[1]), "operator": r[2],
                 "note": r[3], "deleted": r[4], "mission": r[5],
+                "tag": r[6] if len(r) > 6 else "",
             } for r in rows])
         except Exception as e:
             logger.error(f"Notes list error: {e}")
@@ -386,6 +390,10 @@ def register_routes(app):
             return jsonify({"error": "note too long (max 10000 chars)"}), 400
 
         operator = data.get('operator', '') or getattr(state, 'operator_name', '')
+        tag = data.get('tag', '').strip()
+        note_tags = {'observation', 'threat', 'action', 'follow-up'}
+        if tag and tag not in note_tags:
+            tag = ''
         mission = ''
         if state.active_mission:
             mission = state.active_mission.name
@@ -397,6 +405,7 @@ def register_routes(app):
             "operator": operator,
             "note": note_text,
             "mission": mission,
+            "tag": tag,
         }))
         return jsonify({"status": "created", "id": note_id})
 
@@ -410,10 +419,14 @@ def register_routes(app):
         if len(note_text) > 10000:
             return jsonify({"error": "note too long (max 10000 chars)"}), 400
 
-        state.write_queue.put(("note_update", {
-            "id": note_id,
-            "note": note_text,
-        }))
+        tag = data.get('tag')
+        note_tags = {'observation', 'threat', 'action', 'follow-up', ''}
+        if tag is not None and tag not in note_tags:
+            tag = None  # ignore invalid tag
+        payload = {"id": note_id, "note": note_text}
+        if tag is not None:
+            payload["tag"] = tag
+        state.write_queue.put(("note_update", payload))
         return jsonify({"status": "updated", "id": note_id})
 
     @app.route('/api/notes/<note_id>', methods=['DELETE'])
@@ -814,10 +827,61 @@ def register_routes(app):
                 result["signal_history"] = list(dev.signal_history)[-50:]
                 result["channels_seen"] = list(dev.channels_seen)
                 result["ssids_probed"] = list(dev.ssids_probed)[:20]
+
+                # Beacon jitter data
+                beacon_times = list(getattr(dev, 'beacon_timestamps', []))[-100:]
+                if len(beacon_times) >= 3:
+                    intervals = [beacon_times[i+1] - beacon_times[i]
+                                 for i in range(len(beacon_times)-1)]
+                    import statistics
+                    mean_int = statistics.mean(intervals) * 1000  # ms
+                    std_int = statistics.stdev(intervals) * 1000 if len(intervals) > 1 else 0
+                    result["beacon_jitter"] = {
+                        "mean_interval_ms": round(mean_int, 2),
+                        "std_dev_ms": round(std_int, 2),
+                        "sample_count": len(intervals),
+                        "intervals_ms": [round(iv * 1000, 2) for iv in intervals[-30:]],
+                        "is_software_ap": std_int > 2.0,
+                    }
+                else:
+                    result["beacon_jitter"] = None
+
+                # Bandit device detection
+                result["bandit"] = None
+                oui6 = bssid.upper().replace(':', '').replace('-', '')[:6]
+                ssid_lower = (ssid or '').lower() if (ssid := getattr(dev, 'last_ssid', '')) else ''
+                if oui6 in ('DEADBE', 'DAD00D') or 'pwn' in ssid_lower:
+                    result["bandit"] = {"type": "pwnagotchi", "confidence": 0.9}
+                elif oui6 in ('00C0CA', '1CBFCE'):
+                    result["bandit"] = {"type": "wifi_pineapple", "confidence": 0.9}
+                elif oui6 in ('ACDD6F', 'DC5475', '240AC4', '3CE90E', 'BCDDC2',
+                               '7CDFA1', 'A4CF12', 'ECFABC', 'C8F09E', 'CC50E3'):
+                    # Espressif OUIs — potential Flipper Zero ESP32
+                    result["bandit"] = {"type": "flipper_zero", "confidence": 0.5}
             else:
                 result["signal_history"] = []
                 result["channels_seen"] = []
                 result["ssids_probed"] = []
+                result["beacon_jitter"] = None
+                result["bandit"] = None
+
+        # Deauth stats (outside lock)
+        try:
+            from analysis import get_deauth_statistics
+            result["deauth_stats"] = get_deauth_statistics(bssid_upper)
+        except Exception:
+            result["deauth_stats"] = None
+
+        # Cross-protocol links
+        try:
+            engine = getattr(state, 'cross_protocol_engine', None)
+            if engine:
+                cluster = engine.get_cluster(bssid_upper)
+                result["cross_protocol"] = cluster if isinstance(cluster, dict) else None
+            else:
+                result["cross_protocol"] = None
+        except Exception:
+            result["cross_protocol"] = None
 
         return jsonify(result)
 
@@ -1758,3 +1822,133 @@ def register_routes(app):
         if ok:
             return jsonify({"status": "deleted"})
         return jsonify({"error": "Baseline not found"}), 404
+
+    # ══════════════════════════════════════════════════════════════
+    #  Cross-Protocol Correlation API
+    # ══════════════════════════════════════════════════════════════
+
+    @app.route('/api/cross_protocol/links')
+    def api_cross_protocol_links():
+        """Get cross-protocol WiFi×BLE correlation links."""
+        if not state.cross_protocol_engine:
+            return jsonify([])
+        min_conf = request.args.get('min_confidence', 0.0, type=float)
+        return jsonify(state.cross_protocol_engine.get_links(min_conf))
+
+    @app.route('/api/cross_protocol/cluster/<mac>')
+    def api_cross_protocol_cluster(mac):
+        """Get cross-protocol device cluster for a MAC."""
+        if not state.cross_protocol_engine:
+            return jsonify({"error": "Engine not available"}), 503
+        result = state.cross_protocol_engine.get_device_cluster(mac)
+        if not result:
+            return jsonify({"error": "No cluster found"}), 404
+        return jsonify(result)
+
+    # ══════════════════════════════════════════════════════════════
+    #  Attack Chain API
+    # ══════════════════════════════════════════════════════════════
+
+    @app.route('/api/attack_chains')
+    def api_attack_chains():
+        """Get recent completed attack chains."""
+        if not state.attack_chain_engine:
+            return jsonify([])
+        n = request.args.get('n', 20, type=int)
+        return jsonify(state.attack_chain_engine.get_recent_chains(n))
+
+    @app.route('/api/attack_chains/stats')
+    def api_attack_chains_stats():
+        """Get attack chain engine statistics."""
+        if not state.attack_chain_engine:
+            return jsonify({"templates": 0, "active_chains": 0, "completed_total": 0})
+        return jsonify(state.attack_chain_engine.get_statistics())
+
+    # ══════════════════════════════════════════════════════════════
+    #  Probe Intelligence API
+    # ══════════════════════════════════════════════════════════════
+
+    @app.route('/api/probe_intel/profile/<mac>')
+    def api_probe_intel_profile(mac):
+        """Get probe profile for a device."""
+        if not state.probe_intel_engine:
+            return jsonify({"error": "Engine not available"}), 503
+        profile = state.probe_intel_engine.get_profile(mac)
+        if not profile:
+            return jsonify({"error": "No profile found"}), 404
+        return jsonify(profile)
+
+    @app.route('/api/probe_intel/clusters')
+    def api_probe_intel_clusters():
+        """Get device clusters based on probe similarity."""
+        if not state.probe_intel_engine:
+            return jsonify([])
+        return jsonify(state.probe_intel_engine.get_clusters())
+
+    @app.route('/api/probe_intel/rotations')
+    def api_probe_intel_rotations():
+        """Get detected MAC rotation links."""
+        if not state.probe_intel_engine:
+            return jsonify([])
+        return jsonify(state.probe_intel_engine.get_rotation_links())
+
+    @app.route('/api/probe_intel/network/<ssid>')
+    def api_probe_intel_network(ssid):
+        """Get intelligence about a specific network SSID."""
+        if not state.probe_intel_engine:
+            return jsonify({"error": "Engine not available"}), 503
+        return jsonify(state.probe_intel_engine.get_network_intel(ssid))
+
+    # ══════════════════════════════════════════════════════════════
+    #  Enhanced Deauth Statistics API
+    # ══════════════════════════════════════════════════════════════
+
+    @app.route('/api/deauth/stats/<mac>')
+    def api_deauth_stats(mac):
+        """Get enhanced deauth statistics for a source MAC."""
+        from analysis import get_deauth_statistics
+        return jsonify(get_deauth_statistics(mac))
+
+    @app.route('/api/deauth/top_sources')
+    def api_deauth_top_sources():
+        """Get top deauth sources ranked by volume."""
+        n = request.args.get('n', 10, type=int)
+        from analysis import get_deauth_statistics
+        sources = []
+        with state.lock:
+            all_srcs = list(state.deauth_source_tracker.keys())
+        for src in all_srcs:
+            stats = get_deauth_statistics(src)
+            if stats["total"] > 0:
+                stats["mac"] = src
+                sources.append(stats)
+        sources.sort(key=lambda x: x["total"], reverse=True)
+        return jsonify(sources[:n])
+
+    # ══════════════════════════════════════════════════════════════
+    #  BLE Identity Clustering API
+    # ══════════════════════════════════════════════════════════════
+
+    @app.route('/api/ble_clusters')
+    def api_ble_clusters():
+        """Get all BLE identity clusters."""
+        if not state.ble_cluster_engine:
+            return jsonify([])
+        return jsonify(state.ble_cluster_engine.get_clusters())
+
+    @app.route('/api/ble_clusters/mac/<mac>')
+    def api_ble_cluster_for_mac(mac):
+        """Get BLE cluster for a specific MAC."""
+        if not state.ble_cluster_engine:
+            return jsonify({"error": "Engine not available"}), 503
+        result = state.ble_cluster_engine.get_cluster_for_mac(mac)
+        if not result:
+            return jsonify({"error": "No cluster found"}), 404
+        return jsonify(result)
+
+    @app.route('/api/ble_clusters/stats')
+    def api_ble_cluster_stats():
+        """Get BLE clustering engine statistics."""
+        if not state.ble_cluster_engine:
+            return jsonify({"active_fingerprints": 0, "clusters": 0})
+        return jsonify(state.ble_cluster_engine.get_statistics())

@@ -548,6 +548,62 @@ def main():
             "reason": str(e),
         }
 
+    # ── Initialize Cross-Protocol WiFi×BLE Correlation ──────────
+    try:
+        from cross_protocol import CrossProtocolEngine
+        state.cross_protocol_engine = CrossProtocolEngine()
+        logger.info("Cross-protocol correlation engine initialized")
+        state.service_status["CrossProtocol"] = {"status": "running", "reason": ""}
+    except Exception as e:
+        logger.warning(f"Cross-protocol engine unavailable: {e}")
+        state.cross_protocol_engine = None
+        state.service_status["CrossProtocol"] = {
+            "status": "down",
+            "reason": str(e),
+        }
+
+    # ── Initialize Attack Chain Template Matching ─────────────
+    try:
+        from attack_chains import AttackChainEngine
+        state.attack_chain_engine = AttackChainEngine()
+        logger.info(f"Attack chain engine: {len(state.attack_chain_engine.templates)} templates")
+        state.service_status["AttackChains"] = {"status": "running", "reason": ""}
+    except Exception as e:
+        logger.warning(f"Attack chain engine unavailable: {e}")
+        state.attack_chain_engine = None
+        state.service_status["AttackChains"] = {
+            "status": "down",
+            "reason": str(e),
+        }
+
+    # ── Initialize Probe Request Intelligence ─────────────────
+    try:
+        from probe_intel import ProbeIntelEngine
+        state.probe_intel_engine = ProbeIntelEngine()
+        logger.info("Probe intelligence engine initialized")
+        state.service_status["ProbeIntel"] = {"status": "running", "reason": ""}
+    except Exception as e:
+        logger.warning(f"Probe intelligence engine unavailable: {e}")
+        state.probe_intel_engine = None
+        state.service_status["ProbeIntel"] = {
+            "status": "down",
+            "reason": str(e),
+        }
+
+    # ── Initialize BLE Identity Clustering ───────────────────────
+    try:
+        from ble_cluster import BLEClusterEngine
+        state.ble_cluster_engine = BLEClusterEngine()
+        logger.info("BLE identity clustering engine initialized")
+        state.service_status["BLECluster"] = {"status": "running", "reason": ""}
+    except Exception as e:
+        logger.warning(f"BLE cluster engine unavailable: {e}")
+        state.ble_cluster_engine = None
+        state.service_status["BLECluster"] = {
+            "status": "down",
+            "reason": str(e),
+        }
+
     # ── Initialize rules engine ──────────────────────────────────
     try:
         from rules_engine import RulesEngine
@@ -719,6 +775,73 @@ def main():
                 except Exception as e:
                     logger.debug(f"Identity save error: {e}")
         thread_defs.append(("IdentitySaver", _identity_saver))
+
+    # -- Cross-protocol periodic analysis --
+    if state.cross_protocol_engine:
+        def _cross_protocol_loop():
+            """Periodic cross-protocol analysis and anomaly detection."""
+            while not state.shutdown.is_set():
+                state.shutdown.wait(15)
+                if state.shutdown.is_set():
+                    break
+                try:
+                    new_links = state.cross_protocol_engine.analyze()
+                    for link in new_links:
+                        logger.info(
+                            f"[CrossProtocol] New link: {link.wifi_mac} ↔ "
+                            f"{link.ble_mac} (conf={link.confidence:.2f})")
+                    anomalies = state.cross_protocol_engine.detect_anomalies(state)
+                    for anom in anomalies:
+                        state.emit_alert(
+                            anom["anomaly_type"], anom.get("bssid", ""),
+                            anom.get("severity", "MEDIUM"), anom.get("details", ""))
+                except Exception as e:
+                    logger.debug(f"Cross-protocol analysis error: {e}")
+        thread_defs.append(("CrossProtocol", _cross_protocol_loop))
+
+    # -- Probe intel periodic analysis --
+    if state.probe_intel_engine:
+        def _probe_intel_loop():
+            """Periodic probe intelligence analysis."""
+            while not state.shutdown.is_set():
+                state.shutdown.wait(30)
+                if state.shutdown.is_set():
+                    break
+                try:
+                    findings = state.probe_intel_engine.analyze()
+                    for f in findings:
+                        ftype = f.get("type", "")
+                        if ftype == "MAC_ROTATION_DETECTED":
+                            state.emit_alert(
+                                "MAC_ROTATION", f.get("new_mac", ""),
+                                "MEDIUM", f.get("details", ""))
+                        elif ftype == "PROBE_BEHAVIOR_CHANGE":
+                            state.emit_alert(
+                                "PROBE_ANOMALY", f.get("mac", ""),
+                                f.get("severity", "MEDIUM"), f.get("details", ""))
+                except Exception as e:
+                    logger.debug(f"Probe intel analysis error: {e}")
+        thread_defs.append(("ProbeIntel", _probe_intel_loop))
+
+    # -- BLE cluster periodic analysis --
+    if state.ble_cluster_engine:
+        def _ble_cluster_loop():
+            """Periodic BLE identity clustering analysis."""
+            while not state.shutdown.is_set():
+                state.shutdown.wait(10)
+                if state.shutdown.is_set():
+                    break
+                try:
+                    events = state.ble_cluster_engine.analyze()
+                    for evt in events:
+                        if evt.get("type") == "BLE_MAC_ROTATION":
+                            state.emit_alert(
+                                "BLE_MAC_ROTATION", evt.get("new_mac", ""),
+                                "LOW",
+                                evt.get("details", "BLE MAC rotation detected"))
+                except Exception as e:
+                    logger.debug(f"BLE cluster analysis error: {e}")
+        thread_defs.append(("BLECluster", _ble_cluster_loop))
 
     # -- Rules engine evaluation loop --
     if state.rules_engine:

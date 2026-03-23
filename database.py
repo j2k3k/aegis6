@@ -50,7 +50,8 @@ def init_db():
             operator    VARCHAR DEFAULT '',
             note        TEXT NOT NULL,
             deleted     BOOLEAN DEFAULT false,
-            mission     VARCHAR DEFAULT ''
+            mission     VARCHAR DEFAULT '',
+            tag         VARCHAR DEFAULT ''
         );
         CREATE TABLE IF NOT EXISTS countermeasure_log (
             timestamp TIMESTAMP, target_bssid VARCHAR, action VARCHAR, packets_sent INTEGER
@@ -126,6 +127,18 @@ def init_db():
             logger.info("Migrated ble_devices: added distance_m column")
     except Exception as e:
         logger.debug(f"BLE schema migration check: {e}")
+
+    # ── Migrate mission_notes: add tag if missing ──────────────
+    try:
+        cols = [r[0] for r in con.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_name = 'mission_notes'"
+        ).fetchall()]
+        if cols and "tag" not in cols:
+            con.execute("ALTER TABLE mission_notes ADD COLUMN tag VARCHAR DEFAULT ''")
+            logger.info("Migrated mission_notes: added tag column")
+    except Exception as e:
+        logger.debug(f"Notes tag migration check: {e}")
 
     # Load authorized devices into in-memory set
     rows = con.execute("SELECT bssid FROM authorized_devices").fetchall()
@@ -322,16 +335,24 @@ def db_batch_writer():
                 elif wtype == "note_create":
                     con.execute(
                         "INSERT INTO mission_notes "
-                        "(id, timestamp, operator, note, deleted, mission) "
-                        "VALUES (?, now(), ?, ?, false, ?)",
+                        "(id, timestamp, operator, note, deleted, mission, tag) "
+                        "VALUES (?, now(), ?, ?, false, ?, ?)",
                         [data["id"], data["operator"],
-                         data["note"], data["mission"]]
+                         data["note"], data["mission"],
+                         data.get("tag", "")]
                     )
                 elif wtype == "note_update":
-                    con.execute(
-                        "UPDATE mission_notes SET note = ? WHERE id = ?",
-                        [data["note"], data["id"]]
-                    )
+                    tag = data.get("tag")
+                    if tag is not None:
+                        con.execute(
+                            "UPDATE mission_notes SET note = ?, tag = ? WHERE id = ?",
+                            [data["note"], tag, data["id"]]
+                        )
+                    else:
+                        con.execute(
+                            "UPDATE mission_notes SET note = ? WHERE id = ?",
+                            [data["note"], data["id"]]
+                        )
                 elif wtype == "note_delete":
                     con.execute(
                         "UPDATE mission_notes SET deleted = true WHERE id = ?",

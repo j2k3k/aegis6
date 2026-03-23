@@ -27,6 +27,7 @@ from risk_scoring import (
     _score_signal_anomaly, _score_ssid_count, _score_chain_involvement,
     _score_p2p, _score_unauthorized, _score_mac_spoofing,
     _score_port_stealing, _score_isolation_bypass, _score_mesh_detection,
+    _score_beacon_jitter, _score_bandit_device,
     score_device, score_all_devices, get_top_risks,
 )
 
@@ -716,6 +717,118 @@ class TestLevelClassification(unittest.TestCase):
         # Newness <5min = 10, + WPA2/MFP = 0 → total 10 (normal)
         # Need baseline + security to push above 20
         pass  # Covered by composite test above
+
+
+class TestBeaconJitter(unittest.TestCase):
+    """Tests for _score_beacon_jitter."""
+
+    def test_no_dev_returns_zero(self):
+        score, reason = _score_beacon_jitter("AA:BB:CC:DD:EE:FF", dev=None)
+        self.assertEqual(score, 0)
+
+    def test_insufficient_timestamps(self):
+        dev = _make_dev()
+        dev.times = [time.time() + i * 0.1024 for i in range(10)]
+        score, reason = _score_beacon_jitter("AA:BB:CC:DD:EE:FF", dev=dev)
+        self.assertEqual(score, 0)
+
+    def test_high_jitter_software_ap(self):
+        """Simulate high-jitter software AP (std > 5ms)."""
+        import random
+        dev = _make_dev()
+        t0 = time.time()
+        # intervals with ~10ms std dev
+        times = [t0]
+        for i in range(80):
+            times.append(times[-1] + 0.1024 + random.gauss(0, 0.010))
+        dev.times = times
+        try:
+            import numpy  # noqa: F401
+            score, reason = _score_beacon_jitter("AA:BB:CC:DD:EE:FF", dev=dev)
+            # With ~10ms std, should score 15
+            self.assertGreaterEqual(score, 8)
+        except ImportError:
+            self.skipTest("numpy not available")
+
+    def test_stable_hardware_ap_zero(self):
+        """Simulate stable hardware AP (std < 0.5ms)."""
+        dev = _make_dev()
+        t0 = time.time()
+        # Very stable: 102.4ms ± 0.1ms
+        import random
+        times = [t0]
+        for i in range(80):
+            times.append(times[-1] + 0.1024 + random.gauss(0, 0.0001))
+        dev.times = times
+        try:
+            import numpy  # noqa: F401
+            score, reason = _score_beacon_jitter("AA:BB:CC:DD:EE:FF", dev=dev)
+            self.assertEqual(score, 0)
+        except ImportError:
+            self.skipTest("numpy not available")
+
+
+class TestBanditDevice(unittest.TestCase):
+    """Tests for _score_bandit_device."""
+
+    def test_no_dev_returns_zero(self):
+        score, reason = _score_bandit_device("AA:BB:CC:DD:EE:FF", dev=None)
+        self.assertEqual(score, 0)
+
+    def test_pwnagotchi_ssid(self):
+        dev = _make_dev()
+        dev.ssids = {"pwnagotchi-alpha"}
+        dev.vendor = "Unknown"
+        dev.he_capable = False
+        dev.security = "OPEN"
+        dev.frame_count = 100
+        score, reason = _score_bandit_device("AA:BB:CC:DD:EE:FF", dev=dev)
+        self.assertEqual(score, 25)
+        self.assertIn("Pwnagotchi", reason)
+
+    def test_pwnagotchi_oui(self):
+        dev = _make_dev()
+        dev.ssids = set()
+        dev.vendor = "Unknown"
+        dev.he_capable = False
+        dev.security = "OPEN"
+        dev.frame_count = 100
+        score, reason = _score_bandit_device("DE:AD:BE:11:22:33", dev=dev)
+        self.assertEqual(score, 20)
+        self.assertIn("OUI", reason)
+
+    @patch("risk_scoring.state")
+    def test_pineapple_oui(self, mock_state):
+        mock_state.lock = MagicMock()
+        mock_state.lock.__enter__ = MagicMock(return_value=None)
+        mock_state.lock.__exit__ = MagicMock(return_value=None)
+        mock_state.probe_response_tracker = {}
+
+        dev = _make_dev()
+        dev.ssids = set()
+        dev.vendor = "Unknown"
+        dev.he_capable = False
+        dev.security = "OPEN"
+        dev.frame_count = 100
+        score, reason = _score_bandit_device("00:C0:CA:11:22:33", dev=dev)
+        self.assertEqual(score, 25)
+        self.assertIn("Pineapple", reason)
+
+    @patch("risk_scoring.state")
+    def test_normal_device_zero(self, mock_state):
+        mock_state.lock = MagicMock()
+        mock_state.lock.__enter__ = MagicMock(return_value=None)
+        mock_state.lock.__exit__ = MagicMock(return_value=None)
+        mock_state.probe_response_tracker = {}
+
+        dev = _make_dev()
+        dev.ssids = {"HomeNetwork"}
+        dev.vendor = "Intel"
+        dev.he_capable = True
+        dev.security = "WPA3"
+        dev.frame_count = 5000
+        score, reason = _score_bandit_device("B4:2E:99:11:22:33", dev=dev)
+        self.assertEqual(score, 0)
 
 
 if __name__ == "__main__":
