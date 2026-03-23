@@ -38,8 +38,12 @@ class APITestBase(unittest.TestCase):
         self.app = Flask(__name__)
         self.app.config["TESTING"] = True
 
-        self.db_patcher = patch("web.routes.db_read", return_value=[])
-        self.mock_db = self.db_patcher.start()
+        self.db_patchers = [
+            patch("web.routes_core.db_read", return_value=[]),
+            patch("web.routes_system.db_read", return_value=[]),
+            patch("web.routes_ops.db_read", return_value=[]),
+        ]
+        self.mock_dbs = [p.start() for p in self.db_patchers]
 
         register_routes(self.app)
         self.client = self.app.test_client()
@@ -59,7 +63,8 @@ class APITestBase(unittest.TestCase):
             state.deauth_source_tracker.clear()
 
     def tearDown(self):
-        self.db_patcher.stop()
+        for p in self.db_patchers:
+            p.stop()
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -331,7 +336,7 @@ class TestDeauthAPI(APITestBase):
 @unittest.skipUnless(HAS_FLASK, "flask not installed")
 class TestDeviceDetailAPI(APITestBase):
 
-    @patch("web.routes.score_all_devices", return_value=[])
+    @patch("web.routes_ops.score_all_devices", return_value=[])
     def test_detail_unknown_device(self, mock_scores):
         resp = self.client.get("/api/device/AA:BB:CC:DD:EE:01/detail")
         self.assertEqual(resp.status_code, 200)
@@ -343,7 +348,7 @@ class TestDeviceDetailAPI(APITestBase):
         self.assertIsNone(data["beacon_jitter"])
         self.assertIsNone(data["bandit"])
 
-    @patch("web.routes.score_all_devices")
+    @patch("web.routes_ops.score_all_devices")
     def test_detail_with_device(self, mock_scores):
         mock_scores.return_value = [
             {"bssid": "AA:BB:CC:DD:EE:01", "total": 45, "factors": {}}
@@ -365,7 +370,7 @@ class TestDeviceDetailAPI(APITestBase):
         self.assertEqual(data["risk"]["total"], 45)
         self.assertEqual(len(data["signal_history"]), 3)
 
-    @patch("web.routes.score_all_devices", return_value=[])
+    @patch("web.routes_ops.score_all_devices", return_value=[])
     def test_detail_beacon_jitter(self, mock_scores):
         """Device with beacon timestamps gets jitter data."""
         now = time.time()
@@ -389,7 +394,7 @@ class TestDeviceDetailAPI(APITestBase):
         self.assertAlmostEqual(jitter["mean_interval_ms"], 102.4, delta=5.0)
         self.assertGreater(jitter["sample_count"], 10)
 
-    @patch("web.routes.score_all_devices", return_value=[])
+    @patch("web.routes_ops.score_all_devices", return_value=[])
     def test_detail_bandit_pwnagotchi_oui(self, mock_scores):
         """Device with Pwnagotchi OUI gets bandit flag."""
         now = time.time()
@@ -407,7 +412,7 @@ class TestDeviceDetailAPI(APITestBase):
         self.assertIsNotNone(data["bandit"])
         self.assertEqual(data["bandit"]["type"], "pwnagotchi")
 
-    @patch("web.routes.score_all_devices", return_value=[])
+    @patch("web.routes_ops.score_all_devices", return_value=[])
     def test_detail_bssid_case_insensitive(self, mock_scores):
         """URL bssid is case-insensitive."""
         now = time.time()
@@ -432,14 +437,14 @@ class TestDeviceDetailAPI(APITestBase):
 @unittest.skipUnless(HAS_FLASK, "flask not installed")
 class TestRiskAPI(APITestBase):
 
-    @patch("web.routes.score_all_devices")
+    @patch("web.routes_core.score_all_devices")
     def test_risk_scores_empty(self, mock_scores):
         mock_scores.return_value = []
         resp = self.client.get("/api/risk/scores")
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(json.loads(resp.data), [])
 
-    @patch("web.routes.score_all_devices")
+    @patch("web.routes_core.score_all_devices")
     def test_risk_scores_with_data(self, mock_scores):
         mock_scores.return_value = [
             {"bssid": "AA:BB:CC:DD:EE:01", "total": 80, "label": "HIGH"},
@@ -450,7 +455,7 @@ class TestRiskAPI(APITestBase):
         self.assertEqual(len(data), 2)
         self.assertEqual(data[0]["total"], 80)
 
-    @patch("web.routes.get_top_risks")
+    @patch("web.routes_core.get_top_risks")
     def test_risk_top(self, mock_top):
         mock_top.return_value = [
             {"bssid": "AA:BB:CC:DD:EE:01", "total": 80}
@@ -472,7 +477,7 @@ class TestNotesAPI(APITestBase):
         resp = self.client.get("/api/notes")
         self.assertEqual(resp.status_code, 200)
 
-    @patch("web.routes.db_read")
+    @patch("web.routes_ops.db_read")
     def test_notes_list_with_data(self, mock_db):
         mock_db.return_value = [
             ("id1", "Test note", "operator1", "2024-01-01", None, False),
@@ -610,7 +615,7 @@ class TestRulesAPI(APITestBase):
         self.assertEqual(data["rule_id"], "test_rule")
         self.assertFalse(data["enabled"])
 
-    @patch("web.routes.db_read")
+    @patch("web.routes_core.db_read")
     def test_rule_hits(self, mock_db):
         mock_db.return_value = [
             ("2024-01-01", "rule1", "Test Rule", "AA:BB", "HIGH", "details"),

@@ -29,9 +29,13 @@ class APITestBase(unittest.TestCase):
         self.app = Flask(__name__)
         self.app.config["TESTING"] = True
 
-        # Mock db_read to avoid real DB
-        self.db_patcher = patch("web.routes.db_read", return_value=[])
-        self.mock_db = self.db_patcher.start()
+        # Mock db_read in all route sub-modules to avoid real DB
+        self.db_patchers = [
+            patch("web.routes_core.db_read", return_value=[]),
+            patch("web.routes_system.db_read", return_value=[]),
+            patch("web.routes_ops.db_read", return_value=[]),
+        ]
+        self.mock_dbs = [p.start() for p in self.db_patchers]
 
         register_routes(self.app)
         self.client = self.app.test_client()
@@ -46,7 +50,8 @@ class APITestBase(unittest.TestCase):
             state.correlation_engine = None
 
     def tearDown(self):
-        self.db_patcher.stop()
+        for p in self.db_patchers:
+            p.stop()
 
 
 @unittest.skipUnless(HAS_FLASK, "flask not installed")
@@ -118,7 +123,7 @@ class TestAlertsEndpoint(APITestBase):
         mock_con.execute.return_value.fetchall.return_value = rows
         return mock_con
 
-    @patch("web.routes.db_read")
+    @patch("web.routes_core.db_read")
     def test_alerts_empty(self, mock_db_read):
         mock_db_read.return_value = []
         resp = self.client.get("/api/alerts")
@@ -127,7 +132,7 @@ class TestAlertsEndpoint(APITestBase):
         self.assertIsInstance(data, list)
         self.assertEqual(len(data), 0)
 
-    @patch("web.routes.db_read")
+    @patch("web.routes_core.db_read")
     def test_alerts_returns_from_db(self, mock_db_read):
         mock_db_read.return_value = [
             ("2024-01-01 12:00:00", "AA:BB:CC:DD:EE:01", "EVIL_TWIN",
@@ -159,7 +164,7 @@ class TestProbesEndpoint(APITestBase):
 
 @unittest.skipUnless(HAS_FLASK, "flask not installed")
 class TestSystemStatusEndpoint(APITestBase):
-    @patch("web.routes.get_system_status")
+    @patch("web.routes_system.get_system_status")
     def test_system_status(self, mock_status):
         mock_status.return_value = {
             "uptime": 100,

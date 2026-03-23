@@ -15,6 +15,8 @@ Directed probes are a passive intelligence goldmine.  A device probing for
 for "CorpNet-WPA3" reveals organizational affiliation.
 """
 
+from __future__ import annotations
+
 import logging
 import threading
 import time

@@ -161,21 +161,25 @@ def list_reports() -> List[dict]:
     return reports
 
 
-def _build_report_html(**kw) -> str:
-    """Build the report HTML string."""
-    # Device table rows
-    dev_rows = ""
-    for d in kw["devices"]:
-        tags = ""
-        if d["he_capable"]:
-            tags += '<span class="tag t-wifi6">WiFi 6</span> '
-        if d["mfp_capable"]:
-            tags += '<span class="tag t-mfp">MFP</span> '
-        elif d["security"] not in ("OPEN", "WEP"):
-            tags += '<span class="tag t-nomfp">No MFP</span> '
-        if d["security"] == "OPEN":
-            tags += '<span class="tag t-open">OPEN</span> '
+def _build_device_tags(device: Dict) -> str:
+    """Build HTML tags for a device."""
+    tags = ""
+    if device["he_capable"]:
+        tags += '<span class="tag t-wifi6">WiFi 6</span> '
+    if device["mfp_capable"]:
+        tags += '<span class="tag t-mfp">MFP</span> '
+    elif device["security"] not in ("OPEN", "WEP"):
+        tags += '<span class="tag t-nomfp">No MFP</span> '
+    if device["security"] == "OPEN":
+        tags += '<span class="tag t-open">OPEN</span> '
+    return tags
 
+
+def _build_devices_section(devices: List[Dict]) -> str:
+    """Build device table HTML rows."""
+    dev_rows = ""
+    for d in devices:
+        tags = _build_device_tags(d)
         dev_rows += f"""<tr>
             <td class="mono">{d['bssid']}</td>
             <td>{d['ssid'] or '—'}</td>
@@ -185,10 +189,13 @@ def _build_report_html(**kw) -> str:
             <td>{tags}</td>
             <td>{d['frame_count']}</td>
         </tr>"""
+    return dev_rows
 
-    # Alert rows
+
+def _build_alerts_section(alerts: List[Dict]) -> str:
+    """Build alert table HTML rows."""
     alert_rows = ""
-    for a in kw["alerts"][:100]:
+    for a in alerts[:100]:
         sev_class = f"sev-{a['severity'].lower()}"
         alert_rows += f"""<tr class="{sev_class}">
             <td>{a['icon']}</td>
@@ -198,18 +205,22 @@ def _build_report_html(**kw) -> str:
             <td>{a['details']}</td>
             <td>{a['timestamp']}</td>
         </tr>"""
+    return alert_rows
 
-    # Notes — now includes operator name
+
+def _build_notes_section(mission_notes: List[Dict]) -> str:
+    """Build operator notes list HTML."""
     note_items = ""
-    for n in kw["mission_notes"]:
+    for n in mission_notes:
         operator_tag = f" ({n['operator']})" if n.get('operator') else ""
         note_items += f"<li><strong>{n['timestamp']}</strong>{operator_tag}: {n['note']}</li>"
+    return note_items
 
-    sc = kw["sev_counts"]
 
-    return f"""<!DOCTYPE html>
+def _build_html_header() -> str:
+    """Build HTML head with styles."""
+    return """<!DOCTYPE html>
 <html><head><meta charset="UTF-8">
-<title>{kw['title']} — Aegis-6 Report</title>
 <style>
 *{{box-sizing:border-box;margin:0;padding:0}}
 body{{font-family:-apple-system,system-ui,sans-serif;background:#fff;color:#1a1a2e;padding:40px;max-width:1100px;margin:0 auto;font-size:14px}}
@@ -239,13 +250,48 @@ li{{margin:4px 0}}
 .print-btn{{background:#6366f1;color:#fff;border:none;padding:8px 20px;border-radius:6px;cursor:pointer;font-size:.9em;margin:20px 0}}
 .print-btn:hover{{background:#4f46e5}}
 .footer{{margin-top:40px;padding-top:16px;border-top:1px solid #e2e8f0;color:#94a3b8;font-size:.8em;text-align:center}}
-</style></head><body>
+</style></head><body>"""
+
+
+def _build_report_html(**kw) -> str:
+    """Build the report HTML string. Orchestrates helper functions."""
+    # Build sections
+    dev_rows = _build_devices_section(kw["devices"])
+    alert_rows = _build_alerts_section(kw["alerts"])
+    note_items = _build_notes_section(kw["mission_notes"])
+    sc = kw["sev_counts"]
+
+    # Build alerts table HTML
+    alerts_html = (
+        f'<table><thead><tr><th></th><th>Severity</th><th>Alert</th>'
+        f'<th>Device</th><th>Details</th><th>Time</th></tr></thead>'
+        f'<tbody>{alert_rows}</tbody></table>'
+        if alert_rows
+        else '<p style="color:#64748b">No alerts recorded.</p>'
+    )
+
+    # Build notes HTML
+    notes_html = (
+        f'<ul>{note_items}</ul>'
+        if note_items
+        else '<p style="color:#64748b">No notes recorded.</p>'
+    )
+
+    # Build additional notes section
+    additional_notes_html = (
+        f'<h2>Additional Notes</h2><div class="summary-box">{kw["notes"]}</div>'
+        if kw.get('notes')
+        else ''
+    )
+
+    return f"""{_build_html_header()}
+<title>{kw['title']} — Aegis-6 Report</title>
 
 <div class="no-print">
-    <button class="print-btn" onclick="window.print()">🖨 Print / Save as PDF</button>
+    <button class="print-btn" onclick="window.print()">Print / Save as PDF</button>
 </div>
 
-<h1>⚡ {kw['title']}</h1>
+<h1>{kw['title']}</h1>
 <div class="subtitle">
     Generated: {kw['generated_at']} | Duration: {kw['duration']}
     {f" | Mission: {kw['mission_name']}" if kw['mission_name'] else ""}
@@ -272,7 +318,7 @@ li{{margin:4px 0}}
 </div>
 
 <h2>Security Alerts</h2>
-{f'<table><thead><tr><th></th><th>Severity</th><th>Alert</th><th>Device</th><th>Details</th><th>Time</th></tr></thead><tbody>{alert_rows}</tbody></table>' if alert_rows else '<p style="color:#64748b">No alerts recorded.</p>'}
+{alerts_html}
 
 <h2>Device Inventory ({kw['total_devices']})</h2>
 <table><thead><tr>
@@ -280,9 +326,9 @@ li{{margin:4px 0}}
 </tr></thead><tbody>{dev_rows}</tbody></table>
 
 <h2>Operator Notes</h2>
-{f'<ul>{note_items}</ul>' if note_items else '<p style="color:#64748b">No notes recorded.</p>'}
+{notes_html}
 
-{f'<h2>Additional Notes</h2><div class="summary-box">{kw["notes"]}</div>' if kw.get('notes') else ''}
+{additional_notes_html}
 
 <div class="footer">
     Aegis-6 Enterprise — WiFi 6 + BLE Threat Detection<br>

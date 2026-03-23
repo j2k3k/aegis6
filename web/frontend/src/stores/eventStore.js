@@ -80,7 +80,7 @@ export const useEventStore = create((set, get) => ({
   setPanelCollapsed: (v) => set({ panelCollapsed: v }),
 
   getTimeline: () => {
-    const { alerts, notes, agentFindings, p2pSessions, timelineFilter, selectedMacFilter, severityFilters, notesSearchQuery } = get()
+    const { alerts, notes, agentFindings, p2pSessions, timelineFilter, selectedMacFilter, severityFilters, notesSearchQuery, notesTagFilter } = get()
 
     let items = []
 
@@ -141,7 +141,6 @@ export const useEventStore = create((set, get) => ({
     }
 
     // Notes tag filter (only when Notes tab active)
-    const { notesTagFilter } = get()
     if (notesTagFilter && timelineFilter === 'notes') {
       items = items.filter(i => i.tag === notesTagFilter)
     }

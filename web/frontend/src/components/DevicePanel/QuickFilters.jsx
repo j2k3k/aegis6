@@ -44,7 +44,8 @@ export function QuickFilters() {
                     background: isActive ? 'var(--aegis-accent)' : 'var(--aegis-bg)',
                     borderColor: isActive ? 'var(--aegis-accent)' : 'var(--aegis-border)',
                     color: isActive ? '#fff' : 'var(--aegis-muted)',
-                  }}>
+                  }}
+                  aria-pressed={isActive}>
             {f.label}
             {f.countKey && highRiskCount > 0 && (
               <span className="ml-1 px-1 rounded-full text-[9px]"

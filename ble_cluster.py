@@ -21,6 +21,8 @@ References:
   (ACM TOPS 2025)
 """
 
+from __future__ import annotations
+
 import logging
 import threading
 import time
@@ -105,7 +107,7 @@ class BLEClusterEngine:
 
     def record(self, mac: str, timestamp: float, rssi: int,
                name: str = "", services: Optional[List[str]] = None,
-               mfr_data: Optional[dict] = None, tx_power: Optional[int] = None):
+               mfr_data: Optional[dict] = None, tx_power: Optional[int] = None) -> None:
         """Record a BLE advertisement observation."""
         mac = mac.upper()
         mfr_hash = ""

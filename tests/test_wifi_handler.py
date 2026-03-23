@@ -74,10 +74,7 @@ def _make_pkt(layers=None, addr1=None, addr2=None, addr3=None,
     dot11_mock.type = pkt_type
     dot11_mock.subtype = subtype
 
-    def getitem(key):
-        return dot11_mock
-
-    pkt.__getitem__ = getitem
+    pkt.__getitem__ = MagicMock(return_value=dot11_mock)
 
     return pkt
 
@@ -391,6 +388,455 @@ class TestIgnoreAuthorized(unittest.TestCase):
         self.assertTrue(get_ignore_authorized())
         set_ignore_authorized(False)
         self.assertFalse(get_ignore_authorized())
+
+
+@unittest.skipUnless(HAS_SCAPY, "scapy not installed")
+class TestHandleProbeResponse(unittest.TestCase):
+    """Test probe response handler — SSID de-cloaking, fingerprinting."""
+
+    def setUp(self):
+        with state.lock:
+            state.device_history.clear()
+            state.hidden_ssid_map.clear()
+            state.probe_response_tracker.clear()
+        while not state.alert_queue.empty():
+            state.alert_queue.get_nowait()
+
+    @patch("wifi_handler.extract_mac_fingerprint")
+    @patch("wifi_handler.cluster_mac")
+    @patch("wifi_handler.get_ssid", return_value="TestNetwork")
+    def test_probe_response_basic(self, mock_ssid, mock_cluster, mock_fp):
+        from wifi_handler import handle_probe_response
+
+        mock_fp_obj = MagicMock()
+        mock_fp_obj.supported_rates = [0x82, 0x84]
+        mock_fp.return_value = mock_fp_obj
+
+        pkt = _make_pkt(
+            layers={Dot11ProbeResp},
+            addr1="AA:BB:CC:DD:EE:FF",
+            addr3="AA:BB:CC:DD:EE:FF",
+            signal=-50
+        )
+
+        handle_probe_response(pkt)
+        # Should extract fingerprint and call cluster_mac
+        mock_fp.assert_called_once()
+        mock_cluster.assert_called_once()
+
+    @patch("wifi_handler.extract_mac_fingerprint")
+    @patch("wifi_handler.get_ssid", return_value="<HIDDEN>")
+    def test_probe_response_hidden_ssid(self, mock_ssid, mock_fp):
+        from wifi_handler import handle_probe_response
+
+        mock_fp_obj = MagicMock()
+        mock_fp_obj.supported_rates = []
+        mock_fp.return_value = mock_fp_obj
+
+        bssid = "AA:BB:CC:DD:EE:AA"
+        pkt = _make_pkt(
+            layers={Dot11ProbeResp},
+            addr1="11:22:33:44:55:66",
+            addr3=bssid,
+        )
+
+        handle_probe_response(pkt)
+        # Should still process even with hidden SSID
+        mock_fp.assert_called_once()
+
+    @patch("wifi_handler.get_ssid", return_value=None)
+    def test_probe_response_no_ssid(self, mock_ssid):
+        from wifi_handler import handle_probe_response
+
+        pkt = _make_pkt(
+            layers={Dot11ProbeResp},
+            addr1="AA:BB:CC:DD:EE:FF",
+            addr3="AA:BB:CC:DD:EE:FF",
+        )
+
+        # Should not crash on None SSID
+        handle_probe_response(pkt)
+
+    def test_probe_response_no_bssid(self):
+        from wifi_handler import handle_probe_response
+
+        pkt = _make_pkt(
+            layers={Dot11ProbeResp},
+            addr1="AA:BB:CC:DD:EE:FF",
+            addr3=None,  # Missing BSSID
+        )
+
+        # Should return early
+        handle_probe_response(pkt)
+
+
+@unittest.skipUnless(HAS_SCAPY, "scapy not installed")
+class TestHandleProbeRequest(unittest.TestCase):
+    """Test probe request handler — device tracking, detection."""
+
+    def setUp(self):
+        with state.lock:
+            state.device_history.clear()
+        while not state.signal_queue.empty():
+            state.signal_queue.get_nowait()
+
+    @patch("wifi_handler.get_gps", return_value={"lat": 37.0, "lon": -122.0})
+    @patch("wifi_handler.get_vendor", return_value="Apple")
+    @patch("wifi_handler._track_probe_device")
+    @patch("wifi_handler._run_probe_detections")
+    def test_probe_request_basic(self, mock_detect, mock_track, mock_vendor, mock_gps):
+        from wifi_handler import handle_probe_request
+
+        pkt = _make_pkt(
+            layers={Dot11ProbeReq},
+            addr2="AA:BB:CC:DD:EE:FF",
+            signal=-60
+        )
+
+        handle_probe_request(pkt)
+
+        # Should track device and run detections
+        mock_track.assert_called_once()
+        mock_detect.assert_called_once()
+
+        # Signal record should be queued
+        self.assertFalse(state.signal_queue.empty())
+        record = state.signal_queue.get_nowait()
+        self.assertEqual(record.anomaly_type, "PROBE_REQ")
+        self.assertEqual(record.signal_dbm, -60)
+
+    @patch("wifi_handler.get_gps", return_value={"lat": 0, "lon": 0})
+    def test_probe_request_no_client_mac(self, mock_gps):
+        from wifi_handler import handle_probe_request
+
+        pkt = _make_pkt(
+            layers={Dot11ProbeReq},
+            addr2=None,  # Missing client MAC
+        )
+
+        # Should return early without processing
+        handle_probe_request(pkt)
+        self.assertTrue(state.signal_queue.empty())
+
+
+@unittest.skipUnless(HAS_SCAPY, "scapy not installed")
+class TestHandleActionFrame(unittest.TestCase):
+    """Test action frame handler — mesh detection, P2P handling."""
+
+    def setUp(self):
+        with state.lock:
+            state.recent_alerts.clear()
+            state._alert_cooldowns.clear()
+        while not state.alert_queue.empty():
+            state.alert_queue.get_nowait()
+
+    @patch("wifi_handler._airsnitch_throttled", return_value=False)
+    @patch("wifi_handler.check_mesh_action_frame", return_value=None)
+    def test_action_frame_basic(self, mock_mesh, mock_throttle):
+        from wifi_handler import handle_action_frame
+
+        pkt = _make_pkt(
+            layers={Dot11},
+            addr1="AA:BB:CC:DD:EE:FF",
+            addr2="AA:BB:CC:DD:EE:01",
+            pkt_type=0,
+            subtype=13
+        )
+        pkt.load = b'\x0d'  # Category 13
+
+        handle_action_frame(pkt)
+        # Should attempt mesh check
+        mock_mesh.assert_called_once()
+
+    def test_action_frame_no_dot11(self):
+        from wifi_handler import handle_action_frame
+
+        pkt = MagicMock()
+        pkt.haslayer = MagicMock(return_value=False)
+
+        # Should return early
+        handle_action_frame(pkt)
+
+    def test_action_frame_wrong_subtype(self):
+        from wifi_handler import handle_action_frame
+
+        pkt = _make_pkt(
+            layers={Dot11},
+            addr1="AA:BB:CC:DD:EE:FF",
+            addr2="AA:BB:CC:DD:EE:01",
+            pkt_type=0,
+            subtype=11  # Not 13
+        )
+
+        # Should return early
+        handle_action_frame(pkt)
+
+    def test_action_frame_missing_addresses(self):
+        from wifi_handler import handle_action_frame
+
+        pkt = _make_pkt(
+            layers={Dot11},
+            addr1=None,  # Missing src
+            addr2="AA:BB:CC:DD:EE:01",
+            pkt_type=0,
+            subtype=13
+        )
+
+        # Should return early
+        handle_action_frame(pkt)
+
+
+@unittest.skipUnless(HAS_SCAPY, "scapy not installed")
+class TestHandleDataFrame(unittest.TestCase):
+    """Test data frame handler — gateway detection, device tracking."""
+
+    def setUp(self):
+        with state.lock:
+            state.device_history.clear()
+            state.unassociated_data_devices.clear()
+            state.data_only_devices.clear()
+            state.association_map.clear()
+
+    @patch("wifi_handler._resolve_data_frame_bssid")
+    @patch("wifi_handler._extract_ccmp_key_id", return_value=0)
+    @patch("wifi_handler.parse_radiotap_he", return_value=None)
+    @patch("wifi_handler.update_seq_tracker")
+    @patch("wifi_handler._track_data_device")
+    def test_data_frame_basic(self, mock_track, mock_seq, mock_he, mock_ccmp, mock_resolve):
+        from wifi_handler import handle_data_frame
+
+        mock_resolve.return_value = ("AA:BB:CC:DD:EE:FF", False, True, False, 0,
+                                     "11:22:33:44:55:66", "99:88:77:66:55:44", "AA:BB:CC:DD:EE:FF")
+
+        pkt = _make_pkt(
+            layers={Dot11},
+            addr1="99:88:77:66:55:44",
+            addr2="11:22:33:44:55:66",
+            addr3="AA:BB:CC:DD:EE:FF",
+        )
+
+        handle_data_frame(pkt)
+        mock_track.assert_called_once()
+
+    @patch("wifi_handler._resolve_data_frame_bssid")
+    def test_data_frame_no_bssid(self, mock_resolve):
+        from wifi_handler import handle_data_frame
+
+        # Return None BSSID (invalid frame)
+        mock_resolve.return_value = (None, False, False, False, 0, None, None, None)
+
+        pkt = _make_pkt(layers={Dot11})
+
+        # Should return early
+        handle_data_frame(pkt)
+
+    def test_data_frame_no_dot11(self):
+        from wifi_handler import handle_data_frame
+
+        pkt = MagicMock()
+        pkt.haslayer = MagicMock(return_value=False)
+
+        # Should return early
+        handle_data_frame(pkt)
+
+
+@unittest.skipUnless(HAS_SCAPY, "scapy not installed")
+class TestHandleAssociation(unittest.TestCase):
+    """Test association handler — client-AP mapping, SSID de-cloaking."""
+
+    def setUp(self):
+        with state.lock:
+            state.association_map.clear()
+            state.hidden_ssid_map.clear()
+            state.unassociated_data_devices.clear()
+
+    @patch("wifi_handler.extract_mac_fingerprint")
+    @patch("wifi_handler.cluster_mac")
+    @patch("wifi_handler.get_ssid", return_value="MyNetwork")
+    def test_assoc_req_tracking(self, mock_ssid, mock_cluster, mock_fp):
+        from wifi_handler import handle_association
+
+        mock_fp_obj = MagicMock()
+        mock_fp_obj.supported_rates = [0x82]
+        mock_fp.return_value = mock_fp_obj
+
+        client = "AA:BB:CC:DD:EE:FF"
+        ap = "11:22:33:44:55:66"
+
+        pkt = _make_pkt(
+            layers={Dot11},
+            addr1=ap,
+            addr2=client,
+            addr3=ap,
+            pkt_type=0,
+            subtype=0  # Assoc req
+        )
+
+        handle_association(pkt)
+        mock_fp.assert_called_once()
+
+    @patch("wifi_handler.extract_mac_fingerprint")
+    @patch("wifi_handler.cluster_mac")
+    @patch("wifi_handler.get_ssid", return_value="MyNetwork")
+    def test_assoc_resp_mapping(self, mock_ssid, mock_cluster, mock_fp):
+        from wifi_handler import handle_association
+
+        mock_fp_obj = MagicMock()
+        mock_fp_obj.supported_rates = []
+        mock_fp.return_value = mock_fp_obj
+
+        client = "AA:BB:CC:DD:EE:FF"
+        ap = "11:22:33:44:55:66"
+
+        pkt = _make_pkt(
+            layers={Dot11},
+            addr1=client,  # Swapped for response
+            addr2=ap,
+            addr3=ap,
+            pkt_type=0,
+            subtype=1  # Assoc resp
+        )
+
+        handle_association(pkt)
+
+        # Should map client to AP
+        with state.lock:
+            self.assertEqual(state.association_map.get(client), ap)
+
+    @patch("wifi_handler.get_ssid", return_value=None)
+    def test_assoc_no_ssid(self, mock_ssid):
+        from wifi_handler import handle_association
+
+        pkt = _make_pkt(
+            layers={Dot11},
+            addr1="11:22:33:44:55:66",
+            addr2="AA:BB:CC:DD:EE:FF",
+            addr3="11:22:33:44:55:66",
+            pkt_type=0,
+            subtype=0
+        )
+
+        # Should not crash without SSID
+        handle_association(pkt)
+
+    def test_assoc_invalid_subtype(self):
+        from wifi_handler import handle_association
+
+        pkt = _make_pkt(
+            layers={Dot11},
+            addr1="11:22:33:44:55:66",
+            addr2="AA:BB:CC:DD:EE:FF",
+            addr3="11:22:33:44:55:66",
+            pkt_type=0,
+            subtype=5  # Invalid subtype
+        )
+
+        # Should return early
+        handle_association(pkt)
+
+
+@unittest.skipUnless(HAS_SCAPY, "scapy not installed")
+class TestHandleAuth(unittest.TestCase):
+    """Test authentication frame handler — correlation engine integration."""
+
+    def setUp(self):
+        pass
+
+    @patch("wifi_handler.TransmitEvent")
+    def test_auth_frame_basic(self, mock_event):
+        from wifi_handler import handle_auth
+
+        pkt = _make_pkt(
+            layers={Dot11},
+            addr2="AA:BB:CC:DD:EE:FF",
+            addr3="11:22:33:44:55:66",
+            signal=-60
+        )
+
+        handle_auth(pkt)
+        # Should create TransmitEvent if correlation engine exists
+        # (may be None if not initialized)
+
+    def test_auth_no_dot11(self):
+        from wifi_handler import handle_auth
+
+        pkt = MagicMock()
+        pkt.haslayer = MagicMock(return_value=False)
+
+        # Should return early
+        handle_auth(pkt)
+
+    def test_auth_missing_addresses(self):
+        from wifi_handler import handle_auth
+
+        pkt = _make_pkt(
+            layers={Dot11},
+            addr2=None,  # Missing src
+            addr3="11:22:33:44:55:66",
+        )
+
+        # Should return early
+        handle_auth(pkt)
+
+
+@unittest.skipUnless(HAS_SCAPY, "scapy not installed")
+class TestHandleTriggerFrame(unittest.TestCase):
+    """Test trigger frame handler — WiFi 6 OFDMA tracking."""
+
+    def setUp(self):
+        pass
+
+    @patch("wifi_handler.parse_trigger_frame")
+    @patch("wifi_handler.track_trigger_patterns")
+    def test_trigger_frame_basic(self, mock_track, mock_parse):
+        from wifi_handler import handle_trigger_frame
+
+        mock_parse.return_value = {
+            "trigger_name": "BFRP",
+            "user_count": 3
+        }
+
+        pkt = _make_pkt(
+            layers={Dot11},
+            addr2="AA:BB:CC:DD:EE:FF",
+            pkt_type=1,
+            subtype=2
+        )
+
+        handle_trigger_frame(pkt)
+        mock_track.assert_called_once()
+
+    def test_trigger_frame_no_dot11(self):
+        from wifi_handler import handle_trigger_frame
+
+        pkt = MagicMock()
+        pkt.haslayer = MagicMock(return_value=False)
+
+        # Should return early
+        handle_trigger_frame(pkt)
+
+    @patch("wifi_handler.parse_trigger_frame", return_value=None)
+    def test_trigger_frame_parse_fails(self, mock_parse):
+        from wifi_handler import handle_trigger_frame
+
+        pkt = _make_pkt(
+            layers={Dot11},
+            addr2="AA:BB:CC:DD:EE:FF",
+        )
+
+        # Should return early if parse fails
+        handle_trigger_frame(pkt)
+
+    def test_trigger_frame_no_bssid(self):
+        from wifi_handler import handle_trigger_frame
+
+        pkt = _make_pkt(
+            layers={Dot11},
+            addr2=None,  # Missing TA (AP)
+        )
+
+        # Should return early
+        handle_trigger_frame(pkt)
 
 
 if __name__ == "__main__":

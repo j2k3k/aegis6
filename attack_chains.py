@@ -21,6 +21,8 @@ The engine maintains a sliding window of events per device/BSSID and checks
 for pattern matches.
 """
 
+from __future__ import annotations
+
 import logging
 import threading
 import time

@@ -18,6 +18,33 @@ logger = logging.getLogger("aegis6.state")
 
 class GlobalState:
     def __init__(self):
+        self._init_synchronization()
+        self._init_device_tracking()
+        self._init_queues()
+        self._init_correlation_and_chains()
+        self._init_engine_references()
+        self._init_sensor_state()
+        self._init_pcap_recording()
+        self._init_countermeasures_and_status()
+        self._init_user_preferences()
+        self._init_alert_system()
+        self._init_mac_fingerprinting()
+        self._init_ble_rpa()
+        self._init_association_tracking()
+        self._init_probe_tracking()
+        self._init_discovery_scan()
+        self._init_airsnitch_attack_detection()
+        self._init_mesh_tracking()
+        self._init_vendor_cluster_detection()
+        self._init_suspicion_tracking()
+        self._init_ap_tracking_and_learning()
+        self._init_detection_correlation()
+        self._init_mac_derandomization()
+        self._init_trigger_frames_and_beacon()
+        self._init_pmkid_tracking()
+        self._init_threat_tool_detection()
+
+    def _init_synchronization(self):
         # ── Thread locks ─────────────────────────────────────────
         # Primary lock — guards all shared dicts not covered by a domain lock.
         # See THREADING.md for lock hierarchy and acquisition rules.
@@ -31,6 +58,7 @@ class GlobalState:
         self.shutdown = threading.Event()
         self.start_time: float = time.time()
 
+    def _init_device_tracking(self):
         # ── Device tracking (in-memory) ──────────────────────────
         self.device_history: Dict[str, DeviceState] = {}
         self.hidden_ssid_map: Dict[str, str] = {}
@@ -47,6 +75,7 @@ class GlobalState:
         # ── Authorized devices (loaded from DB at init) ──────────
         self.authorized_devices: Set[str] = set()
 
+    def _init_queues(self):
         # ── Write queue — ALL DB writes go through this ──────────
         self.write_queue: Queue = Queue(maxsize=10000)
 
@@ -54,6 +83,7 @@ class GlobalState:
         self.signal_queue: Queue = Queue(maxsize=5000)
         self.alert_queue: Queue = Queue(maxsize=1000)
 
+    def _init_correlation_and_chains(self):
         # ── Correlation / chain detection ────────────────────────
         self.correlation_engine = None
         self.burst_detector = None
@@ -66,9 +96,27 @@ class GlobalState:
         self.p2p_sessions: Dict[Tuple[str, str], P2PSession] = {}
         self.p2p_graph: Dict[str, Set[str]] = defaultdict(set)
 
-        # ── Rules engine reference ───────────────────────────────
+    def _init_engine_references(self):
+        # ── Core engine references ───────────────────────────────
         self.rules_engine = None
+        self.identity_engine = None   # Initialized in main.py
+        self.behavioral_engine = None  # Initialized in main.py
+        self.alert_lifecycle = None  # Initialized in main.py
+        self.channel_scheduler = None  # Initialized in main.py
+        self.zone_engine = None  # Initialized in main.py
+        self.hunt_mode = None  # Initialized in main.py
+        self.cross_protocol_engine = None  # Initialized in main.py
+        self.attack_chain_engine = None  # Initialized in main.py
+        self.probe_intel_engine = None  # Initialized in main.py
+        self.ble_cluster_engine = None  # Initialized in main.py
 
+        # ── Future upgrade engines ────────────────────────────────
+        self.autoencoder_engine = None      # AutoencoderEngine instance
+        self.adversarial_detector = None    # AdversarialDetector instance
+        self.rsn_compare_engine = None      # RSNCompareEngine instance
+        self.deauth_baseline = None         # DeauthBaseline instance
+
+    def _init_sensor_state(self):
         # ── Sensor state ─────────────────────────────────────────
         self.current_channel: int = 1
         self.current_channel_6g: int = 0
@@ -83,12 +131,14 @@ class GlobalState:
         self.monitor_mode_6g_active: bool = False
         self.ble_active: bool = False
 
+    def _init_pcap_recording(self):
         # ── PCAP recording ───────────────────────────────────────
         self.pcap_writer = None
         self.pcap_active: bool = False
         self.pcap_file: Optional[str] = None
         self.pcap_start_time: float = 0.0
 
+    def _init_countermeasures_and_status(self):
         # ── Countermeasures ──────────────────────────────────────
         self.countermeasures_active: bool = False
         self.attack_sources: Set[str] = set()
@@ -102,6 +152,7 @@ class GlobalState:
         # ── Mission ──────────────────────────────────────────────
         self.active_mission = None
 
+    def _init_user_preferences(self):
         # ── OUI / SSID muting & custom device names ────────────────
         self.muted_ouis: Set[str] = set()
         self.muted_ssids: Set[str] = set()      # SSIDs to hide from dashboard
@@ -111,6 +162,11 @@ class GlobalState:
         # 17,280 = 24h at 5s intervals. Keeps ~24h of track data.
         self.gps_track: deque = deque(maxlen=20000)
 
+        # ── Operator / Auth ──────────────────────────────────────
+        self.operator_name: str = ""   # Set from UI or auth service
+        self.agent = None              # AegisAgent instance (None if disabled)
+
+    def _init_alert_system(self):
         # ── Recent alerts (in-memory ring for dashboard + risk scoring)
         # No manual trim needed — deque auto-evicts from the left.
         self.recent_alerts: deque = deque(maxlen=500)
@@ -121,32 +177,34 @@ class GlobalState:
         # ── Alert callbacks (registered at startup, e.g. notifications)
         self._alert_callbacks: List[Callable] = []
 
+    def _init_mac_fingerprinting(self):
         # ── MAC fingerprinting / clustering ──────────────────────
         self.mac_fingerprints: Dict[str, MACFingerprint] = {}
         self.mac_clusters: Dict[str, set] = defaultdict(set)
         self.bss_colors: Dict[int, set] = defaultdict(set)
 
+    def _init_ble_rpa(self):
         # ── BLE RPA Resolution ───────────────────────────────────
         self.btrpa_bridge = None  # Initialized in main.py via btrpa_bridge.BtrpaBridge
         self.rpa_resolve_log: deque = deque(maxlen=100)
 
-        # ── Operator / Auth ──────────────────────────────────────
-        self.operator_name: str = ""   # Set from UI or auth service
-        self.agent = None              # AegisAgent instance (None if disabled)
-
+    def _init_association_tracking(self):
         # ── Association tracking (#4) ────────────────────────────
         self.association_map: Dict[str, str] = {}          # client_mac → AP bssid
         self.unassociated_data_devices: Set[str] = set()   # data-frame-only devices
         self.data_only_devices: Dict[str, float] = {}      # bssid → first_seen timestamp
 
+    def _init_probe_tracking(self):
         # ── Shared probe SSID tracking (#7) ──────────────────────
         self.shared_probe_ssids: Dict[str, Set[str]] = defaultdict(set)  # ssid → {client_macs}
 
+    def _init_discovery_scan(self):
         # ── Discovery scan control (#5/#6) ───────────────────────
         self.discovery_scan_requested: bool = False
         self.last_discovery_scan: float = 0.0
         self.discovery_scan_interval: float = 300.0  # 5 min default
 
+    def _init_airsnitch_attack_detection(self):
         # ── AirSnitch attack detection state ─────────────────────
         # MAC → set of BSSIDs (for port stealing: same MAC on multiple BSSIDs)
         self.mac_bssid_map: Dict[str, Set[str]] = defaultdict(set)
@@ -166,11 +224,15 @@ class GlobalState:
         self.tods_burst_tracker: Dict[str, deque] = defaultdict(lambda: deque(maxlen=500))
         # Known gateway MACs (auto-detected from ARP or configured)
         self.known_gateways: Set[str] = set()
-        # Mesh beacon detection: BSSID → {"mesh_config": bool, "mesh_id": str}
+
+    def _init_mesh_tracking(self):
+        # ── Mesh beacon detection ────────────────────────────────
+        # BSSID → {"mesh_config": bool, "mesh_id": str}
         self.mesh_beacons: Dict[str, Dict] = {}
         # Mesh action frame tracking: src_mac → set of category IDs seen
         self.mesh_action_sources: Dict[str, Set[int]] = defaultdict(set)
 
+    def _init_vendor_cluster_detection(self):
         # ── Rogue mesh / vendor cluster detection ──────────────────
         # OUI prefix → {macs: set, first_seen: float, last_seen: float}
         self.vendor_cluster_tracker: Dict[str, Dict] = {}
@@ -189,6 +251,7 @@ class GlobalState:
         self.sustained_flow_tracker: Dict[Tuple[str, str], deque] = defaultdict(
             lambda: deque(maxlen=200))
 
+    def _init_suspicion_tracking(self):
         # ── Suspicion sticky bit (survives eviction) ────────────────
         # MAC → {score: float, reasons: set, first_flagged: float,
         #         last_flagged: float, near_miss_count: int}
@@ -204,6 +267,7 @@ class GlobalState:
         self.frame_size_tracker: Dict[str, deque] = defaultdict(
             lambda: deque(maxlen=500))
 
+    def _init_ap_tracking_and_learning(self):
         # ── Multi-channel new AP tracker ────────────────────────────
         # bssid → {channel, first_seen, is_hidden, he_capable}
         self.new_ap_tracker: Dict[str, Dict] = {}
@@ -213,41 +277,43 @@ class GlobalState:
         self.learning_start: float = 0.0
         self.learned_devices: Dict[str, Dict] = {}  # bssid → profile
 
+    def _init_detection_correlation(self):
         # ── Cross-detection correlation ─────────────────────────────
         # MAC → {detection_type → timestamp} for compounding signals
         self.detection_hits: Dict[str, Dict[str, float]] = defaultdict(dict)
 
-        # ── Device Identity Engine ─────────────────────────────────
-        self.identity_engine = None   # Initialized in main.py
+    def _init_mac_derandomization(self):
+        # ── MAC De-Randomization Pipeline ────────────────────────
+        # Device Identity Engine
         self.mac_to_identity: Dict[str, str] = {}  # mac → identity_id fast lookup
 
-        # ── Behavioral Signature Engine ────────────────────────────
-        self.behavioral_engine = None  # Initialized in main.py
+        # hash(IE fingerprint) → set of MACs sharing that fingerprint
+        self.ie_fingerprint_to_macs: Dict[int, set] = defaultdict(set)
+        # fp_hash → {last_mac, last_seq, last_time} for SN continuity
+        self.sn_continuity_candidates: Dict[int, dict] = {}
 
-        # ── Alert Lifecycle Manager ────────────────────────────────
-        self.alert_lifecycle = None  # Initialized in main.py
+    def _init_trigger_frames_and_beacon(self):
+        # ── Trigger Frame Stats ──────────────────────────────────
+        # bssid → list of trigger_info dicts for AP vendor fingerprinting
+        self.trigger_frame_stats: Dict[str, list] = defaultdict(list)
 
-        # ── Channel Scheduler (MAB) ────────────────────────────────
-        self.channel_scheduler = None  # Initialized in main.py
+        # ── Beacon Hash Baseline ─────────────────────────────────
+        # bssid → sha256 hex of ordered IE content
+        self.beacon_hash_baseline: Dict[str, str] = {}
 
-        # ── Zone Estimation Engine ─────────────────────────────────
-        self.zone_engine = None  # Initialized in main.py
+        # ── Clock Skew Fingerprinting ───────────────────────────
+        # bssid → deque of (recv_time, tsf_value) for TSF regression
+        self.tsf_tracker: Dict[str, deque] = defaultdict(lambda: deque(maxlen=500))
+        # bssid → {skew_ppm, r_squared, sample_count}
+        self.clock_skew_cache: Dict[str, dict] = {}
 
-        # ── Hunt Mode Engine ───────────────────────────────────────
-        self.hunt_mode = None  # Initialized in main.py
+    def _init_pmkid_tracking(self):
+        # ── PMKID Sweep Tracker (enhanced detection) ────────────
+        # source_mac → {bssid: deque of timestamps} for sweep pattern detection
+        self.pmkid_sweep_tracker: Dict[str, Dict[str, deque]] = defaultdict(
+            lambda: defaultdict(lambda: deque(maxlen=20)))
 
-        # ── Cross-Protocol WiFi×BLE Correlation ──────────────────
-        self.cross_protocol_engine = None  # Initialized in main.py
-
-        # ── Attack Chain Template Matching ────────────────────────
-        self.attack_chain_engine = None  # Initialized in main.py
-
-        # ── Probe Request Intelligence ────────────────────────────
-        self.probe_intel_engine = None  # Initialized in main.py
-
-        # ── BLE Identity Clustering ──────────────────────────────
-        self.ble_cluster_engine = None  # Initialized in main.py
-
+    def _init_threat_tool_detection(self):
         # ── Threat Tool Detection Tracking ─────────────────────────
         # src_mac → deque of (timestamp, target_mac) for deauth source tracking
         self.deauth_source_tracker: Dict[str, deque] = defaultdict(
@@ -255,25 +321,11 @@ class GlobalState:
         # bssid → set of SSIDs responded to in probe responses (karma indicator)
         self.probe_response_tracker: Dict[str, Set[str]] = defaultdict(set)
 
-        # ── Phase 1C: Clock Skew Fingerprinting ───────────────────
-        # bssid → deque of (recv_time, tsf_value) for TSF regression
-        self.tsf_tracker: Dict[str, deque] = defaultdict(lambda: deque(maxlen=500))
-        # bssid → {skew_ppm, r_squared, sample_count}
-        self.clock_skew_cache: Dict[str, dict] = {}
-
-        # ── Phase 2: MAC De-Randomization Pipeline ────────────────
-        # hash(IE fingerprint) → set of MACs sharing that fingerprint
-        self.ie_fingerprint_to_macs: Dict[int, set] = defaultdict(set)
-        # fp_hash → {last_mac, last_seq, last_time} for SN continuity
-        self.sn_continuity_candidates: Dict[int, dict] = {}
-
-        # ── Phase 3: Trigger Frame Stats ──────────────────────────
-        # bssid → list of trigger_info dicts for AP vendor fingerprinting
-        self.trigger_frame_stats: Dict[str, list] = defaultdict(list)
-
-        # ── Phase 4: Beacon Hash Baseline ─────────────────────────
-        # bssid → sha256 hex of ordered IE content
-        self.beacon_hash_baseline: Dict[str, str] = {}
+        # ── Future Upgrade Engines ──────────────────────────────
+        self.autoencoder_engine = None      # AutoencoderEngine instance
+        self.adversarial_detector = None    # AdversarialDetector instance
+        self.rsn_compare_engine = None      # RSNCompareEngine instance
+        self.deauth_baseline = None         # DeauthBaseline instance
 
     # ── Service status helper (thread-safe) ─────────────────────
 

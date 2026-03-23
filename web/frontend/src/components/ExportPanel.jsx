@@ -66,7 +66,7 @@ export function ExportPanel({ onClose }) {
     <div style={{
       position: 'fixed', inset: 0, zIndex: 9999,
       background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center',
-    }} onClick={onClose}>
+    }} onClick={onClose} role="dialog" aria-modal="true" aria-label="Export & Reports">
       <div className="w-full max-w-lg max-h-[80vh] overflow-auto rounded-lg"
            style={{ background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)' }}
            onClick={e => e.stopPropagation()}>
@@ -74,7 +74,7 @@ export function ExportPanel({ onClose }) {
         <div className="flex items-center justify-between px-4 py-3 border-b" style={{ borderColor: 'var(--aegis-border)' }}>
           <span className="text-sm font-bold" style={{ color: 'var(--aegis-text)' }}>↥ Export & Reports</span>
           <button onClick={onClose} className="px-2 py-0.5 rounded text-xs"
-                  style={{ color: 'var(--aegis-muted)', border: '1px solid var(--aegis-border)' }}>Close</button>
+                  style={{ color: 'var(--aegis-muted)', border: '1px solid var(--aegis-border)' }} aria-label="Close">Close</button>
         </div>
 
         <div className="p-4 space-y-4">

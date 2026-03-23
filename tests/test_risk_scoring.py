@@ -547,6 +547,10 @@ class TestScoreDevice(unittest.TestCase):
         mock_state.broadcast_reflection_tracker = {}
         mock_state.mesh_beacons = {}
         mock_state.mesh_action_sources = {}
+        mock_state.cross_protocol_engine = None
+        mock_state.pmkid_sweep_tracker = {}
+        mock_state.rsn_compare_engine = None
+        mock_state.adversarial_detector = None
 
         result = score_device("AA:BB:CC:DD:EE:FF")
         self.assertEqual(result["level"], "normal")
@@ -576,6 +580,10 @@ class TestScoreDevice(unittest.TestCase):
         mock_state.broadcast_reflection_tracker = {}
         mock_state.mesh_beacons = {}
         mock_state.mesh_action_sources = {}
+        mock_state.cross_protocol_engine = None
+        mock_state.pmkid_sweep_tracker = {}
+        mock_state.rsn_compare_engine = None
+        mock_state.adversarial_detector = None
 
         result = score_device("ROGUE")
         # 15 (new) + 15 (open) + 25 (6 SSIDs) + 30 (critical alert) = 85
@@ -608,6 +616,10 @@ class TestScoreDevice(unittest.TestCase):
         mock_state.broadcast_reflection_tracker = {}
         mock_state.mesh_beacons = {"ROGUE": {"mesh_id": "evil"}}
         mock_state.mesh_action_sources = {}
+        mock_state.cross_protocol_engine = None
+        mock_state.pmkid_sweep_tracker = {}
+        mock_state.rsn_compare_engine = None
+        mock_state.adversarial_detector = None
 
         result = score_device("ROGUE")
         self.assertLessEqual(result["score"], 100)
@@ -628,6 +640,10 @@ class TestScoreDevice(unittest.TestCase):
         mock_state.broadcast_reflection_tracker = {}
         mock_state.mesh_beacons = {}
         mock_state.mesh_action_sources = {}
+        mock_state.cross_protocol_engine = None
+        mock_state.pmkid_sweep_tracker = {}
+        mock_state.rsn_compare_engine = None
+        mock_state.adversarial_detector = None
 
         result = score_device("X")
         points = [f["points"] for f in result["factors"]]
@@ -707,6 +723,10 @@ class TestLevelClassification(unittest.TestCase):
         mock_state.broadcast_reflection_tracker = {}
         mock_state.mesh_beacons = {}
         mock_state.mesh_action_sources = {}
+        mock_state.cross_protocol_engine = None
+        mock_state.pmkid_sweep_tracker = {}
+        mock_state.rsn_compare_engine = None
+        mock_state.adversarial_detector = None
         return score_device("X")
 
     def test_normal_level(self):

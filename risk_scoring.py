@@ -11,6 +11,8 @@ Score ranges:
   80-100 : Critical — investigate immediately
 """
 
+from __future__ import annotations
+
 import math
 import time
 import logging
@@ -430,7 +432,10 @@ def _score_bandit_device(bssid: str, dev=None) -> Tuple[int, str]:
     # ── Flipper Zero ESP32 WiFi signatures ─────────────────────
     # ESP32 Marauder on Flipper uses Espressif OUIs
     ESPRESSIF_OUIS = {"24:0A:C4", "30:AE:A4", "24:62:AB", "A4:CF:12",
-                      "AC:67:B2", "CC:50:E3", "84:CC:A8", "10:52:1C"}
+                      "AC:67:B2", "CC:50:E3", "84:CC:A8", "10:52:1C",
+                      "7C:DF:A1", "D8:BF:C0", "F0:08:D1", "94:B9:7E",
+                      "E8:DB:84", "DC:54:75", "34:86:5D", "B4:E6:2D",
+                      "08:3A:F2", "3C:71:BF", "48:3F:DA", "EC:94:CB"}
     if oui in ESPRESSIF_OUIS:
         # ESP32 alone isn't conclusive, but combined with suspicious behavior...
         suspicious = 0
@@ -440,11 +445,96 @@ def _score_bandit_device(bssid: str, dev=None) -> Tuple[int, str]:
             suspicious += 3  # Open network from ESP32
         if not he:
             suspicious += 2  # ESP32 is not WiFi 6 capable
+        if frame_count and frame_count < 20:
+            suspicious += 2  # Low frame count = just appeared
         if suspicious >= 8:
             return suspicious, f"Possible Flipper/ESP32 attack device (OUI={oui})"
         elif suspicious >= 5:
             return suspicious, f"Suspicious ESP32 device ({oui})"
 
+    # ── Alpha Network / Alfa adapters (common pentesting hardware) ──
+    ALFA_OUIS = {"00:C0:CA", "F8:E4:3B"}
+    if oui in ALFA_OUIS:
+        suspicious = 5
+        if not he:
+            suspicious += 3
+        if security == "OPEN":
+            suspicious += 3
+        if suspicious >= 8:
+            return suspicious, f"Alfa Network adapter detected ({oui}) — common pentest hardware"
+
+    # ── TP-Link / Atheros monitor-mode adapters ──────────────────
+    # These are common in pentesting kits (TL-WN722N, AWUS036ACH)
+    ATHEROS_PENTEST_OUIS = {"EC:08:6B", "F8:1A:67"}
+    if oui in ATHEROS_PENTEST_OUIS and not obs_has_assoc(dev):
+        return 8, f"Atheros adapter in likely monitor mode ({oui})"
+
+    # ── HackRF / Software Defined Radio indicators ───────────────
+    # No WiFi OUI (SDR-generated frames have unusual MACs)
+    first_octet = 0
+    try:
+        first_octet = int(mac_upper.split(":")[0], 16)
+    except (ValueError, IndexError):
+        pass
+    if first_octet & 0x02 and not he:
+        # Locally-administered MAC + no WiFi 6 = possible SDR/injection
+        with state.lock:
+            no_probes = bssid not in state.probe_tracker or len(state.probe_tracker[bssid]) == 0
+        if no_probes and len(ssids) <= 1:
+            return 5, "Locally-administered MAC with no probes — possible SDR injection"
+
+    return 0, ""
+
+
+def obs_has_assoc(dev) -> bool:
+    """Helper: check if device has any association activity."""
+    with state.lock:
+        return dev.bssid in state.association_map.values() if hasattr(dev, 'bssid') else False
+
+
+def _score_adversarial(bssid: str, dev=None) -> Tuple[int, str]:
+    """Score based on adversarial presence detection engine."""
+    if not state.adversarial_detector:
+        return 0, ""
+    detections = state.adversarial_detector.get_detections()
+    for d in detections:
+        if d.get("mac") == bssid:
+            score = min(20, d.get("score", 0) // 4)
+            top_ind = d.get("indicators", [{}])[0].get("name", "unknown")
+            return score, f"Adversarial monitoring indicators (top: {top_ind})"
+    return 0, ""
+
+
+def _score_rsn_changes(bssid: str, dev=None) -> Tuple[int, str]:
+    """Score based on RSN IE changes (evil twin / downgrade detection)."""
+    if not state.rsn_compare_engine:
+        return 0, ""
+    changes = state.rsn_compare_engine.get_changes(bssid)
+    if not changes:
+        return 0, ""
+    latest = changes[-1]
+    if latest.get("is_downgrade"):
+        return 20, "RSN security downgrade detected — possible evil twin"
+    if latest.get("similarity", 1.0) < 0.7:
+        return 12, f"RSN fingerprint changed significantly (sim={latest['similarity']:.2f})"
+    if latest.get("similarity", 1.0) < 0.9:
+        return 5, "Minor RSN fingerprint change detected"
+    return 0, ""
+
+
+def _score_pmkid_sweep(bssid: str) -> Tuple[int, str]:
+    """Score if this BSSID is targeted in a PMKID harvesting sweep."""
+    with state.lock:
+        for src_mac, targets in state.pmkid_sweep_tracker.items():
+            if bssid.upper() in targets:
+                recent = [t for t in targets[bssid.upper()] if time.time() - t < 120]
+                if len(recent) >= 2:
+                    total_targets = sum(
+                        1 for t_bssid, ts in targets.items()
+                        if any(time.time() - t < 120 for t in ts)
+                    )
+                    if total_targets >= 3:
+                        return 15, f"Target of PMKID sweep ({src_mac[:8]}… hitting {total_targets} BSSIDs)"
     return 0, ""
 
 
@@ -456,6 +546,8 @@ SCORE_FUNCTIONS = [
     _score_ssid_count,
     _score_beacon_jitter,
     _score_bandit_device,
+    _score_adversarial,
+    _score_rsn_changes,
 ]
 
 SCORE_FUNCTIONS_NO_DEV = [
@@ -469,10 +561,11 @@ SCORE_FUNCTIONS_NO_DEV = [
     _score_mesh_detection,
     _score_temporal_entropy,
     _score_cross_protocol,
+    _score_pmkid_sweep,
 ]
 
 
-def score_device(bssid: str) -> Dict:
+def score_device(bssid: str) -> Dict[str, any]:
     """
     Calculate composite risk score for a device.
     Returns dict with score, level, and itemized breakdown.

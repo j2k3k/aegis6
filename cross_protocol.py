@@ -16,6 +16,8 @@ This module is unique to Aegis-6: no open-source WIDS monitors both WiFi and
 BLE simultaneously with cross-protocol correlation.
 """
 
+from __future__ import annotations
+
 import logging
 import threading
 import time

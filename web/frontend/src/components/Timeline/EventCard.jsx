@@ -133,6 +133,18 @@ export function EventCard({ event }) {
         if (ssid) { toggleMuteSsid(ssid); showToast(`Muted ${ssid}`) }
         else showToast('No SSID to mute', 'warning')
       }},
+      { label: 'Resolve Alert', icon: '✓', onClick: async () => {
+        try {
+          const id = event.alert_id || event.id
+          if (!id) { showToast('No alert ID', 'warning'); return }
+          const res = await fetch(`/api/alerts/live/${id}/resolve`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ resolution: 'operator_resolved' }),
+          })
+          if (res.ok) showToast('Alert resolved')
+          else showToast('Could not resolve', 'warning')
+        } catch { showToast('Failed to resolve', 'error') }
+      }},
       { label: 'Copy MAC', icon: '⎘', onClick: () => { navigator.clipboard?.writeText(bssid); showToast('MAC copied') }, disabled: !bssid },
     ]
   }, [event, selectDevice, setSelectedMacFilter, toggleAuthorize, toggleMuteSsid])

@@ -75,7 +75,7 @@ def reset_mock_state(state):
     while not state.alert_queue.empty():
         try:
             state.alert_queue.get_nowait()
-        except:
+        except Exception:
             break
 
     state.recent_alerts.clear()

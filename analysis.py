@@ -6,6 +6,8 @@ burst timing, unassociated data frames) rather than payload entropy,
 which is useless on encrypted networks.
 """
 
+from __future__ import annotations
+
 import math
 import time
 import struct
@@ -44,7 +46,7 @@ CHANNELS_2G = list(range(1, 14))
 ALL_CHANNELS = CHANNELS_2G + CHANNELS_5GHZ + CHANNELS_6GHZ
 
 
-def get_discovery_channels(band: str = "all") -> list:
+def get_discovery_channels(band: str = "all") -> List[int]:
     """Return channel list for a discovery sweep."""
     if band == "6ghz":
         return CHANNELS_6GHZ
@@ -99,7 +101,7 @@ def estimate_distance_ft(signal_dbm: int, freq_mhz: int = 2437) -> Optional[floa
         return None
 
 
-def serialize_device(bssid: str, dev, now: float, authorized_set: set) -> dict:
+def serialize_device(bssid: str, dev, now: float, authorized_set: set) -> Dict[str, any]:
     """Build a device dict from a DeviceState for API/SSE output.
 
     Provides a single source of truth so routes.py and events.py
@@ -171,7 +173,7 @@ def parse_he_capabilities(pkt) -> bool:
     return False
 
 
-def parse_he_operation(pkt) -> dict:
+def parse_he_operation(pkt) -> Dict[str, any]:
     """Parse HE Operation IE (Extension 36). Returns empty dict if not found."""
     elt = pkt.getlayer(Dot11Elt, ID=255)
     while elt:
@@ -466,7 +468,7 @@ def check_deauth_flood(bssid: str, timestamp: float) -> bool:
         return len(recent) >= threshold
 
 
-def get_deauth_statistics(bssid: str) -> dict:
+def get_deauth_statistics(bssid: str) -> Dict[str, any]:
     """
     Enhanced deauth statistics with sliding windows and trend analysis.
 
@@ -548,7 +550,7 @@ _SEQ_ANOMALY_WINDOW = 120  # seconds — only count anomalies within this window
 
 
 def update_seq_tracker(src_mac: str, seq: int, rssi: int,
-                       timestamp: float) -> dict:
+                       timestamp: float) -> Dict[str, any]:
     """
     Centralized SN/RSSI tracker update. Called ONCE per frame before
     any detector that reads the tracker. Returns the tracker dict

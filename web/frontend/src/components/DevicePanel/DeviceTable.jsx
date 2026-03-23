@@ -119,6 +119,14 @@ export function DeviceTable() {
         onClick: () => { selectDevice(device.bssid); setSelectedMacFilter(device.bssid) },
       },
       {
+        label: 'Hunt Mode',
+        icon: '⊕',
+        onClick: () => {
+          const event = new CustomEvent('aegis-hunt-open', { detail: { mac: device.bssid } })
+          window.dispatchEvent(event)
+        },
+      },
+      {
         label: 'Filter Events by MAC',
         icon: '⊳',
         onClick: () => setSelectedMacFilter(device.bssid),
@@ -146,6 +154,20 @@ export function DeviceTable() {
         label: 'Mute OUI',
         icon: 'Ø',
         onClick: () => handleMuteOui(device.bssid),
+      },
+      {
+        label: 'Set Name',
+        icon: '✎',
+        onClick: () => {
+          const name = window.prompt('Enter display name for device:', device.ssid || '')
+          if (name !== null) {
+            fetch('/api/devices/name', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ bssid: device.bssid, name: name.trim() }),
+            }).then(r => { if (r.ok) showToast('Device named') }).catch(() => showToast('Failed', 'error'))
+          }
+        },
       },
       { divider: true },
       {

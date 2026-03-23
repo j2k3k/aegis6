@@ -19,6 +19,8 @@ export function HuntOverlay({ onClose, initialMac }) {
   const [audioOn, setAudioOn] = useState(true)
   const [bearingAngle, setBearingAngle] = useState(0)
   const rssiHistory = useRef([])
+  const geigerRef = useRef(null)
+  const audioCtxRef = useRef(null)
   const selectDevice = useDeviceStore(s => s.selectDevice)
 
   // Consume hunt telemetry from global SSE (no duplicate EventSource)
@@ -30,6 +32,47 @@ export function HuntOverlay({ onClose, initialMac }) {
       rssiHistory.current = [...rssiHistory.current.slice(-99), telemetry.filtered_rssi]
     }
   }, [telemetry])
+
+  // Geiger-counter audio: tick rate proportional to signal strength
+  useEffect(() => {
+    if (!audioOn || !telemetry || telemetry.state === 'idle') {
+      if (geigerRef.current) { clearInterval(geigerRef.current); geigerRef.current = null }
+      return
+    }
+    const rssi = telemetry?.filtered_rssi ?? -100
+    const clamped = Math.max(-100, Math.min(-20, rssi))
+    const interval = 2000 - ((clamped + 100) / 80) * 1950
+    if (geigerRef.current) clearInterval(geigerRef.current)
+    geigerRef.current = setInterval(() => {
+      try {
+        if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
+          audioCtxRef.current = new (window.AudioContext || window.webkitAudioContext)()
+        }
+        const ctx = audioCtxRef.current
+        if (ctx.state === 'suspended') ctx.resume()
+        const osc = ctx.createOscillator()
+        const gain = ctx.createGain()
+        osc.connect(gain)
+        gain.connect(ctx.destination)
+        osc.type = 'square'
+        osc.frequency.setValueAtTime(1200 + Math.random() * 400, ctx.currentTime)
+        gain.gain.setValueAtTime(0.04, ctx.currentTime)
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.03)
+        osc.start(ctx.currentTime)
+        osc.stop(ctx.currentTime + 0.03)
+      } catch {}
+    }, interval)
+    return () => {
+      if (geigerRef.current) { clearInterval(geigerRef.current); geigerRef.current = null }
+    }
+  }, [audioOn, telemetry?.filtered_rssi, telemetry?.state])
+
+  // Cleanup audio context on unmount
+  useEffect(() => {
+    return () => {
+      try { audioCtxRef.current?.close() } catch {}
+    }
+  }, [])
 
   // Escape to close
   useEffect(() => {

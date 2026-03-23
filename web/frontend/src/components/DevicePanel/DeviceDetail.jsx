@@ -3,9 +3,9 @@ import { AreaChart, Area, BarChart, Bar, ResponsiveContainer, Tooltip, XAxis } f
 import { useState } from 'react'
 
 const BANDIT_META = {
-  pwnagotchi: { label: 'PWNAGOTCHI', color: '#a855f7' },
-  wifi_pineapple: { label: 'PINEAPPLE', color: '#f97316' },
-  flipper_zero: { label: 'FLIPPER', color: '#06b6d4' },
+  pwnagotchi: { label: 'PWNAGOTCHI', color: 'var(--aegis-purple)' },
+  wifi_pineapple: { label: 'PINEAPPLE', color: 'var(--aegis-risk-med-high)' },
+  flipper_zero: { label: 'FLIPPER', color: 'var(--aegis-cyan)' },
 }
 
 export function DeviceDetail() {

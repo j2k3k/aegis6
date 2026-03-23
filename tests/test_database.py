@@ -163,10 +163,9 @@ class TestDatabase(unittest.TestCase):
         writer_thread = threading.Thread(target=db_batch_writer, daemon=True)
         writer_thread.start()
 
-        # Let it process (longer to ensure write flushes)
-        # Use event wait instead of sleep to avoid test slowness
+        # Give writer time to process the queue item
         event = threading.Event()
-        event.wait(timeout=0.05)  # Brief yield in tests
+        event.wait(timeout=1.0)
 
         # Signal shutdown
         state.shutdown.set()
@@ -243,10 +242,10 @@ class TestDatabase(unittest.TestCase):
         # Insert old signal record (manually into DB with fresh connection)
         con = duckdb.connect(CONFIG["db_path"])
         con.execute(
-            "INSERT INTO signals VALUES (now() - interval '25 hours', 'AA:BB:CC:DD:EE:FF', 'Test', 'Vendor', -50, 10.0, 5.0, 0.5, 'TEST', NULL, NULL, 1, 2400, 'Beacon', false, 'OPEN', 'WIFI')"
+            "INSERT INTO signals VALUES (now() - interval '25 hours', 'AA:BB:CC:DD:EE:FF', 'Test', 'Vendor', -50, 10.0, 5.0, 0.5, 'TEST', NULL, NULL, 1, 2400, 'Beacon', false, 'OPEN', 'WIFI', false, false)"
         )
         con.execute(
-            "INSERT INTO signals VALUES (now(), 'BB:BB:CC:DD:EE:FF', 'Test2', 'Vendor2', -60, 15.0, 3.0, 0.3, 'TEST', NULL, NULL, 6, 2437, 'Beacon', false, 'OPEN', 'WIFI')"
+            "INSERT INTO signals VALUES (now(), 'BB:BB:CC:DD:EE:FF', 'Test2', 'Vendor2', -60, 15.0, 3.0, 0.3, 'TEST', NULL, NULL, 6, 2437, 'Beacon', false, 'OPEN', 'WIFI', false, false)"
         )
         con.close()
 

@@ -7,7 +7,38 @@
  * Dependencies (CDN): React, ReactDOM, D3, Recharts
  * Mount: <div id="mesh-viz-root"></div>
  */
-import { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo, Component } from "react";
+
+// ── Error Boundary ────────────────────────────────────────────
+class ErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, error: null };
+  }
+  static getDerivedStateFromError(error) {
+    return { hasError: true, error };
+  }
+  componentDidCatch(error, info) {
+    // Error handling - state updated via getDerivedStateFromError
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="bg-red-900/50 border border-red-700 rounded p-4 text-red-200 text-sm">
+          <p className="font-bold mb-1">Panel crashed</p>
+          <p>{this.state.error?.message || "Unknown error"}</p>
+          <button
+            onClick={() => this.setState({ hasError: false, error: null })}
+            className="mt-2 px-3 py-1 bg-red-800 hover:bg-red-700 rounded text-xs"
+          >
+            Retry
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 import * as d3 from "d3";
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip,
@@ -97,16 +128,18 @@ export default function MeshVizDashboard() {
       )}
       <TabBar tabs={TABS} active={tab} onChange={setTab} />
       <div className="mt-4">
-        {tab === "topology" && <TopologyPanel data={topology} />}
-        {tab === "timeline" && <TimelinePanel data={timeline} />}
-        {tab === "scores" && <ScoringPanel data={scores} />}
+        <ErrorBoundary>
+          {tab === "topology" && <TopologyPanel data={topology} />}
+          {tab === "timeline" && <TimelinePanel data={timeline} />}
+          {tab === "scores" && <ScoringPanel data={scores} />}
+        </ErrorBoundary>
       </div>
     </div>
   );
 }
 
 // ── Header ─────────────────────────────────────────────────────
-function Header({ paused, onTogglePause }) {
+const Header = React.memo(function Header({ paused, onTogglePause }) {
   return (
     <div className="flex items-center justify-between mb-4">
       <div>
@@ -129,10 +162,10 @@ function Header({ paused, onTogglePause }) {
       </button>
     </div>
   );
-}
+});
 
 // ── Tab Bar ────────────────────────────────────────────────────
-function TabBar({ tabs, active, onChange }) {
+const TabBar = React.memo(function TabBar({ tabs, active, onChange }) {
   return (
     <div className="flex gap-1 border-b border-gray-800">
       {tabs.map((t) => (
@@ -150,7 +183,7 @@ function TabBar({ tabs, active, onChange }) {
       ))}
     </div>
   );
-}
+});
 
 // ── Topology Panel (D3 Force Graph) ────────────────────────────
 function TopologyPanel({ data }) {
@@ -302,7 +335,7 @@ function TopologyPanel({ data }) {
   );
 }
 
-function Legend2() {
+const Legend2 = React.memo(function Legend2() {
   return (
     <div className="absolute bottom-2 left-2 bg-gray-900 bg-opacity-90 rounded p-2 text-xs space-y-1">
       {Object.entries(EDGE_COLORS).map(([type, color]) => (
@@ -325,7 +358,7 @@ function Legend2() {
       </div>
     </div>
   );
-}
+});
 
 function NodeDetail({ node, onClose }) {
   return (
@@ -610,7 +643,7 @@ function DeviceScoreCard({ device, expanded, onToggle }) {
 }
 
 // ── Shared Components ──────────────────────────────────────────
-function LoadingState() {
+const LoadingState = React.memo(function LoadingState() {
   return (
     <div className="flex items-center justify-center h-64 text-gray-500">
       <div className="text-center">
@@ -619,9 +652,9 @@ function LoadingState() {
       </div>
     </div>
   );
-}
+});
 
-function EmptyState({ message }) {
+const EmptyState = React.memo(function EmptyState({ message }) {
   return (
     <div className="flex items-center justify-center h-64 text-gray-500">
       <div className="text-center">
@@ -630,4 +663,4 @@ function EmptyState({ message }) {
       </div>
     </div>
   );
-}
+});

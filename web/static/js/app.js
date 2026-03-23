@@ -33,12 +33,12 @@ function connectSSE() {
 
   es.onopen = () => {
     setDot("ws-dot", true);
-    console.log("[Aegis-6] SSE connected");
+    // SSE connected
   };
 
   es.onerror = () => {
     setDot("ws-dot", false);
-    console.log("[Aegis-6] SSE error — reconnecting...");
+    // SSE error — will auto-reconnect
   };
 
   // ── System Status ──
@@ -845,7 +845,7 @@ function renderNotes() {
 // ═══════════════════════════════════════════════════════════
 function renderAgentFindings(findings) {
   // Placeholder — render into agent panel when frontend is built
-  console.log("[Aegis-6] Agent findings:", findings.length);
+  // Agent findings received (placeholder for future UI)
 }
 
 // ═══════════════════════════════════════════════════════════

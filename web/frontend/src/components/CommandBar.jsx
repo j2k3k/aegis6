@@ -3,7 +3,7 @@ import { useSystemStore } from '../stores/systemStore'
 import { useDeviceStore } from '../stores/deviceStore'
 import { useEventStore } from '../stores/eventStore'
 
-export function CommandBar({ onHunt, onBaseline, onExport, soundEnabled, onToggleSound }) {
+export function CommandBar({ onHunt, onBaseline, onExport, onMission, soundEnabled, onToggleSound }) {
   const connected = useSystemStore(s => s.connected)
   const status = useSystemStore(s => s.status)
   const toggleSystemTray = useSystemStore(s => s.toggleSystemTray)
@@ -204,6 +204,14 @@ export function CommandBar({ onHunt, onBaseline, onExport, soundEnabled, onToggl
               style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-muted)' }}
               title="Export & Reports">
         ↥
+      </button>
+
+      {/* Mission Profiles */}
+      <button onClick={onMission}
+              className="px-2 py-1 text-xs rounded border shrink-0"
+              style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-muted)' }}
+              title="Mission Profiles (save/load configs)">
+        ▣
       </button>
 
       {/* Sound toggle */}

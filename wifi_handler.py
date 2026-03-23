@@ -8,7 +8,6 @@ import time
 import logging
 import threading
 import subprocess
-import numpy as np
 import scapy.all as scapy
 from scapy.layers.dot11 import (
     Dot11, Dot11Beacon, Dot11ProbeReq, Dot11ProbeResp,
@@ -33,7 +32,7 @@ from models import SignalRecord, AlertRecord, DeviceState, TransmitEvent
 from oui import get_vendor
 from gps_handler import get_gps
 from analysis import (
-    get_frequency_from_channel, calculate_distance, calculate_entropy,
+    get_frequency_from_channel, calculate_distance,
     parse_security, parse_he_capabilities, parse_twt_info, parse_he_operation,
     get_ssid, analyze_timing, check_deauth_flood, track_bss_color,
     extract_mac_fingerprint, cluster_mac, check_exfil_pattern,
@@ -52,17 +51,16 @@ from analysis import (
     track_sustained_flow, check_sustained_flow,
     # Advanced mesh detection features
     check_ie_fingerprint_mesh, track_new_ap, check_multi_channel_mesh,
-    track_frame_size, check_frame_size_bimodal,
+    track_frame_size,
     check_slow_burn, record_detection_hit, check_cross_detection,
     learn_device,
     # Phase 1: WiFi 6 fingerprinting + clock skew
     parse_he_capabilities_full, parse_radiotap_he,
-    record_tsf, compute_clock_skew, compare_clock_skew,
+    record_tsf,
     # Phase 2: MAC de-randomization
     ie_fingerprint_hash, check_sn_continuity, is_mac_randomized, extract_wps_uuid,
     # Phase 3: Trigger frames + covert channels
     parse_trigger_frame, track_trigger_patterns,
-    check_beacon_timing_anomaly, check_duration_nav_anomaly, check_sn_gap_pattern,
     # Phase 4: Beacon hash + RSN deep parse
     beacon_element_hash, parse_rsn_details,
     # Channel tables for PSC scanning
@@ -81,8 +79,8 @@ IGNORE_AUTHORIZED = False
 
 # ── AirSnitch alert throttling ────────────────────────────────────
 # Prevents alert flooding: one alert per (detector, MAC) per cooldown period.
-_AIRSNITCH_ALERT_COOLDOWN = 30  # seconds
-_AIRSNITCH_ALERT_MAX_SIZE = 1000
+_AIRSNITCH_ALERT_COOLDOWN = CONFIG.get("airsnitch_alert_cooldown", 30)
+_AIRSNITCH_ALERT_MAX_SIZE = CONFIG.get("airsnitch_cache_max_size", 1000)
 _airsnitch_last_alert: dict = {}  # (detector_name, mac) → timestamp
 _airsnitch_lock = threading.Lock()
 
@@ -123,18 +121,14 @@ def prune_airsnitch_throttle_cache(now: float = None):
 
 # ── Beacon Handler ────────────────────────────────────────────────
 
-def handle_beacon(pkt):
-    global IGNORE_AUTHORIZED
+def _extract_beacon_metadata(pkt):
+    """Extract metadata from beacon packet.
 
+    Returns dict with: bssid, ssid, security, he_capable, signal_dbm, channel,
+    frequency, dist_ft, twt_info, he_op, he_fp, rt_he, tsf, b_hash, rsn_details,
+    timestamp.
+    """
     bssid = pkt.addr3
-    if not bssid or bssid == "ff:ff:ff:ff:ff:ff":
-        return
-
-    if IGNORE_AUTHORIZED:
-        with state.lock:
-            if bssid in state.authorized_devices:
-                return
-
     timestamp = float(pkt.time)
     ssid = get_ssid(pkt)
     security = parse_security(pkt)
@@ -166,7 +160,55 @@ def handle_beacon(pkt):
     # Phase 4B: RSN deep comparison
     rsn_details = parse_rsn_details(pkt)
 
-    # ── Full device state update on EVERY beacon ──────────────────
+    # Feed RSN IE bytes into deep comparison engine
+    if state.rsn_compare_engine:
+        try:
+            rsn_elt = pkt.getlayer(Dot11Elt, ID=48)
+            if rsn_elt and hasattr(rsn_elt, 'info') and rsn_elt.info:
+                state.rsn_compare_engine.record_rsn(bssid, bytes(rsn_elt.info))
+        except Exception:
+            pass
+
+    return {
+        "bssid": bssid,
+        "timestamp": timestamp,
+        "ssid": ssid,
+        "security": security,
+        "he_capable": he_capable,
+        "signal_dbm": signal_dbm,
+        "channel": channel,
+        "frequency": frequency,
+        "dist_ft": dist_ft,
+        "twt_info": twt_info,
+        "he_op": he_op,
+        "he_fp": he_fp,
+        "rt_he": rt_he,
+        "tsf": tsf_value if tsf_value is not None else 0,
+        "b_hash": b_hash,
+        "rsn_details": rsn_details,
+    }
+
+
+def _update_device_state(bssid, meta, timestamp):
+    """Update device state from beacon metadata.
+
+    Args:
+        bssid: MAC address
+        meta: dict from _extract_beacon_metadata
+        timestamp: float timestamp
+
+    Returns:
+        (is_new, vendor) tuple
+    """
+    ssid = meta["ssid"]
+    signal_dbm = meta["signal_dbm"]
+    channel = meta["channel"]
+    security = meta["security"]
+    he_capable = meta["he_capable"]
+    twt_info = meta["twt_info"]
+    he_op = meta["he_op"]
+    he_fp = meta["he_fp"]
+
     is_new = False
     with state.lock:
         if bssid in state.device_history:
@@ -232,6 +274,89 @@ def handle_beacon(pkt):
 
         # Grab cached vendor for use outside lock
         vendor = dev.vendor or ""
+
+    return is_new, vendor
+
+
+def _evaluate_beacon_rules(bssid, meta, timestamp):
+    """Evaluate rules engine and execute countermeasures.
+
+    Returns list of triggered rules.
+    """
+    ssid = meta["ssid"]
+    security = meta["security"]
+    he_capable = meta["he_capable"]
+    signal_dbm = meta["signal_dbm"]
+    channel = meta["channel"]
+    b_hash = meta["b_hash"]
+    rsn_details = meta["rsn_details"]
+    he_fp = meta["he_fp"]
+
+    vendor = None
+    with state.lock:
+        dev = state.device_history.get(bssid)
+        if dev:
+            vendor = dev.vendor or ""
+
+    # ── Rules engine evaluation (sole alert path now) ─────────────
+    triggered = []
+    if state.rules_engine:
+        ctx = {
+            "ssid": ssid,
+            "security": security,
+            "vendor": vendor,
+            "device_type": "WIFI",
+            "he_capable": he_capable,
+            "signal_dbm": signal_dbm,
+            "channel": channel,
+            "beacon_hash": b_hash,         # Phase 4A
+            "rsn_details": rsn_details,    # Phase 4B
+            "he_fingerprint": he_fp,       # Phase 1A
+        }
+        triggered = state.rules_engine.evaluate_device(bssid, ctx)
+
+        # Countermeasures for critical detections
+        for t in triggered:
+            if t["severity"] in ("CRITICAL", "HIGH"):
+                rule_id = t.get("rule_id", "")
+                if "EVIL_TWIN" in rule_id or "KARMA" in rule_id:
+                    execute_countermeasure(bssid, rule_id)
+
+    # Update last_anomaly if rules fired
+    if triggered:
+        with state.lock:
+            d = state.device_history.get(bssid)
+            if d:
+                d.last_anomaly = triggered[0]["rule_id"]
+
+    return triggered
+
+
+def handle_beacon(pkt):
+    global IGNORE_AUTHORIZED
+
+    bssid = pkt.addr3
+    if not bssid or bssid == "ff:ff:ff:ff:ff:ff":
+        return
+
+    if IGNORE_AUTHORIZED:
+        with state.lock:
+            if bssid in state.authorized_devices:
+                return
+
+    # Extract all metadata from beacon
+    meta = _extract_beacon_metadata(pkt)
+    timestamp = meta["timestamp"]
+    bssid = meta["bssid"]
+    ssid = meta["ssid"]
+    signal_dbm = meta["signal_dbm"]
+    channel = meta["channel"]
+    frequency = meta["frequency"]
+    dist_ft = meta["dist_ft"]
+    he_op = meta["he_op"]
+
+    # Update device state and get vendor
+    is_new, vendor = _update_device_state(bssid, meta, timestamp)
 
     # Track BSS color
     if he_op.get("bss_color") is not None:
@@ -303,7 +428,7 @@ def handle_beacon(pkt):
 
     # Track for multi-channel detection
     is_hidden_ssid = ssid in ("", "<HIDDEN>")
-    track_new_ap(bssid, channel, timestamp, is_hidden_ssid, he_capable)
+    track_new_ap(bssid, channel, timestamp, is_hidden_ssid, meta["he_capable"])
 
     # IE fingerprint mesh cluster
     fp_result = check_ie_fingerprint_mesh(bssid, timestamp)
@@ -384,7 +509,7 @@ def handle_beacon(pkt):
             logger.error(f"Failed to update zone for BSSID {bssid}: {e}")
 
     # Baseline learning mode: record device during learning phase
-    learn_device(bssid, ssid, vendor, security, he_capable, channel, timestamp)
+    learn_device(bssid, ssid, vendor, meta["security"], meta["he_capable"], channel, timestamp)
 
     # Timing analysis (needed for jitter value in SignalRecord)
     jitter, timing_anomaly = analyze_timing(bssid, timestamp)
@@ -414,7 +539,7 @@ def handle_beacon(pkt):
         signal_dbm=signal_dbm, dist_ft=dist_ft, jitter_ms=jitter,
         entropy=0.0, anomaly_type=anomaly, lat=gps.get('lat'), lon=gps.get('lon'),
         channel=channel, frequency=frequency, frame_type="BEACON",
-        he_capable=he_capable, security=security, device_type="WIFI",
+        he_capable=meta["he_capable"], security=meta["security"], device_type="WIFI",
     )
     state.signal_queue.put(record)
 
@@ -425,6 +550,15 @@ def handle_beacon(pkt):
                 bssid, timestamp, signal_dbm, vendor or "")
         except Exception as e:
             logger.debug(f"Cross-protocol record_wifi error: {e}")
+
+    # ── Adversarial detection: record beacon ──────────────────────
+    if state.adversarial_detector:
+        try:
+            state.adversarial_detector.record_frame(
+                bssid, channel, 'beacon', rssi=signal_dbm,
+                has_association=True, timestamp=timestamp)
+        except Exception:
+            pass
 
     # ── Attack chain: new AP event ────────────────────────────
     if state.attack_chain_engine and is_new:
@@ -451,56 +585,50 @@ def handle_beacon(pkt):
         except Exception as e:
             logger.debug(f"Attack chain new AP error: {e}")
 
-    # ── Rules engine evaluation (sole alert path now) ─────────────
-    triggered = []
-    if state.rules_engine:
-        ctx = {
-            "ssid": ssid,
-            "security": security,
-            "vendor": vendor,
-            "device_type": "WIFI",
-            "he_capable": he_capable,
-            "signal_dbm": signal_dbm,
-            "channel": channel,
-            "beacon_hash": b_hash,         # Phase 4A
-            "rsn_details": rsn_details,    # Phase 4B
-            "he_fingerprint": he_fp,       # Phase 1A
-        }
-        triggered = state.rules_engine.evaluate_device(bssid, ctx)
-
-        # Countermeasures for critical detections
-        for t in triggered:
-            if t["severity"] in ("CRITICAL", "HIGH"):
-                rule_id = t.get("rule_id", "")
-                if "EVIL_TWIN" in rule_id or "KARMA" in rule_id:
-                    execute_countermeasure(bssid, rule_id)
-
-    # Update last_anomaly if rules fired
-    if triggered:
-        with state.lock:
-            d = state.device_history.get(bssid)
-            if d:
-                d.last_anomaly = triggered[0]["rule_id"]
+    # Evaluate rules and execute countermeasures
+    _evaluate_beacon_rules(bssid, meta, timestamp)
 
 
 # ── Probe Request Handler ────────────────────────────────────────
 
-def handle_probe_request(pkt):
-    client_mac = pkt.addr2
-    if not client_mac:
-        return
+def _extract_probe_metadata(pkt):
+    """Extract metadata from probe request packet.
 
+    Returns dict with: client_mac, ssid, timestamp, signal_dbm, randomized.
+    """
+    client_mac = pkt.addr2
     ssid = get_ssid(pkt)
     timestamp = float(pkt.time)
+    signal_dbm = pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else -100
+    randomized = is_mac_randomized(client_mac)
 
+    return {
+        "client_mac": client_mac,
+        "ssid": ssid,
+        "timestamp": timestamp,
+        "signal_dbm": signal_dbm,
+        "randomized": randomized,
+    }
+
+
+def _track_probe_device(client_mac, meta, pkt):
+    """Track probe source: MAC fingerprinting, de-randomization, WPS UUID.
+
+    Args:
+        client_mac: MAC address of probe source
+        meta: dict from _extract_probe_metadata
+        pkt: packet object
+    """
+    ssid = meta["ssid"]
+    timestamp = meta["timestamp"]
+    randomized = meta["randomized"]
+
+    # Track SSID association
     if ssid and ssid != "<HIDDEN>":
         with state.lock:
             state.probe_tracker[client_mac].add(ssid)
             # #7: Track shared probe SSIDs for mesh discovery detection
             state.shared_probe_ssids[ssid].add(client_mac)
-
-    # Phase 2B: Flag randomized MAC
-    randomized = is_mac_randomized(client_mac)
 
     # #1: MAC fingerprinting for randomized MAC clustering
     try:
@@ -542,18 +670,36 @@ def handle_probe_request(pkt):
     except Exception as e:
         logger.error(f"Failed to extract WPS UUID for {client_mac}: {e}")
 
+
+def _run_probe_detections(client_mac, meta, pkt):
+    """Run detection engines for probe request.
+
+    Args:
+        client_mac: MAC address of probe source
+        meta: dict from _extract_probe_metadata
+        pkt: packet object
+    """
+    ssid = meta["ssid"]
+    timestamp = meta["timestamp"]
+    signal_dbm = meta["signal_dbm"]
+
     # ── Identity Engine: observe client ───────────────────────────
     if state.identity_engine:
         try:
             from identity import extract_ie_type_order
             ie_types = extract_ie_type_order(pkt)
-            _fp = fp if 'fp' in locals() else None
+            # Try to get fingerprint if available from earlier extraction
+            fp = None
+            try:
+                fp = extract_mac_fingerprint(pkt)
+            except Exception:
+                pass
             state.identity_engine.observe(
                 mac=client_mac,
-                fingerprint=_fp,
+                fingerprint=fp,
                 clock_skew=None,
                 ie_types=ie_types,
-                rssi=pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else -100,
+                rssi=signal_dbm,
                 channel=state.current_channel,
                 timestamp=timestamp,
             )
@@ -567,7 +713,7 @@ def handle_probe_request(pkt):
             if ident:
                 state.behavioral_engine.record_probe(
                     ident.identity_id, timestamp,
-                    pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else -100,
+                    signal_dbm,
                     state.current_channel)
         except Exception as e:
             logger.debug(f"Behavioral record error (probe_req): {e}")
@@ -584,7 +730,7 @@ def handle_probe_request(pkt):
         try:
             state.cross_protocol_engine.record_wifi(
                 client_mac, timestamp,
-                pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else -100,
+                signal_dbm,
                 get_vendor(client_mac) or "")
         except Exception as e:
             logger.debug(f"Cross-protocol record_wifi error (probe): {e}")
@@ -592,8 +738,7 @@ def handle_probe_request(pkt):
     # ── Zone Engine: update client zone ───────────────────────────
     if state.zone_engine:
         try:
-            state.zone_engine.update_zone(
-                client_mac, pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else -100)
+            state.zone_engine.update_zone(client_mac, signal_dbm)
         except Exception as e:
             logger.error(f"Failed to update zone for client MAC {client_mac}: {e}")
 
@@ -601,15 +746,34 @@ def handle_probe_request(pkt):
     if state.correlation_engine:
         event = TransmitEvent(
             timestamp=timestamp, bssid=client_mac,
-            signal_dbm=pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else -100,
+            signal_dbm=signal_dbm,
             frame_size=len(pkt), channel=state.current_channel,
         )
         state.correlation_engine.add_event(event)
 
+
+def handle_probe_request(pkt):
+    client_mac = pkt.addr2
+    if not client_mac:
+        return
+
+    # Extract metadata
+    meta = _extract_probe_metadata(pkt)
+    client_mac = meta["client_mac"]
+    timestamp = meta["timestamp"]
+    randomized = meta["randomized"]
+
+    # Track device (fingerprinting, de-randomization, WPS UUID)
+    _track_probe_device(client_mac, meta, pkt)
+
+    # Run detection engines
+    _run_probe_detections(client_mac, meta, pkt)
+
+    # Create and queue signal record
     gps = get_gps()
     record = SignalRecord(
-        timestamp=timestamp, bssid=client_mac, ssid=ssid, vendor=get_vendor(client_mac),
-        signal_dbm=pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else -100,
+        timestamp=timestamp, bssid=client_mac, ssid=meta["ssid"], vendor=get_vendor(client_mac),
+        signal_dbm=meta["signal_dbm"],
         dist_ft=0, jitter_ms=0, entropy=0, anomaly_type="PROBE_REQ",
         lat=gps.get('lat'), lon=gps.get('lon'), channel=state.current_channel,
         frequency=get_frequency_from_channel(state.current_channel),
@@ -712,9 +876,28 @@ def handle_deauth(pkt):
     # ── Track deauth source → target for tool detection ───────────
     src_mac = pkt.addr2  # transmitter address
     target_mac = pkt.addr1  # receiver (victim)
+    is_broadcast = (target_mac or "").lower() in ("ff:ff:ff:ff:ff:ff", "")
     if src_mac:
         with state.lock:
             state.deauth_source_tracker[src_mac].append((timestamp, target_mac or ""))
+
+    # ── Feed statistical deauth baseline engine ───────────────────
+    if state.deauth_baseline and src_mac:
+        try:
+            state.deauth_baseline.record_deauth(
+                src_mac, target_mac or "", is_broadcast, timestamp)
+        except Exception:
+            pass
+
+    # ── Feed adversarial detector (deauth sources may be monitoring) ──
+    if state.adversarial_detector and src_mac:
+        try:
+            rssi = pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else 0
+            state.adversarial_detector.record_frame(
+                src_mac, state.current_channel, 'deauth',
+                rssi=rssi, timestamp=timestamp)
+        except Exception:
+            pass
 
     if check_deauth_flood(bssid, timestamp):
         alert = AlertRecord(
@@ -786,9 +969,15 @@ def handle_eapol(pkt):
         return
 
     timestamp = float(pkt.time)
+    client_mac = (pkt.addr2 or pkt.addr1 or "").upper()
+
     with state.lock:
         state.pmkid_attempts[bssid] += 1
         attempts = state.pmkid_attempts[bssid]
+
+        # Track sweep pattern: source MAC → {bssid: [timestamps]}
+        if client_mac:
+            state.pmkid_sweep_tracker[client_mac][bssid.upper()].append(timestamp)
 
     if attempts > 3:
         alert = AlertRecord(
@@ -904,28 +1093,22 @@ def _track_potential_gateway(sa_mac: str, dest_mac: str):
             _gateway_candidates.pop(sa, None)
 
 
-def handle_data_frame(pkt):
-    """Process data frames — feeds rules engine, correlation, exfil, and AirSnitch detectors."""
-    if not pkt.haslayer(Dot11):
-        return
+def _resolve_data_frame_bssid(dot11, fc: int) -> Tuple[Optional[str], bool, bool, bool, int, str, str, str]:
+    """
+    Resolve BSSID from ToDS/FromDS bits and extract address info.
 
-    dot11 = pkt[Dot11]
-    src = dot11.addr2    # TA/SA
-    dst = dot11.addr1    # RA/DA
-    addr3 = dot11.addr3  # DA (ToDS) or SA (FromDS)
-
-    timestamp = float(pkt.time)
-    frame_size = len(pkt)
-    signal_dbm = pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else -100
-
-    # ── Extract 802.11 frame control fields ──────────────────────
-    fc = dot11.FCfield
+    Returns: (bssid, to_ds, from_ds, is_protected, seq, src, dst, addr3)
+    """
     to_ds = bool(fc & 0x01)
     from_ds = bool(fc & 0x02)
     is_protected = bool(fc & 0x40)
     seq = (dot11.SC >> 4) & 0xFFF
 
-    # ── Resolve BSSID based on ToDS/FromDS ────────────────────────
+    src = dot11.addr2    # TA/SA
+    dst = dot11.addr1    # RA/DA
+    addr3 = dot11.addr3  # DA (ToDS) or SA (FromDS)
+
+    # Resolve BSSID based on ToDS/FromDS
     # ToDS=1,FromDS=0: addr1=BSSID(AP), addr2=SA(client), addr3=DA
     # ToDS=0,FromDS=1: addr1=DA(client), addr2=BSSID(AP), addr3=SA
     # ToDS=1,FromDS=1: addr1=RA, addr2=TA, addr3=DA, addr4=SA (WDS)
@@ -936,157 +1119,90 @@ def handle_data_frame(pkt):
         bssid = src    # addr2 = AP BSSID
     else:
         bssid = addr3 or src or dst  # WDS/IBSS fallback
-    if not bssid:
+
+    return (bssid, to_ds, from_ds, is_protected, seq, src, dst, addr3)
+
+
+def _extract_ccmp_key_id(pkt, dot11, is_protected: bool, to_ds: bool, from_ds: bool, src: str, dst: str) -> int:
+    """
+    Extract CCMP Key ID through 3 methods: Dot11CCMP, Dot11WEP, raw bytes.
+    Returns key_id int (-1 if not found or not protected).
+    """
+    if not is_protected:
+        return -1
+
+    key_id = -1
+
+    # Method 1: Scapy Dot11CCMP layer (scapy >= 2.5)
+    if Dot11CCMP is not None and pkt.haslayer(Dot11CCMP):
+        try:
+            key_id = pkt[Dot11CCMP].key_id
+        except AttributeError:
+            pass
+
+    # Method 2: Scapy Dot11WEP layer (older scapy, also matches CCMP)
+    if key_id == -1 and Dot11WEP is not None:
+        try:
+            if pkt.haslayer(Dot11WEP):
+                wep = pkt[Dot11WEP]
+                key_id = (wep.keyid >> 6) & 0x03
+        except AttributeError:
+            pass
+
+    # Method 3: Raw bytes fallback
+    if key_id == -1:
+        try:
+            raw = bytes(pkt)
+            hdr_len = 24
+            if dot11.subtype >= 8:
+                hdr_len += 2
+            if to_ds and from_ds:
+                hdr_len += 6
+            if len(raw) > hdr_len + 3:
+                key_id = (raw[hdr_len + 3] >> 6) & 0x03
+        except Exception as e:
+            logger.error(f"Failed to extract key_id from raw bytes for {src or dst}: {e}")
+
+    return key_id
+
+
+def _track_data_device(src: str, timestamp: float, signal_dbm: int):
+    """
+    Update device_history for data frame sources (creates DeviceState if new).
+    Tracks last_seen, frame_count, signals, and times.
+    """
+    if not src or src == "ff:ff:ff:ff:ff:ff":
         return
 
-    # ── Extract CCMP Key ID if present ───────────────────────────
-    # CCMP header byte 3 has Key ID in bits 6-7. Scapy parses encrypted
-    # frames into Dot11CCMP (newer) or Dot11WEP (older versions), so we
-    # try the parsed layer first, then fall back to raw bytes.
-    key_id = -1
-    if is_protected:
-        # Method 1: Scapy Dot11CCMP layer (scapy >= 2.5)
-        if Dot11CCMP is not None and pkt.haslayer(Dot11CCMP):
-            try:
-                key_id = pkt[Dot11CCMP].key_id
-            except AttributeError:
-                pass
-
-        # Method 2: Scapy Dot11WEP layer (older scapy, also matches CCMP)
-        if key_id == -1 and Dot11WEP is not None:
-            try:
-                if pkt.haslayer(Dot11WEP):
-                    wep = pkt[Dot11WEP]
-                    key_id = (wep.keyid >> 6) & 0x03
-            except AttributeError:
-                pass
-
-        if key_id == -1:
-            try:
-                # Method 3: Raw bytes fallback — find CCMP header after
-                # Dot11 header (24 bytes) + optional QoS (2 bytes)
-                raw = bytes(pkt)
-                # Dot11 header is 24 bytes; QoS adds 2 if subtype >= 8
-                hdr_len = 24
-                if dot11.subtype >= 8:
-                    hdr_len += 2
-                # 4-address frames add another 6 bytes
-                if to_ds and from_ds:
-                    hdr_len += 6
-                if len(raw) > hdr_len + 3:
-                    key_id = (raw[hdr_len + 3] >> 6) & 0x03
-            except Exception as e:
-                logger.error(f"Failed to extract key_id from raw bytes for {src or dst}: {e}")
-
-    # Phase 1B: Radiotap HE per-frame metadata on data frames
-    rt_he_data = parse_radiotap_he(pkt)
-
-    # Phase 2B: Flag randomized MAC on data frames
-    if src and src != "ff:ff:ff:ff:ff:ff":
-        _randomized = is_mac_randomized(src)
-        # Set on signal record below if we had one
-
-    # ── Centralized SN/RSSI tracking (once per frame) ───────────
-    # Must run BEFORE check_port_stealing and check_mac_spoofing
-    # so both detectors see the same updated anomaly counts.
-    if src and src != "ff:ff:ff:ff:ff:ff":
-        update_seq_tracker(src, seq, signal_dbm, timestamp)
-
-    # ── Auto-detect gateways from traffic patterns ────────────────
-    # In FromDS frames (AP→client), addr3 is the SA (source address)
-    # and addr1 (dst) is the DA (client). The gateway MAC appears as
-    # addr3 delivering traffic to many distinct clients.
-    if from_ds and not to_ds and addr3 and dst:
-        if (addr3.lower() != "ff:ff:ff:ff:ff:ff" and
-                dst.lower() != "ff:ff:ff:ff:ff:ff"):
-            _track_potential_gateway(addr3, dst)
-
-    # ── Track ALL source MACs in device_history (data frames) ────
-    # Beacons populate APs; data frames populate clients/stations.
-    # Without this, data-only devices never appear in the dashboard list.
-    if src and src != "ff:ff:ff:ff:ff:ff":
-        with state.lock:
-            if src in state.device_history:
-                dev = state.device_history[src]
-                dev.last_seen = timestamp
-                dev.frame_count += 1
-                dev.signals.append(signal_dbm)
-                if hasattr(dev, 'times'):
-                    dev.times.append(timestamp)
-            else:
-                dev = DeviceState(
-                    first_seen=timestamp, last_seen=timestamp,
-                )
+    with state.lock:
+        if src in state.device_history:
+            dev = state.device_history[src]
+            dev.last_seen = timestamp
+            dev.frame_count += 1
+            dev.signals.append(signal_dbm)
+            if hasattr(dev, 'times'):
                 dev.times.append(timestamp)
-                dev.signals.append(signal_dbm)
-                dev.frame_count = 1
-                dev.vendor = get_vendor(src)
-                dev.device_type = "WIFI"
-                dev.last_ssid = ""
-                state.device_history[src] = dev
-
-    # #4: Track unassociated data devices
-    if src and src != "ff:ff:ff:ff:ff:ff":
-        with state.lock:
-            if src not in state.association_map and src not in state.authorized_devices:
-                if src not in state.data_only_devices:
-                    state.data_only_devices[src] = timestamp
-                state.unassociated_data_devices.add(src)
-
-    # ── Rogue mesh: broadcast relay + dual-role + flow tracking ───
-    if src and src != "ff:ff:ff:ff:ff:ff":
-        is_broadcast_frame = (
-            dst and dst.lower() == "ff:ff:ff:ff:ff:ff"
-        ) or (
-            addr3 and addr3.lower() == "ff:ff:ff:ff:ff:ff"
-        )
-        track_broadcast_relay(src, timestamp, is_broadcast_frame, frame_size)
-        track_vendor_cluster(src, timestamp)
-        track_frame_size(src, frame_size)  # Feature 3: bimodal analysis
-
-        # Dual-role: if src is sending data TO a different BSSID, it's
-        # acting as a client — flag client role for SoftAP+STA detection
-        if bssid and src.upper() != bssid.upper():
-            track_dual_role(src, timestamp, "client")
-
-        # Sustained flow tracking (streaming detection)
-        if dst and dst.lower() != "ff:ff:ff:ff:ff:ff":
-            track_sustained_flow(src, dst, timestamp, frame_size)
-
-        # Check for broadcast relay pattern
-        relay_result = check_broadcast_relay_pattern(src, timestamp)
-        if relay_result and not _airsnitch_throttled("BROADCAST_RELAY", src, timestamp):
-            state.emit_alert(
-                anomaly_type="ROGUE_MESH", bssid=src,
-                severity="HIGH", details=relay_result,
-                cooldown=120,
+        else:
+            dev = DeviceState(
+                first_seen=timestamp, last_seen=timestamp,
             )
+            dev.times.append(timestamp)
+            dev.signals.append(signal_dbm)
+            dev.frame_count = 1
+            dev.vendor = get_vendor(src)
+            dev.device_type = "WIFI"
+            dev.last_ssid = ""
+            state.device_history[src] = dev
 
-        # Check sustained data flow (mesh streaming)
-        flow_result = check_sustained_flow(src, timestamp)
-        if flow_result and not _airsnitch_throttled("SUSTAINED_FLOW", src, timestamp):
-            record_detection_hit(src, "sustained_flow", timestamp)
-            state.emit_alert(
-                anomaly_type="ROGUE_MESH", bssid=src,
-                severity="HIGH", details=flow_result,
-                cooldown=120,
-            )
 
-        # Record detection hits for cross-detection correlation
-        if relay_result:
-            record_detection_hit(src, "broadcast_relay", timestamp)
-
-    # #8: WDS/4-addr frame detection for mesh indicators
-    if to_ds and from_ds:
-        # WDS/4-addr frame — strong mesh indicator
-        wds_src = getattr(dot11, 'addr4', None)
-        if wds_src:
-            with state.lock:
-                dev = state.device_history.get(src)
-                if dev:
-                    dev.wds_peers.add(wds_src)
-
-    # ── AirSnitch: GTK Abuse Detection ───────────────────────────
+def _run_airsnitch_data_detectors(bssid: str, src: str, dst: str, addr3: str, key_id: int,
+                                   seq: int, signal_dbm: int, from_ds: bool, to_ds: bool,
+                                   is_protected: bool, timestamp: float, frame_size: int):
+    """
+    Run all AirSnitch checks: GTK abuse, broadcast reflection, port stealing,
+    gateway bounce, MAC spoofing. Each generates alerts if detected.
+    """
+    # GTK Abuse Detection
     if key_id in (1, 2):
         gtk_result = check_gtk_abuse(
             bssid=bssid, addr1=dst, addr2=src, addr3=addr3,
@@ -1101,7 +1217,7 @@ def handle_data_frame(pkt):
             )
             state.alert_queue.put(alert)
 
-    # ── AirSnitch: Broadcast Reflection Detection ────────────────
+    # Broadcast Reflection Detection
     if to_ds and not from_ds:
         bcast_result = check_broadcast_reflection(
             src_mac=src, addr3=addr3,
@@ -1116,7 +1232,7 @@ def handle_data_frame(pkt):
             )
             state.alert_queue.put(alert)
 
-    # ── AirSnitch: Port Stealing Detection ───────────────────────
+    # Port Stealing Detection
     if to_ds and not from_ds and src:
         port_result = check_port_stealing(
             src_mac=src, bssid=dst,  # In ToDS: addr1=RA(AP BSSID)
@@ -1130,16 +1246,14 @@ def handle_data_frame(pkt):
             )
             state.alert_queue.put(alert)
 
-    # ── AirSnitch: Gateway Bounce Detection ──────────────────────
+    # Gateway Bounce Detection
     if state.known_gateways:
-        # For ToDS: src_mac=addr2(client TA), dest_mac=addr3(DA=gateway)
-        # For FromDS: src_mac=addr3(SA=gateway), dest_mac=addr1(DA=victim)
         if to_ds and not from_ds:
-            bounce_src = src     # addr2 = client TA
-            bounce_dst = addr3   # addr3 = DA (gateway)
+            bounce_src = src
+            bounce_dst = addr3
         elif from_ds and not to_ds:
-            bounce_src = addr3   # addr3 = SA (gateway)
-            bounce_dst = dst     # addr1 = DA (victim)
+            bounce_src = addr3
+            bounce_dst = dst
         else:
             bounce_src = src
             bounce_dst = addr3
@@ -1156,7 +1270,7 @@ def handle_data_frame(pkt):
             )
             state.alert_queue.put(alert)
 
-    # ── AirSnitch: MAC Spoofing Detection (per-frame SN/RSSI) ───
+    # MAC Spoofing Detection
     if src and src != "ff:ff:ff:ff:ff:ff":
         spoof_result = check_mac_spoofing(src_mac=src)
         if spoof_result and not _airsnitch_throttled("MAC_SPOOFING", src, timestamp):
@@ -1166,6 +1280,117 @@ def handle_data_frame(pkt):
                 details=spoof_result,
             )
             state.alert_queue.put(alert)
+
+
+def _run_mesh_data_detection(src: str, dst: str, addr3: str, bssid: str, to_ds: bool,
+                              from_ds: bool, dot11, timestamp: float, frame_size: int):
+    """
+    Rogue mesh detection: broadcast relay, vendor cluster, frame size,
+    dual-role, sustained flow, and WDS detection.
+    """
+    if not src or src == "ff:ff:ff:ff:ff:ff":
+        return
+
+    # Broadcast relay + vendor cluster + frame size tracking
+    is_broadcast_frame = (
+        dst and dst.lower() == "ff:ff:ff:ff:ff:ff"
+    ) or (
+        addr3 and addr3.lower() == "ff:ff:ff:ff:ff:ff"
+    )
+    track_broadcast_relay(src, timestamp, is_broadcast_frame, frame_size)
+    track_vendor_cluster(src, timestamp)
+    track_frame_size(src, frame_size)
+
+    # Dual-role detection
+    if bssid and src.upper() != bssid.upper():
+        track_dual_role(src, timestamp, "client")
+
+    # Sustained flow tracking
+    if dst and dst.lower() != "ff:ff:ff:ff:ff:ff":
+        track_sustained_flow(src, dst, timestamp, frame_size)
+
+    # Check for broadcast relay pattern
+    relay_result = check_broadcast_relay_pattern(src, timestamp)
+    if relay_result and not _airsnitch_throttled("BROADCAST_RELAY", src, timestamp):
+        state.emit_alert(
+            anomaly_type="ROGUE_MESH", bssid=src,
+            severity="HIGH", details=relay_result,
+            cooldown=120,
+        )
+
+    # Check sustained data flow
+    flow_result = check_sustained_flow(src, timestamp)
+    if flow_result and not _airsnitch_throttled("SUSTAINED_FLOW", src, timestamp):
+        record_detection_hit(src, "sustained_flow", timestamp)
+        state.emit_alert(
+            anomaly_type="ROGUE_MESH", bssid=src,
+            severity="HIGH", details=flow_result,
+            cooldown=120,
+        )
+
+    # Record detection hits
+    if relay_result:
+        record_detection_hit(src, "broadcast_relay", timestamp)
+
+    # WDS/4-addr frame detection
+    if to_ds and from_ds:
+        wds_src = getattr(dot11, 'addr4', None)
+        if wds_src:
+            with state.lock:
+                dev = state.device_history.get(src)
+                if dev:
+                    dev.wds_peers.add(wds_src)
+
+
+def handle_data_frame(pkt):
+    """Process data frames — feeds rules engine, correlation, exfil, and AirSnitch detectors."""
+    if not pkt.haslayer(Dot11):
+        return
+
+    dot11 = pkt[Dot11]
+    fc = dot11.FCfield
+
+    bssid, to_ds, from_ds, is_protected, seq, src, dst, addr3 = _resolve_data_frame_bssid(dot11, fc)
+    if not bssid:
+        return
+
+    timestamp = float(pkt.time)
+    frame_size = len(pkt)
+    signal_dbm = pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else -100
+
+    key_id = _extract_ccmp_key_id(pkt, dot11, is_protected, to_ds, from_ds, src, dst)
+
+    # Phase 1B: Radiotap HE per-frame metadata on data frames
+    rt_he_data = parse_radiotap_he(pkt)
+
+    # Phase 2B: Flag randomized MAC on data frames
+    if src and src != "ff:ff:ff:ff:ff:ff":
+        _randomized = is_mac_randomized(src)
+        # Set on signal record below if we had one
+
+    # Centralized SN/RSSI tracking (once per frame)
+    # Must run BEFORE check_port_stealing and check_mac_spoofing
+    if src and src != "ff:ff:ff:ff:ff:ff":
+        update_seq_tracker(src, seq, signal_dbm, timestamp)
+
+    # Auto-detect gateways from traffic patterns
+    if from_ds and not to_ds and addr3 and dst:
+        if (addr3.lower() != "ff:ff:ff:ff:ff:ff" and
+                dst.lower() != "ff:ff:ff:ff:ff:ff"):
+            _track_potential_gateway(addr3, dst)
+
+    _track_data_device(src, timestamp, signal_dbm)
+
+    # Track unassociated data devices
+    if src and src != "ff:ff:ff:ff:ff:ff":
+        with state.lock:
+            if src not in state.association_map and src not in state.authorized_devices:
+                if src not in state.data_only_devices:
+                    state.data_only_devices[src] = timestamp
+                state.unassociated_data_devices.add(src)
+
+    _run_mesh_data_detection(src, dst, addr3, bssid, to_ds, from_ds, dot11, timestamp, frame_size)
+    _run_airsnitch_data_detectors(bssid, src, dst, addr3, key_id, seq, signal_dbm, from_ds, to_ds, is_protected, timestamp, frame_size)
 
     # ── Identity Engine: lightweight observe on data frames ───────
     if state.identity_engine and src and src != "ff:ff:ff:ff:ff:ff":

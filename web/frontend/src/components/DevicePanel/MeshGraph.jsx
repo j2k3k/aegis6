@@ -41,9 +41,11 @@ function buildGraph(meshStatus, wifiDevices, bleDevices) {
   // Cluster edges
   Object.entries(clusters).forEach(([, members]) => {
     members.forEach(m => nodeSet.add(m))
-    for (let i = 0; i < members.length; i++) {
-      for (let j = i + 1; j < members.length; j++) {
-        edges.push({ source: members[i], target: members[j], type: 'cluster' })
+    // Star topology: connect all members to first (hub) — O(n) instead of O(n²)
+    if (members.length > 1) {
+      const hub = members[0]
+      for (let i = 1; i < members.length; i++) {
+        edges.push({ source: hub, target: members[i], type: 'cluster' })
       }
     }
   })

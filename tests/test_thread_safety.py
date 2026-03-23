@@ -57,6 +57,8 @@ class TestStateLockSafety(unittest.TestCase):
 
     def test_concurrent_alert_emission(self):
         """Multiple threads emitting alerts via state.emit_alert."""
+        # Bypass startup grace period by backdating start_time
+        state.start_time = time.time() - 120
         # Clear escalator to prevent SUSTAINED_ATTACK meta-alerts from prior tests
         try:
             from alert_escalation import alert_escalator

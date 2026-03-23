@@ -281,10 +281,39 @@ DEFAULTS = {
 
     # ── Visualization ─────────────────────────────────────────
     "viz_timeline_window": 300,
+
+    # ── Zone boundaries (distance in feet) ─────────────────────
+    "zone_boundary_immediate": 10,
+    "zone_boundary_near": 50,
+    "zone_boundary_medium": 150,
+    "zone_boundary_far": 500,
+
+    # ── Adversarial detection tuning ───────────────────────────
+    "adversarial_analysis_interval": 15,
+    "adversarial_threshold": 40,
+    "adversarial_min_observation_sec": 10,
+    "adversarial_min_channels": 10,
+    "adversarial_channel_window_sec": 10,
+    "adversarial_no_assoc_min_frames": 10,
+    "adversarial_no_assoc_min_duration": 30,
+    "adversarial_ack_leak_threshold": 3,
+    "adversarial_min_total_frames": 20,
+    "adversarial_rssi_min_samples": 10,
+    "adversarial_rssi_max_std": 2.0,
+    "adversarial_rssi_min_mean": -50,
+    "adversarial_min_hop_samples": 20,
+    "adversarial_min_hop_intervals": 10,
+    "adversarial_hop_cv_threshold": 0.1,
+    "adversarial_severity_critical": 80,
+    "adversarial_severity_high": 60,
+
+    # ── WiFi handler tuning ────────────────────────────────────
+    "airsnitch_alert_cooldown": 30,
+    "airsnitch_cache_max_size": 1000,
 }
 
 
-def _validate_config(cfg: dict) -> dict:
+def _validate_config(cfg: dict[str, object]) -> dict[str, object]:
     """Validate and coerce config values. Logs warnings for invalid values and falls back to defaults."""
     # Type-check numeric fields: must be int or float, positive where appropriate
     _positive_numbers = [
@@ -334,8 +363,8 @@ def _validate_config(cfg: dict) -> dict:
     return cfg
 
 
-def load_config() -> dict:
-    cfg = dict(DEFAULTS)
+def load_config() -> dict[str, object]:
+    cfg: dict[str, object] = dict(DEFAULTS)
     yaml_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aegis6.yaml")
 
     if os.path.exists(yaml_path):

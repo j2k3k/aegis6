@@ -48,7 +48,7 @@ export function DevicePanel() {
       {/* Panel header with tabs */}
       <div className="flex items-center justify-between px-3 py-2 border-b shrink-0"
            style={{ borderColor: 'var(--aegis-border)' }}>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1" role="tablist">
           {/* Tab: Live */}
           <button
             onClick={() => handleTabSwitch('live')}
@@ -57,7 +57,9 @@ export function DevicePanel() {
               color: viewMode === 'live' ? 'var(--aegis-text)' : 'var(--aegis-muted)',
               borderColor: viewMode === 'live' ? 'var(--aegis-accent)' : 'transparent',
               background: viewMode === 'live' ? 'var(--aegis-bg3)' : 'transparent',
-            }}>
+            }}
+            role="tab"
+            aria-selected={viewMode === 'live'}>
             Live
             <span className="ml-1 px-1 py-0.5 rounded text-[9px] font-medium"
                   style={{ background: 'var(--aegis-accent)', color: '#fff' }}>
@@ -72,7 +74,9 @@ export function DevicePanel() {
               color: viewMode === 'history' ? 'var(--aegis-text)' : 'var(--aegis-muted)',
               borderColor: viewMode === 'history' ? 'var(--aegis-accent)' : 'transparent',
               background: viewMode === 'history' ? 'var(--aegis-bg3)' : 'transparent',
-            }}>
+            }}
+            role="tab"
+            aria-selected={viewMode === 'history'}>
             History
             <span className="ml-1 px-1 py-0.5 rounded text-[9px] font-medium"
                   style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)', color: 'var(--aegis-muted)' }}>
@@ -144,7 +148,7 @@ export function DevicePanel() {
                  style={{ borderColor: 'var(--aegis-border)', background: 'var(--aegis-bg2)' }}>
               <span className="font-mono text-xs">{selectedBssid}</span>
               <button onClick={() => selectDevice(null)} className="text-sm px-1"
-                      style={{ color: 'var(--aegis-muted)' }}>✕</button>
+                      style={{ color: 'var(--aegis-muted)' }} aria-label="Close device details">✕</button>
             </div>
             <DeviceDetail />
           </div>

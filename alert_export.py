@@ -152,53 +152,9 @@ def export_signals_csv(output_path: str, hours: int = 24) -> int:
         return 0
 
 
-def export_session_report(output_dir: str) -> Dict[str, Any]:
-    """
-    Export a full session report with alerts, signals, BLE devices and summary.
-
-    Creates:
-        - alerts.csv: Alert records from last 24 hours
-        - signals.csv: Signal records from last 24 hours
-        - ble_devices.csv: BLE device records from last 24 hours
-        - summary.json: Statistics and time range
-
-    Args:
-        output_dir: Directory to write report files to
-
-    Returns:
-        Dict with 'files', 'counts', and 'summary' keys
-    """
-    os.makedirs(output_dir, exist_ok=True)
-    result = {
-        'files': {},
-        'counts': {},
-        'summary': {}
-    }
-
-    timestamp = datetime.now().isoformat()
-
+def _export_ble_devices(output_dir: str, result: Dict[str, Any]) -> None:
+    """Export BLE devices to CSV."""
     try:
-        # Export alerts
-        alerts_path = os.path.join(output_dir, 'alerts.csv')
-        alert_count = export_alerts_csv(alerts_path, hours=24)
-        result['files']['alerts'] = alerts_path
-        result['counts']['alerts'] = alert_count
-    except Exception as e:
-        logger.error(f"Failed to export alerts: {e}")
-        result['counts']['alerts'] = 0
-
-    try:
-        # Export signals
-        signals_path = os.path.join(output_dir, 'signals.csv')
-        signal_count = export_signals_csv(signals_path, hours=24)
-        result['files']['signals'] = signals_path
-        result['counts']['signals'] = signal_count
-    except Exception as e:
-        logger.error(f"Failed to export signals: {e}")
-        result['counts']['signals'] = 0
-
-    try:
-        # Export BLE devices
         ble_query = """
             SELECT timestamp, mac, name, vendor, rssi, lat, lon, adv_type, distance_m
             FROM ble_devices
@@ -224,19 +180,10 @@ def export_session_report(output_dir: str) -> Dict[str, Any]:
         logger.error(f"Failed to export BLE devices: {e}")
         result['counts']['ble_devices'] = 0
 
-    try:
-        # Generate summary statistics
-        summary = {
-            'timestamp': timestamp,
-            'time_range_hours': 24,
-            'total_alerts': result['counts'].get('alerts', 0),
-            'total_signals': result['counts'].get('signals', 0),
-            'total_ble_devices': result['counts'].get('ble_devices', 0),
-            'top_anomaly_types': {},
-            'top_severity': {},
-        }
 
-        # Get top anomaly types
+def _collect_anomaly_stats(summary: Dict[str, Any]) -> None:
+    """Collect top anomaly types from alerts."""
+    try:
         anomaly_query = """
             SELECT anomaly_type, COUNT(*) as count
             FROM alerts
@@ -248,8 +195,13 @@ def export_session_report(output_dir: str) -> Dict[str, Any]:
         anomaly_rows = db_read(anomaly_query)
         if anomaly_rows:
             summary['top_anomaly_types'] = {row[0]: row[1] for row in anomaly_rows}
+    except Exception as e:
+        logger.error(f"Failed to collect anomaly stats: {e}")
 
-        # Get top severity levels
+
+def _collect_severity_stats(summary: Dict[str, Any]) -> None:
+    """Collect severity distribution from alerts."""
+    try:
         severity_query = """
             SELECT severity, COUNT(*) as count
             FROM alerts
@@ -260,6 +212,26 @@ def export_session_report(output_dir: str) -> Dict[str, Any]:
         severity_rows = db_read(severity_query)
         if severity_rows:
             summary['top_severity'] = {row[0]: row[1] for row in severity_rows}
+    except Exception as e:
+        logger.error(f"Failed to collect severity stats: {e}")
+
+
+def _build_summary(output_dir: str, result: Dict[str, Any],
+                   timestamp: str) -> Dict[str, Any]:
+    """Build and save summary statistics."""
+    try:
+        summary = {
+            'timestamp': timestamp,
+            'time_range_hours': 24,
+            'total_alerts': result['counts'].get('alerts', 0),
+            'total_signals': result['counts'].get('signals', 0),
+            'total_ble_devices': result['counts'].get('ble_devices', 0),
+            'top_anomaly_types': {},
+            'top_severity': {},
+        }
+
+        _collect_anomaly_stats(summary)
+        _collect_severity_stats(summary)
 
         result['summary'] = summary
 
@@ -269,10 +241,63 @@ def export_session_report(output_dir: str) -> Dict[str, Any]:
             json.dump(summary, f, indent=2)
 
         result['files']['summary'] = summary_path
-
         logger.info(f"Session report exported to {output_dir}")
 
+        return summary
     except Exception as e:
         logger.error(f"Failed to generate summary: {e}")
+        return {}
+
+
+def _collect_report_data(output_dir: str, result: Dict[str, Any]) -> None:
+    """Collect alerts, signals, and BLE data."""
+    try:
+        alerts_path = os.path.join(output_dir, 'alerts.csv')
+        alert_count = export_alerts_csv(alerts_path, hours=24)
+        result['files']['alerts'] = alerts_path
+        result['counts']['alerts'] = alert_count
+    except Exception as e:
+        logger.error(f"Failed to export alerts: {e}")
+        result['counts']['alerts'] = 0
+
+    try:
+        signals_path = os.path.join(output_dir, 'signals.csv')
+        signal_count = export_signals_csv(signals_path, hours=24)
+        result['files']['signals'] = signals_path
+        result['counts']['signals'] = signal_count
+    except Exception as e:
+        logger.error(f"Failed to export signals: {e}")
+        result['counts']['signals'] = 0
+
+    _export_ble_devices(output_dir, result)
+
+
+def export_session_report(output_dir: str) -> Dict[str, Any]:
+    """
+    Export a full session report with alerts, signals, BLE devices and summary.
+
+    Creates:
+        - alerts.csv: Alert records from last 24 hours
+        - signals.csv: Signal records from last 24 hours
+        - ble_devices.csv: BLE device records from last 24 hours
+        - summary.json: Statistics and time range
+
+    Args:
+        output_dir: Directory to write report files to
+
+    Returns:
+        Dict with 'files', 'counts', and 'summary' keys
+    """
+    os.makedirs(output_dir, exist_ok=True)
+    result = {
+        'files': {},
+        'counts': {},
+        'summary': {}
+    }
+
+    timestamp = datetime.now().isoformat()
+
+    _collect_report_data(output_dir, result)
+    _build_summary(output_dir, result, timestamp)
 
     return result

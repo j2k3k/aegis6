@@ -1,5 +1,7 @@
 import { create } from 'zustand'
 
+let _selectAbort = null
+
 export const useDeviceStore = create((set, get) => ({
   wifiDevices: [],
   bleDevices: [],
@@ -54,6 +56,13 @@ export const useDeviceStore = create((set, get) => ({
       }
       if (d.authorized) authorizedBssids.add(key)
     })
+    // Evict oldest entries if history exceeds 5000
+    const keys = Object.keys(history)
+    if (keys.length > 5000) {
+      const sorted = keys.sort((a, b) => (history[a].last_seen || 0) - (history[b].last_seen || 0))
+      const toRemove = sorted.slice(0, keys.length - 5000)
+      toRemove.forEach(k => delete history[k])
+    }
     set({ wifiDevices: data, deviceHistory: history, authorizedBssids })
   },
 
@@ -95,6 +104,13 @@ export const useDeviceStore = create((set, get) => ({
         }
       }
     })
+    // Evict oldest entries if history exceeds 5000
+    const keys = Object.keys(history)
+    if (keys.length > 5000) {
+      const sorted = keys.sort((a, b) => (history[a].last_seen || 0) - (history[b].last_seen || 0))
+      const toRemove = sorted.slice(0, keys.length - 5000)
+      toRemove.forEach(k => delete history[k])
+    }
     set({ bleDevices: data, deviceHistory: history })
   },
 
@@ -166,14 +182,20 @@ export const useDeviceStore = create((set, get) => ({
   }),
 
   selectDevice: async (bssid) => {
+    if (_selectAbort) _selectAbort.abort()
     set({ selectedBssid: bssid, selectedDetail: null })
     if (!bssid) return
+    const abort = new AbortController()
+    _selectAbort = abort
     try {
-      const res = await fetch(`/api/device/${encodeURIComponent(bssid)}/detail`)
+      const res = await fetch(`/api/device/${encodeURIComponent(bssid)}/detail`, { signal: abort.signal })
+      if (abort.signal.aborted) return
       const data = await res.json()
       set({ selectedDetail: data })
     } catch (err) {
-      console.error('[deviceStore] fetch device detail failed:', err.message)
+      if (err.name !== 'AbortError') {
+        console.error('[deviceStore] fetch device detail failed:', err.message)
+      }
     }
   },
 

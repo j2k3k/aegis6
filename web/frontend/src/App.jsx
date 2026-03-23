@@ -10,6 +10,7 @@ import { ErrorBoundary } from './components/ErrorBoundary'
 import { HuntOverlay } from './components/HuntOverlay'
 import { BaselinePanel } from './components/BaselinePanel'
 import { ExportPanel } from './components/ExportPanel'
+import { MissionPanel } from './components/MissionPanel'
 import { useSoundAlerts } from './components/SoundAlerts'
 import { useSystemStore } from './stores/systemStore'
 import { useDeviceStore } from './stores/deviceStore'
@@ -26,8 +27,10 @@ export default function App() {
 
   // Sprint 7 overlay states
   const [huntOpen, setHuntOpen] = useState(false)
+  const [huntInitialMac, setHuntInitialMac] = useState('')
   const [baselineOpen, setBaselineOpen] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
+  const [missionOpen, setMissionOpen] = useState(false)
   const [soundEnabled, setSoundEnabled] = useState(() => {
     try { return localStorage.getItem('aegis-sound') !== 'false' } catch { return true }
   })
@@ -41,6 +44,15 @@ export default function App() {
       try { localStorage.setItem('aegis-sound', String(next)) } catch { /* private browsing */ }
       return next
     })
+  }, [])
+
+  useEffect(() => {
+    const handler = (e) => {
+      setHuntInitialMac(e.detail?.mac || '')
+      setHuntOpen(true)
+    }
+    window.addEventListener('aegis-hunt-open', handler)
+    return () => window.removeEventListener('aegis-hunt-open', handler)
   }, [])
 
   const handleResize = useCallback((percent) => {
@@ -58,7 +70,7 @@ export default function App() {
       // Escape → close overlays first (they have their own handlers), then clear selection
       if (e.key === 'Escape') {
         // If any overlay is open, let the overlay's own Escape handler close it — don't also clear state
-        if (huntOpen || baselineOpen || exportOpen) return
+        if (huntOpen || baselineOpen || exportOpen || missionOpen) return
         useDeviceStore.getState().selectDevice(null)
         useDeviceStore.getState().setSearchQuery('')
         useEventStore.getState().setSelectedMacFilter(null)
@@ -84,7 +96,7 @@ export default function App() {
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [huntOpen, baselineOpen, exportOpen])
+  }, [huntOpen, baselineOpen, exportOpen, missionOpen])
 
   const leftWidth = deviceCollapsed ? '48px' : timelineCollapsed ? 'calc(100% - 48px)' : `${splitPercent}%`
   const rightWidth = timelineCollapsed ? '48px' : deviceCollapsed ? 'calc(100% - 48px)' : `${100 - splitPercent}%`
@@ -96,6 +108,7 @@ export default function App() {
           onHunt={() => setHuntOpen(true)}
           onBaseline={() => setBaselineOpen(true)}
           onExport={() => setExportOpen(true)}
+          onMission={() => setMissionOpen(true)}
           soundEnabled={soundEnabled}
           onToggleSound={toggleSound}
         />
@@ -104,7 +117,7 @@ export default function App() {
         <div className="flex items-center justify-center gap-2 px-3 py-1 text-xs font-medium"
              style={{ background: 'var(--aegis-danger)', color: '#fff' }}
              role="alert">
-          <span style={{ animation: 'statusPulse 1.5s ease-in-out infinite', width: 6, height: 6, borderRadius: '50%', background: '#fff', display: 'inline-block' }} />
+          <span style={{ animation: 'statusPulse 1.5s ease-in-out infinite', width: 10, height: 10, borderRadius: '50%', background: '#fff', display: 'inline-block' }} />
           Connection lost — reconnecting...
         </div>
       )}
@@ -134,9 +147,10 @@ export default function App() {
       )}
 
       {/* Sprint 7 overlays */}
-      {huntOpen && <HuntOverlay onClose={() => setHuntOpen(false)} />}
+      {huntOpen && <HuntOverlay onClose={() => { setHuntOpen(false); setHuntInitialMac('') }} initialMac={huntInitialMac} />}
       {baselineOpen && <BaselinePanel onClose={() => setBaselineOpen(false)} />}
       {exportOpen && <ExportPanel onClose={() => setExportOpen(false)} />}
+      {missionOpen && <MissionPanel onClose={() => setMissionOpen(false)} />}
     </div>
   )
 }

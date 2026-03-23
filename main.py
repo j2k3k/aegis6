@@ -21,8 +21,6 @@ logger = logging.getLogger("aegis6")
 
 class _JSONFormatter(logging.Formatter):
     """Structured JSON log formatter for machine-parseable output."""
-    import json as _json
-
     def format(self, record):
         import json
         entry = {
@@ -83,6 +81,12 @@ def _signal_handler(signum, frame):
         sys.exit(1)
     _shutdown_requested = True
     logger.info(f"\n{sig_name} received — shutting down gracefully...")
+    # Persist engine states before shutdown
+    try:
+        from database import save_all_engine_state
+        save_all_engine_state()
+    except Exception as e:
+        logger.error(f"Failed to save engine state on shutdown: {e}")
     state.shutdown.set()
 
 
@@ -288,10 +292,11 @@ def _discovery_scan_loop():
 
 
 # ══════════════════════════════════════════════════════════════════
-#  Main
+#  Helper Functions (called by main())
 # ══════════════════════════════════════════════════════════════════
 
-def main():
+def _init_platform():
+    """Initialize platform detection, signal handlers, and privilege checks."""
     global IS_ROOT
 
     # ── Register signal handlers ─────────────────────────────────
@@ -337,6 +342,9 @@ def main():
                 "reason": "Not running as root (sudo required for full features)",
             }
 
+
+def _init_database_and_oui():
+    """Initialize database, load OUI vendor database, create directories, and check hardware."""
     # ── Initialize database ──────────────────────────────────────
     try:
         from database import init_db
@@ -380,6 +388,106 @@ def main():
             "status": "degraded",
             "reason": str(e),
         }
+
+
+def _init_engine(import_path, class_name, state_attr, service_name, post_init=None):
+    """Generic single-class engine initializer.
+
+    Args:
+        import_path: Module path (e.g., 'correlation')
+        class_name: Class to instantiate (e.g., 'CorrelationEngine')
+        state_attr: State attribute to set (e.g., 'correlation_engine')
+        service_name: Service name for status reporting (e.g., 'Correlation')
+        post_init: Optional callable(instance) for custom post-init logic
+    """
+    try:
+        mod = __import__(import_path, fromlist=[class_name])
+        cls = getattr(mod, class_name)
+        instance = cls()
+        setattr(state, state_attr, instance)
+        if post_init:
+            post_init(instance)
+        logger.info(f"{service_name} initialized")
+        state.set_service_status(service_name, {"status": "running", "reason": ""})
+    except ImportError:
+        logger.warning(f"{service_name} not available (missing module)")
+        setattr(state, state_attr, None)
+        state.set_service_status(service_name, {"status": "unavailable", "reason": "Module not found"})
+    except Exception as e:
+        logger.warning(f"{service_name} unavailable: {e}")
+        setattr(state, state_attr, None)
+        state.set_service_status(service_name, {"status": "down", "reason": str(e)})
+
+
+def _init_engines():
+    """Initialize all analysis engines (correlation, identity, behavioral, etc.)."""
+
+    # ──────────────────────────────────────────────────────────────
+    # TABLE-DRIVEN ENGINES (simple pattern)
+    # ──────────────────────────────────────────────────────────────
+
+    # Define simple engines: (import_path, class_name, state_attr, service_name, post_init)
+    SIMPLE_ENGINES = [
+        ("correlation", "CorrelationEngine", "correlation_engine", "Correlation", None),
+        ("behavioral", "BehavioralEngine", "behavioral_engine", "BehavioralEngine", None),
+        ("alert_lifecycle", "AlertLifecycleManager", "alert_lifecycle", "AlertLifecycle", None),
+        ("hunt_mode", "HuntModeEngine", "hunt_mode", "HuntMode", None),
+        ("cross_protocol", "CrossProtocolEngine", "cross_protocol_engine", "CrossProtocol", None),
+        ("probe_intel", "ProbeIntelEngine", "probe_intel_engine", "ProbeIntel", None),
+        ("ble_cluster", "BLEClusterEngine", "ble_cluster_engine", "BLECluster", None),
+        ("adversarial_detect", "AdversarialDetector", "adversarial_detector", "AdversarialDetect", None),
+    ]
+
+    for import_path, class_name, state_attr, service_name, post_init in SIMPLE_ENGINES:
+        _init_engine(import_path, class_name, state_attr, service_name, post_init)
+
+    # ─── Multi-class engine: Correlation (burst detector) ────────────
+    try:
+        from correlation import DistributedBurstDetector
+        state.burst_detector = DistributedBurstDetector()
+        logger.info("Burst detector initialized")
+    except Exception as e:
+        logger.warning(f"Burst detector unavailable: {e}")
+        state.burst_detector = None
+
+    # ─── Attack Chain Engine with template logging ──────────────────
+    try:
+        from attack_chains import AttackChainEngine
+        state.attack_chain_engine = AttackChainEngine()
+        logger.info(f"Attack chain engine: {len(state.attack_chain_engine.templates)} templates")
+        state.set_service_status("AttackChains", {"status": "running", "reason": ""})
+    except Exception as e:
+        logger.warning(f"Attack chain engine unavailable: {e}")
+        state.attack_chain_engine = None
+        state.set_service_status("AttackChains", {"status": "down", "reason": str(e)})
+
+    # ─── Autoencoder with idle status ────────────────────────────────
+    try:
+        from autoencoder import AutoencoderEngine
+        state.autoencoder_engine = AutoencoderEngine()
+        logger.info("Autoencoder anomaly detection engine initialized")
+        state.set_service_status("Autoencoder", {"status": "idle", "reason": "Waiting for baseline data"})
+    except Exception as e:
+        logger.warning(f"Autoencoder engine unavailable: {e}")
+        state.autoencoder_engine = None
+        state.set_service_status("Autoencoder", {"status": "down", "reason": str(e)})
+
+    # ─── RSN Compare + Deauth Baseline (multi-class) ──────────────────
+    try:
+        from rsn_compare import RSNCompareEngine, DeauthBaseline
+        state.rsn_compare_engine = RSNCompareEngine()
+        state.deauth_baseline = DeauthBaseline()
+        logger.info("RSN comparison + deauth baseline engines initialized")
+        state.set_service_status("RSNCompare", {"status": "running", "reason": ""})
+    except Exception as e:
+        logger.warning(f"RSN/deauth engines unavailable: {e}")
+        state.rsn_compare_engine = None
+        state.deauth_baseline = None
+        state.set_service_status("RSNCompare", {"status": "down", "reason": str(e)})
+
+    # ──────────────────────────────────────────────────────────────
+    # CUSTOM-INIT ENGINES (complex logic retained)
+    # ──────────────────────────────────────────────────────────────
 
     # ── Initialize btrpa-scan bridge (optional) ──────────────────
     try:
@@ -428,19 +536,6 @@ def main():
             "reason": str(e),
         }
 
-    # ── Initialize correlation engines ───────────────────────────
-    try:
-        from correlation import CorrelationEngine, DistributedBurstDetector
-        state.correlation_engine = CorrelationEngine()
-        state.burst_detector = DistributedBurstDetector()
-        logger.info("Correlation engine initialized")
-    except Exception as e:
-        logger.warning(f"Correlation engine unavailable: {e}")
-        state.service_status["Correlation"] = {
-            "status": "down",
-            "reason": str(e),
-        }
-
     # ── Initialize Device Identity Engine ────────────────────────
     try:
         from identity import IdentityEngine, IdentityStore
@@ -457,34 +552,6 @@ def main():
         logger.warning(f"Identity engine unavailable: {e}")
         state.identity_engine = None
         state.service_status["IdentityEngine"] = {
-            "status": "down",
-            "reason": str(e),
-        }
-
-    # ── Initialize Behavioral Signature Engine ───────────────────
-    try:
-        from behavioral import BehavioralEngine
-        state.behavioral_engine = BehavioralEngine()
-        logger.info("Behavioral signature engine initialized")
-        state.service_status["BehavioralEngine"] = {"status": "running", "reason": ""}
-    except Exception as e:
-        logger.warning(f"Behavioral engine unavailable: {e}")
-        state.behavioral_engine = None
-        state.service_status["BehavioralEngine"] = {
-            "status": "down",
-            "reason": str(e),
-        }
-
-    # ── Initialize Alert Lifecycle Manager ────────────────────────
-    try:
-        from alert_lifecycle import AlertLifecycleManager
-        state.alert_lifecycle = AlertLifecycleManager()
-        logger.info("Alert lifecycle manager initialized")
-        state.service_status["AlertLifecycle"] = {"status": "running", "reason": ""}
-    except Exception as e:
-        logger.warning(f"Alert lifecycle unavailable: {e}")
-        state.alert_lifecycle = None
-        state.service_status["AlertLifecycle"] = {
             "status": "down",
             "reason": str(e),
         }
@@ -534,76 +601,6 @@ def main():
             "reason": str(e),
         }
 
-    # ── Initialize Hunt Mode Engine ───────────────────────────────
-    try:
-        from hunt_mode import HuntModeEngine
-        state.hunt_mode = HuntModeEngine()
-        logger.info("Hunt Mode engine initialized")
-        state.service_status["HuntMode"] = {"status": "running", "reason": ""}
-    except Exception as e:
-        logger.warning(f"Hunt Mode unavailable: {e}")
-        state.hunt_mode = None
-        state.service_status["HuntMode"] = {
-            "status": "down",
-            "reason": str(e),
-        }
-
-    # ── Initialize Cross-Protocol WiFi×BLE Correlation ──────────
-    try:
-        from cross_protocol import CrossProtocolEngine
-        state.cross_protocol_engine = CrossProtocolEngine()
-        logger.info("Cross-protocol correlation engine initialized")
-        state.service_status["CrossProtocol"] = {"status": "running", "reason": ""}
-    except Exception as e:
-        logger.warning(f"Cross-protocol engine unavailable: {e}")
-        state.cross_protocol_engine = None
-        state.service_status["CrossProtocol"] = {
-            "status": "down",
-            "reason": str(e),
-        }
-
-    # ── Initialize Attack Chain Template Matching ─────────────
-    try:
-        from attack_chains import AttackChainEngine
-        state.attack_chain_engine = AttackChainEngine()
-        logger.info(f"Attack chain engine: {len(state.attack_chain_engine.templates)} templates")
-        state.service_status["AttackChains"] = {"status": "running", "reason": ""}
-    except Exception as e:
-        logger.warning(f"Attack chain engine unavailable: {e}")
-        state.attack_chain_engine = None
-        state.service_status["AttackChains"] = {
-            "status": "down",
-            "reason": str(e),
-        }
-
-    # ── Initialize Probe Request Intelligence ─────────────────
-    try:
-        from probe_intel import ProbeIntelEngine
-        state.probe_intel_engine = ProbeIntelEngine()
-        logger.info("Probe intelligence engine initialized")
-        state.service_status["ProbeIntel"] = {"status": "running", "reason": ""}
-    except Exception as e:
-        logger.warning(f"Probe intelligence engine unavailable: {e}")
-        state.probe_intel_engine = None
-        state.service_status["ProbeIntel"] = {
-            "status": "down",
-            "reason": str(e),
-        }
-
-    # ── Initialize BLE Identity Clustering ───────────────────────
-    try:
-        from ble_cluster import BLEClusterEngine
-        state.ble_cluster_engine = BLEClusterEngine()
-        logger.info("BLE identity clustering engine initialized")
-        state.service_status["BLECluster"] = {"status": "running", "reason": ""}
-    except Exception as e:
-        logger.warning(f"BLE cluster engine unavailable: {e}")
-        state.ble_cluster_engine = None
-        state.service_status["BLECluster"] = {
-            "status": "down",
-            "reason": str(e),
-        }
-
     # ── Initialize rules engine ──────────────────────────────────
     try:
         from rules_engine import RulesEngine
@@ -616,13 +613,20 @@ def main():
             "reason": str(e),
         }
 
+    # ── Restore engine state from database ──────────────────────
+    try:
+        from database import load_all_engine_state
+        load_all_engine_state()
+    except Exception as e:
+        logger.debug(f"Engine state restore: {e}")
+
     # ── Load known gateway MACs from config ───────────────────────
     gw_macs = CONFIG.get("known_gateway_macs", [])
     if gw_macs:
         state.known_gateways = set(m.lower() for m in gw_macs)
         logger.info(f"Loaded {len(state.known_gateways)} known gateway MACs")
 
-    # ── Initialize AI Agent (optional — btrpa pattern) ───────────
+    # ── Initialize AI Agent (optional — config-driven) ─────────────
     try:
         agent_cfg = CONFIG.get("agent", {})
         if agent_cfg.get("enabled"):
@@ -665,9 +669,9 @@ def main():
     except Exception as e:
         logger.warning(f"Notification system unavailable: {e}")
 
-    # ══════════════════════════════════════════════════════════════
-    #  Start background threads — each is individually optional
-    # ══════════════════════════════════════════════════════════════
+
+def _build_thread_defs():
+    """Build the list of (name, target) pairs for all background threads."""
     thread_defs = []
 
     # -- Database writer & memory pruner (always try) --
@@ -843,9 +847,83 @@ def main():
                     logger.debug(f"BLE cluster analysis error: {e}")
         thread_defs.append(("BLECluster", _ble_cluster_loop))
 
+    # -- Autoencoder anomaly detection loop --
+    if state.autoencoder_engine:
+        def _autoencoder_loop():
+            """Periodic autoencoder anomaly checks."""
+            while not state.shutdown.is_set():
+                state.shutdown.wait(30)
+                if state.shutdown.is_set():
+                    break
+                try:
+                    # Collect during baseline learning, check after trained
+                    if state.learning_mode:
+                        state.autoencoder_engine.collect_sample()
+                    else:
+                        result = state.autoencoder_engine.check()
+                        if result:
+                            logger.warning(
+                                f"[Autoencoder] Anomaly: error={result['error']:.4f} "
+                                f"({result['ratio']:.1f}x threshold)")
+                except Exception as e:
+                    logger.debug(f"Autoencoder error: {e}")
+        thread_defs.append(("Autoencoder", _autoencoder_loop))
+
+    # -- Adversarial presence detection loop --
+    if state.adversarial_detector:
+        def _adversarial_loop():
+            """Periodic adversarial presence analysis."""
+            while not state.shutdown.is_set():
+                state.shutdown.wait(15)
+                if state.shutdown.is_set():
+                    break
+                try:
+                    detections = state.adversarial_detector.analyze()
+                    for d in detections:
+                        logger.warning(
+                            f"[Adversarial] Detection: {d['mac']} score={d['score']}")
+                    # Periodic pruning
+                    state.adversarial_detector.prune()
+                except Exception as e:
+                    logger.debug(f"Adversarial detection error: {e}")
+        thread_defs.append(("AdversarialDetect", _adversarial_loop))
+
+    # -- Deauth baseline computation loop --
+    if state.deauth_baseline:
+        def _deauth_baseline_loop():
+            """Periodic deauth baseline recomputation."""
+            while not state.shutdown.is_set():
+                state.shutdown.wait(60)
+                if state.shutdown.is_set():
+                    break
+                try:
+                    state.deauth_baseline.compute_baselines()
+                    # Check all tracked sources for anomalies
+                    with state.lock:
+                        sources = list(state.deauth_source_tracker.keys())
+                    for src in sources[:50]:  # Cap to avoid CPU spike
+                        state.deauth_baseline.check_anomaly(src)
+                except Exception as e:
+                    logger.debug(f"Deauth baseline error: {e}")
+        thread_defs.append(("DeauthBaseline", _deauth_baseline_loop))
+
     # -- Rules engine evaluation loop --
     if state.rules_engine:
         thread_defs.append(("RulesEngine", state.rules_engine.evaluation_loop))
+
+    # -- Periodic engine state persistence (every 5 min) --
+    def _engine_state_saver():
+        """Periodically save engine states to DB."""
+        from database import save_all_engine_state
+        while not state.shutdown.is_set():
+            state.shutdown.wait(300)  # 5 minutes
+            if state.shutdown.is_set():
+                break
+            try:
+                save_all_engine_state()
+            except Exception as e:
+                logger.debug(f"Engine state save error: {e}")
+    thread_defs.append(("EngineStateSaver", _engine_state_saver))
 
     # -- AI Agent background reviewer (optional) --
     if getattr(state, 'agent', None) and state.agent.available:
@@ -857,6 +935,11 @@ def main():
             except ImportError:
                 logger.warning("Agent reviewer import failed")
 
+    return thread_defs
+
+
+def _launch_threads(thread_defs):
+    """Launch all background threads from thread_defs plus discovery scan and monitor."""
     # ── Launch threads ───────────────────────────────────────────
     for name, target in thread_defs:
         wrapped = _safe_thread_target(name, target)
@@ -866,6 +949,7 @@ def main():
         logger.info(f"  ▸ {name}")
 
     # ── Discovery scan thread (#6) ───────────────────────────────
+    _setup_done = CONFIG.get("setup_complete", False)
     if not IS_WINDOWS and IS_ROOT and _setup_done:
         discovery_thread = threading.Thread(
             target=_discovery_scan_loop,
@@ -887,6 +971,9 @@ def main():
     mon = threading.Thread(target=_thread_monitor, daemon=True, name="ThreadMonitor")
     mon.start()
 
+
+def _run_web_server_and_wait():
+    """Print status summary, launch web server, wait for shutdown signal, and cleanup."""
     # ── Print service status summary ─────────────────────────────
     _print_status_summary()
 
@@ -924,6 +1011,20 @@ def main():
     logger.info("Waiting for threads to flush...")
     time.sleep(2)
     logger.info("Aegis-6 stopped.")
+
+
+# ══════════════════════════════════════════════════════════════════
+#  Main
+# ══════════════════════════════════════════════════════════════════
+
+def main():
+    """Main entry point: orchestrates platform init, engine init, thread launch, and web server."""
+    _init_platform()
+    _init_database_and_oui()
+    _init_engines()
+    thread_defs = _build_thread_defs()
+    _launch_threads(thread_defs)
+    _run_web_server_and_wait()
 
 
 def _print_status_summary():

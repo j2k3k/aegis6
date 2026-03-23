@@ -1,0 +1,726 @@
+"""
+Aegis-6 Operations Routes — notes, auth, agent, reports, actions, baselines,
+missions, btrpa, IRK, airsnitch, device detail, discovery, mesh, device names.
+"""
+import os
+import time
+import uuid
+import logging
+import statistics
+from datetime import datetime
+from flask import jsonify, request, send_file
+
+from config import CONFIG
+from state import state
+from database import db_read
+from oui import get_vendor
+from risk_scoring import score_all_devices
+from web.validators import _valid_mac, _valid_baseline_name
+
+logger = logging.getLogger("aegis6.routes.ops")
+
+
+# ── Mission Notes (CRUD) ──────────────────────────────────────
+
+def api_notes_list():
+    limit = min(int(request.args.get('limit', 50)), 500)
+    mission = request.args.get('mission', '')
+    if mission:
+        rows = db_read(
+            "SELECT id, timestamp, operator, note, mission, is_deleted "
+            "FROM mission_notes WHERE is_deleted = FALSE AND mission = ? "
+            "ORDER BY timestamp DESC LIMIT ?",
+            [mission, limit]
+        )
+    else:
+        rows = db_read(
+            "SELECT id, timestamp, operator, note, mission, is_deleted "
+            "FROM mission_notes WHERE is_deleted = FALSE "
+            "ORDER BY timestamp DESC LIMIT ?",
+            [limit]
+        )
+    return jsonify([{
+        "id": r[0], "timestamp": str(r[1]), "operator": r[2],
+        "note": r[3], "mission": r[4], "is_deleted": r[5],
+    } for r in rows])
+
+
+def api_notes_create():
+    data = request.get_json(silent=True) or {}
+    note = data.get('note', '').strip()
+    if not note:
+        return jsonify({"error": "note is required"}), 400
+    note_id = uuid.uuid4().hex[:8]
+    operator = getattr(state, 'operator_name', '')
+    mission = state.active_mission.name if state.active_mission else ''
+    state.write_queue.put(("note_create", {
+        "id": note_id, "timestamp": datetime.now(),
+        "operator": operator, "note": note, "mission": mission,
+    }))
+    return jsonify({"status": "created", "id": note_id})
+
+
+def api_notes_update(note_id):
+    data = request.get_json(silent=True) or {}
+    note = data.get('note', '').strip()
+    if not note:
+        return jsonify({"error": "note is required"}), 400
+    state.write_queue.put(("note_update", {"id": note_id, "note": note}))
+    return jsonify({"status": "updated"})
+
+
+def api_notes_delete(note_id):
+    state.write_queue.put(("note_delete", {"id": note_id}))
+    return jsonify({"status": "deleted"})
+
+
+def api_notes_restore(note_id):
+    state.write_queue.put(("note_restore", {"id": note_id}))
+    return jsonify({"status": "restored"})
+
+
+# ── Auth / Operator ───────────────────────────────────────────
+
+def api_whoami():
+    return jsonify({
+        "operator": getattr(state, 'operator_name', ''),
+        "auth_provider": CONFIG.get("auth_provider", ""),
+    })
+
+
+def api_set_operator():
+    data = request.get_json(silent=True) or {}
+    name = data.get('name', '').strip()
+    state.operator_name = name
+    return jsonify({"status": "ok", "operator": name})
+
+
+# ── AI Agent ──────────────────────────────────────────────────
+
+def agent_status():
+    agent = getattr(state, 'agent', None)
+    if not agent:
+        return jsonify({
+            "enabled": False, "available": False,
+            "reason": state.service_status.get("Agent", {}).get("reason", "Not configured"),
+        })
+    cfg = CONFIG.get("agent", {})
+    return jsonify({
+        "enabled": True, "available": agent.available,
+        "provider": cfg.get("provider"), "model": cfg.get("model"),
+        "auto_review": cfg.get("auto_review", False),
+    })
+
+
+def agent_chat():
+    agent = getattr(state, 'agent', None)
+    if not agent or not agent.available:
+        return jsonify({"error": "Agent not available"}), 503
+    message = (request.json or {}).get('message', '').strip()
+    if not message:
+        return jsonify({"error": "message required"}), 400
+    reply = agent.chat(message)
+    return jsonify({"reply": reply, "timestamp": time.time()})
+
+
+def agent_findings():
+    agent = getattr(state, 'agent', None)
+    if not agent:
+        return jsonify([])
+    limit = request.args.get('limit', 20, type=int)
+    return jsonify(agent.get_findings(limit))
+
+
+def agent_history():
+    agent = getattr(state, 'agent', None)
+    if not agent:
+        return jsonify([])
+    return jsonify(agent.get_chat_history())
+
+
+def agent_clear():
+    agent = getattr(state, 'agent', None)
+    if agent:
+        agent.clear_history()
+    return jsonify({"status": "ok"})
+
+
+# ── Reports ───────────────────────────────────────────────────
+
+def api_generate_report():
+    from reports import generate_report
+    try:
+        data = request.get_json(silent=True) or {}
+        path = generate_report(title=data.get("title"), notes=data.get("notes", ""))
+        return jsonify({"status": "ok", "path": path})
+    except Exception as e:
+        logger.error(f"Report generation failed: {e}")
+        return jsonify({"error": "Report generation failed"}), 500
+
+
+def api_list_reports():
+    from reports import list_reports
+    return jsonify(list_reports())
+
+
+def api_latest_report():
+    from reports import list_reports
+    reports = list_reports()
+    if not reports:
+        return jsonify({"error": "No reports available"}), 404
+    latest = reports[0]
+    reports_dir = os.path.abspath(CONFIG["reports_dir"])
+    safe_name = os.path.basename(latest["filename"])
+    filepath = os.path.join(reports_dir, safe_name)
+    if not os.path.abspath(filepath).startswith(reports_dir):
+        return jsonify({"error": "Invalid filename"}), 400
+    if not os.path.isfile(filepath) or os.path.islink(filepath):
+        return jsonify({"error": "File not found"}), 404
+    return send_file(filepath, mimetype="text/html")
+
+
+# ── Actions (writes via queue) ────────────────────────────────
+
+def authorize_device():
+    bssid = request.json.get('bssid') if request.json else None
+    if not bssid:
+        return jsonify({"error": "bssid required"}), 400
+    if not _valid_mac(bssid):
+        return jsonify({"error": "Invalid MAC address format"}), 400
+    authorized = request.json.get('authorized', True)
+    if authorized:
+        state.write_queue.put(("authorize", {
+            "bssid": bssid, "vendor": get_vendor(bssid),
+            "ssid": request.json.get('ssid', ''),
+        }))
+        state.authorized_devices.add(bssid)
+    else:
+        state.authorized_devices.discard(bssid)
+        state.write_queue.put(("unauthorize", {"bssid": bssid}))
+    return jsonify({"status": "ok", "bssid": bssid, "authorized": authorized})
+
+
+def save_mission_log():
+    note = request.json.get('note', '') if request.json else ''
+    if not note:
+        return jsonify({"error": "note required"}), 400
+    state.write_queue.put(("mission", note))
+    note_id = uuid.uuid4().hex[:8]
+    operator = getattr(state, 'operator_name', '')
+    mission = state.active_mission.name if state.active_mission else ''
+    state.write_queue.put(("note_create", {
+        "id": note_id, "timestamp": datetime.now(),
+        "operator": operator, "note": note, "mission": mission,
+    }))
+    return jsonify({"status": "saved", "id": note_id})
+
+
+def cleanup():
+    state.write_queue.put(("cleanup", None))
+    with state.lock:
+        state.chain_candidates.clear()
+        state.reported_chains.clear()
+    return jsonify({"status": "cleanup queued"})
+
+
+def toggle_countermeasures():
+    with state.lock:
+        state.countermeasures_active = not state.countermeasures_active
+        active = state.countermeasures_active
+    return jsonify({"active": active})
+
+
+# ── Baselines ─────────────────────────────────────────────────
+
+def api_baselines_list():
+    from baseline import list_baselines
+    return jsonify(list_baselines())
+
+
+def api_baselines_capture():
+    from baseline import capture_baseline
+    data = request.get_json(silent=True) or {}
+    name = data.get('name', f'baseline-{int(time.time())}')
+    if not _valid_baseline_name(name):
+        return jsonify({"error": "Invalid baseline name"}), 400
+    ok = capture_baseline(name)
+    return jsonify({"status": "captured" if ok else "error", "name": name}), 200 if ok else 500
+
+
+def api_baselines_activate(name):
+    if not _valid_baseline_name(name):
+        return jsonify({"error": "Invalid baseline name"}), 400
+    from baseline import activate_baseline
+    ok = activate_baseline(name)
+    return jsonify({"status": "activated" if ok else "error", "name": name}), 200 if ok else 404
+
+
+def api_baselines_deactivate():
+    from baseline import deactivate_baseline
+    deactivate_baseline()
+    return jsonify({"status": "deactivated"})
+
+
+def api_baselines_compare():
+    from baseline import compare_to_baseline
+    result = compare_to_baseline()
+    if result is None:
+        return jsonify({"error": "No active baseline"}), 400
+    return jsonify(result)
+
+
+def api_baselines_delete(name):
+    if not _valid_baseline_name(name):
+        return jsonify({"error": "Invalid baseline name"}), 400
+    from baseline import delete_baseline
+    ok = delete_baseline(name)
+    return jsonify({"status": "deleted" if ok else "error"}), 200 if ok else 404
+
+
+# ── Missions ──────────────────────────────────────────────────
+
+def api_list_missions():
+    from missions import list_missions
+    return jsonify(list_missions())
+
+
+def api_save_mission():
+    from missions import save_current_as_mission
+    data = request.get_json() or {}
+    name = data.get('name', '').strip()
+    if not name:
+        return jsonify({"error": "Name required"}), 400
+    ok = save_current_as_mission(name, data.get('description', ''))
+    return jsonify({"status": "saved" if ok else "error"})
+
+
+def api_activate_mission():
+    from missions import activate_mission
+    data = request.get_json() or {}
+    name = data.get('name', '').strip()
+    if not name:
+        return jsonify({"error": "Name required"}), 400
+    ok = activate_mission(name)
+    return jsonify({"status": "activated" if ok else "error"})
+
+
+def api_delete_mission():
+    from missions import delete_mission
+    data = request.get_json() or {}
+    name = data.get('name', '').strip()
+    if not name:
+        return jsonify({"error": "Name required"}), 400
+    ok = delete_mission(name)
+    return jsonify({"status": "deleted" if ok else "error"})
+
+
+# ── IRK / btrpa ───────────────────────────────────────────────
+
+def api_irk_list():
+    bridge = getattr(state, 'btrpa_bridge', None)
+    if not bridge:
+        return jsonify({"error": "btrpa-scan bridge not enabled"}), 400
+    return jsonify(bridge.get_all())
+
+
+def api_irk_add():
+    bridge = getattr(state, 'btrpa_bridge', None)
+    if not bridge:
+        return jsonify({"error": "btrpa-scan bridge not enabled"}), 400
+    data = request.get_json()
+    if not data:
+        return jsonify({"error": "JSON body required"}), 400
+    if bridge.add_irk(data.get("irk", ""), data.get("label", ""), data.get("identity_address", "")):
+        return jsonify({"status": "ok", "count": len(bridge.irks)})
+    return jsonify({"error": "Invalid IRK (need 32 hex chars)"}), 400
+
+
+def api_irk_remove():
+    bridge = getattr(state, 'btrpa_bridge', None)
+    if not bridge:
+        return jsonify({"error": "btrpa-scan bridge not enabled"}), 400
+    data = request.get_json()
+    if not data:
+        return jsonify({"error": "JSON body required"}), 400
+    if bridge.remove_irk(data.get("irk", "")):
+        return jsonify({"status": "removed"})
+    return jsonify({"error": "IRK not found"}), 404
+
+
+def api_irk_resolve_log():
+    with state.lock:
+        return jsonify(list(state.rpa_resolve_log))
+
+
+def api_btrpa_status():
+    bridge = getattr(state, 'btrpa_bridge', None)
+    if not bridge:
+        return jsonify({"available": False, "reason": "bridge not initialized"})
+    return jsonify(bridge.get_status())
+
+
+def api_btrpa_scan():
+    bridge = getattr(state, 'btrpa_bridge', None)
+    if not bridge:
+        return jsonify({"error": "btrpa-scan bridge not enabled"}), 400
+    data = request.get_json() or {}
+    timeout = min(data.get("timeout", 30), 120)
+    result = bridge.run_scan(timeout=timeout, irk_hex=data.get("irk"))
+    if result is None:
+        return jsonify({"error": "btrpa-scan not found or failed"}), 500
+    return jsonify(result)
+
+
+def api_btrpa_live_start():
+    bridge = getattr(state, 'btrpa_bridge', None)
+    if not bridge:
+        return jsonify({"error": "btrpa-scan bridge not enabled"}), 400
+    if bridge.live_scanner.running:
+        return jsonify({"status": "already_running", "gui_url": bridge.live_scanner.gui_url})
+    data = request.get_json() or {}
+    if bridge.live_scanner.start(irk_hex=data.get("irk"), target_mac=data.get("target_mac")):
+        return jsonify({"status": "started", "gui_url": bridge.live_scanner.gui_url})
+    return jsonify({"error": "Failed to start btrpa live scanner"}), 500
+
+
+def api_btrpa_live_stop():
+    bridge = getattr(state, 'btrpa_bridge', None)
+    if not bridge:
+        return jsonify({"error": "btrpa-scan bridge not enabled"}), 400
+    bridge.live_scanner.stop()
+    return jsonify({"status": "stopped"})
+
+
+def api_btrpa_live_status():
+    bridge = getattr(state, 'btrpa_bridge', None)
+    if not bridge:
+        return jsonify({"available": False, "reason": "bridge not initialized"})
+    return jsonify(bridge.live_scanner.get_status())
+
+
+def api_btrpa_live_devices():
+    bridge = getattr(state, 'btrpa_bridge', None)
+    if not bridge:
+        return jsonify([])
+    return jsonify(bridge.live_scanner.get_devices())
+
+
+def api_btrpa_gui_url():
+    bridge = getattr(state, 'btrpa_bridge', None)
+    if not bridge:
+        return jsonify({"available": False})
+    running = bridge.live_scanner.running
+    return jsonify({
+        "available": running,
+        "url": bridge.live_scanner.gui_url if running else None,
+        "is_primary": bridge.is_primary,
+        "port": CONFIG.get("btrpa_gui_port", 8089),
+    })
+
+
+# ── AirSnitch State ───────────────────────────────────────────
+
+def api_airsnitch_gateways():
+    with state.lock:
+        return jsonify({
+            "auto_detected": list(state.known_gateways),
+            "configured": CONFIG.get("known_gateway_macs", []),
+        })
+
+
+def api_airsnitch_mac_bssid():
+    with state.lock:
+        multi = {
+            mac: list(bssids)
+            for mac, bssids in state.mac_bssid_map.items()
+            if len(bssids) > 1
+        }
+    return jsonify(multi)
+
+
+def api_airsnitch_seq_tracker():
+    with state.lock:
+        result = []
+        for mac, tracker in state.mac_seq_tracker.items():
+            if tracker.get("anomalies", 0) > 0 or tracker.get("rssi_jumps", 0) > 0:
+                result.append({
+                    "mac": mac,
+                    "sn_anomalies": tracker.get("anomalies", 0),
+                    "rssi_jumps": tracker.get("rssi_jumps", 0),
+                    "last_seq": tracker.get("last_seq", -1),
+                    "last_rssi": tracker.get("last_rssi", -100),
+                })
+        result.sort(key=lambda r: r["sn_anomalies"] + r["rssi_jumps"], reverse=True)
+    return jsonify(result[:50])
+
+
+def api_airsnitch_mesh():
+    with state.lock:
+        beacons = [{"bssid": b, **info} for b, info in state.mesh_beacons.items()]
+        actions = {mac: list(cats) for mac, cats in state.mesh_action_sources.items()}
+    return jsonify({"mesh_beacons": beacons, "mesh_action_sources": actions})
+
+
+def api_airsnitch_broadcast():
+    now = time.time()
+    with state.lock:
+        rates = {}
+        for bssid, history in state.ap_broadcast_rate.items():
+            recent_10s = sum(1 for t in history if now - t < 10)
+            recent_60s = sum(1 for t in history if now - t < 60)
+            if recent_60s > 0:
+                rates[bssid] = {"frames_10s": recent_10s, "frames_60s": recent_60s}
+    return jsonify(rates)
+
+
+# ── Device Detail & Names ─────────────────────────────────────
+
+def api_device_detail(bssid):
+    bssid_upper = bssid.upper()
+    result = {"bssid": bssid_upper}
+    all_scores = score_all_devices()
+    result["risk"] = next((s for s in all_scores if s["bssid"].upper() == bssid_upper), None)
+
+    try:
+        alerts = db_read(
+            "SELECT timestamp, anomaly_type, severity, details "
+            "FROM alerts WHERE bssid = ? ORDER BY timestamp DESC LIMIT 20",
+            [bssid]
+        )
+        result["alerts"] = [{"timestamp": str(r[0]), "anomaly_type": r[1],
+                             "severity": r[2], "details": r[3]} for r in alerts]
+    except Exception:
+        result["alerts"] = []
+
+    with state.lock:
+        result["probes"] = list(state.probe_tracker.get(bssid, set()))[:20]
+        result["chains"] = []
+        for key in state.reported_chains:
+            if bssid in key:
+                cand = state.chain_candidates.get(key)
+                if cand:
+                    result["chains"].append({
+                        "devices": list(cand.devices),
+                        "score": round(cand.correlation_score, 2),
+                    })
+
+        tracker = state.mac_seq_tracker.get(bssid, {})
+        result["airsnitch"] = {
+            "sn_anomalies": tracker.get("anomalies", 0),
+            "rssi_jumps": tracker.get("rssi_jumps", 0),
+            "multi_bssid": list(state.mac_bssid_map.get(bssid, set())),
+            "broadcast_rate_60s": sum(
+                1 for t in state.ap_broadcast_rate.get(bssid, [])
+                if time.time() - t < 60
+            ),
+        }
+
+        baseline = state.active_baseline
+        if baseline and bssid in getattr(baseline, 'device_profiles', {}):
+            result["baseline_match"] = True
+        elif baseline:
+            result["baseline_match"] = False
+        else:
+            result["baseline_match"] = None
+
+        dev = state.device_history.get(bssid)
+        if dev:
+            result["signal_history"] = list(dev.signal_history)[-50:]
+            result["channels_seen"] = list(dev.channels_seen)
+            result["ssids_probed"] = list(dev.ssids_probed)[:20]
+            beacon_times = list(getattr(dev, 'beacon_timestamps', []))[-100:]
+            if len(beacon_times) >= 3:
+                intervals = [beacon_times[i+1] - beacon_times[i]
+                             for i in range(len(beacon_times)-1)]
+                mean_int = statistics.mean(intervals) * 1000
+                std_int = statistics.stdev(intervals) * 1000 if len(intervals) > 1 else 0
+                result["beacon_jitter"] = {
+                    "mean_interval_ms": round(mean_int, 2),
+                    "std_dev_ms": round(std_int, 2),
+                    "sample_count": len(intervals),
+                    "intervals_ms": [round(iv * 1000, 2) for iv in intervals[-30:]],
+                    "is_software_ap": std_int > 2.0,
+                }
+            else:
+                result["beacon_jitter"] = None
+
+            result["bandit"] = None
+            oui6 = bssid.upper().replace(':', '').replace('-', '')[:6]
+            ssid = getattr(dev, 'last_ssid', '') or ''
+            ssid_lower = ssid.lower()
+            if oui6 in ('DEADBE', 'DAD00D') or 'pwn' in ssid_lower:
+                result["bandit"] = {"type": "pwnagotchi", "confidence": 0.9}
+            elif oui6 in ('00C0CA', '1CBFCE'):
+                result["bandit"] = {"type": "wifi_pineapple", "confidence": 0.9}
+            elif oui6 in ('ACDD6F', 'DC5475', '240AC4', '3CE90E', 'BCDDC2',
+                           '7CDFA1', 'A4CF12', 'ECFABC', 'C8F09E', 'CC50E3'):
+                result["bandit"] = {"type": "flipper_zero", "confidence": 0.5}
+        else:
+            result["signal_history"] = []
+            result["channels_seen"] = []
+            result["ssids_probed"] = []
+            result["beacon_jitter"] = None
+            result["bandit"] = None
+
+    try:
+        from analysis import get_deauth_statistics
+        result["deauth_stats"] = get_deauth_statistics(bssid_upper)
+    except Exception:
+        result["deauth_stats"] = None
+
+    try:
+        engine = getattr(state, 'cross_protocol_engine', None)
+        if engine:
+            cluster = engine.get_cluster(bssid_upper)
+            result["cross_protocol"] = cluster if isinstance(cluster, dict) else None
+        else:
+            result["cross_protocol"] = None
+    except Exception:
+        result["cross_protocol"] = None
+
+    return jsonify(result)
+
+
+def api_device_names():
+    return jsonify(getattr(state, 'custom_device_names', {}))
+
+
+def api_set_device_name():
+    data = request.get_json(silent=True) or {}
+    mac = data.get('mac', '').upper()
+    name = data.get('name', '').strip()
+    if not mac:
+        return jsonify({"error": "mac required"}), 400
+    if not hasattr(state, 'custom_device_names'):
+        state.custom_device_names = {}
+    if name:
+        state.custom_device_names[mac] = name
+    else:
+        state.custom_device_names.pop(mac, None)
+    return jsonify({"status": "ok", "mac": mac, "name": name})
+
+
+# ── Discovery Scan ────────────────────────────────────────────
+
+def trigger_discovery_scan():
+    band = request.json.get("band", "all") if request.is_json else "all"
+    if band not in ("all", "2ghz", "5ghz", "6ghz"):
+        return jsonify({"error": "Invalid band"}), 400
+    state.discovery_scan_requested = True
+    return jsonify({"status": "queued", "band": band, "last_scan": state.last_discovery_scan})
+
+
+def discovery_scan_status():
+    return jsonify({
+        "last_scan": state.last_discovery_scan,
+        "seconds_ago": time.time() - state.last_discovery_scan if state.last_discovery_scan else None,
+        "interval": getattr(state, 'discovery_scan_interval', 300),
+        "pending": state.discovery_scan_requested,
+    })
+
+
+# ── Mesh Detection Status ─────────────────────────────────────
+
+def mesh_detection_status():
+    with state.lock:
+        hidden_he_count = sum(
+            1 for b in state.hidden_ssid_map
+            if state.device_history.get(b) and
+            getattr(state.device_history.get(b), 'he_capable', False)
+        )
+        clusters = {k: list(v) for k, v in state.mac_clusters.items() if len(v) >= 2}
+        shared = {
+            ssid: list(macs)
+            for ssid, macs in state.shared_probe_ssids.items()
+            if len(macs) >= 3 and ssid not in state.ssid_bssid_map
+        }
+        unassoc = list(state.unassociated_data_devices)
+    return jsonify({
+        "hidden_wifi6_aps": hidden_he_count,
+        "fingerprint_clusters": clusters,
+        "shared_probe_ssids": shared,
+        "unassociated_data_devices": unassoc,
+        "detected_chains": list(state.detected_chains),
+    })
+
+
+def register_ops_routes(app):
+    """Register all operations routes with the Flask app.
+
+    This is a thin wiring function that connects module-level route handlers
+    to their respective URLs and HTTP methods.
+    """
+    # Mission Notes
+    app.add_url_rule('/api/notes', 'api_notes_list', api_notes_list, methods=['GET'])
+    app.add_url_rule('/api/notes', 'api_notes_create', api_notes_create, methods=['POST'])
+    app.add_url_rule('/api/notes/<note_id>', 'api_notes_update', api_notes_update, methods=['PUT'])
+    app.add_url_rule('/api/notes/<note_id>', 'api_notes_delete', api_notes_delete, methods=['DELETE'])
+    app.add_url_rule('/api/notes/<note_id>/restore', 'api_notes_restore', api_notes_restore, methods=['POST'])
+
+    # Auth / Operator
+    app.add_url_rule('/api/auth/whoami', 'api_whoami', api_whoami)
+    app.add_url_rule('/api/auth/set_operator', 'api_set_operator', api_set_operator, methods=['POST'])
+
+    # AI Agent
+    app.add_url_rule('/api/agent/status', 'agent_status', agent_status)
+    app.add_url_rule('/api/agent/chat', 'agent_chat', agent_chat, methods=['POST'])
+    app.add_url_rule('/api/agent/findings', 'agent_findings', agent_findings)
+    app.add_url_rule('/api/agent/history', 'agent_history', agent_history)
+    app.add_url_rule('/api/agent/clear', 'agent_clear', agent_clear, methods=['POST'])
+
+    # Reports
+    app.add_url_rule('/api/reports/generate', 'api_generate_report', api_generate_report, methods=['POST'])
+    app.add_url_rule('/api/reports', 'api_list_reports', api_list_reports)
+    app.add_url_rule('/api/reports/latest', 'api_latest_report', api_latest_report)
+
+    # Actions
+    app.add_url_rule('/api/authorize', 'authorize_device', authorize_device, methods=['POST'])
+    app.add_url_rule('/api/mission_log', 'save_mission_log', save_mission_log, methods=['POST'])
+    app.add_url_rule('/api/cleanup', 'cleanup', cleanup, methods=['POST'])
+    app.add_url_rule('/api/countermeasures/toggle', 'toggle_countermeasures', toggle_countermeasures, methods=['POST'])
+
+    # Baselines
+    app.add_url_rule('/api/baselines', 'api_baselines_list', api_baselines_list)
+    app.add_url_rule('/api/baselines/capture', 'api_baselines_capture', api_baselines_capture, methods=['POST'])
+    app.add_url_rule('/api/baselines/<name>/activate', 'api_baselines_activate', api_baselines_activate, methods=['POST'])
+    app.add_url_rule('/api/baselines/deactivate', 'api_baselines_deactivate', api_baselines_deactivate, methods=['POST'])
+    app.add_url_rule('/api/baselines/compare', 'api_baselines_compare', api_baselines_compare)
+    app.add_url_rule('/api/baselines/<name>', 'api_baselines_delete', api_baselines_delete, methods=['DELETE'])
+
+    # Missions
+    app.add_url_rule('/api/missions', 'api_list_missions', api_list_missions)
+    app.add_url_rule('/api/missions/save', 'api_save_mission', api_save_mission, methods=['POST'])
+    app.add_url_rule('/api/missions/activate', 'api_activate_mission', api_activate_mission, methods=['POST'])
+    app.add_url_rule('/api/missions/delete', 'api_delete_mission', api_delete_mission, methods=['POST'])
+
+    # IRK / btrpa
+    app.add_url_rule('/api/irk', 'api_irk_list', api_irk_list, methods=['GET'])
+    app.add_url_rule('/api/irk', 'api_irk_add', api_irk_add, methods=['POST'])
+    app.add_url_rule('/api/irk', 'api_irk_remove', api_irk_remove, methods=['DELETE'])
+    app.add_url_rule('/api/irk/resolve_log', 'api_irk_resolve_log', api_irk_resolve_log)
+    app.add_url_rule('/api/btrpa/status', 'api_btrpa_status', api_btrpa_status)
+    app.add_url_rule('/api/btrpa/scan', 'api_btrpa_scan', api_btrpa_scan, methods=['POST'])
+    app.add_url_rule('/api/btrpa/live/start', 'api_btrpa_live_start', api_btrpa_live_start, methods=['POST'])
+    app.add_url_rule('/api/btrpa/live/stop', 'api_btrpa_live_stop', api_btrpa_live_stop, methods=['POST'])
+    app.add_url_rule('/api/btrpa/live/status', 'api_btrpa_live_status', api_btrpa_live_status)
+    app.add_url_rule('/api/btrpa/live/devices', 'api_btrpa_live_devices', api_btrpa_live_devices)
+    app.add_url_rule('/api/btrpa/gui_url', 'api_btrpa_gui_url', api_btrpa_gui_url)
+
+    # AirSnitch State
+    app.add_url_rule('/api/airsnitch/gateways', 'api_airsnitch_gateways', api_airsnitch_gateways)
+    app.add_url_rule('/api/airsnitch/mac_bssid_map', 'api_airsnitch_mac_bssid', api_airsnitch_mac_bssid)
+    app.add_url_rule('/api/airsnitch/seq_tracker', 'api_airsnitch_seq_tracker', api_airsnitch_seq_tracker)
+    app.add_url_rule('/api/airsnitch/mesh', 'api_airsnitch_mesh', api_airsnitch_mesh)
+    app.add_url_rule('/api/airsnitch/broadcast_rates', 'api_airsnitch_broadcast', api_airsnitch_broadcast)
+
+    # Device Detail & Names
+    app.add_url_rule('/api/device/<bssid>/detail', 'api_device_detail', api_device_detail)
+    app.add_url_rule('/api/device_names', 'api_device_names', api_device_names, methods=['GET'])
+    app.add_url_rule('/api/device_names', 'api_set_device_name', api_set_device_name, methods=['POST'])
+
+    # Discovery Scan
+    app.add_url_rule('/api/scan/discovery', 'trigger_discovery_scan', trigger_discovery_scan, methods=['POST'])
+    app.add_url_rule('/api/scan/discovery/status', 'discovery_scan_status', discovery_scan_status, methods=['GET'])
+
+    # Mesh Detection Status
+    app.add_url_rule('/api/mesh/status', 'mesh_detection_status', mesh_detection_status, methods=['GET'])

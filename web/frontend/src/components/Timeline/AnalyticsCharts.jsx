@@ -6,19 +6,23 @@ import {
   ResponsiveContainer, CartesianGrid, Legend, Cell,
 } from 'recharts'
 
+// Note: These use hardcoded hex values because Recharts renders to SVG which cannot resolve CSS variables.
+// If theme colors change, update these values to match the corresponding --aegis-* variables.
 const RISK_COLORS = {
-  '0-19': 'var(--aegis-success, #22c55e)',
+  '0-19': '#22c55e', // matches --aegis-success
   '20-39': '#84cc16',
-  '40-59': 'var(--aegis-warning, #f59e0b)',
+  '40-59': '#f59e0b', // matches --aegis-warning
   '60-79': '#f97316',
-  '80-100': 'var(--aegis-danger, #ef4444)',
+  '80-100': '#ef4444', // matches --aegis-danger
 }
 
+// Note: These use hardcoded hex values because Recharts renders to SVG which cannot resolve CSS variables.
+// If theme colors change, update these values to match the corresponding --aegis-* variables.
 const SEVERITY_COLORS = {
-  CRITICAL: 'var(--aegis-danger, #ef4444)',
+  CRITICAL: '#ef4444', // matches --aegis-danger
   HIGH: '#f97316',
-  MEDIUM: 'var(--aegis-warning, #f59e0b)',
-  LOW: 'var(--aegis-success, #22c55e)',
+  MEDIUM: '#f59e0b', // matches --aegis-warning
+  LOW: '#22c55e', // matches --aegis-success
 }
 
 const TIMEFRAMES = [

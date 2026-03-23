@@ -57,8 +57,11 @@ export function useSoundAlerts(enabled) {
 
     if (key !== lastAlertRef.current) {
       lastAlertRef.current = key
-      if (latest.severity === 'CRITICAL') {
+      const sev = (typeof latest.severity === 'string' ? latest.severity : '').toUpperCase()
+      if (sev === 'CRITICAL') {
         playAlertSound('CRITICAL')
+      } else if (sev === 'HIGH') {
+        playAlertSound('HIGH')
       }
     }
   }, [alerts, enabled])

@@ -23,7 +23,8 @@ def _missions_dir() -> str:
 
 
 def _profile_path(name: str) -> str:
-    safe_name = "".join(c if c.isalnum() or c in "-_ " else "_" for c in name)
+    safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in name)
+    safe_name = os.path.basename(safe_name) or "unnamed"
     return os.path.join(_missions_dir(), f"{safe_name}.json")
 
 

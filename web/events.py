@@ -48,6 +48,10 @@ INTERVALS = {
     "attack_chains": 5.0,
     "probe_intel": 10.0,
     "ble_clusters": 10.0,
+    "autoencoder": 30.0,
+    "adversarial": 15.0,
+    "rsn_changes": 10.0,
+    "deauth_baselines": 30.0,
 }
 
 
@@ -112,115 +116,82 @@ def register_sse(app):
 
 # ── Background Emitter Thread ─────────────────────────────────────
 
+def _init_emission_timers():
+    """Initialize last-emit time dict for all event types."""
+    return {k: 0.0 for k in INTERVALS}
+
+
+def _should_emit(event_type: str, now: float, last: dict) -> bool:
+    """Check if enough time has passed to emit an event type."""
+    return now - last[event_type] >= INTERVALS[event_type]
+
+
+def _emit_all_events(now: float, last: dict):
+    """
+    Check and dispatch all event emitters based on timing.
+    Updates last dict with new timestamps for emitted events.
+    """
+    emitters = [
+        ("status", _emit_status),
+        ("devices", _emit_devices),
+        ("ble", _emit_ble),
+        ("alerts", _emit_alerts),
+        ("signals", _emit_signals),
+        ("probes", _emit_probes),
+        ("services", _emit_services),
+        ("notes", _emit_notes),
+        ("agent_findings", _emit_agent_findings),
+        ("p2p_sessions", _emit_p2p_sessions),
+        ("chains", _emit_chains),
+        ("risk_scores", _emit_risk_scores),
+        ("airsnitch", _emit_airsnitch),
+        ("mesh_status", _emit_mesh_status),
+        ("identities", _emit_identities),
+        ("live_alerts", _emit_live_alerts),
+        ("channel_stats", _emit_channel_stats),
+        ("hunt_telemetry", _emit_hunt_telemetry),
+        ("cross_protocol", _emit_cross_protocol),
+        ("attack_chains", _emit_attack_chains),
+        ("probe_intel", _emit_probe_intel),
+        ("ble_clusters", _emit_ble_clusters),
+        ("autoencoder", _emit_autoencoder),
+        ("adversarial", _emit_adversarial),
+        ("rsn_changes", _emit_rsn_changes),
+        ("deauth_baselines", _emit_deauth_baselines),
+    ]
+
+    for event_type, emitter_func in emitters:
+        if _should_emit(event_type, now, last):
+            emitter_func()
+            last[event_type] = now
+
+
+def _run_emitter_loop():
+    """
+    Main emission loop: repeatedly check and dispatch events until shutdown.
+    Handles errors and coordinates sleep timing.
+    """
+    logger.info("SSE emitter thread started")
+    last = _init_emission_timers()
+
+    while not state.shutdown.is_set():
+        try:
+            now = time.time()
+            _emit_all_events(now, last)
+        except Exception as e:
+            logger.error(f"Emitter error: {e}")
+
+        state.shutdown.wait(0.5)
+
+    logger.info("SSE emitter thread stopped")
+
+
 def start_emitter():
     """
     Start the background emitter thread.
     Called from main.py after app creation — no args needed (SSE).
     """
-    def _emitter_loop():
-        logger.info("SSE emitter thread started")
-        last = {k: 0.0 for k in INTERVALS}
-
-        while not state.shutdown.is_set():
-            try:
-                now = time.time()
-
-                if now - last["status"] >= INTERVALS["status"]:
-                    _emit_status()
-                    last["status"] = now
-
-                if now - last["devices"] >= INTERVALS["devices"]:
-                    _emit_devices()
-                    last["devices"] = now
-
-                if now - last["ble"] >= INTERVALS["ble"]:
-                    _emit_ble()
-                    last["ble"] = now
-
-                if now - last["alerts"] >= INTERVALS["alerts"]:
-                    _emit_alerts()
-                    last["alerts"] = now
-
-                if now - last["signals"] >= INTERVALS["signals"]:
-                    _emit_signals()
-                    last["signals"] = now
-
-                if now - last["probes"] >= INTERVALS["probes"]:
-                    _emit_probes()
-                    last["probes"] = now
-
-                if now - last["services"] >= INTERVALS["services"]:
-                    _emit_services()
-                    last["services"] = now
-
-                if now - last["notes"] >= INTERVALS["notes"]:
-                    _emit_notes()
-                    last["notes"] = now
-
-                if now - last["agent_findings"] >= INTERVALS["agent_findings"]:
-                    _emit_agent_findings()
-                    last["agent_findings"] = now
-
-                if now - last["p2p_sessions"] >= INTERVALS["p2p_sessions"]:
-                    _emit_p2p_sessions()
-                    last["p2p_sessions"] = now
-
-                if now - last["chains"] >= INTERVALS["chains"]:
-                    _emit_chains()
-                    last["chains"] = now
-
-                if now - last["risk_scores"] >= INTERVALS["risk_scores"]:
-                    _emit_risk_scores()
-                    last["risk_scores"] = now
-
-                if now - last["airsnitch"] >= INTERVALS["airsnitch"]:
-                    _emit_airsnitch()
-                    last["airsnitch"] = now
-
-                if now - last["mesh_status"] >= INTERVALS["mesh_status"]:
-                    _emit_mesh_status()
-                    last["mesh_status"] = now
-
-                if now - last["identities"] >= INTERVALS["identities"]:
-                    _emit_identities()
-                    last["identities"] = now
-
-                if now - last["live_alerts"] >= INTERVALS["live_alerts"]:
-                    _emit_live_alerts()
-                    last["live_alerts"] = now
-
-                if now - last["channel_stats"] >= INTERVALS["channel_stats"]:
-                    _emit_channel_stats()
-                    last["channel_stats"] = now
-
-                if now - last["hunt_telemetry"] >= INTERVALS["hunt_telemetry"]:
-                    _emit_hunt_telemetry()
-                    last["hunt_telemetry"] = now
-
-                if now - last["cross_protocol"] >= INTERVALS["cross_protocol"]:
-                    _emit_cross_protocol()
-                    last["cross_protocol"] = now
-
-                if now - last["attack_chains"] >= INTERVALS["attack_chains"]:
-                    _emit_attack_chains()
-                    last["attack_chains"] = now
-
-                if now - last["probe_intel"] >= INTERVALS["probe_intel"]:
-                    _emit_probe_intel()
-                    last["probe_intel"] = now
-
-                if now - last["ble_clusters"] >= INTERVALS["ble_clusters"]:
-                    _emit_ble_clusters()
-                    last["ble_clusters"] = now
-
-            except Exception as e:
-                logger.error(f"Emitter error: {e}")
-
-            state.shutdown.wait(0.5)
-
-        logger.info("SSE emitter thread stopped")
-
-    t = threading.Thread(target=_emitter_loop, daemon=True, name="SSE-Emitter")
+    t = threading.Thread(target=_run_emitter_loop, daemon=True, name="SSE-Emitter")
     t.start()
     return t
 
@@ -593,3 +564,57 @@ def _emit_ble_clusters():
         _broadcast("ble_clusters", {"clusters": clusters[:30], "stats": stats})
     except Exception as e:
         logger.debug(f"BLE clusters emit error: {e}")
+
+
+def _emit_autoencoder():
+    """Push autoencoder anomaly detection status."""
+    try:
+        engine = getattr(state, 'autoencoder_engine', None)
+        if not engine:
+            return
+        stats = engine.get_statistics()
+        _broadcast("autoencoder", stats)
+    except Exception as e:
+        logger.debug(f"Autoencoder emit error: {e}")
+
+
+def _emit_adversarial():
+    """Push adversarial presence detection data."""
+    try:
+        detector = getattr(state, 'adversarial_detector', None)
+        if not detector:
+            return
+        detections = detector.get_detections()
+        stats = detector.get_statistics()
+        _broadcast("adversarial", {
+            "detections": detections[-10:],
+            "stats": stats,
+        })
+    except Exception as e:
+        logger.debug(f"Adversarial emit error: {e}")
+
+
+def _emit_rsn_changes():
+    """Push RSN IE change data."""
+    try:
+        engine = getattr(state, 'rsn_compare_engine', None)
+        if not engine:
+            return
+        changes = engine.get_all_changes()
+        stats = engine.get_statistics()
+        # Only send recent changes (last 20 per BSSID)
+        trimmed = {b: c[-5:] for b, c in changes.items() if c}
+        _broadcast("rsn_changes", {"changes": trimmed, "stats": stats})
+    except Exception as e:
+        logger.debug(f"RSN changes emit error: {e}")
+
+
+def _emit_deauth_baselines():
+    """Push deauth statistical baseline data."""
+    try:
+        engine = getattr(state, 'deauth_baseline', None)
+        if not engine:
+            return
+        _broadcast("deauth_baselines", engine.get_statistics())
+    except Exception as e:
+        logger.debug(f"Deauth baselines emit error: {e}")

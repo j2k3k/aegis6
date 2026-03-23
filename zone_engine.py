@@ -9,6 +9,8 @@ btrpa pattern: if state.zone_engine is None, skip zone updates and
 never suppress alerts.
 """
 
+from __future__ import annotations
+
 import logging
 import threading
 from enum import Enum
@@ -69,13 +71,13 @@ def classify_zone(rssi_dbm: int) -> Zone:
     tx_power = CONFIG.get("zone_tx_power", -40)
     path_loss = CONFIG.get("zone_path_loss_exp", 2.7)
     dist = estimate_distance_ft(rssi_dbm, tx_power, path_loss)
-    if dist < 10:
+    if dist < CONFIG.get("zone_boundary_immediate", 10):
         return Zone.IMMEDIATE
-    if dist < 50:
+    if dist < CONFIG.get("zone_boundary_near", 50):
         return Zone.NEAR
-    if dist < 150:
+    if dist < CONFIG.get("zone_boundary_medium", 150):
         return Zone.MEDIUM
-    if dist < 500:
+    if dist < CONFIG.get("zone_boundary_far", 500):
         return Zone.FAR
     return Zone.DISTANT
 
@@ -115,7 +117,7 @@ class ZoneEngine:
     Thread-safe via internal lock. Lightweight: update_zone is O(1).
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.geofences: Dict[str, Geofence] = {}
         self.device_zones: Dict[str, Zone] = {}      # mac → current zone
         self._rssi_ema: Dict[str, float] = {}         # mac → smoothed RSSI
@@ -154,7 +156,7 @@ class ZoneEngine:
 
     def check_geofence(
         self, mac: str, identity_id: Optional[str] = None
-    ) -> Optional[dict]:
+    ) -> Optional[Dict[str, any]]:
         """
         Check if device's current zone violates any geofence.
         Returns {"fence": Geofence.to_dict(), "violation": str} or None.
@@ -217,7 +219,7 @@ class ZoneEngine:
 
     # ── Geofence Management ───────────────────────────────────────
 
-    def add_geofence(self, fence: Geofence):
+    def add_geofence(self, fence: Geofence) -> None:
         """Add or update a geofence."""
         with self._lock:
             self.geofences[fence.fence_id] = fence
@@ -234,14 +236,14 @@ class ZoneEngine:
                 return True
             return False
 
-    def get_geofences(self) -> List[dict]:
+    def get_geofences(self) -> List[Dict[str, any]]:
         """Return all geofences as dicts."""
         with self._lock:
             return [f.to_dict() for f in self.geofences.values()]
 
     # ── Queries ───────────────────────────────────────────────────
 
-    def get_zone_summary(self) -> dict:
+    def get_zone_summary(self) -> Dict[str, any]:
         """Return device count per zone."""
         with self._lock:
             counts = defaultdict(int)
@@ -254,7 +256,7 @@ class ZoneEngine:
 
     # ── Pruning ───────────────────────────────────────────────────
 
-    def prune(self, active_macs: set):
+    def prune(self, active_macs: Set[str]) -> None:
         """Remove zone tracking for MACs no longer active."""
         with self._lock:
             stale = [

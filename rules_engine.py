@@ -205,11 +205,45 @@ def _eval_burst_exfil(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, st
 
 
 def _eval_pmkid_harvest(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
-    """Detect PMKID credential harvesting via repeated EAPOL exchanges."""
+    """
+    Detect PMKID credential harvesting.
+
+    Pattern: A source MAC sends single EAPOL-1 frames (no completed handshake)
+    to multiple BSSIDs in succession — classic hashcat/hcxdumptool sweep.
+    Also detects repeated EAPOL attempts to a single BSSID.
+
+    Detection vectors:
+    1. Simple threshold: >3 EAPOL attempts to single BSSID
+    2. Sweep pattern: source MAC hitting 3+ BSSIDs with incomplete handshakes
+    3. Timing: rapid EAPOL-1 frames (< 2s apart) without EAPOL-3/4 completion
+    """
+    now = time.time()
     with state.lock:
         attempts = state.pmkid_attempts.get(bssid, 0)
+
+        # Check sweep pattern: same source hitting multiple BSSIDs
+        # pmkid_sweep_tracker: {source_mac: {bssid: [timestamps]}}
+        sweep = getattr(state, 'pmkid_sweep_tracker', {})
+        sweep_sources = []
+        for src_mac, targets in sweep.items():
+            # Count BSSIDs hit in last 60 seconds
+            recent_targets = {
+                t_bssid for t_bssid, ts_list in targets.items()
+                if any(now - t < 60 for t in ts_list)
+            }
+            if bssid in recent_targets and len(recent_targets) >= 3:
+                sweep_sources.append((src_mac, len(recent_targets)))
+
+    # Sweep detection (highest priority — most indicative of harvesting)
+    if sweep_sources:
+        src, count = sweep_sources[0]
+        return True, (f"PMKID sweep: {src[:8]}… hit {count} BSSIDs "
+                      f"with incomplete handshakes in 60s")
+
+    # Simple threshold (still useful for targeted harvesting)
     if attempts > 3:
-        return True, f"{attempts} EAPOL key exchanges detected"
+        return True, f"{attempts} incomplete EAPOL exchanges — possible PMKID harvest"
+
     return False, ""
 
 

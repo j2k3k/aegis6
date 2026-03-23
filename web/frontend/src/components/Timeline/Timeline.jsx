@@ -16,7 +16,7 @@ const FILTER_TABS = [
 
 const SEVERITY_CHIPS = [
   { key: 'CRITICAL', label: 'CRIT', color: 'var(--aegis-danger)' },
-  { key: 'HIGH', label: 'HIGH', color: '#f97316' },
+  { key: 'HIGH', label: 'HIGH', color: 'var(--aegis-risk-med-high)' },
   { key: 'MEDIUM', label: 'MED', color: 'var(--aegis-warning)' },
   { key: 'LOW', label: 'LOW', color: 'var(--aegis-muted)' },
 ]
@@ -96,7 +96,8 @@ export function Timeline() {
                     background: paused ? 'var(--aegis-warning)' : 'var(--aegis-bg)',
                     borderColor: paused ? 'var(--aegis-warning)' : 'var(--aegis-border)',
                     color: paused ? '#000' : 'var(--aegis-muted)',
-                  }}>
+                  }}
+                  aria-label={paused ? 'Resume event feed' : 'Pause event feed'}>
             {paused ? '▶ Resume' : '‖ Pause'}
             {paused && newEventCount > 0 && (
               <span className="px-1 rounded-full text-[9px] font-bold"
@@ -110,7 +111,8 @@ export function Timeline() {
 
       {/* Filter bar */}
       <div className="flex items-center gap-1 px-3 py-1.5 border-b shrink-0 flex-wrap"
-           style={{ borderColor: 'var(--aegis-border)' }}>
+           style={{ borderColor: 'var(--aegis-border)' }}
+           role="tablist">
         {FILTER_TABS.map(f => (
           <button key={f.key}
                   onClick={() => setTimelineFilter(f.key)}
@@ -119,7 +121,9 @@ export function Timeline() {
                     background: timelineFilter === f.key ? 'var(--aegis-accent)' : 'var(--aegis-bg)',
                     borderColor: timelineFilter === f.key ? 'var(--aegis-accent)' : 'var(--aegis-border)',
                     color: timelineFilter === f.key ? '#fff' : 'var(--aegis-muted)',
-                  }}>
+                  }}
+                  role="tab"
+                  aria-selected={timelineFilter === f.key}>
             {f.label}
           </button>
         ))}
@@ -138,7 +142,8 @@ export function Timeline() {
                           background: isActive ? s.color : 'var(--aegis-bg)',
                           borderColor: isActive ? s.color : 'var(--aegis-border)',
                           color: isActive ? '#fff' : 'var(--aegis-muted)',
-                        }}>
+                        }}
+                        aria-pressed={isActive}>
                   {s.label}
                 </button>
               )
@@ -152,7 +157,8 @@ export function Timeline() {
                 style={{ background: 'var(--aegis-purple)', color: '#fff' }}>
             Filtering: {selectedMacFilter.length > 11 ? selectedMacFilter.slice(-8) : selectedMacFilter}
             <button onClick={() => setSelectedMacFilter(null)}
-                    className="ml-0.5 font-bold hover:opacity-70">✕</button>
+                    className="ml-0.5 font-bold hover:opacity-70"
+                    aria-label="Clear MAC filter">✕</button>
           </span>
         )}
       </div>
