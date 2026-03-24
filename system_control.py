@@ -197,10 +197,12 @@ def start_pcap_capture(filename=None):
 
     try:
         from scapy.all import PcapWriter
-        state.pcap_writer = PcapWriter(filepath, append=True, sync=True)
-        state.pcap_active = True
-        state.pcap_file = filepath
-        state.pcap_start_time = time.time()          # ← NEW: track start
+        writer = PcapWriter(filepath, append=False, sync=True)
+        with state.lock:
+            state.pcap_writer = writer
+            state.pcap_file = filepath
+            state.pcap_start_time = time.time()
+            state.pcap_active = True  # set LAST so writer is ready
         logger.info(f"PCAP capture started: {filepath}")
         return True, filepath
     except Exception as e:
@@ -213,13 +215,16 @@ def stop_pcap_capture():
         return False, "No capture running"
 
     try:
-        if hasattr(state, "pcap_writer") and state.pcap_writer:
-            state.pcap_writer.close()
+        with state.lock:
+            state.pcap_active = False  # stop writes FIRST
+            writer = state.pcap_writer
             state.pcap_writer = None
-        state.pcap_active = False
-        filepath = getattr(state, "pcap_file", "")
-        state.pcap_file = None
-        state.pcap_start_time = 0.0
+            filepath = getattr(state, "pcap_file", "")
+            state.pcap_file = None
+            state.pcap_start_time = 0.0
+        # close outside lock to avoid blocking sniff thread
+        if writer:
+            writer.close()
         logger.info(f"PCAP capture stopped: {filepath}")
         return True, filepath
     except Exception as e:

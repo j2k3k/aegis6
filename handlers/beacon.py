@@ -123,8 +123,8 @@ def _extract_beacon_metadata(pkt):
             rsn_elt = pkt.getlayer(Dot11Elt, ID=48)
             if rsn_elt and hasattr(rsn_elt, 'info') and rsn_elt.info:
                 state.rsn_compare_engine.record_rsn(bssid, bytes(rsn_elt.info))
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"RSN compare error for {bssid}: {e}")
 
     return {
         "bssid": bssid,
@@ -515,8 +515,8 @@ def handle_beacon(pkt):
             state.adversarial_detector.record_frame(
                 bssid, channel, 'beacon', rssi=signal_dbm,
                 has_association=True, timestamp=timestamp)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"Adversarial detector error for {bssid}: {e}")
 
     # ── Attack chain: new AP event ────────────────────────────
     if state.attack_chain_engine and is_new:

@@ -68,8 +68,8 @@ def handle_deauth(pkt):
         try:
             state.deauth_baseline.record_deauth(
                 src_mac, target_mac or "", is_broadcast, timestamp)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"Deauth baseline error: {e}")
 
     # ── Feed adversarial detector (deauth sources may be monitoring) ──
     if state.adversarial_detector and src_mac:
@@ -78,8 +78,8 @@ def handle_deauth(pkt):
             state.adversarial_detector.record_frame(
                 src_mac, state.current_channel, 'deauth',
                 rssi=rssi, timestamp=timestamp)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"Adversarial detector error: {e}")
 
     if check_deauth_flood(bssid, timestamp):
         alert = AlertRecord(

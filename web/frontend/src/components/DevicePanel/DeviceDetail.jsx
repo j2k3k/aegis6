@@ -174,7 +174,7 @@ export function DeviceDetail() {
             <div key={i} className="flex items-center gap-2 py-0.5" style={{ color: 'var(--aegis-danger)' }}>
               <span className="text-[10px] font-medium">{a.anomaly_type}</span>
               <span className="text-[10px]" style={{ color: 'var(--aegis-muted)' }}>sev:{a.severity}</span>
-              <span className="text-[10px] truncate" style={{ color: 'var(--aegis-muted)' }}>{a.details}</span>
+              <span className="text-[10px] truncate" style={{ color: 'var(--aegis-muted)' }}>{typeof a.details === 'string' ? a.details : JSON.stringify(a.details)}</span>
             </div>
           ))}
         </div>

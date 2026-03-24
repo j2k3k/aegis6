@@ -80,6 +80,13 @@ class Rule:
     def mark_fired(self, bssid: str):
         with self._lock:
             self._last_fired[bssid] = time.time()
+            # Prevent unbounded growth — prune stale entries every 1000 BSSIDs
+            if len(self._last_fired) > 1000:
+                now = time.time()
+                stale = [k for k, t in self._last_fired.items()
+                         if now - t > self.cooldown_sec * 10]
+                for k in stale:
+                    del self._last_fired[k]
 
     def reset_cooldown(self):
         with self._lock:
@@ -492,18 +499,14 @@ class RulesEngine:
         """Run rules against all tracked devices."""
         all_triggered = []
 
+        # Snapshot all device data in a single lock acquisition to reduce contention
         with state.lock:
-            bssids = list(state.device_history.keys())
+            snapshot = [
+                (bssid, dev) for bssid, dev in state.device_history.items()
+                if not bssid.startswith("deauth_")
+            ]
 
-        for bssid in bssids:
-            if bssid.startswith("deauth_"):
-                continue
-
-            with state.lock:
-                dev = state.device_history.get(bssid)
-            if not dev:
-                continue
-
+        for bssid, dev in snapshot:
             # FIX #3: fall back to dev.ssids if ssids_probed is empty
             # so AP-broadcast SSIDs still feed EVIL_TWIN, OPEN_NETWORK, etc.
             ssid = ""

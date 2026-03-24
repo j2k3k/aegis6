@@ -579,7 +579,8 @@ class GlobalState:
         # Smaller dicts — hard-cap to max_size
         for tracker in (self.clock_skew_cache, self.sn_continuity_candidates,
                         self.ie_fingerprint_to_macs, self.beacon_hash_baseline,
-                        self.dual_role_tracker, self.esp_vendor_ies):
+                        self.dual_role_tracker, self.esp_vendor_ies,
+                        self.mac_to_identity, self.probe_response_tracker):
             if len(tracker) > max_size:
                 excess = list(tracker.keys())[: len(tracker) - max_size]
                 for k in excess:

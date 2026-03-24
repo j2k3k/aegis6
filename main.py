@@ -94,17 +94,29 @@ def _signal_handler(signum, frame):
 #  Thread Monitor
 # ══════════════════════════════════════════════════════════════════
 
-_tracked_threads: list = []
+_tracked_threads: list = []  # [(name, thread, target_func)]
+
+# Threads that should auto-restart on crash (critical services)
+_RESTARTABLE = {"DBWriter", "MemPruner", "RulesEngine", "LifecycleTimeout"}
 
 
 def _thread_monitor():
-    """Periodically check if critical threads are still alive."""
+    """Periodically check if critical threads are still alive; restart if needed."""
     while not state.shutdown.is_set():
         state.shutdown.wait(30)
         if state.shutdown.is_set():
             break
-        for name, thread in _tracked_threads:
-            if not thread.is_alive():
+        for i, entry in enumerate(_tracked_threads):
+            name, thread, target = entry
+            if thread.is_alive():
+                continue
+            if name in _RESTARTABLE:
+                logger.warning(f"Thread '{name}' died — restarting")
+                wrapped = _safe_thread_target(name, target)
+                t = threading.Thread(target=wrapped, daemon=True, name=name)
+                t.start()
+                _tracked_threads[i] = (name, t, target)
+            else:
                 logger.error(f"Thread '{name}' has died!")
                 with state.lock:
                     state.service_status[name] = {
@@ -192,7 +204,7 @@ def start_deferred_services():
             pass
 
     # Check which threads are already running to avoid duplicates
-    running_names = {n for n, t in _tracked_threads if t.is_alive()}
+    running_names = {n for n, t, _ in _tracked_threads if t.is_alive()}
 
     started = []
     for name, target in thread_defs:
@@ -202,7 +214,7 @@ def start_deferred_services():
         wrapped = _safe_thread_target(name, target)
         t = threading.Thread(target=wrapped, daemon=True, name=name)
         t.start()
-        _tracked_threads.append((name, t))
+        _tracked_threads.append((name, t, target))
         started.append(name)
         logger.info(f"  ▸ {name} (post-setup)")
 
@@ -945,7 +957,7 @@ def _launch_threads(thread_defs):
         wrapped = _safe_thread_target(name, target)
         t = threading.Thread(target=wrapped, daemon=True, name=name)
         t.start()
-        _tracked_threads.append((name, t))
+        _tracked_threads.append((name, t, target))
         logger.info(f"  ▸ {name}")
 
     # ── Discovery scan thread (#6) ───────────────────────────────
@@ -957,7 +969,7 @@ def _launch_threads(thread_defs):
             daemon=True,
         )
         discovery_thread.start()
-        _tracked_threads.append(("DiscoveryScan", discovery_thread))
+        _tracked_threads.append(("DiscoveryScan", discovery_thread, _discovery_scan_loop))
         scan_interval = getattr(state, 'discovery_scan_interval', 300)
         logger.info(f"  ▸ DiscoveryScan (interval: {scan_interval}s, includes 6 GHz)")
     elif _setup_done:

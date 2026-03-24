@@ -122,14 +122,14 @@ export function EventCard({ event }) {
             </div>
             <MacLabel mac={event.bssid} vendor={event.vendor} onClick={handleMacClick} />
             {event.details && (
-              <div className="mt-0.5" style={{ color: 'var(--aegis-muted)', wordBreak: 'break-word' }}>{event.details}</div>
+              <div className="mt-0.5" style={{ color: 'var(--aegis-muted)', wordBreak: 'break-word' }}>{typeof event.details === 'string' ? event.details : JSON.stringify(event.details)}</div>
             )}
           </>
         )}
 
         {event.eventType === 'ai' && (
           <div style={{ color: 'var(--aegis-text)' }}>
-            {event.finding || event.text || event.details || JSON.stringify(event).substring(0, 120)}
+            {(() => { const v = event.finding || event.text || event.details; return v ? (typeof v === 'string' ? v : JSON.stringify(v)) : JSON.stringify(event).substring(0, 120) })()}
           </div>
         )}
 

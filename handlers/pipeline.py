@@ -72,13 +72,17 @@ def prune_airsnitch_throttle_cache(now: float = None):
 def packet_handler(pkt):
     global _pcap_pkt_count
     try:
-        if state.pcap_active and state.pcap_writer:
-            state.pcap_writer.write(pkt)
-            # Check rotation every ~1000 packets (not every packet)
-            _pcap_pkt_count += 1
-            if _pcap_pkt_count >= 1000:
-                _pcap_pkt_count = 0
-                check_pcap_rotation()
+        if state.pcap_active:
+            writer = state.pcap_writer  # snapshot ref
+            if writer:
+                try:
+                    writer.write(pkt)
+                except (ValueError, OSError):
+                    pass  # writer closed between check and write
+                _pcap_pkt_count += 1
+                if _pcap_pkt_count >= 1000:
+                    _pcap_pkt_count = 0
+                    check_pcap_rotation()
 
         if pkt.haslayer(Dot11Beacon):
             handle_beacon(pkt)

@@ -281,7 +281,7 @@ class Test_thread_monitor:
         dead_thread.is_alive = MagicMock(return_value=False)
 
         # Set up tracked threads as a real list
-        tracked = [("DeadService", dead_thread)]
+        tracked = [("DeadService", dead_thread, lambda: None)]
 
         with patch("main._tracked_threads", tracked):
             with patch("main.state", mock_state):
@@ -305,7 +305,7 @@ class Test_thread_monitor:
         alive_thread = MagicMock()
         alive_thread.is_alive = MagicMock(return_value=True)
 
-        with patch("main._tracked_threads", [("AliveService", alive_thread)]):
+        with patch("main._tracked_threads", [("AliveService", alive_thread, lambda: None)]):
             with patch("main.state", mock_state):
                 # Mock shutdown to break immediately
                 mock_state.shutdown.is_set.return_value = True
@@ -339,8 +339,8 @@ class Test_thread_monitor:
         dead_thread2.is_alive = MagicMock(return_value=False)
 
         tracked = [
-            ("Service1", dead_thread1),
-            ("Service2", dead_thread2),
+            ("Service1", dead_thread1, lambda: None),
+            ("Service2", dead_thread2, lambda: None),
         ]
 
         with patch("main._tracked_threads", tracked):
@@ -435,7 +435,7 @@ class Test_start_deferred_services:
         existing_thread.is_alive = MagicMock(return_value=True)
 
         with patch("main._deferred_started", False):
-            with patch("main._tracked_threads", [("GPS", existing_thread)]):
+            with patch("main._tracked_threads", [("GPS", existing_thread, lambda: None)]):
                 with patch("main.state", mock_state):
                     with patch("main.CONFIG", {"ble_enabled": False}):
                         with patch("main.IS_WINDOWS", False):

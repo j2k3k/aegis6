@@ -589,12 +589,10 @@ def _handle_identity_delete(con, data):
 def _handle_retention_prune(con, data):
     """Prune old signal and alert records based on retention policy."""
     hours = max(1, int(data.get("retention_hours", 24)))
-    cutoff = f"CURRENT_TIMESTAMP - INTERVAL '{hours} hours'"
+    cutoff_epoch = time.time() - (hours * 3600)
     try:
-        con.execute(f"DELETE FROM signals WHERE timestamp < {cutoff}")
-        con.execute(f"DELETE FROM alerts WHERE timestamp < {cutoff}")
-        con.execute(f"DELETE FROM ble_devices WHERE timestamp < {cutoff}")
-        con.execute(f"DELETE FROM gps_track WHERE timestamp < {cutoff}")
+        for table in ("signals", "alerts", "ble_devices", "gps_track"):
+            con.execute(f"DELETE FROM {table} WHERE timestamp < ?", [cutoff_epoch])
         logger.debug(f"DB retention: pruned records older than {hours}h")
     except Exception as e:
         logger.debug(f"DB retention error: {e}")
