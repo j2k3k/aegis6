@@ -28,15 +28,15 @@ def api_notes_list():
     mission = request.args.get('mission', '')
     if mission:
         rows = db_read(
-            "SELECT id, timestamp, operator, note, mission, is_deleted "
-            "FROM mission_notes WHERE is_deleted = FALSE AND mission = ? "
+            "SELECT id, timestamp, operator, note, mission, deleted "
+            "FROM mission_notes WHERE deleted = FALSE AND mission = ? "
             "ORDER BY timestamp DESC LIMIT ?",
             [mission, limit]
         )
     else:
         rows = db_read(
-            "SELECT id, timestamp, operator, note, mission, is_deleted "
-            "FROM mission_notes WHERE is_deleted = FALSE "
+            "SELECT id, timestamp, operator, note, mission, deleted "
+            "FROM mission_notes WHERE deleted = FALSE "
             "ORDER BY timestamp DESC LIMIT ?",
             [limit]
         )
