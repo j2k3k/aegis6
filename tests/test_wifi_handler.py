@@ -444,9 +444,16 @@ class TestHandleProbeResponse(unittest.TestCase):
         # Should still process even with hidden SSID
         mock_fp.assert_called_once()
 
+    @patch("wifi_handler.extract_mac_fingerprint")
+    @patch("wifi_handler.cluster_mac")
     @patch("wifi_handler.get_ssid", return_value=None)
-    def test_probe_response_no_ssid(self, mock_ssid):
+    def test_probe_response_no_ssid(self, mock_ssid, mock_cluster, mock_fp):
         from wifi_handler import handle_probe_response
+
+        mock_fp_obj = MagicMock()
+        mock_fp_obj.supported_rates = []
+        mock_fp_obj.he_capabilities = None
+        mock_fp.return_value = mock_fp_obj
 
         pkt = _make_pkt(
             layers={Dot11ProbeResp},

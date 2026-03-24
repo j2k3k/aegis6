@@ -309,7 +309,7 @@ class RSNCompareEngine:
     """
 
     def __init__(self):
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()  # Reentrant — record_rsn holds lock when calling _emit_alert
         # BSSID → RSNFingerprint (baseline, first seen)
         self._baseline: Dict[str, RSNFingerprint] = {}
         # BSSID → RSNFingerprint (most recent)
@@ -397,6 +397,94 @@ class RSNCompareEngine:
         """Get all RSN changes across all BSSIDs."""
         with self._lock:
             return {b: list(c) for b, c in self._changes.items() if c}
+
+    # ── Beacon vs Probe Response RSN Divergence Detection ──────────
+    # An evil twin may respond to probes with different security than its
+    # beacons — e.g. beacon shows WPA3 but probe response shows WPA2 to
+    # lure clients that prefer the weaker protocol.
+
+    def record_rsn_probe_resp(self, bssid: str, rsn_bytes: bytes):
+        """Record RSN from a probe response (vs. beacon baseline)."""
+        fp = RSNFingerprint.from_bytes(rsn_bytes)
+        if not fp:
+            return
+
+        bssid = bssid.upper()
+        with self._lock:
+            beacon_fp = self._current.get(bssid)
+            if not beacon_fp:
+                return  # No beacon baseline yet
+
+            if fp.raw_hash == beacon_fp.raw_hash:
+                return  # Matches beacon — normal
+
+            result = compare_rsn(beacon_fp, fp)
+            if result["differences"]:
+                severity = "CRITICAL" if result.get("is_downgrade") else "HIGH"
+                state.emit_alert(
+                    "RSN_BEACON_PROBE_DIVERGENCE",
+                    bssid,
+                    severity,
+                    f"Probe response RSN differs from beacon RSN "
+                    f"(similarity={result['similarity']:.2f}): "
+                    f"{'; '.join(result['differences'][:2])}",
+                    cooldown=120,
+                )
+
+    def correlate_deauth_rsn_change(self, bssid: str) -> Optional[dict]:
+        """
+        Check if an RSN change on a BSSID correlates with a recent deauth spike.
+        A deauth flood followed by RSN change is the classic evil twin sequence:
+        1. Attacker deauths clients from legitimate AP
+        2. Attacker brings up evil twin with different RSN
+        3. Clients reconnect to evil twin
+
+        Returns correlation info if pattern detected, None otherwise.
+        """
+        now = time.time()
+        bssid = bssid.upper()
+
+        with self._lock:
+            changes = self._changes.get(bssid, deque())
+            if not changes:
+                return None
+            # Look at most recent RSN change
+            last_change = changes[-1]
+            change_time = last_change.get("timestamp", 0)
+            # Only correlate recent changes (within last 5 minutes)
+            if now - change_time > 300:
+                return None
+
+        # Check for deauth spike in the 60s window before the RSN change
+        try:
+            with state.lock:
+                deauth_times = state.deauth_source_tracker.get(bssid, deque())
+                recent_deauths = sum(
+                    1 for t in deauth_times
+                    if change_time - 60 < t < change_time
+                )
+        except Exception:
+            return None
+
+        if recent_deauths >= 3:
+            correlation = {
+                "bssid": bssid,
+                "rsn_change_time": change_time,
+                "deauths_before_change": recent_deauths,
+                "pattern": "DEAUTH_THEN_RSN_CHANGE",
+                "confidence": min(1.0, recent_deauths / 10.0),
+            }
+            state.emit_alert(
+                "EVIL_TWIN_SEQUENCE",
+                bssid,
+                "CRITICAL",
+                f"Evil twin attack sequence detected: {recent_deauths} deauths "
+                f"followed by RSN change (similarity="
+                f"{last_change.get('similarity', '?')})",
+                cooldown=120,
+            )
+            return correlation
+        return None
 
     def get_statistics(self) -> dict:
         """Return engine stats."""

@@ -1001,3 +1001,86 @@ class TestEdgeCases:
 
         assert len(detector._observations) == 1
         assert detector._observations["AA:BB:CC:DD:EE:FF"]["frame_count"] == 3
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Coordinated Multi-Device Detection Tests
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+class TestCoordinatedDetection:
+    """Test check_coordinated() for synchronized channel hopping."""
+
+    @patch("adversarial_detect.state")
+    def test_no_devices_returns_none(self, mock_state, detector):
+        """No tracked devices should return None."""
+        result = detector.check_coordinated()
+        assert result is None
+
+    @patch("adversarial_detect.state")
+    def test_single_device_returns_none(self, mock_state, detector):
+        """Single device cannot be coordinated."""
+        now = time.time()
+        for ch in range(1, 12):
+            detector.record_frame("AA:BB:CC:DD:EE:01", ch, "data", timestamp=now + ch * 0.3)
+        result = detector.check_coordinated()
+        assert result is None
+
+    @patch("adversarial_detect.state")
+    def test_synchronized_hopping_detected(self, mock_state, detector):
+        """Two devices hopping in sync on different channels should be detected."""
+        mock_state.emit_alert = MagicMock()
+        now = time.time()
+
+        # Device A hops channels 1,6,11,1,6,11 at regular intervals
+        # Device B hops channels 2,7,12,2,7,12 at the same times
+        for i in range(6):
+            t = now - 8 + i * 1.0
+            ch_a = [1, 6, 11][i % 3]
+            ch_b = [2, 7, 12][i % 3]
+            detector.record_frame("AA:BB:CC:DD:EE:01", ch_a, "data", timestamp=t)
+            detector.record_frame("AA:BB:CC:DD:EE:02", ch_b, "data", timestamp=t + 0.1)
+
+        result = detector.check_coordinated()
+        assert result is not None
+        assert result["type"] == "COORDINATED_MONITORING"
+        assert len(result["groups"]) >= 1
+        group = result["groups"][0]
+        assert "AA:BB:CC:DD:EE:01" in group["devices"]
+        assert "AA:BB:CC:DD:EE:02" in group["devices"]
+        assert group["sync_ratio"] > 0.5
+        mock_state.emit_alert.assert_called()
+
+    @patch("adversarial_detect.state")
+    def test_unsynchronized_hopping_not_detected(self, mock_state, detector):
+        """Two devices hopping at different times should not trigger."""
+        now = time.time()
+
+        # Device A hops at t=0, 1, 2, 3, 4, 5
+        for i in range(6):
+            detector.record_frame("AA:BB:CC:DD:EE:01", i % 6 + 1, "data",
+                                  timestamp=now - 8 + i * 1.0)
+
+        # Device B hops at t=0.6, 1.6, 2.6, 3.6, 4.6, 5.6 (offset by 0.6s — outside 0.5s sync window)
+        for i in range(6):
+            detector.record_frame("AA:BB:CC:DD:EE:02", i % 6 + 1, "data",
+                                  timestamp=now - 7.4 + i * 1.0)
+
+        result = detector.check_coordinated()
+        assert result is None
+
+    @patch("adversarial_detect.state")
+    def test_same_channels_not_detected(self, mock_state, detector):
+        """Two devices on the same channels are not split coverage."""
+        now = time.time()
+
+        # Both devices on exactly the same channels — not split coverage
+        for i in range(6):
+            t = now - 8 + i * 1.0
+            ch = [1, 6, 11][i % 3]
+            detector.record_frame("AA:BB:CC:DD:EE:01", ch, "data", timestamp=t)
+            detector.record_frame("AA:BB:CC:DD:EE:02", ch, "data", timestamp=t + 0.1)
+
+        result = detector.check_coordinated()
+        # Same channels = not split coverage, should be None
+        assert result is None

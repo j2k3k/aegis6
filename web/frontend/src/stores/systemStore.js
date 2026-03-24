@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { apiFetch } from '../hooks/useApi'
 
 export const useSystemStore = create((set) => ({
   connected: false,
@@ -27,20 +28,18 @@ export const useSystemStore = create((set) => ({
     set({ theme: t })
   },
 
-  setOperator: (name) => {
+  setOperator: async (name) => {
     try { localStorage.setItem('aegis-operator', name) } catch { /* private browsing */ }
-    try {
-      fetch('/api/auth/set_operator', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name }),
-      }).catch(err => {
-        console.error('[systemStore] set operator failed:', err.message)
-      })
-    } catch (err) {
-      console.error('[systemStore] set operator exception:', err.message)
-    }
     set({ operator: name })
+    // Persist to server — non-blocking but with proper error handling
+    const result = await apiFetch('/api/auth/set_operator', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    }, { retries: 1 })
+    if (result === null) {
+      console.warn('[systemStore] operator name saved locally but server sync failed')
+    }
   },
 
   toggleSystemTray: () => set((s) => ({ systemTrayOpen: !s.systemTrayOpen })),

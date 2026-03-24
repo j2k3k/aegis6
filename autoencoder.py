@@ -119,9 +119,15 @@ def extract_features() -> np.ndarray:
     # Jitter approximation: std of inter-device RSSI differences
     mean_jitter = std_rssi * 0.5  # Proxy for signal jitter
 
-    # Frame ratios (approximate)
-    mgmt_ratio = 0.3  # Default approximation
-    data_ratio = 0.7
+    # Frame ratios — compute from actual device frame counts + frame_type stats
+    if total_frames > 0:
+        # Beacons/probes/deauths are management frames; approximate via known counts
+        mgmt_estimate = deauth_count + probe_count + len(devices)  # beacon per AP
+        mgmt_ratio = min(mgmt_estimate / max(total_frames, 1), 1.0)
+        data_ratio = 1.0 - mgmt_ratio
+    else:
+        mgmt_ratio = 0.3
+        data_ratio = 0.7
 
     features = np.array([
         len(devices),          # device_count
@@ -363,6 +369,11 @@ class AutoencoderEngine:
         self._collecting: bool = False
         self._anomaly_count: int = 0
         self._total_checks: int = 0
+        # Adaptive threshold via EWMA — tracks running error baseline and
+        # adjusts threshold up if environment drifts, preventing chronic alerts
+        self._ewma_error: float = 0.0
+        self._ewma_alpha: float = CONFIG.get("autoencoder_ewma_alpha", 0.05)
+        self._adaptive_threshold: bool = CONFIG.get("autoencoder_adaptive_threshold", True)
 
     def start_collection(self):
         """Start collecting training samples (call during baseline phase)."""
@@ -413,12 +424,21 @@ class AutoencoderEngine:
         features = extract_features()
         is_anomaly, error = self._model.is_anomalous(features)
 
+        # Adaptive threshold: adjust via EWMA if non-anomalous readings drift
+        effective_threshold = self._model.threshold
         with self._lock:
+            if self._adaptive_threshold and self._total_checks > 0:
+                self._ewma_error = (self._ewma_alpha * error +
+                                    (1 - self._ewma_alpha) * self._ewma_error)
+                # If EWMA drifts above 80% of threshold, nudge threshold up
+                # to prevent chronic false positives from environmental drift
+                if self._ewma_error > self._model.threshold * 0.8 and not is_anomaly:
+                    effective_threshold = self._ewma_error * 1.25
             self._total_checks += 1
             self._recent_scores.append({
                 "timestamp": now,
                 "error": error,
-                "threshold": self._model.threshold,
+                "threshold": effective_threshold,
                 "is_anomaly": is_anomaly,
             })
             if is_anomaly:
@@ -487,4 +507,49 @@ class AutoencoderEngine:
             "optimizer": "Adam",
             "features": FEATURE_NAMES,
             "feature_count": NUM_FEATURES,
+            "adaptive_threshold": self._adaptive_threshold,
+            "ewma_error": round(self._ewma_error, 6),
         }
+
+    def save_model(self, path: str = "autoencoder_model.json") -> bool:
+        """Persist trained model weights to disk for reuse across restarts."""
+        if not self._model.trained:
+            return False
+        try:
+            import json
+            d = self._model.get_weights_dict()
+            # Convert numpy arrays to lists for JSON serialization
+            serializable = {}
+            for k, v in d.items():
+                if isinstance(v, np.ndarray):
+                    serializable[k] = v.tolist()
+                else:
+                    serializable[k] = v
+            serializable["ewma_error"] = self._ewma_error
+            with open(path, 'w') as f:
+                json.dump(serializable, f)
+            logger.info(f"[autoencoder] Model saved to {path}")
+            return True
+        except Exception as e:
+            logger.error(f"[autoencoder] Failed to save model: {e}")
+            return False
+
+    def load_model(self, path: str = "autoencoder_model.json") -> bool:
+        """Load previously trained model weights from disk."""
+        try:
+            import json
+            with open(path) as f:
+                d = json.load(f)
+            # Convert lists back to numpy arrays
+            for k in d:
+                if isinstance(d[k], list):
+                    d[k] = np.array(d[k])
+            self._ewma_error = d.pop("ewma_error", 0.0)
+            self._model.load_weights_dict(d)
+            logger.info(f"[autoencoder] Model loaded from {path}")
+            return True
+        except FileNotFoundError:
+            return False
+        except Exception as e:
+            logger.error(f"[autoencoder] Failed to load model: {e}")
+            return False

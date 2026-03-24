@@ -17,6 +17,7 @@ burst_log, device_type.
 TransmitEvent: added signal_dbm field (wifi_handler passes it).
 """
 
+import hashlib
 from dataclasses import dataclass, field
 from typing import Optional, Set, List, Dict, Tuple
 from collections import deque
@@ -277,6 +278,23 @@ class MACFingerprint:
             if self.he_phy_cap_hash == other.he_phy_cap_hash:
                 score += 1.0
         return score / max(checks, 1)
+
+    @property
+    def composite_hash(self) -> str:
+        """
+        Deterministic hash of all fingerprint axes for O(1) exact-match lookup.
+        Two fingerprints with the same composite_hash have similarity == 1.0.
+        """
+        parts = [
+            str(self.supported_rates),
+            self.ht_capabilities.hex() if self.ht_capabilities else "",
+            self.vht_capabilities.hex() if self.vht_capabilities else "",
+            self.he_capabilities.hex() if self.he_capabilities else "",
+            str(self.vendor_ies),
+            self.he_mac_cap_hash,
+            self.he_phy_cap_hash,
+        ]
+        return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
 
 
 # ═══════════════════════════════════════════════════════════════════

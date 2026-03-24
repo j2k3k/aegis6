@@ -10,41 +10,8 @@ import { useDeviceStore } from '../../stores/deviceStore'
 import { useEventStore } from '../../stores/eventStore'
 import { ContextMenu } from '../ContextMenu'
 import { showToast } from '../ActionToast'
-
-const ROW_HEIGHT = 32 // px per row
-
-function formatAge(sec) {
-  if (sec == null) return '-'
-  if (sec < 60) return `${Math.round(sec)}s`
-  if (sec < 3600) return `${Math.round(sec / 60)}m`
-  if (sec < 86400) return `${Math.round(sec / 3600)}h`
-  return `${Math.round(sec / 86400)}d`
-}
-
-function riskColor(score) {
-  if (score >= 90) return 'var(--aegis-risk-critical)'
-  if (score >= 70) return 'var(--aegis-risk-high)'
-  if (score >= 50) return 'var(--aegis-risk-med-high)'
-  if (score >= 30) return 'var(--aegis-risk-med)'
-  if (score >= 15) return 'var(--aegis-risk-med-low)'
-  return 'var(--aegis-risk-low)'
-}
-
-function SignalBars({ dbm }) {
-  const strength = dbm > -50 ? 4 : dbm > -60 ? 3 : dbm > -70 ? 2 : dbm > -80 ? 1 : 0
-  return (
-    <span className="inline-flex items-end gap-px" title={`${dbm} dBm`}>
-      {[1, 2, 3, 4].map(i => (
-        <span key={i} style={{
-          width: '3px',
-          height: `${4 + i * 3}px`,
-          background: i <= strength ? 'var(--aegis-success)' : 'var(--aegis-border)',
-          borderRadius: '1px',
-        }} />
-      ))}
-    </span>
-  )
-}
+import { ROW_HEIGHT, formatAge, riskColor, SignalBars } from './DeviceTableUtils'
+import { getContextMenuItems } from './DeviceTableContextMenu'
 
 export function DeviceTable() {
   const getUnifiedDevices = useDeviceStore(s => s.getUnifiedDevices)
@@ -106,80 +73,15 @@ export function DeviceTable() {
     }
   }, [])
 
-  const getContextMenuItems = useCallback((device) => {
-    const isAuth = device.authorized
-    const ssid = device.ssid
-    const hasSsid = ssid && ssid !== '<hidden>'
-    const isMuted = device.isMuted
-
-    return [
-      {
-        label: 'View Detail',
-        icon: '◎',
-        onClick: () => { selectDevice(device.bssid); setSelectedMacFilter(device.bssid) },
-      },
-      {
-        label: 'Hunt Mode',
-        icon: '⊕',
-        onClick: () => {
-          const event = new CustomEvent('aegis-hunt-open', { detail: { mac: device.bssid } })
-          window.dispatchEvent(event)
-        },
-      },
-      {
-        label: 'Filter Events by MAC',
-        icon: '⊳',
-        onClick: () => setSelectedMacFilter(device.bssid),
-      },
-      { divider: true },
-      {
-        label: isAuth ? 'Unauthorize' : 'Authorize',
-        icon: isAuth ? '✕' : '✓',
-        active: isAuth,
-        onClick: () => {
-          toggleAuthorize(device.bssid)
-          showToast(isAuth ? 'Device unauthorized' : 'Device authorized')
-        },
-      },
-      {
-        label: isMuted ? 'Unmute SSID' : 'Mute SSID',
-        icon: isMuted ? '♪' : '♩',
-        hidden: !hasSsid,
-        onClick: () => {
-          toggleMuteSsid(ssid)
-          showToast(isMuted ? `Unmuted ${ssid}` : `Muted ${ssid}`)
-        },
-      },
-      {
-        label: 'Mute OUI',
-        icon: 'Ø',
-        onClick: () => handleMuteOui(device.bssid),
-      },
-      {
-        label: 'Set Name',
-        icon: '✎',
-        onClick: () => {
-          const name = window.prompt('Enter display name for device:', device.ssid || '')
-          if (name !== null) {
-            fetch('/api/devices/name', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ bssid: device.bssid, name: name.trim() }),
-            }).then(r => { if (r.ok) showToast('Device named') }).catch(() => showToast('Failed', 'error'))
-          }
-        },
-      },
-      { divider: true },
-      {
-        label: 'Copy MAC',
-        icon: '⎘',
-        shortcut: 'Click MAC',
-        onClick: () => {
-          navigator.clipboard?.writeText(device.bssid)
-          showToast('MAC copied')
-        },
-      },
-    ]
+  const getContextMenuItemsWrapper = useCallback((device) => {
+    return getContextMenuItems({
+      device,
+      selectDevice,
+      setSelectedMacFilter,
+      toggleAuthorize,
+      toggleMuteSsid,
+      handleMuteOui,
+    })
   }, [selectDevice, setSelectedMacFilter, toggleAuthorize, toggleMuteSsid, handleMuteOui])
 
   const columns = useMemo(() => [
@@ -429,7 +331,7 @@ export function DeviceTable() {
           x={ctxMenu.x}
           y={ctxMenu.y}
           onClose={() => setCtxMenu(null)}
-          items={getContextMenuItems(ctxMenu.device)}
+          items={getContextMenuItemsWrapper(ctxMenu.device)}
         />
       )}
     </div>

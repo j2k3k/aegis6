@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { apiFetch } from '../hooks/useApi'
 
 let _selectAbort = null
 
@@ -14,7 +15,7 @@ export const useDeviceStore = create((set, get) => ({
   activeFilters: new Set(),
   panelCollapsed: false,
 
-  // --- NEW: History & management state ---
+  // --- History & management state ---
   viewMode: 'live', // 'live' | 'history'
   deviceHistory: {},  // BSSID → accumulated device record (never removed)
   mutedSsids: new Set(),
@@ -22,6 +23,9 @@ export const useDeviceStore = create((set, get) => ({
   historySearchQuery: '',
   historySortField: 'last_seen',
   historySortDesc: true,
+
+  // --- Loading states for async mutations ---
+  mutationLoading: {},
 
   setViewMode: (mode) => set({ viewMode: mode }),
   setHistorySearchQuery: (q) => set({ historySearchQuery: q }),
@@ -124,55 +128,56 @@ export const useDeviceStore = create((set, get) => ({
   setMutedSsids: (ssids) => set({ mutedSsids: new Set(ssids) }),
 
   fetchMutedSsids: async () => {
-    try {
-      const res = await fetch('/api/ssid/muted')
-      if (res.ok) {
-        const data = await res.json()
-        set({ mutedSsids: new Set(data.muted || data) })
-      }
-    } catch (err) {
-      console.warn('[deviceStore] fetch muted SSIDs failed:', err.message)
+    const data = await apiFetch('/api/ssid/muted', {}, { retries: 1 })
+    if (data) {
+      set({ mutedSsids: new Set(data.muted || data) })
     }
   },
 
+  /**
+   * Toggle SSID mute. Returns true on success, false on failure.
+   */
   toggleMuteSsid: async (ssid) => {
     const { mutedSsids } = get()
     const isMuted = mutedSsids.has(ssid)
-    try {
-      const res = await fetch(isMuted ? '/api/ssid/unmute' : '/api/ssid/mute', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ssid }),
-      })
-      if (res.ok) {
-        const next = new Set(mutedSsids)
-        isMuted ? next.delete(ssid) : next.add(ssid)
-        set({ mutedSsids: next })
-      }
-    } catch (err) {
-      console.error('[deviceStore] toggle mute SSID failed:', err.message)
+    const url = isMuted ? '/api/ssid/unmute' : '/api/ssid/mute'
+    set({ mutationLoading: { ...get().mutationLoading, toggleMuteSsid: true } })
+    const result = await apiFetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ssid }),
+    }, { retries: 1 })
+    set({ mutationLoading: { ...get().mutationLoading, toggleMuteSsid: false } })
+    if (result !== null) {
+      const next = new Set(mutedSsids)
+      isMuted ? next.delete(ssid) : next.add(ssid)
+      set({ mutedSsids: next })
+      return true
     }
+    return false
   },
 
-  // --- Authorization ---
+  /**
+   * Toggle device authorization. Returns true on success, false on failure.
+   */
   toggleAuthorize: async (bssid) => {
     const { authorizedBssids } = get()
     const isAuth = authorizedBssids.has(bssid?.toUpperCase())
-    try {
-      const res = await fetch('/api/authorize', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bssid, authorized: !isAuth }),
-      })
-      if (res.ok) {
-        const next = new Set(authorizedBssids)
-        const key = bssid?.toUpperCase()
-        isAuth ? next.delete(key) : next.add(key)
-        set({ authorizedBssids: next })
-      }
-    } catch (err) {
-      console.error('[deviceStore] toggle authorize failed:', err.message)
+    set({ mutationLoading: { ...get().mutationLoading, toggleAuthorize: true } })
+    const result = await apiFetch('/api/authorize', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bssid, authorized: !isAuth }),
+    }, { retries: 1 })
+    set({ mutationLoading: { ...get().mutationLoading, toggleAuthorize: false } })
+    if (result !== null) {
+      const next = new Set(authorizedBssids)
+      const key = bssid?.toUpperCase()
+      isAuth ? next.delete(key) : next.add(key)
+      set({ authorizedBssids: next })
+      return true
     }
+    return false
   },
 
   toggleFilter: (filter) => set((s) => {

@@ -81,6 +81,12 @@ def create_app() -> Flask:
     # Without it, the API is open (suitable for localhost-only use).
     api_key = CONFIG.get("api_key", "")
 
+    if not api_key:
+        logger.warning(
+            "⚠  NO API KEY CONFIGURED — API is unauthenticated! "
+            "Set 'api_key' in aegis6.yaml for production deployments."
+        )
+
     if api_key:
         @app.before_request
         def check_api_key():

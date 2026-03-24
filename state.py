@@ -181,6 +181,7 @@ class GlobalState:
         # ── MAC fingerprinting / clustering ──────────────────────
         self.mac_fingerprints: Dict[str, MACFingerprint] = {}
         self.mac_clusters: Dict[str, set] = defaultdict(set)
+        self.fp_hash_index: Dict[str, set] = defaultdict(set)  # composite_hash → {mac, ...}
         self.bss_colors: Dict[int, set] = defaultdict(set)
 
     def _init_ble_rpa(self):

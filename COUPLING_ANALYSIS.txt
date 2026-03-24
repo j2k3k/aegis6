@@ -1,0 +1,237 @@
+================================================================================
+AEGIS-6 COUPLING ANALYSIS - TECHNICAL DETAILS
+================================================================================
+
+1. HUB MODULES (Highest Risk)
+────────────────────────────
+
+state.py
+  - Imported by: 68 modules
+  - Imports: models, config
+  - Lines: 435
+  - Criticality: EXTREME
+  - Risk: Any change to state.py breaks ~50% of codebase
+  - Example: Adding/removing a state dict key requires updates in 68 places
+  
+config.py
+  - Imported by: 37 modules
+  - Imports: (none)
+  - Lines: 405
+  - Criticality: EXTREME
+  - Risk: Config key changes break 37 modules
+  - Example: Renaming config['wifi']['channel'] affects all 37 consumers
+  
+database.py
+  - Imported by: 14 modules
+  - Imports: config, state, wifi_handler, rsn_compare
+  - Lines: 1,238
+  - Criticality: HIGH
+  - Risk: Schema changes require updates across 14 modules
+  
+models.py
+  - Imported by: 12 modules
+  - Imports: (none)
+  - Lines: 376
+  - Criticality: MEDIUM-HIGH
+  - Risk: Adding fields to data classes breaks type contracts
+  
+analysis.py
+  - Imported by: 10 modules
+  - Imports: config, state, models
+  - Lines: 2,514
+  - Criticality: MEDIUM
+  - Risk: API changes in 76 functions affect 10 modules
+
+main.py
+  - Imports: 35 modules (HIGHEST IMPORT COUNT)
+  - Imported by: 3 modules (agent, models, wifi_handler)
+  - Lines: 1,054
+  - Criticality: EXTREME (orchestrator)
+  - Risk: Refactoring main.py's imports cascades to 35 modules
+
+
+2. TIGHT COUPLING PATTERNS
+──────────────────────────
+
+Pattern: Star-shaped with state.py at center
+  main.py ──────────┐
+  wifi_handler.py   │
+  analysis.py       ├──→ state.py ←──┬─ 68 total consumers
+  database.py       │
+  ...               │
+  ble_handler.py ───┘
+
+Problem:
+  - All processing loops depend on reading/writing state.py
+  - No abstraction layer for state access
+  - 68 modules = 68 potential points of failure
+  - Any state.py bug affects entire detection pipeline
+
+
+3. IMPORT DEPENDENCY CHAINS
+──────────────────────────
+
+Longest chain (5 deep):
+  main.py
+    → rules_engine.py
+      → analysis.py
+        → state.py
+          → models.py
+
+Chain complexity:
+  main.py imports 35 modules
+    Each of which may import state.py
+    Each of which may import config.py
+    Resulting in: 35 × N cross-cutting dependencies
+
+
+4. COUPLING BY CATEGORY
+──────────────────────
+
+Core Infrastructure (heavily coupled):
+  ✓ state.py        (68 imports)
+  ✓ config.py       (37 imports)
+  ✓ database.py     (14 imports)
+  ✓ models.py       (12 imports)
+  ✓ main.py         (35 imports FROM)
+
+Detection Pipeline (moderately coupled):
+  ✓ analysis.py     (10 imports)
+  ✓ wifi_handler    (8 imports FROM main)
+  ✓ rules_engine    (11 imports)
+  ✓ identity.py     (5 imports)
+  ✓ correlation.py  (2 imports)
+
+Protocol Handlers (weakly coupled):
+  ✓ ble_handler     (uses 8 modules)
+  ✓ gps_handler     (uses 5 modules)
+  ✓ attack_chains   (uses 4 modules)
+
+Utilities (minimal coupling):
+  ✓ oui.py          (no internal imports)
+  ✓ notifications   (uses 3 modules)
+  ✓ channel_scheduler (uses 1 module)
+
+Dead Code (orphaned):
+  ✗ alert_export        (0 imports, 0 imported by)
+  ✗ config_validator    (0 imports, 0 imported by)
+  ✗ behavioral          (0 imports, 0 imported by)
+  ✗ state_eviction      (declared but never used)
+  ✗ webhook             (0 imports, 0 imported by)
+
+
+5. PROBLEMATIC PATTERNS
+──────────────────────
+
+Pattern 1: Unused but Implemented
+  state_eviction.py
+    - Defines eviction_loop() function
+    - Uses @periodically decorated background task
+    - Imports state.py and config.py
+    - But: Never called from main.py
+    - Risk: Dead code that wastes cycles to maintain
+
+Pattern 2: Duplicate Implementation
+  behavioral.py vs analysis.py
+    - Both implement "evaluate device behavior"
+    - behavioral is UNUSED (472 lines wasted)
+    - analysis is USED (but behavioral suggests incomplete design)
+    - Risk: Developers confused about where to add behavior logic
+
+Pattern 3: Orphaned Validation
+  config_validator.py vs config.py
+    - config_validator.validate_config() never used
+    - config._validate_config() does same job
+    - Risk: Maintenance burden for redundant code
+
+Pattern 4: Cascading State Access
+  main.py
+    → spawns wifi_handler thread
+      → calls analysis.py functions
+        → all access state['devices'], state['alerts']
+  Result: 3+ levels of call stack all touching global state
+  Risk: State corruption races, debugging nightmares
+
+
+6. DECOUPLING OPPORTUNITIES
+──────────────────────────
+
+Highest ROI (Reduce 68→15 imports):
+
+  FROM:  from state import state; state['devices'][mac] = dev
+  TO:    StateManager.set_device(mac, dev)
+  
+  Implementation:
+    class StateManager:
+        _instance = GlobalState()
+        
+        @staticmethod
+        def get_device(mac):
+            return StateManager._instance['devices'].get(mac)
+    
+  Benefit:
+    - 68 modules only know StateManager interface
+    - state.py can be refactored internally
+    - Tests can mock StateManager instead of state.py
+
+
+7. BIDIRECTIONAL COUPLING
+─────────────────────────
+
+ble_handler ↔ btrpa_bridge (ACCEPTABLE)
+  - ble_handler imports: BtrpaBridge for scanner control
+  - btrpa_bridge imports: BLEDevice from models used by ble_handler
+  - Reason: External integration pattern
+  - Risk: Low (both focused on BLE handling)
+
+Self-imports (SUSPICIOUS):
+  - alert_dedup imports alert_dedup (why?)
+  - main imports main (why?)
+  - oui_updater imports oui_updater (why?)
+  - Likely: Copy-paste errors or __name__ == '__main__' logic
+
+
+8. VULNERABILITY MATRIX
+───────────────────────
+
+Risk Level / Module:
+
+  CRITICAL (Change = Production Risk):
+    state.py                68 importers
+    config.py               37 importers
+    main.py (orchestrator)  35 modules depend on structure
+    
+  HIGH:
+    database.py             14 importers
+    rules_engine.py         Complex logic, heavily tested
+    wifi_handler.py         Core detection pipeline
+    
+  MEDIUM:
+    analysis.py             10 importers (but large/complex)
+    identity.py             5 importers
+    models.py               12 importers (but data classes)
+    
+  LOW:
+    correlation.py          2 importers
+    gps_handler.py          3 importers
+    attack_chains.py        4 importers
+
+
+CONCLUSION
+──────────
+The Aegis-6 codebase has achieved a state of "accidental complexity" where:
+  1. Half the modules depend on state.py (unsustainable)
+  2. 12 modules are dead code (1-8% of codebase)
+  3. 5 alert modules should be 1 package
+  4. Main is a god object importing 35 modules
+  
+Refactoring recommendations (in order):
+  1. Delete dead code (remove 1,600+ lines immediately)
+  2. Consolidate alerts subsystem (reduce mental model complexity)
+  3. Implement StateManager facade (reduce state.py coupling)
+  4. Extract database layer abstraction (reduce 14-module coupling)
+  5. Use dependency injection in main.py (reduce 35-module coupling)
+
+Estimated effort: 2-3 weeks for full refactor
+Estimated payoff: 30-40% reduction in bug-related technical support
+================================================================================

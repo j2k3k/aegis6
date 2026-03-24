@@ -1,0 +1,291 @@
+# Aegis-6 API Reference
+
+All endpoints return JSON. Authentication via `X-API-Key` header (or `?key=` query param for SSE) when `api_key` is set in `aegis6.yaml`. Rate limited per-IP (configurable via `api_rate_limit`/`api_rate_burst`).
+
+## Core (`routes_core.py`)
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/health` | System health: uptime, DB status, thread status, memory, services |
+| GET | `/api/devices` | Live WiFi device list (filtered by muted OUIs/SSIDs) |
+| GET | `/api/signals` | Last 500 signal records from DB |
+| GET | `/api/alerts` | Last 100 alerts from DB |
+| GET | `/api/probes` | Active probe requests (top 50 clients, 10 SSIDs each) |
+| GET | `/api/ble_devices` | Live BLE device list with distance estimates |
+| GET | `/api/gps_status` | Current GPS fix (lat, lon, mode, satellites) |
+| GET | `/api/gps_track` | GPS track points (memory or DB, last 500) |
+| GET | `/api/p2p_sessions` | Last 50 peer-to-peer sessions |
+| GET | `/api/risk/scores` | Risk scores for all tracked devices |
+| GET | `/api/risk/top?n=10` | Top N highest-risk devices |
+| GET | `/api/rules` | Rules engine status (all rules + enabled state) |
+| POST | `/api/rules/<rule_id>/toggle` | Enable/disable a detection rule |
+| GET | `/api/rules/hits` | Last 100 rule hits from DB |
+| POST | `/api/rules/reset_cooldowns` | Reset all rule cooldown timers |
+| GET | `/api/chains` | Detected relay/P2P chains |
+
+## System (`routes_system.py`)
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/system/status` | Monitor mode, BLE, channel, GPS status |
+| POST | `/api/system/monitor/start` | Start WiFi monitor mode |
+| POST | `/api/system/monitor/stop` | Stop WiFi monitor mode |
+| POST | `/api/system/ble/start` | Start BLE scanning |
+| POST | `/api/system/ble/stop` | Stop BLE scanning |
+| POST | `/api/auth_filter/toggle` | Toggle authorized-device filtering |
+| POST | `/api/system/oui/download` | Download latest OUI database |
+| GET | `/api/system/oui/status` | OUI database status (vendor count, age) |
+| POST | `/api/system/oui/reload` | Reload OUI database from disk |
+| GET | `/api/oui/search?q=...` | Search OUI database by prefix or vendor name |
+| GET | `/api/oui/muted` | List muted OUI prefixes |
+| POST | `/api/oui/mute` | Mute an OUI prefix `{"prefix": "AA:BB:CC"}` |
+| POST | `/api/oui/unmute` | Unmute an OUI prefix |
+| GET | `/api/ssid/muted` | List muted SSIDs |
+| POST | `/api/ssid/mute` | Mute an SSID `{"ssid": "..."}` |
+| POST | `/api/ssid/unmute` | Unmute an SSID |
+| GET | `/api/hardware/status` | Combined hardware status |
+| GET | `/api/hardware/wifi` | WiFi adapter details |
+| GET | `/api/hardware/ble` | BLE adapter details |
+| GET | `/api/hardware/gps` | GPS receiver details |
+| POST | `/api/hardware/auto_setup` | Auto-detect and configure all hardware |
+| GET | `/api/setup/detect` | Detect available interfaces |
+| POST | `/api/setup/complete` | Complete initial setup with selected interfaces |
+| GET | `/api/antenna/profiles` | Available antenna gain profiles |
+| GET | `/api/antenna/active` | Current active antenna profile |
+| POST | `/api/antenna/set` | Set antenna profile `{"profile": "..."}` |
+| GET | `/api/system/services` | Service health status (all engines) |
+| GET | `/api/system/diagnostics` | Deep system diagnostics (WiFi, BLE, GPS, DB) |
+| POST | `/api/pcap/start` | Start PCAP capture |
+| POST | `/api/pcap/stop` | Stop PCAP capture |
+| GET | `/api/export/csv?limit=50000` | Export signals as CSV |
+| GET | `/api/export/pcap` | Download captured PCAP file |
+
+## Engines (`routes_engines.py`)
+
+### Autoencoder Anomaly Detection
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/autoencoder/status` | Training status, threshold, anomaly rate, recent scores |
+| POST | `/api/autoencoder/train` | Trigger model training on collected samples |
+| POST | `/api/autoencoder/collect` | Start/stop baseline collection `{"action":"start\|stop"}` |
+| GET | `/api/autoencoder/info` | Model architecture and feature list |
+
+### Adversarial Detection
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/adversarial/detections` | Recent adversarial device detections |
+| GET | `/api/adversarial/stats` | Tracked devices, detection count, threshold |
+
+### RSN Deep Comparison
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/rsn/<bssid>` | RSN fingerprint for a BSSID (ciphers, AKMs, capabilities) |
+| GET | `/api/rsn/<bssid>/changes` | RSN change history for a BSSID |
+| GET | `/api/rsn/all_changes` | All RSN changes across all BSSIDs |
+| GET | `/api/rsn/stats` | Tracked BSSIDs, total changes, downgrades |
+
+### Deauth Baseline
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/deauth/baselines` | Per-source deauth baselines (mean, std) |
+| GET | `/api/deauth/stats/<mac>` | Deauth statistics for a specific source MAC |
+| GET | `/api/deauth/top_sources?n=10` | Top N deauth sources |
+
+### Cross-Protocol Correlation
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/cross_protocol/links?min_confidence=0.0` | WiFi↔BLE correlation links |
+| GET | `/api/cross_protocol/cluster/<mac>` | Device cluster for a MAC |
+
+### Attack Chains
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/attack_chains?n=20` | Recent attack chain detections |
+| GET | `/api/attack_chains/stats` | Templates, active chains, completed total |
+
+### Probe Intelligence
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/probe_intel/profile/<mac>` | Client probe behavior profile |
+| GET | `/api/probe_intel/clusters` | Probe behavior clusters |
+| GET | `/api/probe_intel/rotations` | MAC rotation link candidates |
+| GET | `/api/probe_intel/network/<ssid>` | Network intelligence by SSID |
+
+### BLE Clustering
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/ble_clusters` | All BLE clusters |
+| GET | `/api/ble_clusters/mac/<mac>` | Cluster containing a specific MAC |
+| GET | `/api/ble_clusters/stats` | Active fingerprints, cluster count |
+
+### Channel Scheduler (MAB)
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/channels/stats` | Channel reward statistics |
+| POST | `/api/channels/reset` | Reset channel scheduler |
+| GET | `/api/channels/priority?n=10` | Top N priority channels |
+
+### Zones & Geofences
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/zones/summary` | Zone engine summary |
+| GET | `/api/zones/geofences` | List geofences |
+| POST | `/api/zones/geofences` | Add geofence `{"name","zone","policy"}` |
+| DELETE | `/api/zones/geofences/<fence_id>` | Remove geofence |
+
+### Hunt Mode
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/api/hunt/start` | Start hunt `{"mac","channel?","device_type?","reason?"}` |
+| POST | `/api/hunt/stop` | Stop active hunt |
+| GET | `/api/hunt/status` | Hunt telemetry (RSSI, bearing, proximity) |
+| POST | `/api/hunt/bearing/start` | Start bearing scan `{"antenna_mode?"}` |
+| POST | `/api/hunt/bearing/sample` | Feed bearing sample `{"angle"}` |
+| POST | `/api/hunt/bearing/stop` | Stop bearing scan |
+| GET | `/api/hunt/heatmap` | RSSI heatmap trail |
+
+### Identity Engine
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/identities?limit=50&offset=0` | Paginated identity list |
+| GET | `/api/identities/<id>` | Identity detail |
+| PUT | `/api/identities/<id>/authorize` | Set authorization `{"status":"..."}` |
+| PUT | `/api/identities/<id>/tag` | Add/remove tags `{"add":"tag"}` or `{"remove":"tag"}` |
+| POST | `/api/identities/<id>/merge` | Merge identities `{"target_id":"..."}` |
+
+### Alert Lifecycle
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/alerts/live` | Active (unresolved) alerts |
+| GET | `/api/alerts/live/<alert_id>` | Alert detail |
+| POST | `/api/alerts/live/<alert_id>/resolve` | Resolve alert `{"resolution?":"..."}` |
+| GET | `/api/alerts/identity/<identity_id>` | Alerts for an identity |
+| GET | `/api/alerts/lifecycle/stats` | Alert lifecycle statistics |
+| GET | `/api/engines/status` | Combined status of all engines |
+
+## Operations (`routes_ops.py`)
+
+### Notes
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/notes?limit=50&tag=...` | List notes (filterable by tag) |
+| POST | `/api/notes` | Create note `{"note","operator?","tag?"}` |
+| PUT | `/api/notes/<id>` | Update note `{"note?","tag?"}` |
+| DELETE | `/api/notes/<id>` | Soft-delete note |
+| POST | `/api/notes/<id>/restore` | Restore deleted note |
+
+### Auth & Operator
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/auth/whoami` | Current operator name |
+| POST | `/api/auth/set_operator` | Set operator `{"operator":"name"}` |
+
+### AI Agent
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/agent/status` | Agent availability |
+| POST | `/api/agent/chat` | Send message `{"message":"...","timeout?":30}` |
+| GET | `/api/agent/findings` | Agent findings |
+| GET | `/api/agent/history` | Conversation history |
+| POST | `/api/agent/clear` | Clear agent state |
+
+### Reports
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/api/reports/generate` | Generate report |
+| GET | `/api/reports` | List generated reports |
+| GET | `/api/reports/latest` | Most recent report |
+
+### Baselines
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/baselines` | List saved baselines |
+| POST | `/api/baselines/capture` | Capture current state `{"name":"..."}` |
+| POST | `/api/baselines/<name>/activate` | Activate baseline for comparison |
+| POST | `/api/baselines/deactivate` | Deactivate baseline |
+| GET | `/api/baselines/compare` | Compare active baseline vs. current |
+| DELETE | `/api/baselines/<name>` | Delete baseline |
+
+### Missions
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/missions` | List mission profiles |
+| POST | `/api/missions/save` | Save mission profile |
+| POST | `/api/missions/activate` | Load/activate mission |
+| POST | `/api/missions/delete` | Delete mission |
+
+### Device Operations
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/api/authorize` | Authorize device `{"bssid":"..."}` |
+| GET | `/api/device/<bssid>/detail` | Extended device detail |
+| GET | `/api/device_names` | Custom device name mappings |
+| POST | `/api/device_names` | Set device name `{"mac","name"}` |
+| POST | `/api/countermeasures/toggle` | Toggle countermeasures |
+
+### BLE RPA (Bluetooth Resolvable Private Address)
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/irk` | List tracked IRKs |
+| POST | `/api/irk` | Add IRK `{"irk":"hex","label?":"..."}` |
+| DELETE | `/api/irk` | Remove IRK `{"irk":"hex"}` |
+| GET | `/api/irk/resolve_log` | IRK resolution log |
+| GET | `/api/btrpa/status` | BT-RPA engine status |
+| POST | `/api/btrpa/scan` | Trigger RPA scan |
+| POST | `/api/btrpa/live/start` | Start live RPA monitoring |
+| POST | `/api/btrpa/live/stop` | Stop live RPA monitoring |
+| GET | `/api/btrpa/live/status` | Live monitoring status |
+| GET | `/api/btrpa/live/devices` | Live resolved devices |
+| GET | `/api/btrpa/gui_url` | BT-RPA GUI URL |
+
+### AirSnitch (Rogue Mesh Detection)
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/airsnitch/gateways` | Detected gateway devices |
+| GET | `/api/airsnitch/mac_bssid_map` | MAC-to-BSSID associations |
+| GET | `/api/airsnitch/seq_tracker` | Sequence number tracking |
+| GET | `/api/airsnitch/mesh` | Mesh topology data |
+| GET | `/api/airsnitch/broadcast_rates` | Broadcast rate anomalies |
+| GET | `/api/mesh/status` | Mesh detection engine status |
+
+### Discovery
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/api/scan/discovery` | Trigger active discovery scan |
+| GET | `/api/scan/discovery/status` | Discovery scan progress |
+
+## Real-Time Events
+
+| Endpoint | Type | Description |
+|----------|------|-------------|
+| `/api/stream` | SSE | Server-Sent Events stream (signals, alerts, devices, BLE, GPS) |
+
+Event types: `signal`, `alert`, `device_update`, `ble_update`, `gps_update`, `status_update`
+
+## Mesh Visualization (optional add-on)
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/mesh/viz/topology` | Mesh topology graph |
+| GET | `/api/mesh/viz/timeline` | Mesh event timeline |
+| GET | `/api/mesh/viz/scores` | Mesh scoring data |
+| GET | `/api/mesh/viz/status` | Viz engine availability |
+| POST | `/api/mesh/viz/enable` | Enable/disable mesh visualization |
+
+## Authentication
+
+Set `api_key` in `aegis6.yaml`. Provide via:
+- Header: `X-API-Key: <key>`
+- Query param: `?key=<key>` (SSE stream only)
+
+Without `api_key` configured, the API is unauthenticated (suitable for localhost-only).
+
+## Rate Limiting
+
+Default: 10 requests/sec per IP, burst of 30. Configure in `aegis6.yaml`:
+```yaml
+api_rate_limit: 10    # requests/sec per IP (0 to disable)
+api_rate_burst: 30    # burst allowance
+```
+
+Returns `429 Too Many Requests` when exceeded.

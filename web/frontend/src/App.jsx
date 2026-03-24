@@ -2,20 +2,22 @@ import { useSSE } from './hooks/useSSE'
 import { CommandBar } from './components/CommandBar'
 import { DevicePanel } from './components/DevicePanel/DevicePanel'
 import { Timeline } from './components/Timeline/Timeline'
-import { SystemTray } from './components/SystemTray/SystemTray'
 import { AlertToast } from './components/AlertToast'
 import { ActionToast } from './components/ActionToast'
 import { ResizeHandle } from './components/ResizeHandle'
 import { ErrorBoundary } from './components/ErrorBoundary'
-import { HuntOverlay } from './components/HuntOverlay'
-import { BaselinePanel } from './components/BaselinePanel'
-import { ExportPanel } from './components/ExportPanel'
-import { MissionPanel } from './components/MissionPanel'
 import { useSoundAlerts } from './components/SoundAlerts'
 import { useSystemStore } from './stores/systemStore'
 import { useDeviceStore } from './stores/deviceStore'
 import { useEventStore } from './stores/eventStore'
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback, useEffect, lazy, Suspense } from 'react'
+
+// Lazy-loaded overlay/panel components (conditionally rendered)
+const HuntOverlay = lazy(() => import('./components/HuntOverlay').then(m => ({ default: m.HuntOverlay })))
+const BaselinePanel = lazy(() => import('./components/BaselinePanel').then(m => ({ default: m.BaselinePanel })))
+const ExportPanel = lazy(() => import('./components/ExportPanel').then(m => ({ default: m.ExportPanel })))
+const MissionPanel = lazy(() => import('./components/MissionPanel').then(m => ({ default: m.MissionPanel })))
+const SystemTray = lazy(() => import('./components/SystemTray/SystemTray').then(m => ({ default: m.SystemTray })))
 
 export default function App() {
   useSSE()
@@ -142,15 +144,41 @@ export default function App() {
       <ActionToast />
       {systemTrayOpen && (
         <ErrorBoundary name="SystemTray">
-          <SystemTray />
+          <Suspense fallback={null}>
+            <SystemTray />
+          </Suspense>
         </ErrorBoundary>
       )}
 
       {/* Sprint 7 overlays */}
-      {huntOpen && <HuntOverlay onClose={() => { setHuntOpen(false); setHuntInitialMac('') }} initialMac={huntInitialMac} />}
-      {baselineOpen && <BaselinePanel onClose={() => setBaselineOpen(false)} />}
-      {exportOpen && <ExportPanel onClose={() => setExportOpen(false)} />}
-      {missionOpen && <MissionPanel onClose={() => setMissionOpen(false)} />}
+      {huntOpen && (
+        <ErrorBoundary name="HuntOverlay">
+          <Suspense fallback={null}>
+            <HuntOverlay onClose={() => { setHuntOpen(false); setHuntInitialMac('') }} initialMac={huntInitialMac} />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+      {baselineOpen && (
+        <ErrorBoundary name="BaselinePanel">
+          <Suspense fallback={null}>
+            <BaselinePanel onClose={() => setBaselineOpen(false)} />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+      {exportOpen && (
+        <ErrorBoundary name="ExportPanel">
+          <Suspense fallback={null}>
+            <ExportPanel onClose={() => setExportOpen(false)} />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+      {missionOpen && (
+        <ErrorBoundary name="MissionPanel">
+          <Suspense fallback={null}>
+            <MissionPanel onClose={() => setMissionOpen(false)} />
+          </Suspense>
+        </ErrorBoundary>
+      )}
     </div>
   )
 }

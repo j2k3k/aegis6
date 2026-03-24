@@ -15,7 +15,7 @@ from state import state
 from database import db_read
 from oui import get_vendor
 from risk_scoring import score_all_devices
-from web.validators import _valid_mac, _valid_baseline_name
+from web.validators import _valid_mac, _valid_baseline_name, _clamp_int, _safe_int, _sanitize_error
 
 logger = logging.getLogger("aegis6.routes.ops")
 
@@ -23,7 +23,7 @@ logger = logging.getLogger("aegis6.routes.ops")
 # ── Mission Notes (CRUD) ──────────────────────────────────────
 
 def api_notes_list():
-    limit = min(int(request.args.get('limit', 50)), 500)
+    limit = _clamp_int(request.args.get('limit', 50), 1, 500, 50)
     mission = request.args.get('mission', '')
     if mission:
         rows = db_read(
@@ -364,7 +364,7 @@ def api_btrpa_scan():
     if not bridge:
         return jsonify({"error": "btrpa-scan bridge not enabled"}), 400
     data = request.get_json() or {}
-    timeout = min(data.get("timeout", 30), 120)
+    timeout = _clamp_int(data.get("timeout", 30), 1, 120, 30)
     result = bridge.run_scan(timeout=timeout, irk_hex=data.get("irk"))
     if result is None:
         return jsonify({"error": "btrpa-scan not found or failed"}), 500
@@ -476,6 +476,8 @@ def api_airsnitch_broadcast():
 # ── Device Detail & Names ─────────────────────────────────────
 
 def api_device_detail(bssid):
+    if not _valid_mac(bssid):
+        return jsonify({"error": "Invalid MAC address format"}), 400
     bssid_upper = bssid.upper()
     result = {"bssid": bssid_upper}
     all_scores = score_all_devices()
@@ -589,8 +591,8 @@ def api_set_device_name():
     data = request.get_json(silent=True) or {}
     mac = data.get('mac', '').upper()
     name = data.get('name', '').strip()
-    if not mac:
-        return jsonify({"error": "mac required"}), 400
+    if not mac or not _valid_mac(mac):
+        return jsonify({"error": "Valid MAC address required"}), 400
     if not hasattr(state, 'custom_device_names'):
         state.custom_device_names = {}
     if name:

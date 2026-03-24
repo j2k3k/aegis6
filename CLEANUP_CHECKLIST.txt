@@ -1,0 +1,73 @@
+================================================================================
+AEGIS-6 ARCHITECTURE CLEANUP - QUICK REFERENCE
+================================================================================
+
+CRITICAL: Delete immediately (0 references, 0 imports)
+────────────────────────────────────────────────────
+[ ] alert_export.py                                          (304 lines)
+[ ] config_validator.py                                      (162 lines)
+[ ] risk_scoring.py                                          (629 lines)
+[ ] state_eviction.py                                        (278 lines)
+[ ] webhook.py                                               (249 lines)
+[ ] <MagicMock name='state.__truediv__()' id='...'>  x4      (208 KB)
+
+Subtotal: 1,622 lines of dead code
+
+HIGH: Likely unused, investigate first
+──────────────────────────────────────
+[ ] behavioral.py                                            (472 lines)
+    STATUS: UNUSED, overlaps with analysis.py
+    ACTION: Delete or merge into analysis.py
+
+[ ] cross_protocol.py                                        (651 lines)
+    STATUS: UNUSED, overlaps with correlation.py
+    ACTION: Delete or integrate into main pipeline
+
+[ ] adversarial_detect.py                                    (406 lines)
+    STATUS: Imported but not called
+    ACTION: Integrate into analysis.py or delete
+
+[ ] ble_cluster.py                                           (326 lines)
+    STATUS: Referenced in strings, not imported
+    ACTION: Finish implementation or delete
+
+[ ] probe_intel.py                                           (400 lines)
+    STATUS: Referenced in strings, not imported
+    ACTION: Finish implementation or delete
+
+[ ] missions.py                                              (170 lines)
+    STATUS: Referenced in strings, not imported
+    ACTION: Finish implementation or delete
+
+[ ] reports.py                                               (337 lines)
+    STATUS: Referenced in strings, not imported
+    ACTION: Integrate or delete
+
+Subtotal: 2,662 lines to investigate
+
+MEDIUM: Consolidate for better structure
+──────────────────────────────────────────
+[ ] alerts_human.py                                          (685 lines)
+    → Consolidate into alerts/descriptions.py
+
+[ ] alert_lifecycle.py                                       (390 lines)
+    → Consolidate into alerts/lifecycle.py
+
+[ ] alert_dedup.py                                           (179 lines)
+    → Consolidate into alerts/dedup.py
+
+[ ] alert_escalation.py                                      (158 lines)
+    → Consolidate into alerts/escalation.py
+
+Subtotal: 1,412 lines to refactor
+
+ARCHITECTURE IMPROVEMENTS
+─────────────────────────
+1. Reduce state.py coupling: 68 modules → 15 (use facade pattern)
+2. Reduce config.py coupling: 37 modules → 10 (use ConfigManager)
+3. Integrate state_eviction.py OR confirm obsolete
+4. Clarify ble_handler ↔ btrpa_bridge bidirectional interface
+
+================================================================================
+FULL DETAILS: See ARCHITECTURE_REVIEW.md
+================================================================================

@@ -1027,3 +1027,160 @@ class TestIntegration:
         errors1 = ae.reconstruction_error(X_train[:10])
         errors2 = ae2.reconstruction_error(X_train[:10])
         np.testing.assert_array_almost_equal(errors1, errors2)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# New Feature Tests: Adaptive Threshold & Model Persistence
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+class TestAdaptiveThreshold:
+    """Test EWMA-based adaptive threshold in AutoencoderEngine."""
+
+    @patch("autoencoder.state")
+    @patch("autoencoder.CONFIG", new_callable=lambda: type("", (), {"get": staticmethod(lambda k, d=None: {
+        "autoencoder_check_interval": 0,
+        "autoencoder_epochs": 50,
+        "autoencoder_lr": 0.001,
+        "autoencoder_ewma_alpha": 0.1,
+        "autoencoder_adaptive_threshold": True,
+    }.get(k, d))}))
+    def test_ewma_initializes_to_zero(self, mock_config, mock_state):
+        """EWMA error should start at 0."""
+        engine = AutoencoderEngine()
+        assert engine._ewma_error == 0.0
+        assert engine._adaptive_threshold is True
+
+    @patch("autoencoder.state")
+    @patch("autoencoder.CONFIG", new_callable=lambda: type("", (), {"get": staticmethod(lambda k, d=None: {
+        "autoencoder_check_interval": 0,
+        "autoencoder_epochs": 50,
+        "autoencoder_lr": 0.001,
+        "autoencoder_ewma_alpha": 0.5,
+        "autoencoder_adaptive_threshold": True,
+    }.get(k, d))}))
+    def test_ewma_updates_on_check(self, mock_config, mock_state):
+        """EWMA error should update after each check (starting from 2nd check)."""
+        engine = AutoencoderEngine()
+        engine._model.trained = True
+        engine._model.threshold = 1.0
+        engine._model.mean = np.zeros(NUM_FEATURES)
+        engine._model.std = np.ones(NUM_FEATURES)
+
+        # Mock extract_features to return zeros (low error)
+        with patch("autoencoder.extract_features", return_value=np.zeros(NUM_FEATURES)):
+            # Force model to return a known error
+            with patch.object(engine._model, "is_anomalous", return_value=(False, 0.3)):
+                engine.check()  # First check: _total_checks goes 0→1, EWMA skipped
+                engine.check()  # Second check: _total_checks > 0, EWMA updates
+
+        assert engine._ewma_error > 0  # EWMA should have been updated
+
+    @patch("autoencoder.state")
+    @patch("autoencoder.CONFIG", new_callable=lambda: type("", (), {"get": staticmethod(lambda k, d=None: {
+        "autoencoder_check_interval": 0,
+        "autoencoder_epochs": 50,
+        "autoencoder_lr": 0.001,
+        "autoencoder_ewma_alpha": 0.05,
+        "autoencoder_adaptive_threshold": False,
+    }.get(k, d))}))
+    def test_adaptive_disabled_does_not_update_ewma(self, mock_config, mock_state):
+        """When adaptive_threshold=False, EWMA should not update."""
+        engine = AutoencoderEngine()
+        assert engine._adaptive_threshold is False
+        engine._model.trained = True
+        engine._model.threshold = 1.0
+        engine._model.mean = np.zeros(NUM_FEATURES)
+        engine._model.std = np.ones(NUM_FEATURES)
+
+        with patch("autoencoder.extract_features", return_value=np.zeros(NUM_FEATURES)):
+            with patch.object(engine._model, "is_anomalous", return_value=(False, 0.5)):
+                engine.check()
+
+        assert engine._ewma_error == 0.0  # Should not have changed
+
+
+class TestModelPersistence:
+    """Test save_model/load_model for AutoencoderEngine."""
+
+    @patch("autoencoder.state")
+    @patch("autoencoder.CONFIG", new_callable=lambda: type("", (), {"get": staticmethod(lambda k, d=None: {
+        "autoencoder_check_interval": 30,
+        "autoencoder_epochs": 50,
+        "autoencoder_lr": 0.001,
+        "autoencoder_ewma_alpha": 0.05,
+        "autoencoder_adaptive_threshold": True,
+    }.get(k, d))}))
+    def test_save_load_roundtrip(self, mock_config, mock_state, tmp_path):
+        """Model should be saveable and loadable with identical predictions."""
+        engine = AutoencoderEngine()
+
+        # Train with some data
+        X_train = np.random.randn(50, NUM_FEATURES) * 0.1
+        engine._training_data = [x for x in X_train]
+        engine.train()
+        assert engine._model.trained
+
+        # Save
+        path = str(tmp_path / "model.json")
+        assert engine.save_model(path) is True
+
+        # Load into new engine
+        engine2 = AutoencoderEngine()
+        assert engine2.load_model(path) is True
+        assert engine2._model.trained
+
+        # Predictions should match
+        test_data = np.random.randn(5, NUM_FEATURES) * 0.1
+        errors1 = engine._model.reconstruction_error(test_data)
+        errors2 = engine2._model.reconstruction_error(test_data)
+        np.testing.assert_array_almost_equal(errors1, errors2, decimal=5)
+
+    @patch("autoencoder.state")
+    @patch("autoencoder.CONFIG", new_callable=lambda: type("", (), {"get": staticmethod(lambda k, d=None: {
+        "autoencoder_check_interval": 30,
+        "autoencoder_epochs": 50,
+        "autoencoder_lr": 0.001,
+        "autoencoder_ewma_alpha": 0.05,
+        "autoencoder_adaptive_threshold": True,
+    }.get(k, d))}))
+    def test_save_untrained_returns_false(self, mock_config, mock_state):
+        """Saving an untrained model should return False."""
+        engine = AutoencoderEngine()
+        assert engine.save_model("/tmp/nope.json") is False
+
+    @patch("autoencoder.state")
+    @patch("autoencoder.CONFIG", new_callable=lambda: type("", (), {"get": staticmethod(lambda k, d=None: {
+        "autoencoder_check_interval": 30,
+        "autoencoder_epochs": 50,
+        "autoencoder_lr": 0.001,
+        "autoencoder_ewma_alpha": 0.05,
+        "autoencoder_adaptive_threshold": True,
+    }.get(k, d))}))
+    def test_load_nonexistent_returns_false(self, mock_config, mock_state):
+        """Loading from nonexistent path should return False."""
+        engine = AutoencoderEngine()
+        assert engine.load_model("/tmp/does_not_exist_12345.json") is False
+
+    @patch("autoencoder.state")
+    @patch("autoencoder.CONFIG", new_callable=lambda: type("", (), {"get": staticmethod(lambda k, d=None: {
+        "autoencoder_check_interval": 30,
+        "autoencoder_epochs": 50,
+        "autoencoder_lr": 0.001,
+        "autoencoder_ewma_alpha": 0.05,
+        "autoencoder_adaptive_threshold": True,
+    }.get(k, d))}))
+    def test_ewma_persisted_in_save(self, mock_config, mock_state, tmp_path):
+        """EWMA error should be saved and restored."""
+        engine = AutoencoderEngine()
+        X_train = np.random.randn(50, NUM_FEATURES) * 0.1
+        engine._training_data = [x for x in X_train]
+        engine.train()
+        engine._ewma_error = 0.42
+
+        path = str(tmp_path / "model_ewma.json")
+        engine.save_model(path)
+
+        engine2 = AutoencoderEngine()
+        engine2.load_model(path)
+        assert abs(engine2._ewma_error - 0.42) < 1e-6

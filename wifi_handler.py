@@ -189,16 +189,20 @@ def _extract_beacon_metadata(pkt):
     }
 
 
-def _update_device_state(bssid, meta, timestamp):
+def _update_device_state(bssid, meta, timestamp, skip_authorized=False):
     """Update device state from beacon metadata.
+
+    Consolidates authorized check + device history update + RSSI baseline
+    into a single lock acquisition to reduce contention on the hot path.
 
     Args:
         bssid: MAC address
         meta: dict from _extract_beacon_metadata
         timestamp: float timestamp
+        skip_authorized: if True, check state.authorized_devices and skip
 
     Returns:
-        (is_new, vendor) tuple
+        (is_new, vendor) tuple, or (None, None) if device is authorized
     """
     ssid = meta["ssid"]
     signal_dbm = meta["signal_dbm"]
@@ -211,6 +215,15 @@ def _update_device_state(bssid, meta, timestamp):
 
     is_new = False
     with state.lock:
+        # Early exit for authorized devices (was separate lock acquisition)
+        if skip_authorized and bssid in state.authorized_devices:
+            return None, None
+
+        # Seed RSSI baseline (was separate lock acquisition after this call)
+        baseline = state.ap_rssi_baseline[bssid]
+        if len(baseline) < 100:
+            baseline.append(signal_dbm)
+
         if bssid in state.device_history:
             dev = state.device_history[bssid]
             # Core tracking fields
@@ -339,12 +352,7 @@ def handle_beacon(pkt):
     if not bssid or bssid == "ff:ff:ff:ff:ff:ff":
         return
 
-    if IGNORE_AUTHORIZED:
-        with state.lock:
-            if bssid in state.authorized_devices:
-                return
-
-    # Extract all metadata from beacon
+    # Extract all metadata from beacon (no lock needed — packet parsing only)
     meta = _extract_beacon_metadata(pkt)
     timestamp = meta["timestamp"]
     bssid = meta["bssid"]
@@ -355,22 +363,15 @@ def handle_beacon(pkt):
     dist_ft = meta["dist_ft"]
     he_op = meta["he_op"]
 
-    # Update device state and get vendor
-    is_new, vendor = _update_device_state(bssid, meta, timestamp)
+    # Update device state, check authorized, seed RSSI baseline — single lock
+    is_new, vendor = _update_device_state(bssid, meta, timestamp,
+                                          skip_authorized=IGNORE_AUTHORIZED)
+    if is_new is None:
+        return  # authorized device, skip processing
 
     # Track BSS color
     if he_op.get("bss_color") is not None:
         track_bss_color(bssid, he_op["bss_color"])
-
-    # ── AirSnitch: Seed RSSI baseline from beacons ────────────────
-    # Beacon RSSI is a reliable ground-truth for the AP's physical location
-    # because beacons are hardware-generated and hard to spoof at volume.
-    # This prevents the GTK abuse detector's bootstrap phase from being
-    # poisoned by attacker frames.
-    with state.lock:
-        baseline = state.ap_rssi_baseline[bssid]
-        if len(baseline) < 100:  # respect maxlen, don't overfill
-            baseline.append(signal_dbm)
 
     # ── AirSnitch: Mesh Beacon IE Detection (802.11s) ────────────
     mesh_result = check_mesh_beacon(bssid, pkt)

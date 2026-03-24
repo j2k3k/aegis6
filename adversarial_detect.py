@@ -297,6 +297,81 @@ class AdversarialDetector:
         indicators.sort(key=lambda x: x["points"], reverse=True)
         return total_score, indicators
 
+    def check_coordinated(self) -> Optional[dict]:
+        """
+        Detect coordinated multi-device monitoring — two or more devices
+        hopping channels in sync (typical of professional SIGINT setups where
+        multiple radios split channels to maximize coverage).
+
+        Returns detection dict if found, else None.
+        """
+        now = time.time()
+        window = 10.0  # seconds to look back for channel-hop correlation
+
+        with self._lock:
+            # Build channel-hop timeline per device (recent window only)
+            hop_timelines = {}
+            for mac, ch_hist in self._channel_history.items():
+                hops = [(t, ch) for t, ch in ch_hist if t > now - window]
+                if len(hops) >= 3:  # need enough hops to correlate
+                    hop_timelines[mac] = hops
+
+        if len(hop_timelines) < 2:
+            return None
+
+        # Check all pairs for synchronized hopping
+        macs = list(hop_timelines.keys())
+        coordinated_groups = []
+
+        for i in range(len(macs)):
+            for j in range(i + 1, len(macs)):
+                hops_a = hop_timelines[macs[i]]
+                hops_b = hop_timelines[macs[j]]
+
+                # Check if they hop at nearly the same times (within 0.5s)
+                sync_count = 0
+                for ta, _ in hops_a:
+                    for tb, _ in hops_b:
+                        if abs(ta - tb) < 0.5:
+                            sync_count += 1
+                            break
+
+                # If >60% of device A's hops align with device B → coordinated
+                ratio = sync_count / max(len(hops_a), 1)
+                if ratio > 0.6 and sync_count >= 3:
+                    # Check they're on *different* channels (split coverage)
+                    chs_a = {ch for _, ch in hops_a[-5:]}
+                    chs_b = {ch for _, ch in hops_b[-5:]}
+                    if chs_a != chs_b:
+                        coordinated_groups.append({
+                            "devices": [macs[i], macs[j]],
+                            "sync_ratio": round(ratio, 2),
+                            "sync_hops": sync_count,
+                            "channels_a": sorted(chs_a),
+                            "channels_b": sorted(chs_b),
+                        })
+
+        if coordinated_groups:
+            result = {
+                "type": "COORDINATED_MONITORING",
+                "timestamp": now,
+                "groups": coordinated_groups,
+            }
+            # Alert for each group
+            for g in coordinated_groups:
+                devs = ", ".join(g["devices"])
+                state.emit_alert(
+                    "ADVERSARIAL_COORDINATED",
+                    g["devices"][0],
+                    "CRITICAL",
+                    f"Coordinated channel hopping detected: {devs} "
+                    f"({g['sync_ratio']*100:.0f}% sync, "
+                    f"channels {g['channels_a']} / {g['channels_b']})",
+                    cooldown=300,
+                )
+            return result
+        return None
+
     def get_detections(self) -> List[dict]:
         """Return recent adversarial detections."""
         with self._lock:

@@ -1,4 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from 'react'
+import { showToast } from './ActionToast'
 import { useSystemStore } from '../stores/systemStore'
 import { useDeviceStore } from '../stores/deviceStore'
 import { useEventStore } from '../stores/eventStore'
@@ -18,6 +19,7 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, soundEnabl
   const [pcapRecording, setPcapRecording] = useState(false)
   const [searchResults, setSearchResults] = useState([])
   const [showResults, setShowResults] = useState(false)
+  const [activeResultIdx, setActiveResultIdx] = useState(-1)
   const debounceRef = useRef(null)
   const searchContainerRef = useRef(null)
 
@@ -68,7 +70,25 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, soundEnabl
       useEventStore.getState().setSelectedMacFilter(result.bssid)
     }
     setShowResults(false)
+    setActiveResultIdx(-1)
   }
+
+  const handleSearchKeyDown = useCallback((e) => {
+    if (!showResults || searchResults.length === 0) return
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      setActiveResultIdx(i => Math.min(i + 1, searchResults.length - 1))
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      setActiveResultIdx(i => Math.max(i - 1, 0))
+    } else if (e.key === 'Enter' && activeResultIdx >= 0) {
+      e.preventDefault()
+      handleResultClick(searchResults[activeResultIdx])
+    } else if (e.key === 'Escape') {
+      setShowResults(false)
+      setActiveResultIdx(-1)
+    }
+  }, [showResults, searchResults, activeResultIdx])
 
   const togglePcap = async () => {
     try {
@@ -80,7 +100,7 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, soundEnabl
         setPcapRecording(true)
       }
     } catch (err) {
-      console.error('[CommandBar] pcap toggle failed:', err.message)
+      showToast('PCAP toggle failed', 'error')
     }
   }
 
@@ -138,9 +158,15 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, soundEnabl
           type="text"
           placeholder="Search devices, alerts, notes... (Cmd+K)"
           aria-label="Search devices, alerts, and notes"
+          aria-expanded={showResults}
+          aria-controls={showResults ? 'search-results-list' : undefined}
+          aria-activedescendant={activeResultIdx >= 0 ? `search-result-${activeResultIdx}` : undefined}
+          role="combobox"
+          aria-autocomplete="list"
           value={searchQuery}
           onChange={e => handleSearch(e.target.value)}
           onFocus={() => searchResults.length > 0 && setShowResults(true)}
+          onKeyDown={handleSearchKeyDown}
           className="w-full px-3 py-1 text-xs rounded border outline-none"
           style={{
             background: 'var(--aegis-bg)',
@@ -149,11 +175,17 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, soundEnabl
           }}
         />
         {showResults && (
-          <div className="absolute top-full left-0 right-0 mt-1 rounded border shadow-lg z-50 max-h-64 overflow-auto"
+          <div id="search-results-list" role="listbox"
+               className="absolute top-full left-0 right-0 mt-1 rounded border shadow-lg z-50 max-h-64 overflow-auto"
                style={{ background: 'var(--aegis-bg2)', borderColor: 'var(--aegis-border)' }}>
             {searchResults.map((r, i) => (
-              <div key={i} className="px-3 py-1.5 text-xs cursor-pointer hover:opacity-80 flex items-center gap-2"
-                   style={{ borderBottom: '1px solid var(--aegis-border)' }}
+              <div key={i} id={`search-result-${i}`} role="option"
+                   aria-selected={i === activeResultIdx}
+                   className="px-3 py-1.5 text-xs cursor-pointer hover:opacity-80 flex items-center gap-2"
+                   style={{
+                     borderBottom: '1px solid var(--aegis-border)',
+                     background: i === activeResultIdx ? 'var(--aegis-bg3)' : 'transparent',
+                   }}
                    onClick={() => handleResultClick(r)}>
                 <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase"
                       style={{
@@ -186,7 +218,8 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, soundEnabl
       <button onClick={onHunt}
               className="px-2 py-1 text-xs rounded border font-bold shrink-0"
               style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-accent)', color: 'var(--aegis-accent)' }}
-              title="Hunt Mode (full-screen device tracking)">
+              title="Hunt Mode (full-screen device tracking)"
+              aria-label="Hunt Mode">
         ⊕
       </button>
 
@@ -194,7 +227,8 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, soundEnabl
       <button onClick={onBaseline}
               className="px-2 py-1 text-xs rounded border shrink-0"
               style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-muted)' }}
-              title="Baseline Management">
+              title="Baseline Management"
+              aria-label="Baseline Management">
         ☰
       </button>
 
@@ -202,7 +236,8 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, soundEnabl
       <button onClick={onExport}
               className="px-2 py-1 text-xs rounded border shrink-0"
               style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-muted)' }}
-              title="Export & Reports">
+              title="Export & Reports"
+              aria-label="Export and Reports">
         ↥
       </button>
 
@@ -210,7 +245,8 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, soundEnabl
       <button onClick={onMission}
               className="px-2 py-1 text-xs rounded border shrink-0"
               style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-muted)' }}
-              title="Mission Profiles (save/load configs)">
+              title="Mission Profiles (save/load configs)"
+              aria-label="Mission Profiles">
         ▣
       </button>
 
@@ -222,7 +258,9 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, soundEnabl
                 borderColor: soundEnabled ? 'var(--aegis-warning)' : 'var(--aegis-border)',
                 color: soundEnabled ? '#fff' : 'var(--aegis-muted)',
               }}
-              title={soundEnabled ? 'Sound alerts ON — click to mute' : 'Sound alerts OFF — click to enable'}>
+              title={soundEnabled ? 'Sound alerts ON — click to mute' : 'Sound alerts OFF — click to enable'}
+              aria-label={soundEnabled ? 'Mute sound alerts' : 'Enable sound alerts'}
+              aria-pressed={soundEnabled}>
         {soundEnabled ? '♪' : '♩'}
       </button>
 
@@ -234,7 +272,8 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, soundEnabl
                 borderColor: systemTrayOpen ? 'var(--aegis-accent)' : 'var(--aegis-border)',
                 color: systemTrayOpen ? '#fff' : 'var(--aegis-text)',
               }}
-              title="System Tray (Ctrl+,)">
+              title="System Tray (Ctrl+,)"
+              aria-label="System Tray settings">
         ⚙
       </button>
 
@@ -242,13 +281,17 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, soundEnabl
       <button onClick={() => setDeviceCollapsed(!deviceCollapsed)}
               className="px-1.5 py-1 text-xs rounded border shrink-0"
               style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-muted)' }}
-              title="Toggle device panel">
+              title="Toggle device panel"
+              aria-label={deviceCollapsed ? 'Expand device panel' : 'Collapse device panel'}
+              aria-expanded={!deviceCollapsed}>
         {deviceCollapsed ? '▶' : '◀'}
       </button>
       <button onClick={() => setTimelineCollapsed(!timelineCollapsed)}
               className="px-1.5 py-1 text-xs rounded border shrink-0"
               style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-muted)' }}
-              title="Toggle timeline panel">
+              title="Toggle timeline panel"
+              aria-label={timelineCollapsed ? 'Expand timeline panel' : 'Collapse timeline panel'}
+              aria-expanded={!timelineCollapsed}>
         {timelineCollapsed ? '◀' : '▶'}
       </button>
     </div>
@@ -258,8 +301,10 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, soundEnabl
 function StatusDot({ active, label, danger }) {
   const color = danger && active ? 'var(--aegis-danger)' : active ? 'var(--aegis-success)' : 'var(--aegis-border)'
   return (
-    <span className="flex items-center gap-1" style={{ color: active ? 'var(--aegis-text)' : 'var(--aegis-muted)' }}>
-      <span style={{
+    <span className="flex items-center gap-1" role="status"
+          aria-label={`${label} ${active ? 'active' : 'inactive'}`}
+          style={{ color: active ? 'var(--aegis-text)' : 'var(--aegis-muted)' }}>
+      <span aria-hidden="true" style={{
         width: 10, height: 10, borderRadius: '50%', display: 'inline-block',
         background: color,
         boxShadow: active ? `0 0 6px ${color}` : 'none',

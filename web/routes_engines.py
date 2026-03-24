@@ -9,7 +9,7 @@ from flask import jsonify, request
 
 from config import CONFIG
 from state import state
-from web.validators import _valid_mac, _clamp_int, _valid_iface
+from web.validators import _valid_mac, _clamp_int, _valid_iface, _safe_int, _sanitize_error
 
 logger = logging.getLogger("aegis6.routes.engines")
 
@@ -71,6 +71,8 @@ def api_adversarial_stats():
 
 
 def api_rsn_fingerprint(bssid):
+    if not _valid_mac(bssid):
+        return jsonify({"error": "Invalid MAC address format"}), 400
     if not state.rsn_compare_engine:
         return jsonify({"error": "Engine not initialized"}), 503
     fp = state.rsn_compare_engine.get_fingerprint(bssid)
@@ -80,6 +82,8 @@ def api_rsn_fingerprint(bssid):
 
 
 def api_rsn_changes(bssid):
+    if not _valid_mac(bssid):
+        return jsonify({"error": "Invalid MAC address format"}), 400
     if not state.rsn_compare_engine:
         return jsonify([])
     return jsonify(state.rsn_compare_engine.get_changes(bssid))
@@ -107,6 +111,8 @@ def api_deauth_baselines():
 
 
 def api_deauth_stats(mac):
+    if not _valid_mac(mac):
+        return jsonify({"error": "Invalid MAC address format"}), 400
     from analysis import get_deauth_statistics
     return jsonify(get_deauth_statistics(mac))
 
@@ -137,6 +143,8 @@ def api_cross_protocol_links():
 
 
 def api_cross_protocol_cluster(mac):
+    if not _valid_mac(mac):
+        return jsonify({"error": "Invalid MAC address format"}), 400
     if not state.cross_protocol_engine:
         return jsonify({"error": "Engine not available"}), 503
     result = state.cross_protocol_engine.get_device_cluster(mac)
@@ -165,6 +173,8 @@ def api_attack_chains_stats():
 
 
 def api_probe_intel_profile(mac):
+    if not _valid_mac(mac):
+        return jsonify({"error": "Invalid MAC address format"}), 400
     if not state.probe_intel_engine:
         return jsonify({"error": "Engine not available"}), 503
     profile = state.probe_intel_engine.get_profile(mac)
@@ -201,6 +211,8 @@ def api_ble_clusters():
 
 
 def api_ble_cluster_for_mac(mac):
+    if not _valid_mac(mac):
+        return jsonify({"error": "Invalid MAC address format"}), 400
     if not state.ble_cluster_engine:
         return jsonify({"error": "Engine not available"}), 503
     result = state.ble_cluster_engine.get_cluster_for_mac(mac)
@@ -275,8 +287,8 @@ def api_geofences_add():
         )
         ze.add_geofence(fence)
         return jsonify(fence.to_dict())
-    except ValueError as e:
-        return jsonify({"error": str(e)}), 400
+    except ValueError:
+        return jsonify({"error": "Invalid geofence parameters"}), 400
 
 
 def api_geofences_remove(fence_id):
@@ -379,8 +391,8 @@ def api_identities():
     engine = getattr(state, 'identity_engine', None)
     if not engine:
         return jsonify({"error": "Identity engine not available"}), 503
-    limit = min(int(request.args.get('limit', 50)), 200)
-    offset = int(request.args.get('offset', 0))
+    limit = _clamp_int(request.args.get('limit', 50), 1, 200, 50)
+    offset = _clamp_int(request.args.get('offset', 0), 0, 100000, 0)
     identities = engine.get_all_identities()
     identities.sort(key=lambda i: i.last_seen, reverse=True)
     page = identities[offset:offset + limit]
@@ -410,8 +422,8 @@ def api_identity_authorize(identity_id):
     try:
         engine.set_authorization(identity_id, data['status'])
         return jsonify({"status": "ok"})
-    except ValueError as e:
-        return jsonify({"error": str(e)}), 400
+    except ValueError:
+        return jsonify({"error": "Invalid authorization status"}), 400
 
 
 def api_identity_tag(identity_id):

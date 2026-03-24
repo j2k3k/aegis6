@@ -26,7 +26,7 @@ from hardware_detect import (
 logger = logging.getLogger("aegis6.routes.system")
 
 # ── Input validation (shared) ────────────────────────────────────
-from web.validators import _valid_iface
+from web.validators import _valid_iface, _clamp_int, _sanitize_error
 
 
 # ──────────────────────────────────────────────────────────────────────────
@@ -208,7 +208,7 @@ def api_setup_complete():
         svc_result = start_deferred_services()
     except Exception as e:
         logger.error(f"Failed to start deferred services: {e}")
-        svc_result = {"status": "error", "message": str(e)}
+        svc_result = {"status": "error", "message": _sanitize_error(e)}
     return jsonify({
         "status": "ok" if saved else "warning",
         "message": "Setup complete — services starting"
@@ -287,12 +287,13 @@ def export_csv_route():
             "frequency", "frame_type", "he_capable", "security", "device_type",
             "mfp_capable", "is_randomized_mac",
         ]
-        limit = min(int(request.args.get('limit', 50000)), 100000)
+        limit = _clamp_int(request.args.get('limit', 50000), 1, 100000, 50000)
         rows = db_read(f"SELECT {','.join(cols)} FROM signals ORDER BY timestamp DESC LIMIT ?", [limit])
         if not rows:
             return jsonify({"error": "No signal data yet"}), 404
     except Exception as e:
-        return jsonify({"error": f"Database query failed: {e}"}), 500
+        logger.error(f"Export CSV query failed: {e}")
+        return jsonify({"error": "Database query failed"}), 500
 
     capture_dir = os.path.abspath(CONFIG["pcap_dir"])
     os.makedirs(capture_dir, exist_ok=True)
@@ -385,7 +386,8 @@ def _build_diagnostics(_sp, now):
                 wifi_diag["error"] = r.stderr.strip()[:200]
         except Exception as e:
             wifi_diag["status"] = "error"
-            wifi_diag["error"] = str(e)[:200]
+            logger.debug(f"WiFi diag error: {e}")
+            wifi_diag["error"] = "Diagnostic check failed"
         try:
             r = _sp.run(["rfkill", "list", "wifi"], capture_output=True, text=True, timeout=3)
             if "Soft blocked: yes" in r.stdout or "Hard blocked: yes" in r.stdout:
@@ -437,7 +439,8 @@ def _build_diagnostics(_sp, now):
         except FileNotFoundError:
             ble_diag["status"] = "btmgmt_missing"
         except Exception as e:
-            ble_diag["error"] = str(e)[:200]
+            logger.debug(f"BLE diag error: {e}")
+            ble_diag["error"] = "Diagnostic check failed"
     with state.lock:
         svc_ble = dict(state.service_status.get("BLEScanner", {}))
     ble_diag["service_status"] = svc_ble.get("status", "unknown")

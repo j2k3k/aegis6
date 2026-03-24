@@ -11,7 +11,7 @@ export function ExportPanel({ onClose }) {
     try {
       const res = await fetch('/api/reports')
       if (res.ok) setReports(await res.json())
-    } catch {}
+    } catch { /* non-critical: report list will show as empty */ }
   }, [])
 
   useEffect(() => { fetchReports() }, [fetchReports])

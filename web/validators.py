@@ -33,9 +33,29 @@ def _valid_baseline_name(name: str) -> bool:
     return bool(name and _BASELINE_NAME_RE.match(name))
 
 
+def _valid_ssid(ssid: str) -> bool:
+    """Validate SSID (1-32 chars, printable, no control chars)."""
+    if not ssid or len(ssid) > 32:
+        return False
+    return all(32 <= ord(c) <= 126 for c in ssid)
+
+
 def _clamp_int(val, lo, hi, default=0) -> int:
     """Clamp an integer value to the range [lo, hi]. Returns default on error."""
     try:
         return max(lo, min(hi, int(val)))
     except (TypeError, ValueError):
         return default
+
+
+def _safe_int(val, default=0) -> int:
+    """Safely convert to int, returning default on failure."""
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return default
+
+
+def _sanitize_error(e: Exception) -> str:
+    """Return generic error message; never expose internals."""
+    return "Internal server error"

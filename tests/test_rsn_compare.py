@@ -530,14 +530,15 @@ class TestDeauthBaseline(unittest.TestCase):
         target = "FF:FF:FF:FF:FF:FF"
         now = time.time()
 
-        # Build baseline with mean ~5 per minute
+        # Build baseline with mean ~5 per minute, all OUTSIDE the 60s check window
         for i in range(50):
-            ts = now - 600 + (i * 12)
+            ts = now - 700 + (i * 12)  # now-700 to now-112, all > 60s ago
             self.baseline.record_deauth(source, target, is_broadcast=True, timestamp=ts)
 
         self.baseline.compute_baselines()
 
         # Record a few deauths within the normal window (recent 60 seconds)
+        # 3 deauths in 60s is well below mean(5/min) + 3σ
         for i in range(3):
             self.baseline.record_deauth(source, target, is_broadcast=True,
                                        timestamp=now + i)
@@ -762,6 +763,120 @@ class TestEdgeCases(unittest.TestCase):
         self.assertEqual(len(d["pairwise_ciphers"]), 2)
         self.assertEqual(len(d["akm_suites"]), 2)
         self.assertTrue(d["mfp_required"])
+
+
+# ════════════════════════════════════════════════════════════════════
+#  New Feature Tests: Beacon vs Probe RSN Divergence + Deauth Correlation
+# ════════════════════════════════════════════════════════════════════
+
+
+class TestRSNBeaconProbeDivergence(unittest.TestCase):
+    """Test beacon vs probe response RSN divergence detection."""
+
+    @patch("rsn_compare.state")
+    def test_matching_rsn_no_alert(self, mock_state):
+        """Probe response with same RSN as beacon should not alert."""
+        mock_state.emit_alert = MagicMock()
+        engine = RSNCompareEngine()
+
+        # Record beacon RSN (WPA2 PSK CCMP)
+        rsn_data = build_rsn_bytes(akm_suites=[2], pairwise_ciphers=[4])
+        engine.record_rsn("AA:BB:CC:DD:EE:FF", rsn_data)
+
+        # Probe response with identical RSN
+        engine.record_rsn_probe_resp("AA:BB:CC:DD:EE:FF", rsn_data)
+        mock_state.emit_alert.assert_not_called()
+
+    @patch("rsn_compare.state")
+    def test_different_rsn_triggers_alert(self, mock_state):
+        """Probe response with different RSN should alert."""
+        mock_state.emit_alert = MagicMock()
+        engine = RSNCompareEngine()
+
+        # Beacon: WPA3 SAE (type 8)
+        beacon_rsn = build_rsn_bytes(akm_suites=[8], pairwise_ciphers=[4],
+                                     rsn_capabilities=0x00c0)
+        engine.record_rsn("AA:BB:CC:DD:EE:FF", beacon_rsn)
+
+        # Probe response: WPA2 PSK (type 2) — downgrade
+        probe_rsn = build_rsn_bytes(akm_suites=[2], pairwise_ciphers=[4],
+                                    rsn_capabilities=0x0000)
+        engine.record_rsn_probe_resp("AA:BB:CC:DD:EE:FF", probe_rsn)
+        mock_state.emit_alert.assert_called_once()
+        call_args = mock_state.emit_alert.call_args
+        assert "RSN_BEACON_PROBE_DIVERGENCE" in str(call_args)
+
+    @patch("rsn_compare.state")
+    def test_no_beacon_baseline_no_alert(self, mock_state):
+        """Probe response for unknown BSSID should not alert."""
+        mock_state.emit_alert = MagicMock()
+        engine = RSNCompareEngine()
+
+        probe_rsn = build_rsn_bytes(akm_suites=[2], pairwise_ciphers=[4])
+        engine.record_rsn_probe_resp("AA:BB:CC:DD:EE:FF", probe_rsn)
+        mock_state.emit_alert.assert_not_called()
+
+
+class TestDeauthRSNCorrelation(unittest.TestCase):
+    """Test deauth→RSN change temporal correlation (evil twin sequence)."""
+
+    @patch("rsn_compare.state")
+    def test_deauth_then_rsn_change_detected(self, mock_state):
+        """Deauth spike followed by RSN change should trigger evil twin alert."""
+        mock_state.emit_alert = MagicMock()
+        mock_state.lock = MagicMock(__enter__=MagicMock(return_value=None),
+                                     __exit__=MagicMock(return_value=False))
+        now = time.time()
+
+        # Set up deauth tracker with recent deauths
+        deauth_times = deque([now - 50, now - 45, now - 40, now - 35, now - 30])
+        mock_state.deauth_source_tracker = {"AA:BB:CC:DD:EE:FF": deauth_times}
+
+        engine = RSNCompareEngine()
+
+        # Record initial RSN
+        rsn_v1 = build_rsn_bytes(akm_suites=[8], pairwise_ciphers=[4])
+        engine.record_rsn("AA:BB:CC:DD:EE:FF", rsn_v1)
+
+        # Record RSN change (simulate evil twin with different security)
+        rsn_v2 = build_rsn_bytes(akm_suites=[2], pairwise_ciphers=[4])
+        engine.record_rsn("AA:BB:CC:DD:EE:FF", rsn_v2)
+
+        # Now check correlation — the change happened at ~now, deauths were within 60s before
+        result = engine.correlate_deauth_rsn_change("AA:BB:CC:DD:EE:FF")
+        assert result is not None
+        assert result["pattern"] == "DEAUTH_THEN_RSN_CHANGE"
+        assert result["deauths_before_change"] >= 3
+
+    @patch("rsn_compare.state")
+    def test_no_deauths_no_correlation(self, mock_state):
+        """RSN change without deauths should not trigger correlation."""
+        mock_state.emit_alert = MagicMock()
+        mock_state.lock = MagicMock(__enter__=MagicMock(return_value=None),
+                                     __exit__=MagicMock(return_value=False))
+
+        # Empty deauth tracker
+        mock_state.deauth_source_tracker = {"AA:BB:CC:DD:EE:FF": deque()}
+
+        engine = RSNCompareEngine()
+        rsn_v1 = build_rsn_bytes(akm_suites=[8])
+        engine.record_rsn("AA:BB:CC:DD:EE:FF", rsn_v1)
+        rsn_v2 = build_rsn_bytes(akm_suites=[2])
+        engine.record_rsn("AA:BB:CC:DD:EE:FF", rsn_v2)
+
+        result = engine.correlate_deauth_rsn_change("AA:BB:CC:DD:EE:FF")
+        assert result is None
+
+    @patch("rsn_compare.state")
+    def test_no_rsn_change_no_correlation(self, mock_state):
+        """No RSN changes means no correlation."""
+        mock_state.emit_alert = MagicMock()
+        mock_state.lock = MagicMock(__enter__=MagicMock(return_value=None),
+                                     __exit__=MagicMock(return_value=False))
+
+        engine = RSNCompareEngine()
+        result = engine.correlate_deauth_rsn_change("AA:BB:CC:DD:EE:FF")
+        assert result is None
 
 
 if __name__ == "__main__":

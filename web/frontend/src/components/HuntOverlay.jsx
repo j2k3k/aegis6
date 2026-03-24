@@ -98,29 +98,37 @@ export function HuntOverlay({ onClose, initialMac }) {
   }
 
   const stopHunt = async () => {
-    try { await fetch('/api/hunt/stop', { method: 'POST' }) } catch {}
+    try {
+      await fetch('/api/hunt/stop', { method: 'POST' })
+      showToast('Hunt stopped')
+    } catch { showToast('Failed to stop hunt', 'error') }
     rssiHistory.current = []
-    showToast('Hunt stopped')
   }
 
   const startBearing = async () => {
     setBearingAngle(0)
-    await fetch('/api/hunt/bearing/start', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ antenna_mode: antennaMode }),
-    }).catch(() => {})
+    try {
+      await fetch('/api/hunt/bearing/start', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ antenna_mode: antennaMode }),
+      })
+    } catch { showToast('Failed to start bearing sweep', 'error') }
   }
 
   const feedBearing = async () => {
-    await fetch('/api/hunt/bearing/sample', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ angle: bearingAngle }),
-    }).catch(() => {})
-    setBearingAngle((bearingAngle + 15) % 360)
+    try {
+      await fetch('/api/hunt/bearing/sample', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ angle: bearingAngle }),
+      })
+      setBearingAngle((bearingAngle + 15) % 360)
+    } catch { showToast('Failed to record bearing sample', 'error') }
   }
 
   const stopBearing = async () => {
-    await fetch('/api/hunt/bearing/stop', { method: 'POST' }).catch(() => {})
+    try {
+      await fetch('/api/hunt/bearing/stop', { method: 'POST' })
+    } catch { showToast('Failed to stop bearing sweep', 'error') }
   }
 
   const isActive = telemetry && telemetry.state !== 'idle'

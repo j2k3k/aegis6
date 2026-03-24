@@ -331,23 +331,53 @@ def cluster_mac(mac: str, fp: MACFingerprint, threshold: float = 0.8):
     """
     Try to cluster a randomized MAC with known fingerprints.
     If a match is found, both MACs are added to the same cluster.
-    """
-    best_match = None
-    best_score = 0.0
 
+    Two-phase lookup:
+    1. O(1) hash index check for exact fingerprint matches (common case)
+    2. O(N) similarity scan fallback for partial matches (rare)
+
+    Uses snapshot-read-release pattern to minimize lock hold time.
+    """
+    fp_hash = fp.composite_hash
+
+    # Phase 1: store fingerprint + check hash index under lock
     with state.lock:
         state.mac_fingerprints[mac] = fp
+        state.fp_hash_index[fp_hash].add(mac)
 
-        for known_mac, known_fp in state.mac_fingerprints.items():
-            if known_mac == mac:
-                continue
-            score = fp.similarity(known_fp)
-            if score > best_score and score >= threshold:
-                best_score = score
-                best_match = known_mac
+        # O(1) exact-match: other MACs with identical composite hash
+        hash_candidates = state.fp_hash_index[fp_hash] - {mac}
+        if hash_candidates:
+            best_match = next(iter(hash_candidates))
+            # Exact hash match → skip O(N) scan, go straight to clustering
+            existing_cluster = None
+            for cid, members in state.mac_clusters.items():
+                if best_match in members:
+                    existing_cluster = cid
+                    break
+            if existing_cluster:
+                state.mac_clusters[existing_cluster].add(mac)
+            else:
+                state.mac_clusters[best_match].update({best_match, mac})
+            return
 
-        if best_match:
-            # Find or create cluster
+        # Snapshot for O(N) partial-match fallback
+        fp_snapshot = dict(state.mac_fingerprints)
+
+    # Phase 2: O(N) similarity computation — no lock held (partial matches only)
+    best_match = None
+    best_score = 0.0
+    for known_mac, known_fp in fp_snapshot.items():
+        if known_mac == mac:
+            continue
+        score = fp.similarity(known_fp)
+        if score > best_score and score >= threshold:
+            best_score = score
+            best_match = known_mac
+
+    # Phase 3: update clusters under lock
+    if best_match:
+        with state.lock:
             existing_cluster = None
             for cid, members in state.mac_clusters.items():
                 if best_match in members:
@@ -357,8 +387,7 @@ def cluster_mac(mac: str, fp: MACFingerprint, threshold: float = 0.8):
             if existing_cluster:
                 state.mac_clusters[existing_cluster].add(mac)
             else:
-                cluster_id = best_match  # use first MAC as cluster ID
-                state.mac_clusters[cluster_id].update({best_match, mac})
+                state.mac_clusters[best_match].update({best_match, mac})
 
 
 # ── Timing / Anomaly Analysis ────────────────────────────────────
