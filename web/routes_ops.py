@@ -15,7 +15,8 @@ from state import state
 from database import db_read
 from oui import get_vendor
 from risk_scoring import score_all_devices
-from web.validators import _valid_mac, _valid_baseline_name, _clamp_int, _safe_int, _sanitize_error
+from web.validators import _valid_mac, _valid_baseline_name, _clamp_int, _safe_int
+from web.middleware import require_engine, require_bridge, get_json_body
 
 logger = logging.getLogger("aegis6.routes.ops")
 
@@ -46,7 +47,7 @@ def api_notes_list():
 
 
 def api_notes_create():
-    data = request.get_json(silent=True) or {}
+    data = get_json_body()
     note = data.get('note', '').strip()
     if not note:
         return jsonify({"error": "note is required"}), 400
@@ -61,7 +62,7 @@ def api_notes_create():
 
 
 def api_notes_update(note_id):
-    data = request.get_json(silent=True) or {}
+    data = get_json_body()
     note = data.get('note', '').strip()
     if not note:
         return jsonify({"error": "note is required"}), 400
@@ -89,7 +90,7 @@ def api_whoami():
 
 
 def api_set_operator():
-    data = request.get_json(silent=True) or {}
+    data = get_json_body()
     name = data.get('name', '').strip()
     state.operator_name = name
     return jsonify({"status": "ok", "operator": name})
@@ -112,9 +113,9 @@ def agent_status():
     })
 
 
-def agent_chat():
-    agent = getattr(state, 'agent', None)
-    if not agent or not agent.available:
+@require_engine('agent')
+def agent_chat(agent):
+    if not agent.available:
         return jsonify({"error": "Agent not available"}), 503
     message = (request.json or {}).get('message', '').strip()
     if not message:
@@ -123,18 +124,14 @@ def agent_chat():
     return jsonify({"reply": reply, "timestamp": time.time()})
 
 
-def agent_findings():
-    agent = getattr(state, 'agent', None)
-    if not agent:
-        return jsonify([])
+@require_engine('agent', fallback=[])
+def agent_findings(agent):
     limit = request.args.get('limit', 20, type=int)
     return jsonify(agent.get_findings(limit))
 
 
-def agent_history():
-    agent = getattr(state, 'agent', None)
-    if not agent:
-        return jsonify([])
+@require_engine('agent', fallback=[])
+def agent_history(agent):
     return jsonify(agent.get_chat_history())
 
 
@@ -150,7 +147,7 @@ def agent_clear():
 def api_generate_report():
     from reports import generate_report
     try:
-        data = request.get_json(silent=True) or {}
+        data = get_json_body()
         path = generate_report(title=data.get("title"), notes=data.get("notes", ""))
         return jsonify({"status": "ok", "path": path})
     except Exception as e:
@@ -239,7 +236,7 @@ def api_baselines_list():
 
 def api_baselines_capture():
     from baseline import capture_baseline
-    data = request.get_json(silent=True) or {}
+    data = get_json_body()
     name = data.get('name', f'baseline-{int(time.time())}')
     if not _valid_baseline_name(name):
         return jsonify({"error": "Invalid baseline name"}), 400
@@ -316,17 +313,16 @@ def api_delete_mission():
 
 # ── IRK / btrpa ───────────────────────────────────────────────
 
-def api_irk_list():
-    bridge = getattr(state, 'btrpa_bridge', None)
-    if not bridge:
-        return jsonify({"error": "btrpa-scan bridge not enabled"}), 400
+_BTRPA_ERR = "btrpa-scan bridge not enabled"
+
+
+@require_bridge('btrpa_bridge', error_msg=_BTRPA_ERR)
+def api_irk_list(bridge):
     return jsonify(bridge.get_all())
 
 
-def api_irk_add():
-    bridge = getattr(state, 'btrpa_bridge', None)
-    if not bridge:
-        return jsonify({"error": "btrpa-scan bridge not enabled"}), 400
+@require_bridge('btrpa_bridge', error_msg=_BTRPA_ERR)
+def api_irk_add(bridge):
     data = request.get_json()
     if not data:
         return jsonify({"error": "JSON body required"}), 400
@@ -335,10 +331,8 @@ def api_irk_add():
     return jsonify({"error": "Invalid IRK (need 32 hex chars)"}), 400
 
 
-def api_irk_remove():
-    bridge = getattr(state, 'btrpa_bridge', None)
-    if not bridge:
-        return jsonify({"error": "btrpa-scan bridge not enabled"}), 400
+@require_bridge('btrpa_bridge', error_msg=_BTRPA_ERR)
+def api_irk_remove(bridge):
     data = request.get_json()
     if not data:
         return jsonify({"error": "JSON body required"}), 400
@@ -359,11 +353,9 @@ def api_btrpa_status():
     return jsonify(bridge.get_status())
 
 
-def api_btrpa_scan():
-    bridge = getattr(state, 'btrpa_bridge', None)
-    if not bridge:
-        return jsonify({"error": "btrpa-scan bridge not enabled"}), 400
-    data = request.get_json() or {}
+@require_bridge('btrpa_bridge', error_msg=_BTRPA_ERR)
+def api_btrpa_scan(bridge):
+    data = get_json_body()
     timeout = _clamp_int(data.get("timeout", 30), 1, 120, 30)
     result = bridge.run_scan(timeout=timeout, irk_hex=data.get("irk"))
     if result is None:
@@ -371,22 +363,18 @@ def api_btrpa_scan():
     return jsonify(result)
 
 
-def api_btrpa_live_start():
-    bridge = getattr(state, 'btrpa_bridge', None)
-    if not bridge:
-        return jsonify({"error": "btrpa-scan bridge not enabled"}), 400
+@require_bridge('btrpa_bridge', error_msg=_BTRPA_ERR)
+def api_btrpa_live_start(bridge):
     if bridge.live_scanner.running:
         return jsonify({"status": "already_running", "gui_url": bridge.live_scanner.gui_url})
-    data = request.get_json() or {}
+    data = get_json_body()
     if bridge.live_scanner.start(irk_hex=data.get("irk"), target_mac=data.get("target_mac")):
         return jsonify({"status": "started", "gui_url": bridge.live_scanner.gui_url})
     return jsonify({"error": "Failed to start btrpa live scanner"}), 500
 
 
-def api_btrpa_live_stop():
-    bridge = getattr(state, 'btrpa_bridge', None)
-    if not bridge:
-        return jsonify({"error": "btrpa-scan bridge not enabled"}), 400
+@require_bridge('btrpa_bridge', error_msg=_BTRPA_ERR)
+def api_btrpa_live_stop(bridge):
     bridge.live_scanner.stop()
     return jsonify({"status": "stopped"})
 
@@ -398,10 +386,8 @@ def api_btrpa_live_status():
     return jsonify(bridge.live_scanner.get_status())
 
 
-def api_btrpa_live_devices():
-    bridge = getattr(state, 'btrpa_bridge', None)
-    if not bridge:
-        return jsonify([])
+@require_engine('btrpa_bridge', fallback=[])
+def api_btrpa_live_devices(bridge):
     return jsonify(bridge.live_scanner.get_devices())
 
 
@@ -588,7 +574,7 @@ def api_device_names():
 
 
 def api_set_device_name():
-    data = request.get_json(silent=True) or {}
+    data = get_json_body()
     mac = data.get('mac', '').upper()
     name = data.get('name', '').strip()
     if not mac or not _valid_mac(mac):
@@ -647,11 +633,7 @@ def mesh_detection_status():
 
 
 def register_ops_routes(app):
-    """Register all operations routes with the Flask app.
-
-    This is a thin wiring function that connects module-level route handlers
-    to their respective URLs and HTTP methods.
-    """
+    """Register all operations routes with the Flask app."""
     # Mission Notes
     app.add_url_rule('/api/notes', 'api_notes_list', api_notes_list, methods=['GET'])
     app.add_url_rule('/api/notes', 'api_notes_create', api_notes_create, methods=['POST'])

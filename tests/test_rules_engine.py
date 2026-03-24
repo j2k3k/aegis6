@@ -271,7 +271,7 @@ class TestEvilTwinDetection(unittest.TestCase):
         self.bssid2 = "AA:BB:CC:DD:EE:02"
         self.ssid = "TestNetwork"
 
-    @patch('rules_engine.state')
+    @patch('rules.eval_rogue.state')
     def test_evil_twin_security_mismatch(self, mock_state_module):
         """Should detect same SSID from different BSSID with different security."""
         mock_state_module.lock = self.mock_state.lock
@@ -293,7 +293,7 @@ class TestEvilTwinDetection(unittest.TestCase):
         self.assertIn(self.ssid, details)
         self.assertIn(self.bssid2, details)
 
-    @patch('rules_engine.state')
+    @patch('rules.eval_rogue.state')
     def test_evil_twin_no_alert_hidden_ssid(self, mock_state_module):
         """Should not alert on hidden SSIDs."""
         mock_state_module.lock = self.mock_state.lock
@@ -314,8 +314,8 @@ class TestDeauthFloodDetection(unittest.TestCase):
         self.mock_state = MockState()
         self.bssid = "AA:BB:CC:DD:EE:FF"
 
-    @patch('rules_engine.state')
-    @patch('rules_engine.CONFIG', CONFIG)
+    @patch('rules.eval_attack.state')
+    @patch('rules.eval_attack.CONFIG', CONFIG)
     def test_deauth_flood_triggered(self, mock_state_module):
         """Should detect deauth flood when threshold exceeded."""
         mock_state_module.lock = self.mock_state.lock
@@ -341,8 +341,8 @@ class TestDeauthFloodDetection(unittest.TestCase):
         self.assertTrue(fired)
         self.assertIn("deauth", details.lower())
 
-    @patch('rules_engine.state')
-    @patch('rules_engine.CONFIG', CONFIG)
+    @patch('rules.eval_attack.state')
+    @patch('rules.eval_attack.CONFIG', CONFIG)
     def test_deauth_flood_not_triggered_low_count(self, mock_state_module):
         """Should not fire if deauth count is below threshold."""
         mock_state_module.lock = self.mock_state.lock
@@ -443,7 +443,7 @@ class TestUnauthorizedDeviceDetection(unittest.TestCase):
         self.mock_state = MockState()
         self.bssid = "AA:BB:CC:DD:EE:FF"
 
-    @patch('rules_engine.state')
+    @patch('rules.eval_anomaly.state')
     def test_unauthorized_new_device(self, mock_state_module):
         """Should flag new device not in authorized list."""
         mock_state_module.lock = self.mock_state.lock
@@ -458,7 +458,7 @@ class TestUnauthorizedDeviceDetection(unittest.TestCase):
         self.assertTrue(fired)
         self.assertIn("unauthorized", details.lower())
 
-    @patch('rules_engine.state')
+    @patch('rules.eval_anomaly.state')
     def test_unauthorized_authorized_device(self, mock_state_module):
         """Should not fire for authorized device."""
         mock_state_module.lock = self.mock_state.lock
@@ -472,7 +472,7 @@ class TestUnauthorizedDeviceDetection(unittest.TestCase):
 
         self.assertFalse(fired)
 
-    @patch('rules_engine.state')
+    @patch('rules.eval_anomaly.state')
     def test_unauthorized_old_device(self, mock_state_module):
         """Should not fire for old device."""
         mock_state_module.lock = self.mock_state.lock
@@ -555,7 +555,7 @@ class TestPMKIDHarvestDetection(unittest.TestCase):
         self.mock_state = MockState()
         self.bssid = "AA:BB:CC:DD:EE:FF"
 
-    @patch('rules_engine.state')
+    @patch('rules.eval_attack.state')
     def test_pmkid_harvest_triggered(self, mock_state_module):
         """Should detect PMKID harvest attempts."""
         mock_state_module.lock = self.mock_state.lock
@@ -569,7 +569,7 @@ class TestPMKIDHarvestDetection(unittest.TestCase):
         self.assertTrue(fired)
         self.assertIn("EAPOL", details)
 
-    @patch('rules_engine.state')
+    @patch('rules.eval_attack.state')
     def test_pmkid_harvest_not_triggered_low_count(self, mock_state_module):
         """Should not fire with low attempt count."""
         mock_state_module.lock = self.mock_state.lock

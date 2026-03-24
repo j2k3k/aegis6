@@ -3,6 +3,7 @@ import { showToast } from './ActionToast'
 import { useSystemStore } from '../stores/systemStore'
 import { useDeviceStore } from '../stores/deviceStore'
 import { useEventStore } from '../stores/eventStore'
+import { apiFetch } from '../hooks/useApi'
 
 export function CommandBar({ onHunt, onBaseline, onExport, onMission, soundEnabled, onToggleSound }) {
   const connected = useSystemStore(s => s.connected)
@@ -91,16 +92,12 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, soundEnabl
   }, [showResults, searchResults, activeResultIdx])
 
   const togglePcap = async () => {
-    try {
-      if (pcapRecording) {
-        await fetch('/api/pcap/stop', { method: 'POST' })
-        setPcapRecording(false)
-      } else {
-        await fetch('/api/pcap/start', { method: 'POST' })
-        setPcapRecording(true)
-      }
-    } catch (err) {
-      showToast('PCAP toggle failed', 'error')
+    if (pcapRecording) {
+      await apiFetch('/api/pcap/stop', { method: 'POST' }, { retries: 1 })
+      setPcapRecording(false)
+    } else {
+      await apiFetch('/api/pcap/start', { method: 'POST' }, { retries: 1 })
+      setPcapRecording(true)
     }
   }
 

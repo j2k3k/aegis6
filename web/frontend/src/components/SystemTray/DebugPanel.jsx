@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { useSystemStore } from '../../stores/systemStore'
 import { useDeviceStore } from '../../stores/deviceStore'
 import { useEventStore } from '../../stores/eventStore'
+import { apiFetch } from '../../hooks/useApi'
 
 const STATUS_COLORS = {
   running: 'var(--aegis-success)',
@@ -79,19 +80,14 @@ export function DebugPanel() {
   // Poll diagnostics endpoint
   useEffect(() => {
     const poll = async () => {
-      try {
-        const res = await fetch('/api/system/diagnostics')
-        if (res.ok) {
-          const data = await res.json()
-          setDiag(data)
-          const ts = new Date().toLocaleTimeString()
-          setLogs(prev => [...prev.slice(-80), {
-            ts,
-            msg: `WiFi: ${data.sensors?.wifi_2g5g?.status || '?'} | BLE: ${data.sensors?.ble?.status || '?'} | GPS: ${data.sensors?.gps?.mode_label || '?'} | WQ: ${data.subsystems?.database?.write_queue_size || 0}`,
-          }])
-        }
-      } catch (err) {
-        console.warn('[DebugPanel] diagnostics poll error: ' + err.message)
+      const data = await apiFetch('/api/system/diagnostics')
+      if (data) {
+        setDiag(data)
+        const ts = new Date().toLocaleTimeString()
+        setLogs(prev => [...prev.slice(-80), {
+          ts,
+          msg: `WiFi: ${data.sensors?.wifi_2g5g?.status || '?'} | BLE: ${data.sensors?.ble?.status || '?'} | GPS: ${data.sensors?.gps?.mode_label || '?'} | WQ: ${data.subsystems?.database?.write_queue_size || 0}`,
+        }])
       }
     }
     poll()
@@ -194,13 +190,12 @@ export function DebugPanel() {
           Clear Log
         </button>
         <button onClick={async () => {
-          try {
-            const res = await fetch('/api/system/diagnostics')
-            const data = await res.json()
+          const data = await apiFetch('/api/system/diagnostics')
+          if (data) {
             setDiag(data)
             setLogs(prev => [...prev, { ts: new Date().toLocaleTimeString(), msg: 'Diagnostics refreshed' }])
-          } catch (e) {
-            setLogs(prev => [...prev, { ts: new Date().toLocaleTimeString(), msg: `Error: ${e.message}`, level: 'error' }])
+          } else {
+            setLogs(prev => [...prev, { ts: new Date().toLocaleTimeString(), msg: 'Error: Failed to refresh', level: 'error' }])
           }
         }} className="px-2 py-0.5 rounded text-[10px]"
                 style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)', color: 'var(--aegis-muted)' }}>

@@ -41,34 +41,34 @@ class TestGetFrequencyFromChannel:
 
 
 class TestCalculateDistance:
-    @patch("analysis.CONFIG", {"antenna_gain_dbi": 5.0})
+    @patch("utils.distance.CONFIG", {"antenna_gain_dbi": 5.0})
     def test_typical_signal(self):
         from analysis import calculate_distance
         dist = calculate_distance(-50, 2437)
         assert dist > 0
         assert dist < 200  # reasonable indoor range
 
-    @patch("analysis.CONFIG", {"antenna_gain_dbi": 5.0})
+    @patch("utils.distance.CONFIG", {"antenna_gain_dbi": 5.0})
     def test_none_signal(self):
         from analysis import calculate_distance
         assert calculate_distance(None, 2437) == 0.0
 
-    @patch("analysis.CONFIG", {"antenna_gain_dbi": 5.0})
+    @patch("utils.distance.CONFIG", {"antenna_gain_dbi": 5.0})
     def test_none_freq(self):
         from analysis import calculate_distance
         assert calculate_distance(-50, None) == 0.0
 
-    @patch("analysis.CONFIG", {"antenna_gain_dbi": 5.0})
+    @patch("utils.distance.CONFIG", {"antenna_gain_dbi": 5.0})
     def test_positive_signal(self):
         from analysis import calculate_distance
         assert calculate_distance(10, 2437) == 0.0
 
-    @patch("analysis.CONFIG", {"antenna_gain_dbi": 5.0})
+    @patch("utils.distance.CONFIG", {"antenna_gain_dbi": 5.0})
     def test_zero_freq(self):
         from analysis import calculate_distance
         assert calculate_distance(-50, 0) == 0.0
 
-    @patch("analysis.CONFIG", {"antenna_gain_dbi": 5.0})
+    @patch("utils.distance.CONFIG", {"antenna_gain_dbi": 5.0})
     def test_custom_antenna_gain(self):
         from analysis import calculate_distance
         d1 = calculate_distance(-60, 2437, antenna_gain=0.0)
@@ -76,7 +76,7 @@ class TestCalculateDistance:
         # Higher antenna gain → shorter perceived distance
         assert d2 < d1
 
-    @patch("analysis.CONFIG", {"antenna_gain_dbi": 5.0})
+    @patch("utils.distance.CONFIG", {"antenna_gain_dbi": 5.0})
     def test_weaker_signal_farther(self):
         from analysis import calculate_distance
         d_close = calculate_distance(-40, 2437)
@@ -121,17 +121,17 @@ class TestGetDiscoveryChannels:
 # ── Threat Checks ───────────────────────────────────────────────
 
 class TestCheckEvilTwin:
-    @patch("analysis.state")
+    @patch("detection.anomaly.state")
     def test_hidden_ssid_returns_false(self, mock_state):
         from analysis import check_evil_twin
         assert check_evil_twin("aa:bb:cc:dd:ee:ff", "<HIDDEN>", "WPA3") is False
 
-    @patch("analysis.state")
+    @patch("detection.anomaly.state")
     def test_empty_ssid_returns_false(self, mock_state):
         from analysis import check_evil_twin
         assert check_evil_twin("aa:bb:cc:dd:ee:ff", "", "WPA3") is False
 
-    @patch("analysis.state")
+    @patch("detection.anomaly.state")
     def test_single_bssid_no_twin(self, mock_state):
         from analysis import check_evil_twin
         mock_state.lock = MagicMock(__enter__=MagicMock(return_value=None),
@@ -139,7 +139,7 @@ class TestCheckEvilTwin:
         mock_state.ssid_bssid_map = {"TestNet": {("aa:bb:cc:dd:ee:ff", "WPA3")}}
         assert check_evil_twin("aa:bb:cc:dd:ee:ff", "TestNet", "WPA3") is False
 
-    @patch("analysis.state")
+    @patch("detection.anomaly.state")
     def test_security_mismatch_detected(self, mock_state):
         from analysis import check_evil_twin
         mock_state.lock = MagicMock(__enter__=MagicMock(return_value=None),
@@ -154,7 +154,7 @@ class TestCheckEvilTwin:
 
 
 class TestCheckKarmaAttack:
-    @patch("analysis.state")
+    @patch("detection.anomaly.state")
     def test_below_threshold(self, mock_state):
         from analysis import check_karma_attack
         mock_state.lock = MagicMock(__enter__=MagicMock(return_value=None),
@@ -164,7 +164,7 @@ class TestCheckKarmaAttack:
         mock_state.device_history = {"aa:bb:cc:dd:ee:ff": dev}
         assert check_karma_attack("aa:bb:cc:dd:ee:ff", "D") is False
 
-    @patch("analysis.state")
+    @patch("detection.anomaly.state")
     def test_above_threshold(self, mock_state):
         from analysis import check_karma_attack
         mock_state.lock = MagicMock(__enter__=MagicMock(return_value=None),
@@ -174,7 +174,7 @@ class TestCheckKarmaAttack:
         mock_state.device_history = {"aa:bb:cc:dd:ee:ff": dev}
         assert check_karma_attack("aa:bb:cc:dd:ee:ff", "F") is True
 
-    @patch("analysis.state")
+    @patch("detection.anomaly.state")
     def test_unknown_device(self, mock_state):
         from analysis import check_karma_attack
         mock_state.lock = MagicMock(__enter__=MagicMock(return_value=None),
@@ -184,7 +184,7 @@ class TestCheckKarmaAttack:
 
 
 class TestCheckSignalAnomaly:
-    @patch("analysis.state")
+    @patch("detection.anomaly.state")
     def test_too_few_samples(self, mock_state):
         from analysis import check_signal_anomaly
         mock_state.lock = MagicMock(__enter__=MagicMock(return_value=None),
@@ -194,7 +194,7 @@ class TestCheckSignalAnomaly:
         mock_state.device_history = {"aa:bb:cc:dd:ee:ff": dev}
         assert check_signal_anomaly("aa:bb:cc:dd:ee:ff", -50) is False
 
-    @patch("analysis.state")
+    @patch("detection.anomaly.state")
     def test_normal_signal(self, mock_state):
         from analysis import check_signal_anomaly
         mock_state.lock = MagicMock(__enter__=MagicMock(return_value=None),
@@ -204,7 +204,7 @@ class TestCheckSignalAnomaly:
         mock_state.device_history = {"aa:bb:cc:dd:ee:ff": dev}
         assert not check_signal_anomaly("aa:bb:cc:dd:ee:ff", -52)
 
-    @patch("analysis.state")
+    @patch("detection.anomaly.state")
     def test_anomalous_jump(self, mock_state):
         from analysis import check_signal_anomaly
         mock_state.lock = MagicMock(__enter__=MagicMock(return_value=None),
@@ -341,13 +341,13 @@ class TestAnalyzeTiming:
 # ── Exfil Detection ─────────────────────────────────────────────
 
 class TestCheckExfilPattern:
-    @patch("analysis.CONFIG", {
+    @patch("detection.exfil.CONFIG", {
         "exfil_volume_window": 60.0,
         "exfil_volume_threshold": 1000000,
         "exfil_timing_burst_window": 2.0,
         "exfil_timing_burst_count": 10,
     })
-    @patch("analysis.state")
+    @patch("detection.exfil.state")
     def test_no_device_returns_none(self, mock_state):
         from analysis import check_exfil_pattern
         mock_state.lock = MagicMock(__enter__=MagicMock(return_value=None),
@@ -355,13 +355,13 @@ class TestCheckExfilPattern:
         mock_state.device_history = {}
         assert check_exfil_pattern("aa:bb:cc:dd:ee:ff", 1.0, 100) is None
 
-    @patch("analysis.CONFIG", {
+    @patch("detection.exfil.CONFIG", {
         "exfil_volume_window": 60.0,
         "exfil_volume_threshold": 500,
         "exfil_timing_burst_window": 2.0,
         "exfil_timing_burst_count": 100,
     })
-    @patch("analysis.state")
+    @patch("detection.exfil.state")
     def test_volume_exfil(self, mock_state):
         from analysis import check_exfil_pattern
         mock_state.lock = MagicMock(__enter__=MagicMock(return_value=None),

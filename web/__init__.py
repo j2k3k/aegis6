@@ -47,11 +47,7 @@ class _RateLimiter:
 
 
 def create_app() -> Flask:
-    app = Flask(
-        __name__,
-        template_folder=os.path.join(os.path.dirname(__file__), "templates"),
-        static_folder=os.path.join(os.path.dirname(__file__), "static"),
-    )
+    app = Flask(__name__)
     app.config["JSON_SORT_KEYS"] = False
     app.config["SECRET_KEY"] = os.urandom(24)
 

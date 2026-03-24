@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { apiFetch } from '../../hooks/useApi'
 
 const SEV_COLORS = { CRITICAL: 'var(--aegis-danger)', HIGH: '#f97316', MEDIUM: 'var(--aegis-warning)', LOW: 'var(--aegis-muted)', INFO: 'var(--aegis-muted)' }
 
@@ -9,33 +10,22 @@ export function RulesEngine() {
   const [msg, setMsg] = useState('')
 
   const loadRules = async () => {
-    try {
-      const res = await fetch('/api/rules')
-      const data = await res.json()
-      setRules(Array.isArray(data) ? data : data.rules || [])
-    } catch (err) {
-      console.warn('[RulesEngine] load error: ' + err.message)
-    }
+    const data = await apiFetch('/api/rules')
+    if (data) setRules(Array.isArray(data) ? data : data.rules || [])
   }
 
   useEffect(() => { loadRules() }, [])
 
   const toggleRule = async (ruleId) => {
-    try {
-      await fetch(`/api/rules/${ruleId}/toggle`, { method: 'POST' })
-      loadRules()
-    } catch (err) {
-      console.warn('[RulesEngine] toggle error: ' + err.message)
-    }
+    const data = await apiFetch(`/api/rules/${ruleId}/toggle`, { method: 'POST' }, { retries: 1 })
+    if (data) loadRules()
   }
 
   const resetCooldowns = async () => {
-    try {
-      await fetch('/api/rules/reset_cooldowns', { method: 'POST' })
+    const data = await apiFetch('/api/rules/reset_cooldowns', { method: 'POST' }, { retries: 1 })
+    if (data) {
       setMsg('Cooldowns reset')
       setTimeout(() => setMsg(''), 2000)
-    } catch (err) {
-      console.warn('[RulesEngine] reset cooldowns error: ' + err.message)
     }
   }
 

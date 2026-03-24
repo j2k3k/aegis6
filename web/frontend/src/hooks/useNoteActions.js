@@ -1,0 +1,58 @@
+/**
+ * Shared note CRUD actions — used by NoteCompose, EventCard, and EventCardMenus.
+ * All calls go through apiFetch for consistent timeout/retry/logging.
+ */
+import { apiFetch } from './useApi'
+import { showToast } from '../components/ActionToast'
+
+export async function createNote({ note, operator, tag }) {
+  const result = await apiFetch('/api/notes', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ note: note.trim(), operator, tag }),
+  }, { retries: 1 })
+  if (result !== null) {
+    showToast('Note saved')
+    return true
+  }
+  showToast('Failed to save note', 'error')
+  return false
+}
+
+export async function updateNote(id, text) {
+  const result = await apiFetch(`/api/notes/${id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ note: text.trim() }),
+  }, { retries: 1 })
+  if (result !== null) {
+    showToast('Note updated')
+    return true
+  }
+  showToast('Failed to update note', 'error')
+  return false
+}
+
+export async function deleteNote(id) {
+  const result = await apiFetch(`/api/notes/${id}`, {
+    method: 'DELETE',
+  }, { retries: 1 })
+  if (result !== null) {
+    showToast('Note deleted — click Undo to restore', 'warning')
+    return true
+  }
+  showToast('Failed to delete note', 'error')
+  return false
+}
+
+export async function restoreNote(id) {
+  const result = await apiFetch(`/api/notes/${id}/restore`, {
+    method: 'POST',
+  }, { retries: 1 })
+  if (result !== null) {
+    showToast('Note restored')
+    return true
+  }
+  showToast('Failed to restore note', 'error')
+  return false
+}

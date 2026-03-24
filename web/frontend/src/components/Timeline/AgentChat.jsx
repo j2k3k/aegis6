@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { apiFetch } from '../../hooks/useApi'
 
 export function AgentChat() {
   const [available, setAvailable] = useState(false)
@@ -10,14 +11,8 @@ export function AgentChat() {
   // Check agent status
   useEffect(() => {
     const checkStatus = async () => {
-      try {
-        const res = await fetch('/api/agent/status')
-        const data = await res.json()
-        setAvailable(data.available === true)
-      } catch (err) {
-        console.warn('[AgentChat] status check error: ' + err.message)
-        setAvailable(false)
-      }
+      const data = await apiFetch('/api/agent/status')
+      setAvailable(data?.available === true)
       setLoading(false)
     }
     checkStatus()
@@ -28,13 +23,8 @@ export function AgentChat() {
   useEffect(() => {
     if (!available) return
     const loadHistory = async () => {
-      try {
-        const res = await fetch('/api/agent/history')
-        const data = await res.json()
-        setHistory(data)
-      } catch (err) {
-        console.warn('[AgentChat] history load error: ' + err.message)
-      }
+      const data = await apiFetch('/api/agent/history')
+      if (data) setHistory(data)
     }
     loadHistory()
   }, [available])
@@ -45,18 +35,13 @@ export function AgentChat() {
     setInput('')
     setSending(true)
     setHistory(prev => [...prev, { role: 'user', content: msg, timestamp: Date.now() / 1000 }])
-    try {
-      const res = await fetch('/api/agent/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: msg }),
-      })
-      const data = await res.json()
-      if (data.reply) {
-        setHistory(prev => [...prev, { role: 'assistant', content: data.reply, timestamp: data.timestamp }])
-      }
-    } catch (err) {
-      console.warn('[AgentChat] send error: ' + err.message)
+    const data = await apiFetch('/api/agent/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: msg }),
+    }, { retries: 1 })
+    if (data?.reply) {
+      setHistory(prev => [...prev, { role: 'assistant', content: data.reply, timestamp: data.timestamp }])
     }
     setSending(false)
   }

@@ -1,0 +1,73 @@
+/**
+ * Shared device action hooks — eliminates duplicate OUI mute, row click,
+ * and copy-MAC logic across DeviceTable, DeviceHistoryTable, DeviceDetail,
+ * and DeviceTableContextMenu.
+ */
+import { useCallback } from 'react'
+import { apiFetch } from './useApi'
+import { useDeviceStore } from '../stores/deviceStore'
+import { useEventStore } from '../stores/eventStore'
+import { showToast } from '../components/ActionToast'
+
+/**
+ * Mute an OUI prefix via the API.  Returns true on success.
+ */
+export async function muteOui(bssid) {
+  const prefix = bssid.replace(/[:-]/g, '').substring(0, 6)
+  const result = await apiFetch('/api/oui/mute', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prefix }),
+  }, { retries: 1 })
+  if (result !== null) {
+    showToast('OUI muted')
+    return true
+  }
+  showToast('Failed to mute OUI', 'error')
+  return false
+}
+
+/**
+ * Set a custom name for a device.  Returns true on success.
+ */
+export async function setDeviceName(bssid, name) {
+  const result = await apiFetch('/api/device_names', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mac: bssid, name }),
+  }, { retries: 1 })
+  if (result !== null) {
+    showToast('Device named')
+    return true
+  }
+  showToast('Failed to set device name', 'error')
+  return false
+}
+
+/**
+ * Copy a MAC address to the clipboard with toast feedback.
+ */
+export function copyMac(mac, e) {
+  if (e) e.stopPropagation()
+  navigator.clipboard?.writeText(mac)
+  showToast('MAC copied')
+}
+
+/**
+ * Hook: toggle-select a device row (select + set MAC filter, or deselect).
+ */
+export function useDeviceRowClick() {
+  const selectedBssid = useDeviceStore(s => s.selectedBssid)
+  const selectDevice = useDeviceStore(s => s.selectDevice)
+  const setSelectedMacFilter = useEventStore(s => s.setSelectedMacFilter)
+
+  return useCallback((bssid) => {
+    if (selectedBssid === bssid) {
+      selectDevice(null)
+      setSelectedMacFilter(null)
+    } else {
+      selectDevice(bssid)
+      setSelectedMacFilter(bssid)
+    }
+  }, [selectedBssid, selectDevice, setSelectedMacFilter])
+}

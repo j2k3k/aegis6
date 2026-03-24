@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef } from 'react'
 import { useDeviceStore } from '../../stores/deviceStore'
 import { useSystemStore } from '../../stores/systemStore'
+import { apiFetch } from '../../hooks/useApi'
 
 const TILE_LAYERS = {
   dark: {
@@ -25,13 +26,9 @@ export function MapView() {
   // Fetch GPS track
   useEffect(() => {
     const fetchTrack = async () => {
-      try {
-        const res = await fetch('/api/gps_track')
-        const data = await res.json()
-        setTrack(data)
-      } catch {
-        setError('GPS data unavailable')
-      }
+      const data = await apiFetch('/api/gps_track', {}, { retries: 1 })
+      if (data) setTrack(data)
+      else setError('GPS data unavailable')
     }
     fetchTrack()
     const interval = setInterval(fetchTrack, 30000)

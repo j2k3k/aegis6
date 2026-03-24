@@ -116,7 +116,7 @@ class TestAlertDeduplicator(unittest.TestCase):
         now = time.time()
         self.dedup.record("X", "Y", "HIGH", timestamp=now)
         # Record again way past the window
-        with patch("alert_dedup.CONFIG", {"alert_group_window": 10}):
+        with patch("alerts.dedup.CONFIG", {"alert_group_window": 10}):
             result = self.dedup.record("X", "Y", "HIGH", timestamp=now + 20)
         self.assertTrue(result)  # Should start fresh
 

@@ -56,22 +56,22 @@ class HandlerE2EBase(unittest.TestCase):
 class TestHandleBeaconE2E(HandlerE2EBase):
     """Test that handle_beacon populates state.device_history correctly."""
 
-    @patch("wifi_handler.get_gps", return_value={"lat": 37.77, "lon": -122.42})
-    @patch("wifi_handler.analyze_timing", return_value=(0.0, None))
-    @patch("wifi_handler.check_mesh_vendor_ie", return_value=None)
-    @patch("wifi_handler.check_mesh_beacon", return_value=None)
-    @patch("wifi_handler.parse_radiotap_he", return_value={})
-    @patch("wifi_handler.record_tsf")
-    @patch("wifi_handler.beacon_element_hash", return_value="abc123")
-    @patch("wifi_handler.parse_rsn_details", return_value={})
-    @patch("wifi_handler.parse_he_capabilities_full", return_value={})
-    @patch("wifi_handler.parse_he_operation", return_value={})
-    @patch("wifi_handler.parse_twt_info", return_value={})
-    @patch("wifi_handler.parse_he_capabilities", return_value=True)
-    @patch("wifi_handler.parse_security", return_value="WPA3")
-    @patch("wifi_handler.get_ssid", return_value="TestNetwork")
-    @patch("wifi_handler.get_vendor", return_value="Cisco")
-    @patch("wifi_handler.track_bss_color")
+    @patch("handlers.beacon.get_gps", return_value={"lat": 37.77, "lon": -122.42})
+    @patch("handlers.beacon.analyze_timing", return_value=(0.0, None))
+    @patch("handlers.beacon.check_mesh_vendor_ie", return_value=None)
+    @patch("handlers.beacon.check_mesh_beacon", return_value=None)
+    @patch("handlers.beacon.parse_radiotap_he", return_value={})
+    @patch("handlers.beacon.record_tsf")
+    @patch("handlers.beacon.beacon_element_hash", return_value="abc123")
+    @patch("handlers.beacon.parse_rsn_details", return_value={})
+    @patch("handlers.beacon.parse_he_capabilities_full", return_value={})
+    @patch("handlers.beacon.parse_he_operation", return_value={})
+    @patch("handlers.beacon.parse_twt_info", return_value={})
+    @patch("handlers.beacon.parse_he_capabilities", return_value=True)
+    @patch("handlers.beacon.parse_security", return_value="WPA3")
+    @patch("handlers.beacon.get_ssid", return_value="TestNetwork")
+    @patch("handlers.beacon.get_vendor", return_value="Cisco")
+    @patch("handlers.beacon.track_bss_color")
     def test_beacon_creates_device_entry(self, mock_bss, mock_vendor, mock_ssid,
                                           mock_sec, mock_he, mock_twt, mock_heop,
                                           mock_hefull, mock_rsn, mock_bhash,
@@ -96,22 +96,22 @@ class TestHandleBeaconE2E(HandlerE2EBase):
         self.assertEqual(dev.last_ssid, "TestNetwork")
         self.assertEqual(dev.frame_count, 1)
 
-    @patch("wifi_handler.get_gps", return_value={"lat": 0, "lon": 0})
-    @patch("wifi_handler.analyze_timing", return_value=(0.0, None))
-    @patch("wifi_handler.check_mesh_vendor_ie", return_value=None)
-    @patch("wifi_handler.check_mesh_beacon", return_value=None)
-    @patch("wifi_handler.parse_radiotap_he", return_value={})
-    @patch("wifi_handler.record_tsf")
-    @patch("wifi_handler.beacon_element_hash", return_value="abc")
-    @patch("wifi_handler.parse_rsn_details", return_value={})
-    @patch("wifi_handler.parse_he_capabilities_full", return_value={})
-    @patch("wifi_handler.parse_he_operation", return_value={})
-    @patch("wifi_handler.parse_twt_info", return_value={})
-    @patch("wifi_handler.parse_he_capabilities", return_value=False)
-    @patch("wifi_handler.parse_security", return_value="WPA2")
-    @patch("wifi_handler.get_ssid", return_value="MyNet")
-    @patch("wifi_handler.get_vendor", return_value="Intel")
-    @patch("wifi_handler.track_bss_color")
+    @patch("handlers.beacon.get_gps", return_value={"lat": 0, "lon": 0})
+    @patch("handlers.beacon.analyze_timing", return_value=(0.0, None))
+    @patch("handlers.beacon.check_mesh_vendor_ie", return_value=None)
+    @patch("handlers.beacon.check_mesh_beacon", return_value=None)
+    @patch("handlers.beacon.parse_radiotap_he", return_value={})
+    @patch("handlers.beacon.record_tsf")
+    @patch("handlers.beacon.beacon_element_hash", return_value="abc")
+    @patch("handlers.beacon.parse_rsn_details", return_value={})
+    @patch("handlers.beacon.parse_he_capabilities_full", return_value={})
+    @patch("handlers.beacon.parse_he_operation", return_value={})
+    @patch("handlers.beacon.parse_twt_info", return_value={})
+    @patch("handlers.beacon.parse_he_capabilities", return_value=False)
+    @patch("handlers.beacon.parse_security", return_value="WPA2")
+    @patch("handlers.beacon.get_ssid", return_value="MyNet")
+    @patch("handlers.beacon.get_vendor", return_value="Intel")
+    @patch("handlers.beacon.track_bss_color")
     def test_second_beacon_updates_device(self, *mocks):
         from wifi_handler import handle_beacon
 
@@ -129,22 +129,22 @@ class TestHandleBeaconE2E(HandlerE2EBase):
         self.assertEqual(dev.frame_count, 3)
         self.assertEqual(len(dev.signal_history), 3)
 
-    @patch("wifi_handler.get_gps", return_value={"lat": 0, "lon": 0})
-    @patch("wifi_handler.analyze_timing", return_value=(0.0, None))
-    @patch("wifi_handler.check_mesh_vendor_ie", return_value=None)
-    @patch("wifi_handler.check_mesh_beacon", return_value=None)
-    @patch("wifi_handler.parse_radiotap_he", return_value={})
-    @patch("wifi_handler.record_tsf")
-    @patch("wifi_handler.beacon_element_hash", return_value="abc")
-    @patch("wifi_handler.parse_rsn_details", return_value={})
-    @patch("wifi_handler.parse_he_capabilities_full", return_value={})
-    @patch("wifi_handler.parse_he_operation", return_value={})
-    @patch("wifi_handler.parse_twt_info", return_value={})
-    @patch("wifi_handler.parse_he_capabilities", return_value=False)
-    @patch("wifi_handler.parse_security", return_value="OPEN")
-    @patch("wifi_handler.get_ssid", return_value="OpenNet")
-    @patch("wifi_handler.get_vendor", return_value="")
-    @patch("wifi_handler.track_bss_color")
+    @patch("handlers.beacon.get_gps", return_value={"lat": 0, "lon": 0})
+    @patch("handlers.beacon.analyze_timing", return_value=(0.0, None))
+    @patch("handlers.beacon.check_mesh_vendor_ie", return_value=None)
+    @patch("handlers.beacon.check_mesh_beacon", return_value=None)
+    @patch("handlers.beacon.parse_radiotap_he", return_value={})
+    @patch("handlers.beacon.record_tsf")
+    @patch("handlers.beacon.beacon_element_hash", return_value="abc")
+    @patch("handlers.beacon.parse_rsn_details", return_value={})
+    @patch("handlers.beacon.parse_he_capabilities_full", return_value={})
+    @patch("handlers.beacon.parse_he_operation", return_value={})
+    @patch("handlers.beacon.parse_twt_info", return_value={})
+    @patch("handlers.beacon.parse_he_capabilities", return_value=False)
+    @patch("handlers.beacon.parse_security", return_value="OPEN")
+    @patch("handlers.beacon.get_ssid", return_value="OpenNet")
+    @patch("handlers.beacon.get_vendor", return_value="")
+    @patch("handlers.beacon.track_bss_color")
     def test_beacon_populates_ssid_bssid_map(self, *mocks):
         from wifi_handler import handle_beacon
 
@@ -177,16 +177,16 @@ class TestHandleBeaconE2E(HandlerE2EBase):
 class TestHandleProbeRequestE2E(HandlerE2EBase):
     """Test that handle_probe_request populates probe_tracker."""
 
-    @patch("wifi_handler.get_gps", return_value={"lat": 0, "lon": 0})
-    @patch("wifi_handler.extract_wps_uuid", return_value=None)
-    @patch("wifi_handler.check_sn_continuity", return_value=None)
-    @patch("wifi_handler.ie_fingerprint_hash", return_value=12345)
-    @patch("wifi_handler.is_mac_randomized", return_value=False)
-    @patch("wifi_handler.cluster_mac")
-    @patch("wifi_handler.extract_mac_fingerprint")
-    @patch("wifi_handler.parse_he_capabilities_full", return_value={})
-    @patch("wifi_handler.get_ssid", return_value="ProbeTarget")
-    @patch("wifi_handler.get_vendor", return_value="Apple")
+    @patch("handlers.probe.get_gps", return_value={"lat": 0, "lon": 0})
+    @patch("handlers.probe.extract_wps_uuid", return_value=None)
+    @patch("handlers.probe.check_sn_continuity", return_value=None)
+    @patch("handlers.probe.ie_fingerprint_hash", return_value=12345)
+    @patch("handlers.probe.is_mac_randomized", return_value=False)
+    @patch("handlers.probe.cluster_mac")
+    @patch("handlers.probe.extract_mac_fingerprint")
+    @patch("handlers.probe.parse_he_capabilities_full", return_value={})
+    @patch("handlers.probe.get_ssid", return_value="ProbeTarget")
+    @patch("handlers.probe.get_vendor", return_value="Apple")
     def test_probe_request_populates_tracker(self, mock_vendor, mock_ssid,
                                               mock_hefull, mock_fp, mock_cluster,
                                               mock_rand, mock_ie, mock_sn,
@@ -210,16 +210,16 @@ class TestHandleProbeRequestE2E(HandlerE2EBase):
         self.assertIn("11:22:33:44:55:66", state.probe_tracker)
         self.assertIn("ProbeTarget", state.probe_tracker["11:22:33:44:55:66"])
 
-    @patch("wifi_handler.get_gps", return_value={"lat": 0, "lon": 0})
-    @patch("wifi_handler.extract_wps_uuid", return_value=None)
-    @patch("wifi_handler.check_sn_continuity", return_value=None)
-    @patch("wifi_handler.ie_fingerprint_hash", return_value=12345)
-    @patch("wifi_handler.is_mac_randomized", return_value=False)
-    @patch("wifi_handler.cluster_mac")
-    @patch("wifi_handler.extract_mac_fingerprint")
-    @patch("wifi_handler.parse_he_capabilities_full", return_value={})
-    @patch("wifi_handler.get_ssid", return_value="SharedSSID")
-    @patch("wifi_handler.get_vendor", return_value="")
+    @patch("handlers.probe.get_gps", return_value={"lat": 0, "lon": 0})
+    @patch("handlers.probe.extract_wps_uuid", return_value=None)
+    @patch("handlers.probe.check_sn_continuity", return_value=None)
+    @patch("handlers.probe.ie_fingerprint_hash", return_value=12345)
+    @patch("handlers.probe.is_mac_randomized", return_value=False)
+    @patch("handlers.probe.cluster_mac")
+    @patch("handlers.probe.extract_mac_fingerprint")
+    @patch("handlers.probe.parse_he_capabilities_full", return_value={})
+    @patch("handlers.probe.get_ssid", return_value="SharedSSID")
+    @patch("handlers.probe.get_vendor", return_value="")
     def test_probe_populates_shared_ssids(self, *mocks):
         from wifi_handler import handle_probe_request
 
@@ -252,21 +252,19 @@ class TestHandleProbeRequestE2E(HandlerE2EBase):
 class TestHandleDataFrameE2E(HandlerE2EBase):
     """Test handle_data_frame BSSID resolution and AirSnitch integration."""
 
-    @patch("wifi_handler.p2p_detector")
-    @patch("wifi_handler.get_gps", return_value={"lat": 0, "lon": 0})
-    @patch("wifi_handler.parse_radiotap_he", return_value={})
-    @patch("wifi_handler.is_mac_randomized", return_value=False)
-    @patch("wifi_handler.check_exfil_pattern", return_value=None)
-    @patch("wifi_handler.check_mac_spoofing", return_value=None)
-    @patch("wifi_handler.check_broadcast_reflection", return_value=None)
-    @patch("wifi_handler.check_gateway_bounce", return_value=None)
-    @patch("wifi_handler.check_port_stealing", return_value=None)
-    @patch("wifi_handler.check_gtk_abuse", return_value=None)
-    @patch("wifi_handler.update_seq_tracker")
-    @patch("wifi_handler.get_vendor", return_value="Unknown")
+    @patch("handlers.data.parse_radiotap_he", return_value={})
+    @patch("handlers.data.is_mac_randomized", return_value=False)
+    @patch("handlers.data.check_exfil_pattern", return_value=None)
+    @patch("handlers.data.check_mac_spoofing", return_value=None)
+    @patch("handlers.data.check_broadcast_reflection", return_value=None)
+    @patch("handlers.data.check_gateway_bounce", return_value=None)
+    @patch("handlers.data.check_port_stealing", return_value=None)
+    @patch("handlers.data.check_gtk_abuse", return_value=None)
+    @patch("handlers.data.update_seq_tracker")
+    @patch("handlers.data.get_vendor", return_value="Unknown")
     def test_data_frame_tods(self, mock_vendor, mock_seq, mock_gtk, mock_port,
                               mock_gw, mock_bcast, mock_mac, mock_exfil,
-                              mock_rand, mock_rthe, mock_gps, mock_p2p):
+                              mock_rand, mock_rthe):
         """ToDS=1 FromDS=0: addr1=BSSID, addr2=client."""
         from wifi_handler import handle_data_frame
 
@@ -291,21 +289,19 @@ class TestHandleDataFrameE2E(HandlerE2EBase):
         # update_seq_tracker should be called with client MAC
         mock_seq.assert_called()
 
-    @patch("wifi_handler.p2p_detector")
-    @patch("wifi_handler.get_gps", return_value={"lat": 0, "lon": 0})
-    @patch("wifi_handler.parse_radiotap_he", return_value={})
-    @patch("wifi_handler.is_mac_randomized", return_value=False)
-    @patch("wifi_handler.check_exfil_pattern", return_value=None)
-    @patch("wifi_handler.check_mac_spoofing", return_value=None)
-    @patch("wifi_handler.check_broadcast_reflection", return_value=None)
-    @patch("wifi_handler.check_gateway_bounce", return_value=None)
-    @patch("wifi_handler.check_port_stealing", return_value=None)
-    @patch("wifi_handler.check_gtk_abuse", return_value=None)
-    @patch("wifi_handler.update_seq_tracker")
-    @patch("wifi_handler.get_vendor", return_value="Unknown")
+    @patch("handlers.data.parse_radiotap_he", return_value={})
+    @patch("handlers.data.is_mac_randomized", return_value=False)
+    @patch("handlers.data.check_exfil_pattern", return_value=None)
+    @patch("handlers.data.check_mac_spoofing", return_value=None)
+    @patch("handlers.data.check_broadcast_reflection", return_value=None)
+    @patch("handlers.data.check_gateway_bounce", return_value=None)
+    @patch("handlers.data.check_port_stealing", return_value=None)
+    @patch("handlers.data.check_gtk_abuse", return_value=None)
+    @patch("handlers.data.update_seq_tracker")
+    @patch("handlers.data.get_vendor", return_value="Unknown")
     def test_data_frame_fromds(self, mock_vendor, mock_seq, mock_gtk, mock_port,
                                 mock_gw, mock_bcast, mock_mac, mock_exfil,
-                                mock_rand, mock_rthe, mock_gps, mock_p2p):
+                                mock_rand, mock_rthe):
         """FromDS=1 ToDS=0: addr2=BSSID, addr1=client."""
         from wifi_handler import handle_data_frame
 

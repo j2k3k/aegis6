@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { apiFetch } from '../../hooks/useApi'
 
 const STEPS = [
   { num: 1, label: 'Detect' },
@@ -21,25 +22,19 @@ export function SetupWizard() {
   }, [step])
 
   const checkOuiStatus = async () => {
-    try {
-      const res = await fetch('/api/system/oui/status')
-      const data = await res.json()
-      setOuiStatus(data)
-    } catch (e) {
-      console.error('[SetupWizard] OUI status check failed:', e.message)
-    }
+    const data = await apiFetch('/api/system/oui/status')
+    if (data) setOuiStatus(data)
   }
 
   const detectHardware = async () => {
     setLoading(true)
     setMsg('')
-    try {
-      const res = await fetch('/api/setup/detect')
-      const data = await res.json()
+    const data = await apiFetch('/api/setup/detect')
+    if (data) {
       setDetected(data)
       setStep(2)
-    } catch (e) {
-      setMsg('Detection failed: ' + e.message)
+    } else {
+      setMsg('Detection failed')
     }
     setLoading(false)
   }
@@ -47,13 +42,12 @@ export function SetupWizard() {
   const autoSetup = async () => {
     setLoading(true)
     setMsg('Running auto-setup...')
-    try {
-      const res = await fetch('/api/hardware/auto_setup', { method: 'POST' })
-      const data = await res.json()
+    const data = await apiFetch('/api/hardware/auto_setup', { method: 'POST' }, { retries: 1 })
+    if (data) {
       setMsg(data.message || data.status || 'Hardware configured')
       setStep(3)
-    } catch (e) {
-      setMsg('Setup failed: ' + e.message)
+    } else {
+      setMsg('Setup failed')
     }
     setLoading(false)
   }
@@ -61,28 +55,27 @@ export function SetupWizard() {
   const downloadOui = async () => {
     setOuiDownloading(true)
     setMsg('Downloading IEEE OUI database...')
-    try {
-      const res = await fetch('/api/system/oui/download', { method: 'POST' })
-      const data = await res.json()
+    const data = await apiFetch('/api/system/oui/download', { method: 'POST' }, { retries: 1 })
+    if (data) {
       if (data.status === 'ok') {
         setMsg(data.message)
         await checkOuiStatus()
       } else {
         setMsg('Download failed: ' + (data.message || 'Unknown error'))
       }
-    } catch (e) {
-      setMsg('Download failed: ' + e.message)
+    } else {
+      setMsg('Download failed')
     }
     setOuiDownloading(false)
   }
 
   const completeSetup = async () => {
     setLoading(true)
-    try {
-      await fetch('/api/setup/complete', { method: 'POST' })
+    const data = await apiFetch('/api/setup/complete', { method: 'POST' }, { retries: 1 })
+    if (data) {
       setStep(4)
-    } catch (e) {
-      setMsg('Failed to save: ' + e.message)
+    } else {
+      setMsg('Failed to save')
     }
     setLoading(false)
   }

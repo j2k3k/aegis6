@@ -1,0 +1,642 @@
+import time
+import logging
+import numpy as np
+from collections import defaultdict, deque
+from typing import Optional, List, Dict
+from scapy.layers.dot11 import Dot11Elt
+from config import CONFIG
+from state import state
+
+logger = logging.getLogger("aegis6.detection.mesh")
+
+
+def check_mesh_beacon(bssid: str, pkt) -> Optional[str]:
+    """
+    Detect unauthorized mesh networks via beacon IEs:
+    - Mesh Configuration (Element ID 113)
+    - Mesh ID (Element ID 114)
+    """
+    elt = pkt.getlayer(Dot11Elt)
+    mesh_config = False
+    mesh_id = None
+    mesh_id_hidden = False
+
+    while elt:
+        eid = elt.ID if hasattr(elt, "ID") else -1
+        info = elt.info if hasattr(elt, "info") else b""
+
+        if eid == 113:  # Mesh Configuration
+            mesh_config = True
+        elif eid == 114:  # Mesh ID
+            if len(info) == 0:
+                mesh_id_hidden = True
+                mesh_id = "(hidden)"
+            else:
+                mesh_id = info.decode('utf-8', errors='replace')
+
+        next_elt = elt.payload
+        elt = next_elt.getlayer(Dot11Elt) if hasattr(next_elt, 'getlayer') else None
+
+    if mesh_config:
+        with state.lock:
+            is_authorized = bssid in state.authorized_devices
+            state.mesh_beacons[bssid] = {
+                "mesh_config": True,
+                "mesh_id": mesh_id or "",
+                "hidden": mesh_id_hidden,
+            }
+
+        if not is_authorized:
+            hidden_str = " (hidden mesh ID)" if mesh_id_hidden else f" mesh_id='{mesh_id}'"
+            return f"802.11s mesh beacon from {bssid}{hidden_str}"
+    return None
+
+
+def check_mesh_action_frame(src_mac: str, dst_mac: str,
+                            category: int, timestamp: float) -> Optional[str]:
+    """
+    Detect mesh-specific action frames:
+    Category 13 = Mesh path selection (HWMP)
+    Category 14 = Multihop
+    Category 15 = Self-Protected (mesh peering)
+    """
+    if category not in (13, 14, 15):
+        return None
+
+    cat_names = {13: "Mesh Path Selection", 14: "Multihop", 15: "Self-Protected (Peering)"}
+
+    with state.lock:
+        state.mesh_action_sources[src_mac].add(category)
+        is_authorized = src_mac in state.authorized_devices
+
+    if not is_authorized:
+        return (
+            f"Mesh action frame from {src_mac}: "
+            f"Category {category} ({cat_names.get(category, 'Unknown')})"
+        )
+    return None
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  Rogue Mesh / ESP-MESH-LITE Detection
+#  Methodology-based: vendor clustering, broadcast relay patterns,
+#  Espressif vendor IEs, coordinated periodic heartbeats.
+# ═══════════════════════════════════════════════════════════════════
+
+# Known IoT/mesh platform OUI prefixes — used as BONUS signal, not gatekeeper.
+# Detection is methodology-based and works without OUI match; known OUIs
+# simply increase confidence.  Kept for enrichment / alert detail.
+_MESH_PLATFORM_OUIS = {
+    "18:FE:34": "Espressif", "24:0A:C4": "Espressif",
+    "24:6F:28": "Espressif", "24:B2:DE": "Espressif",
+    "30:AE:A4": "Espressif", "3C:61:05": "Espressif",
+    "3C:71:BF": "Espressif", "40:22:D8": "Espressif",
+    "48:3F:DA": "Espressif", "4C:11:AE": "Espressif",
+    "54:32:04": "Espressif", "58:BF:25": "Espressif",
+    "68:67:25": "Espressif", "70:04:1D": "Espressif",
+    "7C:9E:BD": "Espressif", "7C:DF:A1": "Espressif",
+    "84:0D:8E": "Espressif", "84:CC:A8": "Espressif",
+    "84:F3:EB": "Espressif", "8C:AA:B5": "Espressif",
+    "90:38:0C": "Espressif", "94:B5:55": "Espressif",
+    "94:B9:7E": "Espressif", "98:A3:16": "Espressif",
+    "98:CD:AC": "Espressif", "A0:20:A6": "Espressif",
+    "A4:CF:12": "Espressif", "AC:67:B2": "Espressif",
+    "B4:E6:2D": "Espressif", "BC:DD:C2": "Espressif",
+    "BC:FF:4D": "Espressif", "C4:4F:33": "Espressif",
+    "C4:DD:57": "Espressif", "C8:2B:96": "Espressif",
+    "CC:50:E3": "Espressif", "D8:A0:1D": "Espressif",
+    "D8:BF:C0": "Espressif", "DC:4F:22": "Espressif",
+    "E0:98:06": "Espressif", "E8:68:E7": "Espressif",
+    "EC:94:CB": "Espressif", "F0:08:D1": "Espressif",
+    "F4:CF:A2": "Espressif", "FC:F5:C4": "Espressif",
+    # Nordic Semiconductor (nRF52 mesh kits)
+    "E7:B0:1A": "Nordic", "F8:F0:05": "Nordic",
+    # Texas Instruments (SimpleLink mesh)
+    "04:A3:16": "TI", "98:07:2D": "TI",
+    # Silicon Labs (Thread/Zigbee mesh)
+    "00:0B:57": "SiLabs", "58:8E:81": "SiLabs",
+}
+
+# Known vendor OUI bytes for IE 221 — bonus signal for vendor IE detection.
+# Detection also flags ANY repeated unknown vendor IEs across co-located APs.
+_KNOWN_MESH_IE_OUIS = {
+    b'\x18\xfe\x34',  # Espressif old
+    b'\xe0\x98\x06',  # Espressif
+    b'\xcc\x50\xe3',  # Espressif
+}
+
+
+def _get_oui_prefix(mac: str) -> str:
+    """Extract the OUI prefix (first 3 octets) from a MAC address."""
+    return mac.upper().replace("-", ":").rsplit(":", 3)[0] if mac else ""
+
+
+def is_known_mesh_oui(oui: str) -> bool:
+    """Check if an OUI belongs to a known mesh platform vendor."""
+    return oui in _MESH_PLATFORM_OUIS
+
+
+# ── Vendor-agnostic OUI cluster tracking ───────────────────────────
+
+def track_vendor_cluster(mac: str, timestamp: float):
+    """
+    Track ALL devices by OUI for cluster detection — not just known vendors.
+    Any group of 2+ same-OUI unauthorized devices is suspicious.
+    Known mesh vendor OUIs get a scoring bonus in the rules engine.
+    """
+    oui = _get_oui_prefix(mac)
+    if not oui:
+        return
+
+    with state.lock:
+        if oui not in state.vendor_cluster_tracker:
+            vendor_name = _MESH_PLATFORM_OUIS.get(oui, None)
+            state.vendor_cluster_tracker[oui] = {
+                "macs": set(),
+                "first_seen": timestamp,
+                "last_seen": timestamp,
+                "vendor": vendor_name,          # None for unknown vendors
+                "known_mesh": vendor_name is not None,
+            }
+        cluster = state.vendor_cluster_tracker[oui]
+        cluster["macs"].add(mac.upper())
+        cluster["last_seen"] = timestamp
+
+
+def check_vendor_cluster(mac: str, timestamp: float) -> Optional[str]:
+    """
+    Detect multiple devices from the SAME OUI appearing in a short window.
+    Works for ANY vendor — the attacker can swap hardware and this still
+    catches the methodology (multiple same-manufacturer devices co-located).
+    Known mesh platform OUIs are noted in the alert for enrichment.
+    """
+    oui = _get_oui_prefix(mac)
+    if not oui:
+        return None
+
+    cluster_window = CONFIG.get("vendor_cluster_window", 300)
+
+    with state.lock:
+        cluster = state.vendor_cluster_tracker.get(oui)
+        if not cluster:
+            return None
+
+        macs = cluster["macs"]
+        age = timestamp - cluster["first_seen"]
+
+        if len(macs) < 2 or age > cluster_window:
+            return None
+
+        unauthorized = [m for m in macs if m not in state.authorized_devices]
+        if not unauthorized:
+            return None
+
+    vendor = cluster.get("vendor") or "unknown vendor"
+    known_tag = " (known mesh platform)" if cluster.get("known_mesh") else ""
+    mac_list = ", ".join(sorted(macs)[:5])
+    extra = f" (+{len(macs) - 5} more)" if len(macs) > 5 else ""
+    return (
+        f"OUI cluster: {len(macs)} same-vendor{known_tag} devices "
+        f"({vendor}) within {age:.0f}s. MACs: {mac_list}{extra}"
+    )
+
+
+# ── Broadcast relay detection (pure behavior, no vendor gate) ──────
+
+def track_broadcast_relay(mac: str, timestamp: float,
+                          is_broadcast: bool, frame_size: int):
+    """
+    Track broadcast vs unicast frame patterns per device.
+    Mesh relay nodes both receive unicast from peers AND transmit
+    broadcast (mesh forwarding). This ratio is distinctive.
+    """
+    with state.lock:
+        state.broadcast_relay_tracker[mac].append(
+            (timestamp, is_broadcast, frame_size))
+
+
+def check_broadcast_relay_pattern(mac: str, timestamp: float) -> Optional[str]:
+    """
+    Detect mesh relay behavior: devices that both send unicast AND
+    broadcast in coordinated patterns. Normal clients rarely send
+    broadcast data frames; mesh relay nodes do so regularly.
+
+    Vendor-agnostic — triggers on behavior alone. If the device also
+    appears in an OUI cluster, the rules engine gives bonus points.
+    """
+    relay_window = CONFIG.get("broadcast_relay_window", 60)
+
+    with state.lock:
+        frames = state.broadcast_relay_tracker.get(mac)
+        if not frames or len(frames) < 10:
+            return None
+
+        cutoff = timestamp - relay_window
+        recent = [(t, bc, sz) for t, bc, sz in frames if t >= cutoff]
+
+        if len(recent) < 10:
+            return None
+
+        bc_count = sum(1 for _, bc, _ in recent if bc)
+        uc_count = len(recent) - bc_count
+        bc_ratio = bc_count / len(recent) if recent else 0
+
+        is_authorized = mac in state.authorized_devices
+
+    if is_authorized:
+        return None
+
+    bc_threshold = CONFIG.get("broadcast_relay_bc_threshold", 5)
+    uc_threshold = CONFIG.get("broadcast_relay_uc_threshold", 5)
+
+    # Pure behavior: significant broadcast AND unicast from same device
+    if bc_count >= bc_threshold and uc_count >= uc_threshold:
+        return (
+            f"Broadcast relay pattern: {mac} sent {bc_count} broadcast + "
+            f"{uc_count} unicast data frames in {relay_window}s "
+            f"(ratio={bc_ratio:.1%}) — mesh forwarding behavior"
+        )
+    return None
+
+
+# ── Vendor IE detection (broadened beyond Espressif) ───────────────
+
+def check_mesh_vendor_ie(bssid: str, pkt) -> Optional[str]:
+    """
+    Detect vendor-specific IEs (Element ID 221) in beacons that indicate
+    proprietary mesh coordination. Catches:
+    1. Known mesh vendor OUIs (Espressif, etc.) — immediate flag
+    2. Unknown vendor IEs that appear on MULTIPLE co-located APs —
+       indicates coordinated infrastructure using custom IEs.
+
+    This catches mesh networks that don't use standard 802.11s IEs
+    (113/114) but instead use proprietary vendor extensions.
+    """
+    elt = pkt.getlayer(Dot11Elt)
+    vendor_ies_found = []
+
+    while elt:
+        eid = elt.ID if hasattr(elt, "ID") else -1
+        info = elt.info if hasattr(elt, "info") else b""
+
+        if eid == 221 and len(info) >= 4:
+            oui = bytes(info[:3])
+            subtype = info[3] if len(info) > 3 else 0
+            is_known_mesh = oui in _KNOWN_MESH_IE_OUIS
+            vendor_ies_found.append((oui.hex(), subtype, is_known_mesh))
+
+        next_elt = elt.payload
+        elt = next_elt.getlayer(Dot11Elt) if hasattr(next_elt, 'getlayer') else None
+
+    if not vendor_ies_found:
+        return None
+
+    with state.lock:
+        for oui_hex, subtype, _ in vendor_ies_found:
+            state.esp_vendor_ies[bssid].add((oui_hex, subtype))
+        is_authorized = bssid in state.authorized_devices
+
+    if is_authorized:
+        return None
+
+    # Check 1: Known mesh vendor IEs — immediate alert
+    known_hits = [(oh, st) for oh, st, km in vendor_ies_found if km]
+    if known_hits:
+        ie_desc = ", ".join(f"OUI={oh} sub={st}" for oh, st in known_hits)
+        return (
+            f"Known mesh vendor IE in beacon from {bssid}: {ie_desc} — "
+            f"possible proprietary mesh coordination frame"
+        )
+
+    # Check 2: Unknown vendor IEs shared across multiple unauthorized APs
+    # If the same (OUI, subtype) appears on 2+ different BSSIDs, that's
+    # coordinated infrastructure (normal APs don't share custom IEs)
+    with state.lock:
+        for oui_hex, subtype, _ in vendor_ies_found:
+            sig = (oui_hex, subtype)
+            sharing_count = sum(
+                1 for other_bssid, ie_set in state.esp_vendor_ies.items()
+                if other_bssid != bssid and sig in ie_set
+                and other_bssid not in state.authorized_devices
+            )
+            if sharing_count >= 1:  # Same IE on 2+ APs (this + 1 other)
+                return (
+                    f"Shared vendor IE across {sharing_count + 1} APs "
+                    f"(OUI={oui_hex} sub={subtype}) from {bssid} — "
+                    f"coordinated mesh infrastructure"
+                )
+
+    return None
+
+# Keep old name as alias for backward compat in tests/imports
+check_esp_mesh_vendor_ie = check_mesh_vendor_ie
+
+
+# ── Coordinated heartbeat (vendor-agnostic) ────────────────────────
+
+def check_coordinated_heartbeat(timestamp: float) -> List[str]:
+    """
+    Detect synchronized periodic frames from multiple co-located devices
+    sharing the same OUI. Works for ANY vendor — not just known mesh
+    platforms. Mesh nodes send health/keepalive messages at regular
+    intervals (typically 5-10s). When multiple same-OUI devices all
+    exhibit periodic traffic with similar intervals, it indicates
+    coordinated infrastructure.
+    """
+    heartbeat_min_devices = CONFIG.get("heartbeat_min_devices", 2)
+    heartbeat_window = CONFIG.get("heartbeat_window", 120)
+    heartbeat_tolerance = CONFIG.get("heartbeat_tolerance", 0.3)
+
+    alerts = []
+    cutoff = timestamp - heartbeat_window
+
+    with state.lock:
+        # Group ALL tracked devices by OUI — not just known mesh vendors
+        oui_groups: Dict[str, List[str]] = defaultdict(list)
+        for mac, frames in state.periodic_frame_tracker.items():
+            if len(frames) < 5:
+                continue
+            oui = _get_oui_prefix(mac)
+            if oui:
+                oui_groups[oui].append(mac)
+
+        for oui, macs in oui_groups.items():
+            if len(macs) < heartbeat_min_devices:
+                continue
+
+            periodic_macs = []
+            intervals_by_mac = {}
+
+            for mac in macs:
+                frames = state.periodic_frame_tracker[mac]
+                recent = [t for t, _ in frames if t >= cutoff]
+                if len(recent) < 4:
+                    continue
+
+                deltas = [recent[i+1] - recent[i] for i in range(len(recent)-1)]
+                if not deltas:
+                    continue
+
+                mean_interval = sum(deltas) / len(deltas)
+                if mean_interval < 1.0 or mean_interval > 30.0:
+                    continue
+
+                variance = sum((d - mean_interval)**2 for d in deltas) / len(deltas)
+                cv = (variance ** 0.5) / mean_interval if mean_interval > 0 else 999
+
+                if cv < heartbeat_tolerance:
+                    periodic_macs.append(mac)
+                    intervals_by_mac[mac] = mean_interval
+
+            if len(periodic_macs) >= heartbeat_min_devices:
+                intervals = list(intervals_by_mac.values())
+                mean_all = sum(intervals) / len(intervals)
+                spread = max(intervals) - min(intervals)
+
+                if spread < max(2.0, mean_all * 0.5):
+                    vendor = _MESH_PLATFORM_OUIS.get(oui, "unknown")
+                    known_tag = " (known mesh)" if oui in _MESH_PLATFORM_OUIS else ""
+                    mac_list = ", ".join(sorted(periodic_macs)[:4])
+                    unauthorized = [m for m in periodic_macs
+                                    if m not in state.authorized_devices]
+                    if unauthorized:
+                        alerts.append(
+                            f"Coordinated heartbeat: {len(periodic_macs)} "
+                            f"{vendor}{known_tag} devices with "
+                            f"~{mean_all:.1f}s interval (spread={spread:.1f}s). "
+                            f"MACs: {mac_list}"
+                        )
+
+    return alerts
+
+
+def track_periodic_frame(mac: str, timestamp: float, frame_size: int):
+    """Record a frame for periodic heartbeat analysis."""
+    with state.lock:
+        state.periodic_frame_tracker[mac].append((timestamp, frame_size))
+
+
+# ── Dual-role detection (SoftAP + STA combo) ──────────────────────
+
+def track_dual_role(mac: str, timestamp: float, role: str):
+    """
+    Track whether a MAC appears in both AP role (sends beacons) AND
+    client role (sends data as addr2 to a different BSSID).
+    This is the core ESP-MESH-LITE methodology: each node runs as
+    SoftAP + STA simultaneously. Normal devices are one or the other.
+
+    role: "ap" (beacon sender) or "client" (data frame src to foreign BSSID)
+    """
+    mac_upper = mac.upper()
+    with state.lock:
+        if mac_upper not in state.dual_role_tracker:
+            state.dual_role_tracker[mac_upper] = {
+                "ap_seen": False, "client_seen": False,
+                "ap_first": 0.0, "client_first": 0.0,
+                "ap_count": 0, "client_count": 0,
+                "last_seen": timestamp,
+            }
+        entry = state.dual_role_tracker[mac_upper]
+        entry["last_seen"] = timestamp
+        if role == "ap":
+            if not entry["ap_seen"]:
+                entry["ap_first"] = timestamp
+            entry["ap_seen"] = True
+            entry["ap_count"] += 1
+        elif role == "client":
+            if not entry["client_seen"]:
+                entry["client_first"] = timestamp
+            entry["client_seen"] = True
+            entry["client_count"] += 1
+
+
+def check_dual_role_device(mac: str, timestamp: float) -> Optional[str]:
+    """
+    Detect devices acting as both AP and client simultaneously.
+    Normal APs don't also appear as clients; normal clients don't send
+    beacons. A device doing both is running SoftAP+STA — the defining
+    methodology of ESP-MESH-LITE and similar proprietary mesh systems.
+    """
+    mac_upper = mac.upper()
+    with state.lock:
+        entry = state.dual_role_tracker.get(mac_upper)
+        if not entry:
+            return None
+        if not (entry["ap_seen"] and entry["client_seen"]):
+            return None
+        # Need meaningful activity in both roles (not just 1 stray frame)
+        if entry["ap_count"] < 3 or entry["client_count"] < 3:
+            return None
+        if mac_upper in state.authorized_devices:
+            return None
+
+    return (
+        f"Dual-role device: {mac} acting as both AP ({entry['ap_count']} beacons) "
+        f"and client ({entry['client_count']} data frames) — "
+        f"SoftAP+STA combo indicative of proprietary mesh node"
+    )
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  Feature 1: IE Fingerprint Clustering (MAC Randomization Evasion)
+#  Uses existing mac_clusters to detect mesh nodes with random MACs.
+# ═══════════════════════════════════════════════════════════════════
+
+def check_ie_fingerprint_mesh(bssid: str, timestamp: float) -> Optional[str]:
+    """
+    Detect mesh nodes hiding behind MAC randomization by clustering
+    identical IE fingerprints. Even with random MACs, mesh nodes
+    running the same firmware produce identical beacon IE ordering
+    and content. If 2+ randomized MACs share the same fingerprint
+    AND show other mesh indicators, flag as coordinated mesh.
+    """
+    with state.lock:
+        # Find cluster containing this BSSID
+        for cluster_id, members in state.mac_clusters.items():
+            if bssid not in members:
+                continue
+            if len(members) < 2:
+                continue
+
+            # Count unauthorized members with hidden SSIDs or mesh indicators
+            suspicious = []
+            for m in members:
+                if m in state.authorized_devices:
+                    continue
+                is_hidden = m in state.hidden_ssid_map
+                has_relay = m in state.broadcast_relay_tracker
+                has_dual = m in state.dual_role_tracker
+                if is_hidden or has_relay or has_dual:
+                    suspicious.append(m)
+
+            if len(suspicious) >= 2:
+                mac_list = ", ".join(sorted(suspicious)[:4])
+                return (
+                    f"IE fingerprint cluster: {len(suspicious)} devices share "
+                    f"identical fingerprint (possible MAC randomization). "
+                    f"MACs: {mac_list}"
+                )
+    return None
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  Feature 2: Multi-Channel Mesh Detection
+#  Detects simultaneous new/hidden APs appearing on different channels.
+# ═══════════════════════════════════════════════════════════════════
+
+def track_new_ap(bssid: str, channel: int, timestamp: float,
+                 is_hidden: bool, he_capable: bool):
+    """Track newly appeared APs for multi-channel mesh detection."""
+    with state.lock:
+        if bssid in state.authorized_devices:
+            return
+        if bssid not in state.new_ap_tracker:
+            state.new_ap_tracker[bssid] = {
+                "channel": channel,
+                "first_seen": timestamp,
+                "is_hidden": is_hidden,
+                "he_capable": he_capable,
+            }
+        else:
+            entry = state.new_ap_tracker[bssid]
+            entry["channel"] = channel
+
+
+def check_multi_channel_mesh(bssid: str, timestamp: float) -> Optional[str]:
+    """
+    Detect mesh deployments that spread nodes across multiple channels.
+    If 2+ new hidden/unauthorized APs appear on different channels
+    within a short window, it's likely a multi-channel mesh deployment.
+    Normal rogue APs typically operate on a single channel.
+    """
+    mc_window = CONFIG.get("multi_channel_window", 300)
+    cutoff = timestamp - mc_window
+
+    with state.lock:
+        entry = state.new_ap_tracker.get(bssid)
+        if not entry:
+            return None
+
+        # Find other new APs that appeared in the same window
+        peer_channels = {}  # channel → [bssids]
+        for other_bssid, other in state.new_ap_tracker.items():
+            if other_bssid == bssid:
+                continue
+            if other["first_seen"] < cutoff:
+                continue
+            if other_bssid in state.authorized_devices:
+                continue
+            ch = other["channel"]
+            if ch not in peer_channels:
+                peer_channels[ch] = []
+            peer_channels[ch].append(other_bssid)
+
+        # Need APs on 2+ DIFFERENT channels (including this one's channel)
+        my_channel = entry["channel"]
+        other_ch_count = sum(1 for ch in peer_channels if ch != my_channel)
+        total_aps = sum(len(v) for v in peer_channels.values()) + 1
+
+        if other_ch_count >= 1 and total_aps >= 3:
+            channels = sorted(set([my_channel] + list(peer_channels.keys())))
+            return (
+                f"Multi-channel deployment: {total_aps} new APs across "
+                f"channels {channels} within {mc_window}s — "
+                f"possible distributed mesh"
+            )
+    return None
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  Feature 3: Frame Size Entropy / Bimodal Distribution
+#  Mesh forwarding creates bimodal size distribution (control + data).
+# ═══════════════════════════════════════════════════════════════════
+
+def track_frame_size(mac: str, frame_size: int):
+    """Record frame sizes for distribution analysis."""
+    with state.lock:
+        state.frame_size_tracker[mac].append(frame_size)
+
+
+def check_frame_size_bimodal(mac: str) -> Optional[str]:
+    """
+    Detect bimodal frame size distributions characteristic of mesh
+    forwarding. Mesh nodes produce two distinct frame size clusters:
+    - Small frames (28-100 bytes): heartbeat/control/keepalive
+    - Large frames (500+ bytes): forwarded data payloads
+    Normal clients show unimodal or noisy distributions.
+    """
+    min_frames = CONFIG.get("bimodal_min_frames", 50)
+
+    with state.lock:
+        sizes = state.frame_size_tracker.get(mac)
+        if not sizes or len(sizes) < min_frames:
+            return None
+        if mac in state.authorized_devices:
+            return None
+        size_list = list(sizes)
+
+    # Split into small (<200B) and large (>400B) buckets
+    small = [s for s in size_list if s < 200]
+    large = [s for s in size_list if s > 400]
+    total = len(size_list)
+
+    # Bimodal: meaningful presence in both buckets with a gap in the middle
+    small_ratio = len(small) / total
+    large_ratio = len(large) / total
+
+    # Need at least 15% in each bucket
+    if small_ratio >= 0.15 and large_ratio >= 0.15:
+        mid = [s for s in size_list if 200 <= s <= 400]
+        mid_ratio = len(mid) / total
+
+        # Gap in the middle: mid bucket should be sparse relative to both ends
+        if mid_ratio < 0.20:
+            avg_small = sum(small) / len(small) if small else 0
+            avg_large = sum(large) / len(large) if large else 0
+            return (
+                f"Bimodal frame sizes: {mac} has {len(small)} small "
+                f"(avg {avg_small:.0f}B) + {len(large)} large "
+                f"(avg {avg_large:.0f}B) frames with sparse middle — "
+                f"control+data pattern (mesh forwarding)"
+            )
+    return None

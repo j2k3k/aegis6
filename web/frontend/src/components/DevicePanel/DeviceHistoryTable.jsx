@@ -8,31 +8,9 @@ import {
 import { useDeviceStore } from '../../stores/deviceStore'
 import { useEventStore } from '../../stores/eventStore'
 import { ContextMenu } from '../ContextMenu'
-import { showToast } from '../ActionToast'
-
-function formatTimestamp(ts) {
-  if (!ts) return '-'
-  const d = new Date(ts * 1000)
-  const now = new Date()
-  const diffMs = now - d
-  const diffMin = Math.round(diffMs / 60000)
-  if (diffMin < 1) return 'just now'
-  if (diffMin < 60) return `${diffMin}m ago`
-  const diffHr = Math.round(diffMin / 60)
-  if (diffHr < 24) return `${diffHr}h ago`
-  const diffDay = Math.round(diffHr / 24)
-  if (diffDay < 7) return `${diffDay}d ago`
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-}
-
-function riskColor(score) {
-  if (score >= 90) return 'var(--aegis-risk-critical)'
-  if (score >= 70) return 'var(--aegis-risk-high)'
-  if (score >= 50) return 'var(--aegis-risk-med-high)'
-  if (score >= 30) return 'var(--aegis-risk-med)'
-  if (score >= 15) return 'var(--aegis-risk-med-low)'
-  return 'var(--aegis-risk-low)'
-}
+import { riskColor, formatTimestamp } from './DeviceTableUtils'
+import { getContextMenuItems } from './DeviceTableContextMenu'
+import { useDeviceRowClick, muteOui, copyMac } from '../../hooks/useDeviceActions'
 
 export function DeviceHistoryTable() {
   const getHistoryDevices = useDeviceStore(s => s.getHistoryDevices)
@@ -54,15 +32,7 @@ export function DeviceHistoryTable() {
     [getHistoryDevices, deviceHistory, riskScores, historySearchQuery, authorizedBssids, mutedSsids]
   )
 
-  const handleRowClick = useCallback((bssid) => {
-    if (selectedBssid === bssid) {
-      selectDevice(null)
-      setSelectedMacFilter(null)
-    } else {
-      selectDevice(bssid)
-      setSelectedMacFilter(bssid)
-    }
-  }, [selectedBssid, selectDevice, setSelectedMacFilter])
+  const handleRowClick = useDeviceRowClick()
 
   const handleContextMenu = useCallback((e, device) => {
     e.preventDefault()
@@ -70,39 +40,20 @@ export function DeviceHistoryTable() {
     setCtxMenu({ x: e.clientX, y: e.clientY, device })
   }, [])
 
-  const handleMuteOui = useCallback(async (bssid) => {
-    try {
-      const prefix = bssid.replace(/[:-]/g, '').substring(0, 6)
-      const res = await fetch('/api/oui/mute', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prefix }),
-      })
-      if (res.ok) showToast('OUI muted')
-    } catch { showToast('Failed to mute OUI', 'error') }
-  }, [])
+  const handleMuteOui = useCallback((bssid) => muteOui(bssid), [])
 
-  const getContextMenuItems = useCallback((device) => {
-    const isAuth = device.authorized
-    const ssid = device.ssid
-    const hasSsid = ssid && ssid !== '<hidden>'
-    const isMuted = device.isMuted
-    return [
-      { label: 'View Detail', icon: '◎', onClick: () => { selectDevice(device.bssid); setSelectedMacFilter(device.bssid) } },
-      { label: 'Filter Events by MAC', icon: '⊳', onClick: () => setSelectedMacFilter(device.bssid) },
-      { divider: true },
-      { label: isAuth ? 'Unauthorize' : 'Authorize', icon: isAuth ? '✕' : '✓', active: isAuth, onClick: () => { toggleAuthorize(device.bssid); showToast(isAuth ? 'Unauthorized' : 'Authorized') } },
-      { label: isMuted ? 'Unmute SSID' : 'Mute SSID', icon: isMuted ? '♪' : '♩', hidden: !hasSsid, onClick: () => { toggleMuteSsid(ssid); showToast(isMuted ? `Unmuted ${ssid}` : `Muted ${ssid}`) } },
-      { label: 'Mute OUI', icon: 'Ø', onClick: () => handleMuteOui(device.bssid) },
-      { divider: true },
-      { label: 'Copy MAC', icon: '⎘', onClick: () => { navigator.clipboard?.writeText(device.bssid); showToast('MAC copied') } },
-    ]
+  const getContextMenuItemsWrapper = useCallback((device) => {
+    return getContextMenuItems({
+      device,
+      selectDevice,
+      setSelectedMacFilter,
+      toggleAuthorize,
+      toggleMuteSsid,
+      handleMuteOui,
+    })
   }, [selectDevice, setSelectedMacFilter, toggleAuthorize, toggleMuteSsid, handleMuteOui])
 
-  const copyMac = useCallback((e, mac) => {
-    e.stopPropagation()
-    navigator.clipboard?.writeText(mac)
-  }, [])
+  const handleCopyMac = useCallback((e, mac) => copyMac(mac, e), [])
 
   const columns = useMemo(() => [
     {
@@ -125,7 +76,7 @@ export function DeviceHistoryTable() {
       size: 150,
       cell: ({ getValue }) => (
         <span className="font-mono text-[11px] cursor-pointer hover:underline whitespace-nowrap"
-              onClick={(e) => copyMac(e, getValue())}
+              onClick={(e) => handleCopyMac(e, getValue())}
               title="Click to copy">
           {getValue()}
         </span>
@@ -223,7 +174,7 @@ export function DeviceHistoryTable() {
         )
       },
     },
-  ], [copyMac])
+  ], [handleCopyMac])
 
   const table = useReactTable({
     data,
@@ -294,7 +245,7 @@ export function DeviceHistoryTable() {
           x={ctxMenu.x}
           y={ctxMenu.y}
           onClose={() => setCtxMenu(null)}
-          items={getContextMenuItems(ctxMenu.device)}
+          items={getContextMenuItemsWrapper(ctxMenu.device)}
         />
       )}
     </div>

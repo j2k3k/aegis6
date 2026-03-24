@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { showToast } from './ActionToast'
+import { apiFetch } from '../hooks/useApi'
 
 export function MissionPanel({ onClose }) {
   const [missions, setMissions] = useState([])
@@ -8,10 +9,9 @@ export function MissionPanel({ onClose }) {
   const [saveDesc, setSaveDesc] = useState('')
 
   const fetchMissions = useCallback(async () => {
-    try {
-      const res = await fetch('/api/missions')
-      if (res.ok) setMissions(await res.json())
-    } catch {} finally { setLoading(false) }
+    const data = await apiFetch('/api/missions')
+    if (data) setMissions(data)
+    setLoading(false)
   }, [])
 
   useEffect(() => { fetchMissions() }, [fetchMissions])
@@ -24,38 +24,34 @@ export function MissionPanel({ onClose }) {
 
   const handleSave = async () => {
     if (!saveName.trim()) return showToast('Enter a mission name', 'warning')
-    try {
-      const res = await fetch('/api/missions/save', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: saveName.trim(), description: saveDesc.trim() }),
-      })
-      if (res.ok) {
-        showToast('Mission saved')
-        setSaveName('')
-        setSaveDesc('')
-        fetchMissions()
-      }
-    } catch { showToast('Failed to save', 'error') }
+    const data = await apiFetch('/api/missions/save', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: saveName.trim(), description: saveDesc.trim() }),
+    }, { retries: 1 })
+    if (data) {
+      showToast('Mission saved')
+      setSaveName('')
+      setSaveDesc('')
+      fetchMissions()
+    } else { showToast('Failed to save', 'error') }
   }
 
   const handleActivate = async (name) => {
-    try {
-      const res = await fetch('/api/missions/activate', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name }),
-      })
-      if (res.ok) showToast(`Mission "${name}" activated`)
-    } catch { showToast('Failed to activate', 'error') }
+    const data = await apiFetch('/api/missions/activate', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    }, { retries: 1 })
+    if (data) showToast(`Mission "${name}" activated`)
+    else showToast('Failed to activate', 'error')
   }
 
   const handleDelete = async (name) => {
-    try {
-      const res = await fetch('/api/missions/delete', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name }),
-      })
-      if (res.ok) { showToast('Mission deleted'); fetchMissions() }
-    } catch { showToast('Failed to delete', 'error') }
+    const data = await apiFetch('/api/missions/delete', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    }, { retries: 1 })
+    if (data) { showToast('Mission deleted'); fetchMissions() }
+    else showToast('Failed to delete', 'error')
   }
 
   return (

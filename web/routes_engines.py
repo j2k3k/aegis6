@@ -9,7 +9,8 @@ from flask import jsonify, request
 
 from config import CONFIG
 from state import state
-from web.validators import _valid_mac, _clamp_int, _valid_iface, _safe_int, _sanitize_error
+from web.validators import _valid_mac, _clamp_int, _valid_iface
+from web.middleware import require_engine, require_bridge, get_json_body
 
 logger = logging.getLogger("aegis6.routes.engines")
 
@@ -17,97 +18,86 @@ logger = logging.getLogger("aegis6.routes.engines")
 # ── Autoencoder ────────────────────────────────────────────────────────────
 
 
-def api_autoencoder_status():
-    if not state.autoencoder_engine:
-        return jsonify({"trained": False, "error": "Engine not initialized"})
-    return jsonify(state.autoencoder_engine.get_statistics())
+@require_engine('autoencoder_engine', fallback={"trained": False, "error": "Engine not initialized"})
+def api_autoencoder_status(engine):
+    return jsonify(engine.get_statistics())
 
 
-def api_autoencoder_train():
-    if not state.autoencoder_engine:
-        return jsonify({"error": "Engine not initialized"}), 503
-    result = state.autoencoder_engine.train()
+@require_engine('autoencoder_engine')
+def api_autoencoder_train(engine):
+    result = engine.train()
     if "error" in result:
         return jsonify(result), 400
     state.set_service_status("Autoencoder", {"status": "running", "reason": ""})
     return jsonify(result)
 
 
-def api_autoencoder_collect():
-    if not state.autoencoder_engine:
-        return jsonify({"error": "Engine not initialized"}), 503
-    data = request.get_json() or {}
+@require_engine('autoencoder_engine')
+def api_autoencoder_collect(engine):
+    data = get_json_body()
     action = data.get("action", "start")
     if action == "start":
-        state.autoencoder_engine.start_collection()
+        engine.start_collection()
         return jsonify({"status": "collecting"})
     elif action == "stop":
-        return jsonify({"status": "stopped", "samples": len(state.autoencoder_engine._training_data)})
+        return jsonify({"status": "stopped", "samples": len(engine._training_data)})
     return jsonify({"error": "Invalid action"}), 400
 
 
-def api_autoencoder_info():
-    if not state.autoencoder_engine:
-        return jsonify({"error": "Engine not initialized"}), 503
-    return jsonify(state.autoencoder_engine.get_model_info())
+@require_engine('autoencoder_engine')
+def api_autoencoder_info(engine):
+    return jsonify(engine.get_model_info())
 
 
 # ── Adversarial Detection ───────────────────────────────────────────────────
 
 
-def api_adversarial_detections():
-    if not state.adversarial_detector:
-        return jsonify([])
-    return jsonify(state.adversarial_detector.get_detections())
+@require_engine('adversarial_detector', fallback=[])
+def api_adversarial_detections(engine):
+    return jsonify(engine.get_detections())
 
 
-def api_adversarial_stats():
-    if not state.adversarial_detector:
-        return jsonify({"tracked_devices": 0, "detections": 0})
-    return jsonify(state.adversarial_detector.get_statistics())
+@require_engine('adversarial_detector', fallback={"tracked_devices": 0, "detections": 0})
+def api_adversarial_stats(engine):
+    return jsonify(engine.get_statistics())
 
 
 # ── RSN Deep Comparison ─────────────────────────────────────────────────────
 
 
-def api_rsn_fingerprint(bssid):
+@require_engine('rsn_compare_engine')
+def api_rsn_fingerprint(engine, bssid):
     if not _valid_mac(bssid):
         return jsonify({"error": "Invalid MAC address format"}), 400
-    if not state.rsn_compare_engine:
-        return jsonify({"error": "Engine not initialized"}), 503
-    fp = state.rsn_compare_engine.get_fingerprint(bssid)
+    fp = engine.get_fingerprint(bssid)
     if not fp:
         return jsonify({"error": "No RSN data for this BSSID"}), 404
     return jsonify(fp)
 
 
-def api_rsn_changes(bssid):
+@require_engine('rsn_compare_engine', fallback=[])
+def api_rsn_changes(engine, bssid):
     if not _valid_mac(bssid):
         return jsonify({"error": "Invalid MAC address format"}), 400
-    if not state.rsn_compare_engine:
-        return jsonify([])
-    return jsonify(state.rsn_compare_engine.get_changes(bssid))
+    return jsonify(engine.get_changes(bssid))
 
 
-def api_rsn_all_changes():
-    if not state.rsn_compare_engine:
-        return jsonify({})
-    return jsonify(state.rsn_compare_engine.get_all_changes())
+@require_engine('rsn_compare_engine', fallback={})
+def api_rsn_all_changes(engine):
+    return jsonify(engine.get_all_changes())
 
 
-def api_rsn_stats():
-    if not state.rsn_compare_engine:
-        return jsonify({"tracked_bssids": 0})
-    return jsonify(state.rsn_compare_engine.get_statistics())
+@require_engine('rsn_compare_engine', fallback={"tracked_bssids": 0})
+def api_rsn_stats(engine):
+    return jsonify(engine.get_statistics())
 
 
 # ── Deauth Baseline ─────────────────────────────────────────────────────────
 
 
-def api_deauth_baselines():
-    if not state.deauth_baseline:
-        return jsonify({"tracked_sources": 0, "baselines": {}})
-    return jsonify(state.deauth_baseline.get_statistics())
+@require_engine('deauth_baseline', fallback={"tracked_sources": 0, "baselines": {}})
+def api_deauth_baselines(engine):
+    return jsonify(engine.get_statistics())
 
 
 def api_deauth_stats(mac):
@@ -135,19 +125,17 @@ def api_deauth_top_sources():
 # ── Cross-Protocol ─────────────────────────────────────────────────────────
 
 
-def api_cross_protocol_links():
-    if not state.cross_protocol_engine:
-        return jsonify([])
+@require_engine('cross_protocol_engine', fallback=[])
+def api_cross_protocol_links(engine):
     min_conf = request.args.get('min_confidence', 0.0, type=float)
-    return jsonify(state.cross_protocol_engine.get_links(min_conf))
+    return jsonify(engine.get_links(min_conf))
 
 
-def api_cross_protocol_cluster(mac):
+@require_engine('cross_protocol_engine')
+def api_cross_protocol_cluster(engine, mac):
     if not _valid_mac(mac):
         return jsonify({"error": "Invalid MAC address format"}), 400
-    if not state.cross_protocol_engine:
-        return jsonify({"error": "Engine not available"}), 503
-    result = state.cross_protocol_engine.get_device_cluster(mac)
+    result = engine.get_device_cluster(mac)
     if not result:
         return jsonify({"error": "No cluster found"}), 404
     return jsonify(result)
@@ -156,124 +144,103 @@ def api_cross_protocol_cluster(mac):
 # ── Attack Chains ───────────────────────────────────────────────────────────
 
 
-def api_attack_chains():
-    if not state.attack_chain_engine:
-        return jsonify([])
+@require_engine('attack_chain_engine', fallback=[])
+def api_attack_chains(engine):
     n = request.args.get('n', 20, type=int)
-    return jsonify(state.attack_chain_engine.get_recent_chains(n))
+    return jsonify(engine.get_recent_chains(n))
 
 
-def api_attack_chains_stats():
-    if not state.attack_chain_engine:
-        return jsonify({"templates": 0, "active_chains": 0, "completed_total": 0})
-    return jsonify(state.attack_chain_engine.get_statistics())
+@require_engine('attack_chain_engine', fallback={"templates": 0, "active_chains": 0, "completed_total": 0})
+def api_attack_chains_stats(engine):
+    return jsonify(engine.get_statistics())
 
 
 # ── Probe Intelligence ──────────────────────────────────────────────────────
 
 
-def api_probe_intel_profile(mac):
+@require_engine('probe_intel_engine')
+def api_probe_intel_profile(engine, mac):
     if not _valid_mac(mac):
         return jsonify({"error": "Invalid MAC address format"}), 400
-    if not state.probe_intel_engine:
-        return jsonify({"error": "Engine not available"}), 503
-    profile = state.probe_intel_engine.get_profile(mac)
+    profile = engine.get_profile(mac)
     if not profile:
         return jsonify({"error": "No profile found"}), 404
     return jsonify(profile)
 
 
-def api_probe_intel_clusters():
-    if not state.probe_intel_engine:
-        return jsonify([])
-    return jsonify(state.probe_intel_engine.get_clusters())
+@require_engine('probe_intel_engine', fallback=[])
+def api_probe_intel_clusters(engine):
+    return jsonify(engine.get_clusters())
 
 
-def api_probe_intel_rotations():
-    if not state.probe_intel_engine:
-        return jsonify([])
-    return jsonify(state.probe_intel_engine.get_rotation_links())
+@require_engine('probe_intel_engine', fallback=[])
+def api_probe_intel_rotations(engine):
+    return jsonify(engine.get_rotation_links())
 
 
-def api_probe_intel_network(ssid):
-    if not state.probe_intel_engine:
-        return jsonify({"error": "Engine not available"}), 503
-    return jsonify(state.probe_intel_engine.get_network_intel(ssid))
+@require_engine('probe_intel_engine')
+def api_probe_intel_network(engine, ssid):
+    return jsonify(engine.get_network_intel(ssid))
 
 
 # ── BLE Clustering ──────────────────────────────────────────────────────────
 
 
-def api_ble_clusters():
-    if not state.ble_cluster_engine:
-        return jsonify([])
-    return jsonify(state.ble_cluster_engine.get_clusters())
+@require_engine('ble_cluster_engine', fallback=[])
+def api_ble_clusters(engine):
+    return jsonify(engine.get_clusters())
 
 
-def api_ble_cluster_for_mac(mac):
+@require_engine('ble_cluster_engine')
+def api_ble_cluster_for_mac(engine, mac):
     if not _valid_mac(mac):
         return jsonify({"error": "Invalid MAC address format"}), 400
-    if not state.ble_cluster_engine:
-        return jsonify({"error": "Engine not available"}), 503
-    result = state.ble_cluster_engine.get_cluster_for_mac(mac)
+    result = engine.get_cluster_for_mac(mac)
     if not result:
         return jsonify({"error": "No cluster found"}), 404
     return jsonify(result)
 
 
-def api_ble_cluster_stats():
-    if not state.ble_cluster_engine:
-        return jsonify({"active_fingerprints": 0, "clusters": 0})
-    return jsonify(state.ble_cluster_engine.get_statistics())
+@require_engine('ble_cluster_engine', fallback={"active_fingerprints": 0, "clusters": 0})
+def api_ble_cluster_stats(engine):
+    return jsonify(engine.get_statistics())
 
 
 # ── Channels (MAB) ──────────────────────────────────────────────────────────
 
 
-def api_channel_stats():
-    sched = getattr(state, 'channel_scheduler', None)
-    if not sched:
-        return jsonify({"error": "Channel scheduler not available"}), 503
-    return jsonify(sched.get_stats())
+@require_engine('channel_scheduler')
+def api_channel_stats(engine):
+    return jsonify(engine.get_stats())
 
 
-def api_channel_reset():
-    sched = getattr(state, 'channel_scheduler', None)
-    if not sched:
-        return jsonify({"error": "Channel scheduler not available"}), 503
-    sched.reset()
+@require_engine('channel_scheduler')
+def api_channel_reset(engine):
+    engine.reset()
     return jsonify({"status": "reset"})
 
 
-def api_channel_priority():
-    sched = getattr(state, 'channel_scheduler', None)
-    if not sched:
-        return jsonify({"error": "Channel scheduler not available"}), 503
+@require_engine('channel_scheduler')
+def api_channel_priority(engine):
     n = _clamp_int(request.args.get('n', 10), 1, 100, 10)
-    return jsonify(sched.get_priority_channels(n))
+    return jsonify(engine.get_priority_channels(n))
 
 
 # ── Zones & Geofences ───────────────────────────────────────────────────────
 
 
-def api_zone_summary():
-    ze = getattr(state, 'zone_engine', None)
-    if not ze:
-        return jsonify({"error": "Zone engine not available"}), 503
-    return jsonify(ze.get_zone_summary())
+@require_engine('zone_engine')
+def api_zone_summary(engine):
+    return jsonify(engine.get_zone_summary())
 
 
-def api_geofences_list():
-    ze = getattr(state, 'zone_engine', None)
-    if not ze:
-        return jsonify({"error": "Zone engine not available"}), 503
-    return jsonify(ze.get_geofences())
+@require_engine('zone_engine')
+def api_geofences_list(engine):
+    return jsonify(engine.get_geofences())
 
 
-def api_geofences_add():
-    ze = getattr(state, 'zone_engine', None)
-    if not ze:
-        return jsonify({"error": "Zone engine not available"}), 503
+@require_engine('zone_engine')
+def api_geofences_add(engine):
     data = request.get_json()
     if not data or 'name' not in data or 'zone' not in data or 'policy' not in data:
         return jsonify({"error": "JSON body with name, zone, policy required"}), 400
@@ -285,17 +252,15 @@ def api_geofences_add():
             name=data['name'], zone=zone, policy=data['policy'],
             authorized_identities=set(data.get('authorized_identities', [])),
         )
-        ze.add_geofence(fence)
+        engine.add_geofence(fence)
         return jsonify(fence.to_dict())
     except ValueError:
         return jsonify({"error": "Invalid geofence parameters"}), 400
 
 
-def api_geofences_remove(fence_id):
-    ze = getattr(state, 'zone_engine', None)
-    if not ze:
-        return jsonify({"error": "Zone engine not available"}), 503
-    if ze.remove_geofence(fence_id):
+@require_engine('zone_engine')
+def api_geofences_remove(engine, fence_id):
+    if engine.remove_geofence(fence_id):
         return jsonify({"status": "removed"})
     return jsonify({"error": "Geofence not found"}), 404
 
@@ -303,10 +268,8 @@ def api_geofences_remove(fence_id):
 # ── Hunt Mode ───────────────────────────────────────────────────────────────
 
 
-def api_hunt_start():
-    hm = getattr(state, 'hunt_mode', None)
-    if not hm:
-        return jsonify({"error": "Hunt mode not available"}), 503
+@require_engine('hunt_mode')
+def api_hunt_start(engine):
     data = request.get_json()
     if not data or 'mac' not in data:
         return jsonify({"error": "JSON body with 'mac' required"}), 400
@@ -329,29 +292,25 @@ def api_hunt_start():
         iface = CONFIG.get("wifi_interface", "wlan1mon")
         if _valid_iface(iface):
             lock_channel(iface, target.channel)
-    result = hm.start_hunt(target, enable_audio=bool(data.get('audio', True)))
+    result = engine.start_hunt(target, enable_audio=bool(data.get('audio', True)))
     return jsonify(result)
 
 
-def api_hunt_stop():
-    hm = getattr(state, 'hunt_mode', None)
-    if not hm:
-        return jsonify({"error": "Hunt mode not available"}), 503
-    return jsonify(hm.stop_hunt())
+@require_engine('hunt_mode')
+def api_hunt_stop(engine):
+    return jsonify(engine.stop_hunt())
 
 
-def api_hunt_status():
-    hm = getattr(state, 'hunt_mode', None)
-    if not hm:
-        return jsonify({"error": "Hunt mode not available"}), 503
-    return jsonify(hm.get_telemetry_dict())
+@require_engine('hunt_mode')
+def api_hunt_status(engine):
+    return jsonify(engine.get_telemetry_dict())
 
 
 def api_hunt_bearing_start():
     hm = getattr(state, 'hunt_mode', None)
     if not hm or not hm.active:
         return jsonify({"error": "No active hunt"}), 400
-    data = request.get_json() or {}
+    data = get_json_body()
     return jsonify(hm.start_bearing_scan(data.get('antenna_mode', 'omni')))
 
 
@@ -377,20 +336,16 @@ def api_hunt_bearing_stop():
     return jsonify(hm.stop_bearing_scan())
 
 
-def api_hunt_heatmap():
-    hm = getattr(state, 'hunt_mode', None)
-    if not hm:
-        return jsonify([])
-    return jsonify(hm._heatmap.get_trail())
+@require_engine('hunt_mode', fallback=[])
+def api_hunt_heatmap(engine):
+    return jsonify(engine._heatmap.get_trail())
 
 
 # ── Identity ────────────────────────────────────────────────────────────────
 
 
-def api_identities():
-    engine = getattr(state, 'identity_engine', None)
-    if not engine:
-        return jsonify({"error": "Identity engine not available"}), 503
+@require_engine('identity_engine')
+def api_identities(engine):
     limit = _clamp_int(request.args.get('limit', 50), 1, 200, 50)
     offset = _clamp_int(request.args.get('offset', 0), 0, 100000, 0)
     identities = engine.get_all_identities()
@@ -402,20 +357,16 @@ def api_identities():
     })
 
 
-def api_identity_detail(identity_id):
-    engine = getattr(state, 'identity_engine', None)
-    if not engine:
-        return jsonify({"error": "Identity engine not available"}), 503
+@require_engine('identity_engine')
+def api_identity_detail(engine, identity_id):
     ident = engine.get_identity_by_id(identity_id)
     if not ident:
         return jsonify({"error": "Identity not found"}), 404
     return jsonify(engine.to_dict(ident))
 
 
-def api_identity_authorize(identity_id):
-    engine = getattr(state, 'identity_engine', None)
-    if not engine:
-        return jsonify({"error": "Identity engine not available"}), 503
+@require_engine('identity_engine')
+def api_identity_authorize(engine, identity_id):
     data = request.get_json()
     if not data or 'status' not in data:
         return jsonify({"error": "JSON body with 'status' required"}), 400
@@ -426,10 +377,8 @@ def api_identity_authorize(identity_id):
         return jsonify({"error": "Invalid authorization status"}), 400
 
 
-def api_identity_tag(identity_id):
-    engine = getattr(state, 'identity_engine', None)
-    if not engine:
-        return jsonify({"error": "Identity engine not available"}), 503
+@require_engine('identity_engine')
+def api_identity_tag(engine, identity_id):
     data = request.get_json()
     if not data:
         return jsonify({"error": "JSON body required"}), 400
@@ -440,10 +389,8 @@ def api_identity_tag(identity_id):
     return jsonify({"status": "ok"})
 
 
-def api_identity_merge(identity_id):
-    engine = getattr(state, 'identity_engine', None)
-    if not engine:
-        return jsonify({"error": "Identity engine not available"}), 503
+@require_engine('identity_engine')
+def api_identity_merge(engine, identity_id):
     data = request.get_json()
     if not data or 'target_id' not in data:
         return jsonify({"error": "JSON body with 'target_id' required"}), 400
@@ -456,44 +403,34 @@ def api_identity_merge(identity_id):
 # ── Alert Lifecycle ────────────────────────────────────────────────────────
 
 
-def api_live_alerts():
-    lm = getattr(state, 'alert_lifecycle', None)
-    if not lm:
-        return jsonify({"error": "Alert lifecycle not available"}), 503
-    return jsonify(lm.get_active_alerts())
+@require_engine('alert_lifecycle')
+def api_live_alerts(engine):
+    return jsonify(engine.get_active_alerts())
 
 
-def api_live_alert_detail(alert_id):
-    lm = getattr(state, 'alert_lifecycle', None)
-    if not lm:
-        return jsonify({"error": "Alert lifecycle not available"}), 503
-    alert = lm.get_alert(alert_id)
+@require_engine('alert_lifecycle')
+def api_live_alert_detail(engine, alert_id):
+    alert = engine.get_alert(alert_id)
     if not alert:
         return jsonify({"error": "Alert not found"}), 404
     return jsonify(alert)
 
 
-def api_resolve_alert(alert_id):
-    lm = getattr(state, 'alert_lifecycle', None)
-    if not lm:
-        return jsonify({"error": "Alert lifecycle not available"}), 503
-    data = request.get_json() or {}
-    lm.resolve(alert_id, data.get("resolution", "operator_resolved"))
+@require_engine('alert_lifecycle')
+def api_resolve_alert(engine, alert_id):
+    data = get_json_body()
+    engine.resolve(alert_id, data.get("resolution", "operator_resolved"))
     return jsonify({"status": "resolved"})
 
 
-def api_alerts_for_identity(identity_id):
-    lm = getattr(state, 'alert_lifecycle', None)
-    if not lm:
-        return jsonify({"error": "Alert lifecycle not available"}), 503
-    return jsonify(lm.get_alerts_for_identity(identity_id))
+@require_engine('alert_lifecycle')
+def api_alerts_for_identity(engine, identity_id):
+    return jsonify(engine.get_alerts_for_identity(identity_id))
 
 
-def api_lifecycle_stats():
-    lm = getattr(state, 'alert_lifecycle', None)
-    if not lm:
-        return jsonify({"error": "Alert lifecycle not available"}), 503
-    return jsonify(lm.get_stats())
+@require_engine('alert_lifecycle')
+def api_lifecycle_stats(engine):
+    return jsonify(engine.get_stats())
 
 
 # ── Combined Engine Status ──────────────────────────────────────────────────
@@ -501,22 +438,20 @@ def api_lifecycle_stats():
 
 def api_engines_status():
     engines = {}
-    if state.cross_protocol_engine:
-        engines["cross_protocol"] = state.cross_protocol_engine.get_statistics()
-    if state.attack_chain_engine:
-        engines["attack_chains"] = state.attack_chain_engine.get_statistics()
-    if state.probe_intel_engine:
-        engines["probe_intel"] = state.probe_intel_engine.get_statistics()
-    if state.ble_cluster_engine:
-        engines["ble_cluster"] = state.ble_cluster_engine.get_statistics()
-    if state.autoencoder_engine:
-        engines["autoencoder"] = state.autoencoder_engine.get_statistics()
-    if state.adversarial_detector:
-        engines["adversarial"] = state.adversarial_detector.get_statistics()
-    if state.rsn_compare_engine:
-        engines["rsn_compare"] = state.rsn_compare_engine.get_statistics()
-    if state.deauth_baseline:
-        engines["deauth_baseline"] = state.deauth_baseline.get_statistics()
+    _ENGINE_MAP = [
+        ("cross_protocol", "cross_protocol_engine"),
+        ("attack_chains", "attack_chain_engine"),
+        ("probe_intel", "probe_intel_engine"),
+        ("ble_cluster", "ble_cluster_engine"),
+        ("autoencoder", "autoencoder_engine"),
+        ("adversarial", "adversarial_detector"),
+        ("rsn_compare", "rsn_compare_engine"),
+        ("deauth_baseline", "deauth_baseline"),
+    ]
+    for label, attr in _ENGINE_MAP:
+        eng = getattr(state, attr, None)
+        if eng:
+            engines[label] = eng.get_statistics()
     if state.behavioral_engine:
         engines["behavioral"] = {"status": "running"}
     if state.identity_engine:

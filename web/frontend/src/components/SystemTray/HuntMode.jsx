@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { HuntSetup } from './HuntSetup'
 import { RadarDisplay } from './RadarDisplay'
+import { apiFetch } from '../../hooks/useApi'
 
 const STATE_LABELS = { idle: 'Idle', acquiring: 'Acquiring...', tracking: 'Tracking', converging: 'CONVERGING', lost: 'Signal Lost' }
 const MAC_REGEX = /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/
@@ -47,61 +48,40 @@ export function HuntMode() {
 
   const startHunt = async () => {
     if (!validate()) return
-    try {
-      const res = await fetch('/api/hunt/start', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mac: targetMac.trim().toLowerCase(), channel: parseInt(targetChannel) || 0,
-          device_type: targetType, audio: audioOn, antenna_mode: antennaMode,
-        }),
-      })
-      const data = await res.json()
-      if (data.error) setErrors({ api: data.error })
-    } catch (err) {
-      console.error('[HuntMode] start hunt failed:', err.message)
-      setErrors({ api: 'Failed to start hunt: ' + err.message })
-    }
+    const data = await apiFetch('/api/hunt/start', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mac: targetMac.trim().toLowerCase(), channel: parseInt(targetChannel) || 0,
+        device_type: targetType, audio: audioOn, antenna_mode: antennaMode,
+      }),
+    }, { retries: 1 })
+    if (data?.error) setErrors({ api: data.error })
+    else if (!data) setErrors({ api: 'Failed to start hunt' })
   }
 
   const stopHunt = async () => {
-    try {
-      await fetch('/api/hunt/stop', { method: 'POST' })
-    } catch (err) {
-      console.error('[HuntMode] stop hunt failed:', err.message)
-    }
+    await apiFetch('/api/hunt/stop', { method: 'POST' }, { retries: 1 })
     rssiHistory.current = []
   }
 
   const startBearingScan = async () => {
     setBearingAngle(0)
-    try {
-      await fetch('/api/hunt/bearing/start', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ antenna_mode: antennaMode }),
-      })
-    } catch (err) {
-      console.error('[HuntMode] start bearing scan failed:', err.message)
-    }
+    await apiFetch('/api/hunt/bearing/start', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ antenna_mode: antennaMode }),
+    }, { retries: 1 })
   }
 
   const feedBearingSample = async () => {
-    try {
-      await fetch('/api/hunt/bearing/sample', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ angle: bearingAngle }),
-      })
-    } catch (err) {
-      console.error('[HuntMode] feed bearing sample failed:', err.message)
-    }
-    setBearingAngle((bearingAngle + 15) % 360)
+    const data = await apiFetch('/api/hunt/bearing/sample', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ angle: bearingAngle }),
+    }, { retries: 1 })
+    if (data) setBearingAngle((bearingAngle + 15) % 360)
   }
 
   const stopBearingScan = async () => {
-    try {
-      await fetch('/api/hunt/bearing/stop', { method: 'POST' })
-    } catch (err) {
-      console.error('[HuntMode] stop bearing scan failed:', err.message)
-    }
+    await apiFetch('/api/hunt/bearing/stop', { method: 'POST' }, { retries: 1 })
   }
 
   const setMac = (v) => { setTargetMac(v); setErrors(e => ({ ...e, mac: undefined, api: undefined })) }

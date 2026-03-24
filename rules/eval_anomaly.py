@@ -1,0 +1,221 @@
+"""
+Anomaly and policy detection rules.
+"""
+
+import time
+import logging
+import numpy as np
+from typing import Tuple
+
+from state import state
+from config import CONFIG
+from models import DeviceState
+
+logger = logging.getLogger("aegis6.rules")
+
+
+def _eval_signal_anomaly(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """Detect sudden RSSI variance indicating spoofing or rapid movement."""
+    if not dev or len(dev.signal_history) < 5:
+        return False, ""
+
+    # FIX #2: numpy imported at top level
+    recent = list(dev.signal_history)[-10:]
+    variance = float(np.var(recent))
+
+    if variance > 150:
+        return True, f"Signal variance {variance:.0f} (last 10 readings: {recent[-3:]})"
+    return False, ""
+
+
+def _eval_burst_exfil(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """Detect high-entropy burst traffic suggesting encrypted exfiltration."""
+    if not dev:
+        return False, ""
+
+    now = time.time()
+    if not hasattr(dev, 'burst_bytes'):
+        return False, ""
+
+    recent_bytes = sum(b for t, b in getattr(dev, 'burst_log', []) if now - t < 5)
+    if recent_bytes > CONFIG.get("burst_threshold", 55) * 1000:
+        return True, f"{recent_bytes / 1000:.0f}KB burst in 5s window"
+    return False, ""
+
+
+def _eval_unauthorized_device(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """Flag new devices not in the authorized list."""
+    if not dev:
+        return False, ""
+
+    with state.lock:
+        is_authorized = bssid in state.authorized_devices
+
+    if is_authorized:
+        return False, ""
+
+    age = time.time() - dev.first_seen
+    if age < 60:
+        vendor = ctx.get("vendor", "Unknown")
+        ssid = ctx.get("ssid", "")
+        return True, f"New unauthorized device: {vendor} SSID='{ssid}'"
+    return False, ""
+
+
+def _eval_rapid_channel_hop(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """Detect device rapidly switching channels — potential scanner/attacker."""
+    if not dev or not hasattr(dev, 'channel_history'):
+        return False, ""
+
+    ch_hist = getattr(dev, 'channel_history', [])
+    if len(ch_hist) < 5:
+        return False, ""
+
+    recent = ch_hist[-10:]
+    unique_channels = len(set(ch for _, ch in recent))
+    time_span = recent[-1][0] - recent[0][0] if len(recent) > 1 else 999
+
+    if unique_channels >= 5 and time_span < 10:
+        return True, f"{unique_channels} channels in {time_span:.1f}s"
+    return False, ""
+
+
+def _eval_open_network(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """Policy: flag open (unencrypted) networks."""
+    security = ctx.get("security", "OPEN")
+    if security == "OPEN":
+        ssid = ctx.get("ssid", "")
+        if ssid and ssid != "<hidden>":
+            return True, f"Open network '{ssid}' detected"
+    return False, ""
+
+
+def _eval_wep_network(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """Policy: flag WEP networks (trivially crackable)."""
+    security = ctx.get("security", "OPEN")
+    if "WEP" in security:
+        ssid = ctx.get("ssid", "")
+        return True, f"WEP network '{ssid}' — trivially crackable"
+    return False, ""
+
+
+def _eval_unassociated_data(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """
+    Flag devices that send data frames but never associate to any known AP.
+    Relay nodes in a rogue mesh may operate this way.
+    """
+    with state.lock:
+        if bssid not in state.unassociated_data_devices:
+            return False, ""
+        first_data = state.data_only_devices.get(bssid, 0)
+
+    min_age = CONFIG.get("unassociated_data_min_age", 60)
+    age = time.time() - first_data
+    if age < min_age:
+        return False, ""
+
+    # Require minimum frame count to avoid flagging devices seen only briefly
+    frame_count = getattr(dev, 'frame_count', 0)
+    if frame_count < 10:
+        return False, ""
+
+    vendor = ctx.get("vendor", "Unknown")
+    he = ctx.get("he_capable", False)
+    extra = " (WiFi 6)" if he else ""
+    return True, f"Data-only device{extra}: {vendor}, no AP association after {age:.0f}s ({frame_count} frames)"
+
+
+def _eval_distributed_burst(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """Check if device is part of a distributed burst pattern."""
+    if not state.burst_detector:
+        return False, ""
+
+    result = state.burst_detector.check_device(bssid)
+    if result and result.get('triggered'):
+        total = result.get('total_bytes', 0)
+        devices = result.get('device_count', 0)
+        return True, f"Distributed burst: {total / 1000:.0f}KB across {devices} devices"
+    return False, ""
+
+
+def _eval_covert_channel(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """
+    Phase 3C: Detect covert channels via beacon timing anomalies,
+    SN gap patterns, or Duration/NAV encoding.
+    """
+    from analysis import check_beacon_timing_anomaly, check_sn_gap_pattern
+
+    indicators = []
+
+    # Beacon timing anomaly
+    timing_result = check_beacon_timing_anomaly(bssid)
+    if timing_result:
+        indicators.append(timing_result)
+
+    # Sequence number gap pattern
+    sn_result = check_sn_gap_pattern(bssid)
+    if sn_result:
+        indicators.append(sn_result)
+
+    if indicators:
+        return True, f"Covert channel indicators: {'; '.join(indicators)}"
+    return False, ""
+
+
+def _eval_trigger_anomaly(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """
+    Phase 3B: Detect anomalous trigger frame patterns.
+    Unusual trigger types or very high client counts may indicate rogue AP.
+    """
+    with state.lock:
+        stats = state.trigger_frame_stats.get(bssid, [])
+        if len(stats) < 10:
+            return False, ""
+        recent = [s for s in stats if time.time() - s["timestamp"] < 60]
+
+    if len(recent) < 5:
+        return False, ""
+
+    # Check for unusual trigger types
+    types_seen = set(s["trigger_type"] for s in recent)
+    # BFRP (1) and BSRP (4) are normal. Others at high rate are suspicious.
+    unusual = types_seen - {0, 1, 4}
+    if unusual:
+        return True, (
+            f"Unusual trigger frame types from {bssid}: {unusual} "
+            f"({len(recent)} triggers in 60s)"
+        )
+
+    # Check for inconsistent client counts (sudden changes)
+    counts = [s["user_count"] for s in recent if s["user_count"] > 0]
+    if len(counts) >= 5:
+        cv = float(np.std(counts) / max(np.mean(counts), 1))
+        if cv > 1.0:
+            return True, (
+                f"Trigger frame client count variance on {bssid}: "
+                f"CV={cv:.2f}, counts={counts[-5:]}"
+            )
+
+    return False, ""
+
+
+def _eval_mac_derand_cluster(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """
+    Phase 2: Alert when multiple randomized MACs are clustered to the same
+    physical device, especially if combined with SN continuity evidence.
+    """
+    with state.lock:
+        # Check if this MAC is part of a fingerprint cluster
+        for cluster_id, members in state.mac_clusters.items():
+            if bssid in members and len(members) >= 4:
+                # Also check IE fingerprint linkage
+                linked_fps = 0
+                for fp_hash, macs in state.ie_fingerprint_to_macs.items():
+                    if bssid in macs and len(macs) >= 2:
+                        linked_fps += 1
+                return True, (
+                    f"MAC de-randomization: {len(members)} MACs clustered "
+                    f"to same physical device (cluster={cluster_id[:8]}…, "
+                    f"IE fingerprint links={linked_fps})"
+                )
+    return False, ""

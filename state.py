@@ -322,12 +322,6 @@ class GlobalState:
         # bssid → set of SSIDs responded to in probe responses (karma indicator)
         self.probe_response_tracker: Dict[str, Set[str]] = defaultdict(set)
 
-        # ── Future Upgrade Engines ──────────────────────────────
-        self.autoencoder_engine = None      # AutoencoderEngine instance
-        self.adversarial_detector = None    # AdversarialDetector instance
-        self.rsn_compare_engine = None      # RSNCompareEngine instance
-        self.deauth_baseline = None         # DeauthBaseline instance
-
     # ── Service status helper (thread-safe) ─────────────────────
 
     def set_service_status(self, name: str, status: dict):
@@ -420,8 +414,190 @@ class GlobalState:
                 # FIX #6: Log callback failures instead of silent swallow
                 logger.warning(f"Alert callback error: {e}")
 
+    # ── Thread-safe accessors ────────────────────────────────────
+    # Reduce the need for consumers to acquire state.lock manually.
+
+    def get_device(self, bssid: str) -> Optional['DeviceState']:
+        """Thread-safe single device lookup."""
+        with self.lock:
+            return self.device_history.get(bssid)
+
+    def get_device_snapshot(self) -> Dict[str, 'DeviceState']:
+        """Thread-safe shallow copy of device_history."""
+        with self.lock:
+            return dict(self.device_history)
+
+    def memory_stats(self) -> Dict[str, int]:
+        """Thread-safe summary of all in-memory data structure sizes."""
+        with self.lock:
+            stats = {
+                "device_history": len(self.device_history),
+                "ble_devices": len(self.ble_devices),
+                "probe_tracker": len(self.probe_tracker),
+                "mac_seq_tracker": len(self.mac_seq_tracker),
+                "mac_bssid_map": len(self.mac_bssid_map),
+                "mac_fingerprints": len(self.mac_fingerprints),
+                "suspicion_tracker": len(self.suspicion_tracker),
+                "detection_hits": len(self.detection_hits),
+                "chain_candidates": len(self.chain_candidates),
+                "vendor_cluster_tracker": len(self.vendor_cluster_tracker),
+                "deauth_source_tracker": len(self.deauth_source_tracker),
+                "mac_to_identity": len(self.mac_to_identity),
+            }
+        with self.alert_lock:
+            stats["alert_cooldowns"] = len(self._alert_cooldowns)
+            stats["recent_alerts"] = len(self.recent_alerts)
+        stats["write_queue"] = self.write_queue.qsize()
+        stats["alert_queue"] = self.alert_queue.qsize()
+        return stats
+
+    # ── Pruning methods ──────────────────────────────────────────
+    # Encapsulates memory management within the state object.
+    # Called by database.memory_pruner on a 5-minute interval.
+
+    def prune_core(self, now: float, max_device_age: float = 3600,
+                   max_deauth_age: float = 60, max_probe_clients: int = 500) -> int:
+        """Prune device_history, deauth entries, probe_tracker, p2p_sessions, ble_devices.
+        Must be called under self.lock."""
+        pruned = 0
+
+        # Device history
+        stale = [b for b, d in self.device_history.items()
+                 if now - d.last_seen > max_device_age]
+        for b in stale:
+            del self.device_history[b]
+            pruned += 1
+
+        # Deauth pseudo-entries
+        stale_deauth = [k for k, dev in self.device_history.items()
+                        if k.startswith("deauth_") and now - dev.last_seen > max_deauth_age]
+        for k in stale_deauth:
+            del self.device_history[k]
+            pruned += 1
+
+        # Probe tracker
+        if len(self.probe_tracker) > max_probe_clients:
+            excess = len(self.probe_tracker) - max_probe_clients
+            for key in list(self.probe_tracker.keys())[:excess]:
+                del self.probe_tracker[key]
+            pruned += excess
+
+        # P2P sessions
+        stale_p2p = [k for k, v in self.p2p_sessions.items()
+                     if hasattr(v, 'last_seen') and now - v.last_seen > max_device_age]
+        for k in stale_p2p:
+            del self.p2p_sessions[k]
+            pruned += 1
+
+        # BLE devices
+        stale_ble = [mac for mac, d in self.ble_devices.items()
+                     if now - d.last_seen > max_device_age]
+        for mac in stale_ble:
+            del self.ble_devices[mac]
+            pruned += 1
+
+        return pruned
+
+    def prune_airsnitch(self, now: float, max_age: float = 600,
+                        max_size: int = 1000) -> int:
+        """Prune AirSnitch tracking dicts. Must be called under self.lock."""
+        pruned = 0
+
+        # mac_seq_tracker
+        stale = [mac for mac, t in self.mac_seq_tracker.items()
+                 if now - t.get("last_time", 0) > max_age]
+        for mac in stale:
+            del self.mac_seq_tracker[mac]
+            pruned += 1
+
+        # mac_bssid_map (orphaned entries)
+        stale_bssid = [mac for mac in self.mac_bssid_map
+                       if mac not in self.device_history
+                       and mac not in self.mac_seq_tracker]
+        for mac in stale_bssid[:200]:
+            del self.mac_bssid_map[mac]
+            pruned += 1
+
+        # tods_burst_tracker
+        stale_burst = [mac for mac, dq in self.tods_burst_tracker.items()
+                       if not dq or (now - max(dq) > max_age)]
+        for mac in stale_burst:
+            del self.tods_burst_tracker[mac]
+            pruned += 1
+
+        # broadcast_reflection_tracker
+        stale_bcast = [mac for mac, dq in self.broadcast_reflection_tracker.items()
+                       if not dq or (now - max(t for t, *_ in dq) > max_age)]
+        for mac in stale_bcast:
+            del self.broadcast_reflection_tracker[mac]
+            pruned += 1
+
+        # Capped trackers
+        for tracker in (self.ap_broadcast_rate, self.ap_rssi_baseline,
+                        self.ap_broadcast_baseline):
+            if len(tracker) > max_size:
+                excess = list(tracker.keys())[: len(tracker) - max_size]
+                for k in excess:
+                    del tracker[k]
+                pruned += len(excess)
+
+        # Mesh tracking
+        stale_mesh = [b for b, info in self.mesh_beacons.items()
+                      if now - info.get("last_seen", 0) > max_age]
+        for b in stale_mesh:
+            del self.mesh_beacons[b]
+            pruned += 1
+
+        stale_mesh_act = [m for m in self.mesh_action_sources
+                          if m not in self.device_history]
+        for m in stale_mesh_act[:200]:
+            del self.mesh_action_sources[m]
+            pruned += 1
+
+        return pruned
+
+    def prune_unbounded(self, max_size: int = 10000) -> int:
+        """Prune size-capped dicts by evicting LRU entries.
+        Must be called under self.lock."""
+        pruned = 0
+
+        # Each (tracker, sort_key, keep_count)
+        _CAPS = [
+            (self.suspicion_tracker, lambda x: x[1].get("last_flagged", 0), 5000),
+            (self.detection_hits, lambda x: max(x[1].values()) if x[1] else 0, 5000),
+            (self.vendor_cluster_tracker, lambda x: x[1].get("last_seen", 0), 5000),
+            (self.new_ap_tracker, lambda x: x[1].get("first_seen", 0), 5000),
+            (self.learned_devices, lambda x: x[1].get("first_seen", 0), 5000),
+        ]
+        for tracker, sort_key, keep in _CAPS:
+            if len(tracker) > max_size:
+                evict = sorted(tracker.items(), key=sort_key)[:-keep]
+                for k, _ in evict:
+                    del tracker[k]
+                pruned += len(evict)
+
+        # Smaller dicts — hard-cap to max_size
+        for tracker in (self.clock_skew_cache, self.sn_continuity_candidates,
+                        self.ie_fingerprint_to_macs, self.beacon_hash_baseline,
+                        self.dual_role_tracker, self.esp_vendor_ies):
+            if len(tracker) > max_size:
+                excess = list(tracker.keys())[: len(tracker) - max_size]
+                for k in excess:
+                    del tracker[k]
+                pruned += len(excess)
+
+        return pruned
+
+    def prune_cooldowns(self, now: float, max_age: float = 300) -> int:
+        """Prune expired alert cooldowns. Uses alert_lock (NOT self.lock)."""
+        with self.alert_lock:
+            stale = [k for k, t in self._alert_cooldowns.items()
+                     if now - t > max_age]
+            for k in stale:
+                del self._alert_cooldowns[k]
+            return len(stale)
+
     # ── Debug repr ───────────────────────────────────────────────
-    # FIX #9: Quick status for debugging
 
     def __repr__(self) -> str:
         uptime = int(time.time() - self.start_time)

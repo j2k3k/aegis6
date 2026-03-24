@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { apiFetch } from '../../hooks/useApi'
 
 export function HardwarePanel() {
   const [hw, setHw] = useState(null)
@@ -11,41 +12,36 @@ export function HardwarePanel() {
 
   useEffect(() => {
     const load = async () => {
-      try {
-        const [hwRes, wifiRes, bleRes, gpsRes, antRes, actRes] = await Promise.all([
-          fetch('/api/hardware/status'),
-          fetch('/api/hardware/wifi'),
-          fetch('/api/hardware/ble'),
-          fetch('/api/hardware/gps'),
-          fetch('/api/antenna/profiles'),
-          fetch('/api/antenna/active'),
-        ])
-        setHw(await hwRes.json())
-        setWifiAdapters(await wifiRes.json())
-        setBleIfaces(await bleRes.json())
-        setGps(await gpsRes.json())
-        setAntennaProfiles(await antRes.json())
-        setActiveAntenna(await actRes.json())
-      } catch (err) {
-        console.warn('[HardwarePanel] load hardware status failed:', err.message)
-      }
+      const [hw, wifi, ble, gps, ant, act] = await Promise.all([
+        apiFetch('/api/hardware/status'),
+        apiFetch('/api/hardware/wifi'),
+        apiFetch('/api/hardware/ble'),
+        apiFetch('/api/hardware/gps'),
+        apiFetch('/api/antenna/profiles'),
+        apiFetch('/api/antenna/active'),
+      ])
+      if (hw) setHw(hw)
+      if (wifi) setWifiAdapters(wifi)
+      if (ble) setBleIfaces(ble)
+      if (gps) setGps(gps)
+      if (ant) setAntennaProfiles(ant)
+      if (act) setActiveAntenna(act)
     }
     load()
   }, [])
 
   const action = async (url, body = {}) => {
-    try {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-      const data = await res.json()
+    const data = await apiFetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }, { retries: 1 })
+    if (data) {
       setActionMsg(data.message || data.status || 'Done')
-      setTimeout(() => setActionMsg(''), 3000)
-    } catch (e) {
-      setActionMsg('Error: ' + e.message)
+    } else {
+      setActionMsg('Error: Failed to execute action')
     }
+    setTimeout(() => setActionMsg(''), 3000)
   }
 
   return (

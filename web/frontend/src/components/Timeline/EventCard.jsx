@@ -1,11 +1,11 @@
 import { useState, useCallback } from 'react'
 import { useDeviceStore } from '../../stores/deviceStore'
 import { useEventStore } from '../../stores/eventStore'
-import { showToast } from '../ActionToast'
 import { ContextMenu } from '../ContextMenu'
 import { TYPE_STYLES, formatTime, formatRelativeTime, MacLabel } from './EventCardUtils'
 import { NoteContent } from './NoteContent'
 import { getMenuItems } from './EventCardMenus'
+import { updateNote, deleteNote, restoreNote } from '../../hooks/useNoteActions'
 
 export function EventCard({ event }) {
   const selectDevice = useDeviceStore(s => s.selectDevice)
@@ -41,37 +41,18 @@ export function EventCard({ event }) {
 
   const handleSaveNote = useCallback(async () => {
     if (!editText.trim()) return
-    try {
-      const res = await fetch(`/api/notes/${event.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ note: editText.trim() }),
-      })
-      if (res.ok) {
-        showToast('Note updated')
-        setEditing(false)
-      }
-    } catch { showToast('Failed to update note', 'error') }
+    const ok = await updateNote(event.id, editText)
+    if (ok) setEditing(false)
   }, [event.id, editText])
 
   const handleDeleteNote = useCallback(async () => {
-    try {
-      const res = await fetch(`/api/notes/${event.id}`, { method: 'DELETE' })
-      if (res.ok) {
-        setDeleted(true)
-        showToast('Note deleted — click Undo to restore', 'warning')
-      }
-    } catch { showToast('Failed to delete note', 'error') }
+    const ok = await deleteNote(event.id)
+    if (ok) setDeleted(true)
   }, [event.id])
 
   const handleRestoreNote = useCallback(async () => {
-    try {
-      const res = await fetch(`/api/notes/${event.id}/restore`, { method: 'POST' })
-      if (res.ok) {
-        setDeleted(false)
-        showToast('Note restored')
-      }
-    } catch { showToast('Failed to restore note', 'error') }
+    const ok = await restoreNote(event.id)
+    if (ok) setDeleted(false)
   }, [event.id])
 
 

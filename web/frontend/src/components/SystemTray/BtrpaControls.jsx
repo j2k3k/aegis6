@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { apiFetch } from '../../hooks/useApi'
 
 export function BtrpaControls() {
   const [available, setAvailable] = useState(false)
@@ -12,16 +13,13 @@ export function BtrpaControls() {
 
   useEffect(() => {
     const checkStatus = async () => {
-      try {
-        const res = await fetch('/api/btrpa/status')
-        const data = await res.json()
+      const data = await apiFetch('/api/btrpa/status')
+      if (data) {
         setAvailable(data.available === true)
         if (data.available) {
           loadIrks()
           loadLiveStatus()
         }
-      } catch (err) {
-        console.warn('[BtrpaControls] check status failed:', err.message)
       }
       setLoading(false)
     }
@@ -29,85 +27,64 @@ export function BtrpaControls() {
   }, [])
 
   const loadIrks = async () => {
-    try {
-      const res = await fetch('/api/irk')
-      setIrks(await res.json())
-    } catch (err) {
-      console.warn('[BtrpaControls] load IRKs failed:', err.message)
-    }
+    const data = await apiFetch('/api/irk')
+    if (data) setIrks(data)
   }
 
   const loadLiveStatus = async () => {
-    try {
-      const res = await fetch('/api/btrpa/live/status')
-      const data = await res.json()
+    const data = await apiFetch('/api/btrpa/live/status')
+    if (data) {
       setLiveStatus(data)
       if (data.running) {
-        try {
-          const guiRes = await fetch('/api/btrpa/gui_url')
-          const guiData = await guiRes.json()
-          setGuiUrl(guiData.url)
-        } catch (err) {
-          console.warn('[BtrpaControls] fetch GUI URL failed:', err.message)
-        }
+        const guiData = await apiFetch('/api/btrpa/gui_url')
+        if (guiData) setGuiUrl(guiData.url)
       }
-    } catch (err) {
-      console.warn('[BtrpaControls] load live status failed:', err.message)
     }
   }
 
   const addIrk = async () => {
     if (!newIrk.trim()) return
-    try {
-      await fetch('/api/irk', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ irk: newIrk.trim(), label: newLabel.trim() }),
-      })
+    const data = await apiFetch('/api/irk', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ irk: newIrk.trim(), label: newLabel.trim() }),
+    }, { retries: 1 })
+    if (data) {
       setNewIrk('')
       setNewLabel('')
       loadIrks()
-    } catch (err) {
-      console.error('[BtrpaControls] add IRK failed:', err.message)
     }
   }
 
   const removeIrk = async (irk) => {
-    try {
-      await fetch('/api/irk', {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ irk }),
-      })
-      loadIrks()
-    } catch (err) {
-      console.error('[BtrpaControls] remove IRK failed:', err.message)
-    }
+    const data = await apiFetch('/api/irk', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ irk }),
+    }, { retries: 1 })
+    if (data) loadIrks()
   }
 
   const startLive = async () => {
     setMsg('Starting...')
-    try {
-      const res = await fetch('/api/btrpa/live/start', { method: 'POST' })
-      const data = await res.json()
+    const data = await apiFetch('/api/btrpa/live/start', { method: 'POST' }, { retries: 1 })
+    if (data) {
       setMsg(data.status || 'Started')
       loadLiveStatus()
-    } catch (err) {
-      console.error('[BtrpaControls] start live failed:', err.message)
-      setMsg('Error: ' + err.message)
+    } else {
+      setMsg('Error: Failed to start')
     }
     setTimeout(() => setMsg(''), 3000)
   }
 
   const stopLive = async () => {
-    try {
-      await fetch('/api/btrpa/live/stop', { method: 'POST' })
+    const data = await apiFetch('/api/btrpa/live/stop', { method: 'POST' }, { retries: 1 })
+    if (data) {
       setMsg('Stopped')
       setGuiUrl(null)
       loadLiveStatus()
-    } catch (err) {
-      console.error('[BtrpaControls] stop live failed:', err.message)
-      setMsg('Error: ' + err.message)
+    } else {
+      setMsg('Error: Failed to stop')
     }
     setTimeout(() => setMsg(''), 3000)
   }

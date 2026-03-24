@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { apiFetch } from '../../hooks/useApi'
 
 export function OuiPanel() {
   const [ouiStatus, setOuiStatus] = useState(null)
@@ -12,36 +13,30 @@ export function OuiPanel() {
   }, [])
 
   const loadStatus = async () => {
-    try {
-      const res = await fetch('/api/system/oui/status')
-      setOuiStatus(await res.json())
-    } catch (err) {
-      console.warn('[OuiPanel] status load error: ' + err.message)
-    }
+    const data = await apiFetch('/api/system/oui/status')
+    if (data) setOuiStatus(data)
   }
 
   const downloadOui = async () => {
     setMsg('Downloading...')
-    try {
-      const res = await fetch('/api/system/oui/download', { method: 'POST' })
-      const data = await res.json()
+    const data = await apiFetch('/api/system/oui/download', { method: 'POST' }, { retries: 1 })
+    if (data) {
       setMsg(data.message || 'Done')
       loadStatus()
-    } catch (e) {
-      setMsg('Error: ' + e.message)
+    } else {
+      setMsg('Error: Failed to download')
     }
     setTimeout(() => setMsg(''), 5000)
   }
 
   const reloadOui = async () => {
     setMsg('Reloading...')
-    try {
-      const res = await fetch('/api/system/oui/reload', { method: 'POST' })
-      const data = await res.json()
+    const data = await apiFetch('/api/system/oui/reload', { method: 'POST' }, { retries: 1 })
+    if (data) {
       setMsg(data.message || 'Done')
       loadStatus()
-    } catch (e) {
-      setMsg('Error: ' + e.message)
+    } else {
+      setMsg('Error: Failed to reload')
     }
     setTimeout(() => setMsg(''), 3000)
   }
@@ -51,12 +46,8 @@ export function OuiPanel() {
     if (debounceRef.current) clearTimeout(debounceRef.current)
     debounceRef.current = setTimeout(async () => {
       if (q.trim().length < 2) { setSearchResults([]); return }
-      try {
-        const res = await fetch(`/api/oui/search?q=${encodeURIComponent(q)}`)
-        setSearchResults(await res.json())
-      } catch (err) {
-        console.warn('[OuiPanel] search error: ' + err.message)
-      }
+      const data = await apiFetch(`/api/oui/search?q=${encodeURIComponent(q)}`)
+      if (data) setSearchResults(data)
     }, 300)
   }
 

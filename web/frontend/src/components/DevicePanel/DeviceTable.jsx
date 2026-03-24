@@ -9,9 +9,9 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import { useDeviceStore } from '../../stores/deviceStore'
 import { useEventStore } from '../../stores/eventStore'
 import { ContextMenu } from '../ContextMenu'
-import { showToast } from '../ActionToast'
 import { ROW_HEIGHT, formatAge, riskColor, SignalBars } from './DeviceTableUtils'
 import { getContextMenuItems } from './DeviceTableContextMenu'
+import { useDeviceRowClick, muteOui, copyMac } from '../../hooks/useDeviceActions'
 
 export function DeviceTable() {
   const getUnifiedDevices = useDeviceStore(s => s.getUnifiedDevices)
@@ -37,15 +37,7 @@ export function DeviceTable() {
     [getUnifiedDevices, wifiDevices, bleDevices, riskScores, searchQuery, activeFilters, authorizedBssids, mutedSsids]
   )
 
-  const handleRowClick = useCallback((bssid) => {
-    if (selectedBssid === bssid) {
-      selectDevice(null)
-      setSelectedMacFilter(null)
-    } else {
-      selectDevice(bssid)
-      setSelectedMacFilter(bssid)
-    }
-  }, [selectedBssid, selectDevice, setSelectedMacFilter])
+  const handleRowClick = useDeviceRowClick()
 
   const handleContextMenu = useCallback((e, device) => {
     e.preventDefault()
@@ -53,25 +45,9 @@ export function DeviceTable() {
     setCtxMenu({ x: e.clientX, y: e.clientY, device })
   }, [])
 
-  const copyMac = useCallback((e, mac) => {
-    e.stopPropagation()
-    navigator.clipboard?.writeText(mac)
-    showToast('MAC copied')
-  }, [])
+  const handleCopyMac = useCallback((e, mac) => copyMac(mac, e), [])
 
-  const handleMuteOui = useCallback(async (bssid) => {
-    try {
-      const prefix = bssid.replace(/[:-]/g, '').substring(0, 6)
-      const res = await fetch('/api/oui/mute', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prefix }),
-      })
-      if (res.ok) showToast('OUI muted')
-    } catch (err) {
-      showToast('Failed to mute OUI', 'error')
-    }
-  }, [])
+  const handleMuteOui = useCallback((bssid) => muteOui(bssid), [])
 
   const getContextMenuItemsWrapper = useCallback((device) => {
     return getContextMenuItems({
@@ -110,7 +86,7 @@ export function DeviceTable() {
       size: 160,
       cell: ({ getValue }) => (
         <span className="font-mono text-[11px] cursor-pointer hover:underline whitespace-nowrap"
-              onClick={(e) => copyMac(e, getValue())}
+              onClick={(e) => handleCopyMac(e, getValue())}
               title="Click to copy">
           {getValue()}
         </span>
@@ -196,7 +172,7 @@ export function DeviceTable() {
         )
       },
     },
-  ], [copyMac])
+  ], [handleCopyMac])
 
   const table = useReactTable({
     data,

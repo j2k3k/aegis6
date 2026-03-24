@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { apiFetch } from '../../hooks/useApi'
 
 export function SettingsPanel() {
   const [msg, setMsg] = useState('')
@@ -7,28 +8,25 @@ export function SettingsPanel() {
   const flash = (text) => { setMsg(text); setTimeout(() => setMsg(''), 3000) }
 
   const toggleCountermeasures = async () => {
-    try {
-      const res = await fetch('/api/countermeasures/toggle', { method: 'POST' })
-      const data = await res.json()
+    const data = await apiFetch('/api/countermeasures/toggle', { method: 'POST' }, { retries: 1 })
+    if (data) {
       flash(`Countermeasures: ${data.active ? 'ACTIVE' : 'INACTIVE'}`)
-    } catch (err) {
-      console.error('[SettingsPanel] toggle countermeasures failed:', err.message)
-      flash('Error: ' + err.message)
+    } else {
+      flash('Error: Failed to toggle countermeasures')
     }
   }
 
   const generateReport = async () => {
     flash('Generating report...')
-    try {
-      const res = await fetch('/api/reports/generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: reportTitle || undefined }),
-      })
-      const data = await res.json()
+    const data = await apiFetch('/api/reports/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: reportTitle || undefined }),
+    }, { retries: 1 })
+    if (data) {
       flash(data.path ? `Report saved: ${data.path}` : data.error || 'Done')
-    } catch (e) {
-      flash('Error: ' + e.message)
+    } else {
+      flash('Error: Failed to generate report')
     }
   }
 
@@ -92,12 +90,11 @@ export function SettingsPanel() {
       <div>
         <div className="text-[10px] font-bold uppercase mb-1" style={{ color: 'var(--aegis-muted)' }}>Maintenance</div>
         <button onClick={async () => {
-                  try {
-                    await fetch('/api/cleanup', { method: 'POST' })
+                  const data = await apiFetch('/api/cleanup', { method: 'POST' }, { retries: 1 })
+                  if (data) {
                     flash('Cleanup queued')
-                  } catch (err) {
-                    console.error('[SettingsPanel] cleanup failed:', err.message)
-                    flash('Error: ' + err.message)
+                  } else {
+                    flash('Error: Failed to queue cleanup')
                   }
                 }}
                 className="px-2 py-0.5 rounded border text-[10px] font-medium"

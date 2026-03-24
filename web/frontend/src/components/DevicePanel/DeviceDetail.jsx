@@ -4,13 +4,13 @@
  * Sub-components: SignalCharts, DetailWidgets
  */
 import { useDeviceStore } from '../../stores/deviceStore'
-import { showToast } from '../ActionToast'
 import { useState } from 'react'
 import { SignalSparkline, JitterSparkline } from './SignalCharts'
 import {
   BanditBadge, DeauthStats, CrossProtocolLinks,
   RiskBreakdown, Indicator, ActionButton,
 } from './DetailWidgets'
+import { muteOui, setDeviceName, copyMac } from '../../hooks/useDeviceActions'
 
 export function DeviceDetail() {
   const selectedBssid = useDeviceStore(s => s.selectedBssid)
@@ -43,35 +43,13 @@ export function DeviceDetail() {
   const xproto = detail.cross_protocol
 
   const handleSetName = async () => {
-    try {
-      await fetch('/api/device_names', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mac: selectedBssid, name: nameInput }),
-      })
-      setShowNameInput(false)
-      setNameInput('')
-    } catch {
-      showToast('Failed to set device name', 'error')
-    }
+    const ok = await setDeviceName(selectedBssid, nameInput)
+    if (ok) { setShowNameInput(false); setNameInput('') }
   }
 
-  const handleMuteOui = async () => {
-    try {
-      const prefix = selectedBssid.replace(/[:-]/g, '').substring(0, 6)
-      await fetch('/api/oui/mute', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prefix }),
-      })
-    } catch {
-      showToast('Failed to mute OUI', 'error')
-    }
-  }
+  const handleMuteOui = () => muteOui(selectedBssid)
 
-  const copyMac = () => {
-    navigator.clipboard?.writeText(selectedBssid)
-  }
+  const handleCopyMac = () => copyMac(selectedBssid)
 
   return (
     <div className="px-3 py-3 text-xs" style={{ background: 'var(--aegis-bg3)' }}>
@@ -235,7 +213,7 @@ export function DeviceDetail() {
           ) : (
             <ActionButton label="Set Name" onClick={() => setShowNameInput(true)} />
           )}
-          <ActionButton label="Copy MAC" onClick={copyMac} />
+          <ActionButton label="Copy MAC" onClick={handleCopyMac} />
         </div>
       </div>
     </div>

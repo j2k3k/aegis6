@@ -175,44 +175,24 @@ def init_db():
     except Exception as e:
         logger.error(f"Failed to migrate mission_logs to mission_notes: {e}")
 
-    # ── Migrate ble_devices: add distance_m if missing ──────────
-    try:
-        cols = [r[0] for r in con.execute(
-            "SELECT column_name FROM information_schema.columns "
-            "WHERE table_name = 'ble_devices'"
-        ).fetchall()]
-        if cols and "distance_m" not in cols:
-            con.execute("ALTER TABLE ble_devices ADD COLUMN distance_m FLOAT DEFAULT 0.0")
-            logger.info("Migrated ble_devices: added distance_m column")
-    except Exception as e:
-        logger.debug(f"BLE schema migration check: {e}")
-
-    # ── Migrate mission_notes: add tag if missing ──────────────
-    try:
-        cols = [r[0] for r in con.execute(
-            "SELECT column_name FROM information_schema.columns "
-            "WHERE table_name = 'mission_notes'"
-        ).fetchall()]
-        if cols and "tag" not in cols:
-            con.execute("ALTER TABLE mission_notes ADD COLUMN tag VARCHAR DEFAULT ''")
-            logger.info("Migrated mission_notes: added tag column")
-    except Exception as e:
-        logger.debug(f"Notes tag migration check: {e}")
-
-    # ── Migrate signals: add mfp_capable + is_randomized_mac if missing
-    try:
-        cols = [r[0] for r in con.execute(
-            "SELECT column_name FROM information_schema.columns "
-            "WHERE table_name = 'signals'"
-        ).fetchall()]
-        if cols and "mfp_capable" not in cols:
-            con.execute("ALTER TABLE signals ADD COLUMN mfp_capable BOOLEAN DEFAULT false")
-            logger.info("Migrated signals: added mfp_capable column")
-        if cols and "is_randomized_mac" not in cols:
-            con.execute("ALTER TABLE signals ADD COLUMN is_randomized_mac BOOLEAN DEFAULT false")
-            logger.info("Migrated signals: added is_randomized_mac column")
-    except Exception as e:
-        logger.debug(f"Signals schema migration check: {e}")
+    # ── Schema migrations (add missing columns) ─────────────────
+    _MIGRATIONS = [
+        ("ble_devices", "distance_m", "FLOAT DEFAULT 0.0"),
+        ("mission_notes", "tag", "VARCHAR DEFAULT ''"),
+        ("signals", "mfp_capable", "BOOLEAN DEFAULT false"),
+        ("signals", "is_randomized_mac", "BOOLEAN DEFAULT false"),
+    ]
+    for table, column, col_type in _MIGRATIONS:
+        try:
+            cols = [r[0] for r in con.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_name = ?", [table]
+            ).fetchall()]
+            if cols and column not in cols:
+                con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_type}")
+                logger.info(f"Migrated {table}: added {column} column")
+        except Exception as e:
+            logger.debug(f"Migration check {table}.{column}: {e}")
 
     # Load authorized devices into in-memory set
     rows = con.execute("SELECT bssid FROM authorized_devices").fetchall()
@@ -414,12 +394,14 @@ def db_batch_writer():
     try:
         if signals_batch:
             con.executemany(
-                "INSERT INTO signals VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO signals VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 [(
                     datetime.fromtimestamp(s.timestamp), s.bssid, s.ssid, s.vendor,
                     s.signal_dbm, s.dist_ft, s.jitter_ms, s.entropy, s.anomaly_type,
                     s.lat, s.lon, s.channel, s.frequency, s.frame_type,
-                    s.he_capable, s.security, s.device_type
+                    s.he_capable, s.security, s.device_type,
+                    getattr(s, 'mfp_capable', False),
+                    getattr(s, 'is_randomized_mac', False),
                 ) for s in signals_batch]
             )
         if alerts_batch:
@@ -438,17 +420,8 @@ def db_batch_writer():
 
 
 # ── Action handlers (extracted from db_batch_writer) ─────────────────
-
-def _handle_signal(con, data):
-    """Batch handler appends to signals_batch (handled separately)."""
-    # This is a no-op here; signals are batched outside the handler
-    pass
-
-
-def _handle_alert(con, data):
-    """Batch handler appends to alerts_batch (handled separately)."""
-    # This is a no-op here; alerts are batched outside the handler
-    pass
+# NOTE: "signal" and "alert" are handled directly in the batch loop
+# (lines 357-360) and never reach the dispatch table.
 
 
 def _handle_mission(con, data):
@@ -615,16 +588,13 @@ def _handle_identity_delete(con, data):
 
 def _handle_retention_prune(con, data):
     """Prune old signal and alert records based on retention policy."""
-    hours = data.get("retention_hours", 24)
+    hours = max(1, int(data.get("retention_hours", 24)))
+    cutoff = f"CURRENT_TIMESTAMP - INTERVAL '{hours} hours'"
     try:
-        con.execute(
-            "DELETE FROM signals WHERE timestamp < "
-            f"CURRENT_TIMESTAMP - INTERVAL '{int(hours)} hours'"
-        )
-        con.execute(
-            "DELETE FROM alerts WHERE timestamp < "
-            f"CURRENT_TIMESTAMP - INTERVAL '{int(hours)} hours'"
-        )
+        con.execute(f"DELETE FROM signals WHERE timestamp < {cutoff}")
+        con.execute(f"DELETE FROM alerts WHERE timestamp < {cutoff}")
+        con.execute(f"DELETE FROM ble_devices WHERE timestamp < {cutoff}")
+        con.execute(f"DELETE FROM gps_track WHERE timestamp < {cutoff}")
         logger.debug(f"DB retention: pruned records older than {hours}h")
     except Exception as e:
         logger.debug(f"DB retention error: {e}")
@@ -653,6 +623,17 @@ def _do_authorize(con, data: dict):
         logger.error(f"Authorize failed for {bssid}: {e}")
 
 
+def _do_unauthorize(con, data: dict):
+    """Remove a device from the authorized list."""
+    bssid = data["bssid"]
+    try:
+        con.execute("DELETE FROM authorized_devices WHERE bssid = ?", [bssid])
+        state.authorized_devices.discard(bssid)
+        logger.info(f"Unauthorized device: {bssid}")
+    except Exception as e:
+        logger.error(f"Unauthorize failed for {bssid}: {e}")
+
+
 def _do_cleanup(con, data=None):
     """Delete data older than 24 hours (except mission_notes which use soft-delete)."""
     try:
@@ -678,9 +659,8 @@ def _do_cleanup(con, data=None):
 
 # ── Action handler dispatch dictionary ────────────────────────────────
 ACTION_HANDLERS = {
-    "signal": _handle_signal,
-    "alert": _handle_alert,
     "authorize": _do_authorize,
+    "unauthorize": _do_unauthorize,
     "mission": _handle_mission,
     "countermeasure": _handle_countermeasure,
     "cleanup": _do_cleanup,
@@ -701,270 +681,20 @@ ACTION_HANDLERS = {
 
 
 # ── Memory Pruning ────────────────────────────────────────────────
-
-def _prune_core_state(now, max_device_age, max_deauth_age, max_probe_clients):
-    """
-    Prunes device_history, deauth entries, probe_tracker, p2p_sessions, ble_devices.
-    All operations run inside state.lock.
-    Returns count of pruned entries.
-    """
-    pruned = 0
-
-    # ── Prune device_history ──────────────────────────
-    stale = [
-        b for b, d in state.device_history.items()
-        if now - d.last_seen > max_device_age
-    ]
-    for b in stale:
-        del state.device_history[b]
-        pruned += 1
-
-    # ── Prune deauth entries from device_history ────
-    # check_deauth_flood() stores entries as "deauth_{bssid}"
-    stale_deauth = [
-        k for k, dev in state.device_history.items()
-        if k.startswith("deauth_") and now - dev.last_seen > max_deauth_age
-    ]
-    for k in stale_deauth:
-        del state.device_history[k]
-        pruned += 1
-
-    # ── Prune probe_tracker ──────────────────────────
-    if len(state.probe_tracker) > max_probe_clients:
-        excess = len(state.probe_tracker) - max_probe_clients
-        for key in list(state.probe_tracker.keys())[:excess]:
-            del state.probe_tracker[key]
-        pruned += excess
-
-    # ── Prune p2p_sessions ───────────────────────────
-    stale_p2p = [
-        k for k, v in state.p2p_sessions.items()
-        if hasattr(v, 'last_seen') and now - v.last_seen > max_device_age
-    ]
-    for k in stale_p2p:
-        del state.p2p_sessions[k]
-        pruned += 1
-
-    # ── Prune BLE devices ────────────────────────────
-    stale_ble = [
-        mac for mac, d in state.ble_devices.items()
-        if now - d.last_seen > max_device_age
-    ]
-    for mac in stale_ble:
-        del state.ble_devices[mac]
-        pruned += 1
-
-    return pruned
-
-
-def _prune_airsnitch_trackers(now, max_tracker_age, max_tracker_size):
-    """
-    Prunes mac_seq_tracker, mac_bssid_map, tods_burst_tracker,
-    broadcast_reflection_tracker, ap_broadcast_rate/rssi_baseline/broadcast_baseline,
-    mesh_beacons, mesh_action_sources.
-    All operations run inside state.lock.
-    Returns count of pruned entries.
-    """
-    pruned = 0
-
-    # mac_seq_tracker: prune stale entries
-    stale_seq = [
-        mac for mac, t in state.mac_seq_tracker.items()
-        if now - t.get("last_time", 0) > max_tracker_age
-    ]
-    for mac in stale_seq:
-        del state.mac_seq_tracker[mac]
-        pruned += 1
-
-    # mac_bssid_map: prune MACs no longer in device_history
-    stale_bssid_map = [
-        mac for mac in state.mac_bssid_map
-        if mac not in state.device_history
-        and mac not in state.mac_seq_tracker
-    ]
-    for mac in stale_bssid_map[:200]:
-        del state.mac_bssid_map[mac]
-        pruned += 1
-
-    # tods_burst_tracker: prune old entries
-    stale_burst = [
-        mac for mac, dq in state.tods_burst_tracker.items()
-        if not dq or (now - max(dq) > max_tracker_age)
-    ]
-    for mac in stale_burst:
-        del state.tods_burst_tracker[mac]
-        pruned += 1
-
-    # broadcast_reflection_tracker: prune old entries
-    stale_bcast = [
-        mac for mac, dq in state.broadcast_reflection_tracker.items()
-        if not dq or (now - max(dq) > max_tracker_age)
-    ]
-    for mac in stale_bcast:
-        del state.broadcast_reflection_tracker[mac]
-        pruned += 1
-
-    # ap_broadcast_rate / ap_rssi_baseline / ap_broadcast_baseline:
-    # prune APs no longer tracked
-    for tracker_dict in (state.ap_broadcast_rate,
-                         state.ap_rssi_baseline,
-                         state.ap_broadcast_baseline):
-        stale_ap = [
-            b for b in tracker_dict
-            if b not in state.device_history
-        ]
-        for b in stale_ap:
-            del tracker_dict[b]
-            pruned += 1
-
-    # mesh_beacons / mesh_action_sources: cap size
-    if len(state.mesh_beacons) > max_tracker_size:
-        excess = list(state.mesh_beacons.keys())[
-            :len(state.mesh_beacons) - max_tracker_size
-        ]
-        for k in excess:
-            del state.mesh_beacons[k]
-            pruned += 1
-
-    if len(state.mesh_action_sources) > max_tracker_size:
-        excess = list(state.mesh_action_sources.keys())[
-            :len(state.mesh_action_sources) - max_tracker_size
-        ]
-        for k in excess:
-            del state.mesh_action_sources[k]
-            pruned += 1
-
-    return pruned
-
-
-def _prune_unbounded_dicts(max_tracking_size):
-    """
-    Prunes suspicion_tracker, detection_hits, vendor_cluster_tracker,
-    new_ap_tracker, learned_devices, clock_skew_cache,
-    sn_continuity_candidates, ie_fingerprint_to_macs, beacon_hash_baseline.
-    All operations run inside state.lock.
-    Returns count of pruned entries.
-    """
-    pruned = 0
-
-    # suspicion_tracker: track suspicious devices
-    if len(state.suspicion_tracker) > max_tracking_size:
-        sorted_entries = sorted(
-            state.suspicion_tracker.items(),
-            key=lambda x: x[1].get("last_flagged", 0)
-        )
-        excess = sorted_entries[:-5000]
-        for k, _ in excess:
-            del state.suspicion_tracker[k]
-            pruned += 1
-
-    # detection_hits: per-MAC detection type tracking
-    if len(state.detection_hits) > max_tracking_size:
-        sorted_entries = sorted(
-            state.detection_hits.items(),
-            key=lambda x: max(x[1].values()) if x[1] else 0
-        )
-        excess = sorted_entries[:-5000]
-        for k, _ in excess:
-            del state.detection_hits[k]
-            pruned += 1
-
-    # vendor_cluster_tracker: rogue vendor clustering
-    if len(state.vendor_cluster_tracker) > max_tracking_size:
-        sorted_entries = sorted(
-            state.vendor_cluster_tracker.items(),
-            key=lambda x: x[1].get("last_seen", 0)
-        )
-        excess = sorted_entries[:-5000]
-        for k, _ in excess:
-            del state.vendor_cluster_tracker[k]
-            pruned += 1
-
-    # new_ap_tracker: newly discovered APs
-    if len(state.new_ap_tracker) > max_tracking_size:
-        sorted_entries = sorted(
-            state.new_ap_tracker.items(),
-            key=lambda x: x[1].get("first_seen", 0)
-        )
-        excess = sorted_entries[:-5000]
-        for k, _ in excess:
-            del state.new_ap_tracker[k]
-            pruned += 1
-
-    # learned_devices: baseline learning profiles
-    if len(state.learned_devices) > max_tracking_size:
-        sorted_entries = sorted(
-            state.learned_devices.items(),
-            key=lambda x: x[1].get("last_seen", 0) if isinstance(x[1], dict) else 0
-        )
-        excess = sorted_entries[:-5000]
-        for k, _ in excess:
-            del state.learned_devices[k]
-            pruned += 1
-
-    # clock_skew_cache: WiFi 6 clock skew fingerprints
-    if len(state.clock_skew_cache) > max_tracking_size:
-        sorted_entries = sorted(
-            state.clock_skew_cache.items(),
-            key=lambda x: x[1].get("sample_count", 0) if isinstance(x[1], dict) else 0
-        )
-        excess = sorted_entries[:-5000]
-        for k, _ in excess:
-            del state.clock_skew_cache[k]
-            pruned += 1
-
-    # sn_continuity_candidates: MAC de-randomization tracking
-    if len(state.sn_continuity_candidates) > max_tracking_size:
-        sorted_entries = sorted(
-            state.sn_continuity_candidates.items(),
-            key=lambda x: x[1].get("last_time", 0) if isinstance(x[1], dict) else 0
-        )
-        excess = sorted_entries[:-5000]
-        for k, _ in excess:
-            del state.sn_continuity_candidates[k]
-            pruned += 1
-
-    # ie_fingerprint_to_macs: IE fingerprint clustering
-    if len(state.ie_fingerprint_to_macs) > max_tracking_size:
-        # Keep entries with the most MACs
-        sorted_entries = sorted(
-            state.ie_fingerprint_to_macs.items(),
-            key=lambda x: len(x[1])
-        )
-        excess = sorted_entries[:-5000]
-        for k, _ in excess:
-            del state.ie_fingerprint_to_macs[k]
-            pruned += 1
-
-    # beacon_hash_baseline: beacon IE hashes
-    if len(state.beacon_hash_baseline) > max_tracking_size:
-        # Keep first 5000 entries (oldest)
-        excess = list(state.beacon_hash_baseline.keys())[5000:]
-        for k in excess:
-            del state.beacon_hash_baseline[k]
-            pruned += 1
-
-    return pruned
+# Core prune logic lives in state.GlobalState.prune_*() methods.
+# This module only handles the loop + external (non-state) pruning.
 
 
 def _prune_external(now):
     """
-    Prunes alert cooldowns, rule._last_fired, burst_detector, DB retention,
+    Prunes rule._last_fired, burst_detector, DB retention,
     and wifi_handler throttle cache.
     Returns count of pruned entries.
     """
     pruned = 0
 
-    # ── Prune alert cooldowns (outside state.lock) ────────────
-    MAX_COOLDOWN_AGE = 300  # 5 minutes
-    with state.alert_lock:
-        stale_cooldowns = [
-            k for k, t in state._alert_cooldowns.items()
-            if now - t > MAX_COOLDOWN_AGE
-        ]
-        for k in stale_cooldowns:
-            del state._alert_cooldowns[k]
-        pruned += len(stale_cooldowns)
+    # Alert cooldowns — delegated to state
+    pruned += state.prune_cooldowns(now)
 
     # Prune Rule._last_fired dicts (outside state.lock — rules have own locks)
     try:
@@ -1015,14 +745,11 @@ def memory_pruner():
     """
     Background thread that periodically prunes in-memory data structures
     to prevent unbounded growth during long missions.
+
+    Core pruning is delegated to state.prune_*() methods.
+    External pruning (rules, burst detector, DB retention) stays here.
     """
     PRUNE_INTERVAL = 300
-    MAX_DEVICE_AGE = 3600
-    MAX_DEAUTH_AGE = 60
-    MAX_PROBE_CLIENTS = 500
-    MAX_TRACKER_SIZE = 1000
-    MAX_TRACKER_AGE = 600
-    MAX_TRACKING_SIZE = 10000
 
     while not state.shutdown.is_set():
         try:
@@ -1032,9 +759,9 @@ def memory_pruner():
             now = time.time()
             pruned = 0
             with state.lock:
-                pruned += _prune_core_state(now, MAX_DEVICE_AGE, MAX_DEAUTH_AGE, MAX_PROBE_CLIENTS)
-                pruned += _prune_airsnitch_trackers(now, MAX_TRACKER_AGE, MAX_TRACKER_SIZE)
-                pruned += _prune_unbounded_dicts(MAX_TRACKING_SIZE)
+                pruned += state.prune_core(now)
+                pruned += state.prune_airsnitch(now)
+                pruned += state.prune_unbounded()
             pruned += _prune_external(now)
             if pruned:
                 logger.debug(f"Memory pruner: removed {pruned} stale entries")
@@ -1046,6 +773,15 @@ def memory_pruner():
 #  Engine Persistence — save/restore trained models & baselines
 # ═══════════════════════════════════════════════════════════════════
 
+def _get_persist_connection():
+    """Get a dedicated connection for persistence writes.
+
+    These run on shutdown or periodic save — NOT through the batch writer.
+    Uses a separate connection so we don't dirty the read pool.
+    """
+    return duckdb.connect(CONFIG["db_path"])
+
+
 def save_autoencoder_weights():
     """Persist autoencoder model weights to database."""
     import json
@@ -1054,7 +790,7 @@ def save_autoencoder_weights():
         return
     try:
         weights_json = json.dumps(engine._model.get_weights_dict())
-        con = get_read_connection()
+        con = _get_persist_connection()
         con.execute("""
             INSERT INTO autoencoder_state (id, weights, trained, threshold, train_samples, updated_at)
             VALUES (1, ?, true, ?, ?, now())
@@ -1096,7 +832,7 @@ def save_rsn_baselines():
     if not engine:
         return
     try:
-        con = get_read_connection()
+        con = _get_persist_connection()
         with engine._lock:
             for bssid, fp in engine._baseline.items():
                 con.execute("""
@@ -1155,7 +891,7 @@ def save_deauth_baselines():
     if not engine:
         return
     try:
-        con = get_read_connection()
+        con = _get_persist_connection()
         with engine._lock:
             for source, baseline in engine._baselines.items():
                 con.execute("""
@@ -1203,7 +939,7 @@ def save_adversarial_detection(detection: dict):
     """Persist a single adversarial detection to database."""
     import json
     try:
-        con = get_read_connection()
+        con = _get_persist_connection()
         con.execute("""
             INSERT INTO adversarial_detections (timestamp, mac, score, indicators, details)
             VALUES (?, ?, ?, ?, ?)

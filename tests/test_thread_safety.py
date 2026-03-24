@@ -136,21 +136,6 @@ class TestGracefulShutdown(unittest.TestCase):
     def tearDown(self):
         state.shutdown.clear()
 
-    def test_webhook_delivery_stops(self):
-        from webhook import WebhookDelivery
-        with patch("webhook.CONFIG", {
-            "alert_webhook": "https://example.com/hook",
-            "webhook_batch_interval": 0.1,
-            "webhook_max_batch": 5,
-            "webhook_format": "generic",
-        }):
-            d = WebhookDelivery()
-            d.start()
-            self.assertTrue(d._running)
-
-            d.stop()
-            self.assertFalse(d._running)
-
     def test_oui_updater_respects_shutdown(self):
         """OUI updater loop should exit when shutdown is set."""
         from oui_updater import _updater_loop
@@ -162,15 +147,6 @@ class TestGracefulShutdown(unittest.TestCase):
         t.join(timeout=10)
         self.assertFalse(t.is_alive())
 
-    def test_state_eviction_loop_respects_shutdown(self):
-        """State eviction loop should exit on shutdown."""
-        from state_eviction import eviction_loop
-
-        state.shutdown.set()
-        t = threading.Thread(target=eviction_loop, args=(0.1,), daemon=True)
-        t.start()
-        t.join(timeout=10)
-        self.assertFalse(t.is_alive())
 
 
 class TestAlertDedupThreadSafety(unittest.TestCase):

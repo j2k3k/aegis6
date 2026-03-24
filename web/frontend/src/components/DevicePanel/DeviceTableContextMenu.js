@@ -1,4 +1,5 @@
 import { showToast } from '../ActionToast'
+import { setDeviceName, copyMac } from '../../hooks/useDeviceActions'
 
 export function getContextMenuItems({
   device,
@@ -62,11 +63,7 @@ export function getContextMenuItems({
       onClick: () => {
         const name = window.prompt('Enter display name for device:', device.ssid || '')
         if (name !== null) {
-          fetch('/api/devices/name', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ bssid: device.bssid, name: name.trim() }),
-          }).then(r => { if (r.ok) showToast('Device named') }).catch(() => showToast('Failed', 'error'))
+          setDeviceName(device.bssid, name.trim())
         }
       },
     },
@@ -75,10 +72,7 @@ export function getContextMenuItems({
       label: 'Copy MAC',
       icon: '⎘',
       shortcut: 'Click MAC',
-      onClick: () => {
-        navigator.clipboard?.writeText(device.bssid)
-        showToast('MAC copied')
-      },
+      onClick: () => copyMac(device.bssid),
     },
   ]
 }

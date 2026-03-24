@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useSystemStore } from '../../stores/systemStore'
-import { showToast } from '../ActionToast'
+import { createNote } from '../../hooks/useNoteActions'
 
 const NOTE_TAGS = ['observation', 'threat', 'action', 'follow-up']
 
@@ -21,24 +21,8 @@ export function NoteCompose() {
   const handleSave = async () => {
     if (!note.trim()) return
     setSaving(true)
-    try {
-      const res = await fetch('/api/notes', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ note: note.trim(), operator, tag }),
-      })
-      if (res.ok) {
-        setNote('')
-        setTag('')
-        setExpanded(false)
-        showToast('Note saved')
-      } else {
-        showToast('Failed to save note', 'error')
-      }
-    } catch (err) {
-      console.error('[NoteCompose] post note failed:', err.message)
-      showToast('Failed to save note', 'error')
-    }
+    const ok = await createNote({ note, operator, tag })
+    if (ok) { setNote(''); setTag(''); setExpanded(false) }
     setSaving(false)
   }
 

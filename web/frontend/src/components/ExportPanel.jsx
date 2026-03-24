@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { showToast } from './ActionToast'
+import { apiFetch } from '../hooks/useApi'
 
 export function ExportPanel({ onClose }) {
   const [reports, setReports] = useState([])
@@ -8,10 +9,8 @@ export function ExportPanel({ onClose }) {
   const [reportNotes, setReportNotes] = useState('')
 
   const fetchReports = useCallback(async () => {
-    try {
-      const res = await fetch('/api/reports')
-      if (res.ok) setReports(await res.json())
-    } catch { /* non-critical: report list will show as empty */ }
+    const data = await apiFetch('/api/reports')
+    if (data) setReports(data)
   }, [])
 
   useEffect(() => { fetchReports() }, [fetchReports])
@@ -24,18 +23,16 @@ export function ExportPanel({ onClose }) {
 
   const generateReport = async () => {
     setGenerating(true)
-    try {
-      const res = await fetch('/api/reports/generate', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: reportTitle || undefined, notes: reportNotes }),
-      })
-      if (res.ok) {
-        showToast('Report generated')
-        setReportTitle('')
-        setReportNotes('')
-        fetchReports()
-      } else { showToast('Report generation failed', 'error') }
-    } catch { showToast('Report generation failed', 'error') }
+    const data = await apiFetch('/api/reports/generate', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: reportTitle || undefined, notes: reportNotes }),
+    }, { retries: 1 })
+    if (data) {
+      showToast('Report generated')
+      setReportTitle('')
+      setReportNotes('')
+      fetchReports()
+    } else { showToast('Report generation failed', 'error') }
     setGenerating(false)
   }
 

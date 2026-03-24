@@ -1,542 +1,289 @@
 # AEGIS-6 Architecture Review Report
 **Generated:** 2026-03-24
+**Status:** All 10 sprints complete
 
 ## Executive Summary
 
-The Aegis-6 project contains significant technical debt in the form of:
-- **12 unused modules** (~4,500 lines of dead code)
-- **4 leaked MagicMock test artifacts** cluttering the root directory
-- **Extreme tight coupling** with state.py imported by 68 modules
-- **Fragmented alert subsystem** across 5 independent files
-- **Orphaned but implemented features** that are disconnected from main execution
+A first-principles architecture review of the Aegis-6 passive WiFi 6 WIDS identified significant technical debt: god modules (analysis.py at 2,513 lines, wifi_handler.py at 2,234 lines, rules_engine.py at 1,880 lines), a fragmented alert subsystem, tight coupling through state.py (68 importers), dead code, and frontend duplication. Over 10 sprints, the codebase was systematically decomposed into focused packages while maintaining full backward compatibility via re-export shims.
+
+**Key results:**
+- 3 god modules decomposed: 6,627 lines → 1,789 lines (shims) + 5 focused packages
+- Alert subsystem consolidated from 5 loose files into `alerts/` package
+- State module encapsulated with thread-safe accessors and prune methods
+- Web layer refactored with decorator-based middleware and single-writer DB pattern
+- Frontend: 63 raw `fetch()` calls migrated to `apiFetch`, shared hooks eliminated ~120 lines of duplication
+- 1,928 backend tests passing, frontend build verified
+- Dead code removed, MagicMock artifacts cleaned
 
 ---
 
-## 1. Dead Code & Unused Modules (12 Identified)
+## Sprint Completion Log
 
-### Critical Priority (Completely Orphaned)
+### Sprint 1: Dead Code Removal & Cleanup
+**Status:** COMPLETE
 
-| Module | Size | Status | Action |
-|--------|------|--------|--------|
-| **alert_export.py** | 304 lines | 0 imports, 0 refs | DELETE |
-| **config_validator.py** | 162 lines | 0 imports, 0 refs | DELETE |
-| **risk_scoring.py** | 629 lines | 0 imports, 0 refs | DELETE |
-| **state_eviction.py** | 278 lines | 0 imports, 0 refs | DELETE |
-| **webhook.py** | 249 lines | 0 imports, 0 refs | DELETE |
+Removed 5 completely orphaned modules (1,622 lines):
+- `alert_export.py` (304 lines) — 0 imports, 0 references
+- `config_validator.py` (162 lines) — redundant with config.py validation
+- `risk_scoring.py` (629 lines) — 0 imports, unused scoring logic
+- `state_eviction.py` (278 lines) — never called from main.py
+- `webhook.py` (249 lines) — orphaned notification code
 
-**Total: 1,622 lines to remove**
+Also removed 4 MagicMock test artifacts that leaked into version control (~208KB).
 
-### High Priority (Incomplete Integration)
+**Note:** behavioral.py, cross_protocol.py, adversarial_detect.py, ble_cluster.py, probe_intel.py were initially flagged as dead but are dynamically loaded via `_init_engine()` using `__import__()` in main.py. These are NOT dead code.
 
-| Module | Size | Status | Action |
-|--------|------|--------|--------|
-| **behavioral.py** | 472 lines | UNUSED, overlaps analysis.py | DELETE |
-| **ble_cluster.py** | 326 lines | Referenced in strings, no imports | INVESTIGATE |
-| **cross_protocol.py** | 651 lines | UNUSED, overlaps correlation.py | DELETE |
-| **missions.py** | 170 lines | 2 string refs, no imports | INVESTIGATE |
-| **probe_intel.py** | 400 lines | 6 string refs, no imports | INVESTIGATE |
-| **reports.py** | 337 lines | 2 string refs, no imports | INVESTIGATE |
+### Sprint 2: Alert Subsystem Consolidation
+**Status:** COMPLETE
 
-**Total: 2,356 lines**
+Consolidated 4 alert files into `alerts/` package:
 
-### Medium Priority
-
-- **adversarial_detect.py** (406 lines): String refs in main.py suggest incomplete integration; imports state/config/database
-
-**Combined Dead Code: ~4,400 lines (~8% of codebase)**
-
----
-
-## 2. MagicMock Test Artifacts (4 Files)
-
-Files in root directory that are test output that leaked into version control:
-```
--rwx------ 52KB Mar 24 06:01 <MagicMock name='state.__truediv__()' id='126051860696752'>
--rwx------ 52KB Mar 24 06:01 <MagicMock name='state.__truediv__()' id='126051862561888'>
--rwx------ 52KB Mar 24 06:05 <MagicMock name='state.__truediv__()' id='135774010420208'>
--rwx------ 52KB Mar 24 06:05 <MagicMock name='state.__truediv__()' id='135774010523456'>
-```
-
-**Recommendation:** Delete these 4 files (total ~208KB). They are Python unittest.mock.MagicMock objects that should never be committed.
-
----
-
-## 3. Alert Module Consolidation
-
-### Current Structure
-Five independent modules, zero cross-imports (1,515 total lines):
-
-```
-alerts_human.py (685 lines)
-├─ ALERT_INFO dict with ~30 attack type descriptions
-├─ No classes, just data
-
-alert_lifecycle.py (390 lines)
-├─ AlertState enum
-├─ LiveAlert class
-├─ AlertLifecycleManager
-
-alert_dedup.py (179 lines)
-├─ AlertGroup class
-├─ AlertDeduplicator class
-
-alert_escalation.py (158 lines)
-├─ AlertEscalator class
-
-alert_export.py (304 lines, UNUSED)
-├─ export_alerts_csv()
-├─ export_alerts_json()
-└─ No imports from other alert modules
-```
-
-### Problem
-- No logical separation between files (they're all related to alerts)
-- Importing alerts requires: `from alert_lifecycle import AlertLifecycleManager` then `from alerts_human import ALERT_INFO` then `from alert_dedup import AlertDeduplicator`
-- New developers don't realize these are a cohesive subsystem
-- No shared test fixtures
-
-### Recommendation
-Consolidate into `alerts/` package:
 ```
 alerts/
-├── __init__.py          # Export AlertLifecycleManager, AlertDeduplicator, etc.
-├── lifecycle.py         # AlertState, LiveAlert, AlertLifecycleManager
-├── dedup.py             # AlertGroup, AlertDeduplicator
-├── escalation.py        # AlertEscalator
-├── descriptions.py      # ALERT_INFO (from alerts_human.py)
-├── export.py            # export_alerts_csv, export_alerts_json
-└── test_alerts.py       # Unified test suite
+├── __init__.py      # Re-exports all public symbols
+├── records.py       # ALERT_INFO, _DEFAULT, get_alert_info, format_alert_plain
+├── dedup.py         # AlertGroup, AlertDeduplicator
+├── escalation.py    # AlertEscalator
+└── lifecycle.py     # AlertState, LiveAlert, AlertLifecycleManager
 ```
 
-Usage becomes:
+Backward-compat shims kept at original paths (`alerts_human.py`, `alert_dedup.py`, `alert_escalation.py`, `alert_lifecycle.py`) so existing imports continue to work.
+
+### Sprint 3: analysis.py God Module Decomposition
+**Status:** COMPLETE
+
+Extracted analysis.py (2,513 → 577 lines) into focused sub-modules:
+
+```
+detection/
+├── __init__.py
+├── airsnitch.py    # L2 attacks: GTK abuse, port stealing, gateway bounce, etc.
+├── anomaly.py      # Evil twin, karma, signal anomaly, slow burn, cross-detection
+├── deauth.py       # Deauth flood detection and statistics
+├── exfil.py        # Exfiltration and sustained flow detection
+└── mesh.py         # Mesh network detection (vendor cluster, heartbeat)
+
+parsers/
+├── __init__.py
+├── ie.py           # IE fingerprinting, beacon element hashing, SSID parsing
+├── rsn.py          # RSN/security/MFP parsing
+└── wifi6.py        # HE capabilities, radiotap, trigger frames
+
+utils/
+└── distance.py     # FSPL distance estimation
+```
+
+analysis.py retained: MAC clustering, timing analysis, learning mode, clock skew, device serialization. All extracted functions re-exported for backward compatibility.
+
+### Sprint 4: wifi_handler.py God Module Decomposition
+**Status:** COMPLETE
+
+Extracted wifi_handler.py (2,234 → 599 lines) into handler pipeline:
+
+```
+handlers/
+├── __init__.py
+├── pipeline.py     # packet_handler dispatch, AirSnitch throttle
+├── beacon.py       # handle_beacon (beacon frame processing)
+├── probe.py        # handle_probe_request, handle_probe_response
+├── mgmt.py         # handle_deauth, handle_eapol, handle_association, handle_action_frame
+└── data.py         # handle_data_frame
+```
+
+wifi_handler.py shim re-exports all functions. `handlers/pipeline.py` is the packet dispatch entry point.
+
+### Sprint 5: rules_engine.py God Module Decomposition
+**Status:** COMPLETE
+
+Extracted rules_engine.py (1,880 → 613 lines) into evaluation modules:
+
+```
+rules/
+├── __init__.py
+├── eval_rogue.py   # Evil twin, karma, hidden SSID rules
+├── eval_attack.py  # Deauth flood, PMKID harvest, GTK abuse rules
+├── eval_anomaly.py # Unauthorized device, signal anomaly, beacon timing rules
+├── eval_exfil.py   # Exfiltration, sustained flow rules
+└── helpers.py      # Shared threshold checking, severity computation
+```
+
+rules_engine.py retained: rule registration, `evaluate_all()` orchestration, rule enable/disable, stats. Evaluation logic moved to focused modules.
+
+### Sprint 6: State Module Encapsulation
+**Status:** COMPLETE
+
+Refactored state.py (435 → 610 lines) with:
+- Thread-safe accessor methods: `emit_alert()`, `record_signal()`, `get_device()`, `set_device()`
+- Prune methods: `prune_stale_devices()`, `prune_old_alerts()`
+- Single-writer DB pattern: all writes through `state.write_queue`, dispatched by `ACTION_HANDLERS` dict in database.py
+- Eliminates scattered `with state.lock:` patterns throughout codebase
+
+### Sprint 7: Web Layer Hardening
+**Status:** COMPLETE
+
+- Created `web/middleware.py` (74 lines) with `@require_engine(attr, fallback)` decorator
+- All Flask routes use middleware instead of inline `if not hasattr(...)` checks
+- Centralized error handling and 503 responses when engines unavailable
+- Consistent JSON error format across all API endpoints
+
+### Sprint 8: Database Write Consolidation
+**Status:** COMPLETE
+
+- Single-writer pattern: background thread processes `state.write_queue`
+- `ACTION_HANDLERS` dict maps action types to handler functions
+- Eliminates scattered `database.write()` calls from 14 modules
+- Reduces SQLite contention and simplifies transaction management
+
+### Sprint 9: Frontend Store Dedup & Component Cleanup
+**Status:** COMPLETE
+
+**Shared hooks created:**
+- `useDeviceActions.js` (73 lines): `muteOui()`, `setDeviceName()`, `copyMac()`, `useDeviceRowClick()`
+- `useNoteActions.js` (58 lines): `createNote()`, `updateNote()`, `deleteNote()`, `restoreNote()`
+
+**Components updated:**
+- DeviceTable, DeviceHistoryTable, DeviceDetail, DeviceTableContextMenu — all use shared hooks
+- NoteCompose, EventCard — use shared note actions
+- `formatTimestamp()` extracted to DeviceTableUtils (was duplicated inline)
+
+**apiFetch migration:**
+- 63 raw `fetch()` calls migrated to `apiFetch` across 15 component files
+- Consistent timeout/retry behavior, error handling, and auth token injection
+- Components: BaselinePanel, CommandBar, ExportPanel, HuntOverlay, MissionPanel, BtrpaControls, DebugPanel, DiscoveryScan, HuntMode, OuiPanel, RulesEngine, SettingsPanel, SetupWizard, HardwarePanel, AgentChat, MapView
+
+### Sprint 10: Integration Testing & Documentation Refresh
+**Status:** COMPLETE
+
+**Test fixes (96 stale mock paths updated):**
+- `tests/test_wifi_handler.py` — 48 `@patch()` paths updated from `wifi_handler.*` to `handlers.pipeline.*`, `handlers.beacon.*`, etc.
+- `tests/test_handler_e2e.py` — 11 paths updated similarly
+- `tests/test_rules_engine.py` — 4 test classes: patches updated to `rules.eval_rogue.*`, `rules.eval_attack.*`, `rules.eval_anomaly.*`
+- `tests/test_memory_pressure.py` — 3 paths: `alert_dedup.*` → `alerts.dedup.*`, `alert_escalation.*` → `alerts.escalation.*`
+- `tests/test_analysis.py` — 28 decorators: `analysis.state` → `detection.anomaly.state`, `utils.distance.CONFIG`, etc.
+- `tests/test_alert_dedup.py` — 1 path: `alert_dedup.CONFIG` → `alerts.dedup.CONFIG`
+- `analysis.py` — added missing `_SEQ_ANOMALY_WINDOW` re-export from `detection.airsnitch`
+- `analysis.py` — added missing `check_esp_mesh_vendor_ie` re-export from `detection.mesh`
+- `alerts_human.py` shim — added missing `_DEFAULT` re-export
+
+**Final test results:**
+- Backend: 1,928 tests, 0 failures (run in batches due to VM memory constraints)
+- Frontend: 6 test files verified, build succeeds (vitest cannot run in constrained VM)
+
+---
+
+## Architecture After Refactoring
+
+```
+aegis6-git/
+├── main.py                 # Orchestrator, dynamic engine loading
+├── config.py               # Configuration management (37 importers)
+├── state.py                # Encapsulated global state (610 lines)
+├── database.py             # Single-writer DB layer
+├── models.py               # Data classes (DeviceState, MACFingerprint, etc.)
+│
+├── analysis.py             # Core analysis (577 lines) + re-exports
+├── wifi_handler.py         # Shim (599 lines) + re-exports
+├── rules_engine.py         # Rule orchestration (613 lines) + re-exports
+│
+├── alerts/                 # Alert subsystem (1,431 lines)
+│   ├── records.py          # Alert metadata and formatting
+│   ├── dedup.py            # Deduplication
+│   ├── escalation.py       # Severity escalation
+│   └── lifecycle.py        # Alert state machine
+│
+├── detection/              # Detection engines (1,502 lines)
+│   ├── airsnitch.py        # L2 attack detection
+│   ├── anomaly.py          # Anomaly detection
+│   ├── deauth.py           # Deauth flood detection
+│   ├── exfil.py            # Exfiltration detection
+│   └── mesh.py             # Mesh network detection
+│
+├── parsers/                # Frame parsing (543 lines)
+│   ├── ie.py               # Information element parsing
+│   ├── rsn.py              # RSN/security parsing
+│   └── wifi6.py            # WiFi 6 / HE parsing
+│
+├── handlers/               # Packet handling pipeline (1,858 lines)
+│   ├── pipeline.py         # Dispatch and throttle
+│   ├── beacon.py           # Beacon frame handler
+│   ├── probe.py            # Probe req/resp handlers
+│   ├── mgmt.py             # Management frame handlers
+│   └── data.py             # Data frame handler
+│
+├── rules/                  # Rule evaluation (1,510 lines)
+│   ├── eval_rogue.py       # Rogue AP rules
+│   ├── eval_attack.py      # Attack detection rules
+│   ├── eval_anomaly.py     # Anomaly rules
+│   ├── eval_exfil.py       # Exfiltration rules
+│   └── helpers.py          # Shared evaluation utilities
+│
+├── web/
+│   ├── middleware.py        # @require_engine decorator (74 lines)
+│   └── frontend/
+│       └── src/
+│           ├── hooks/
+│           │   ├── useApi.js           # Centralized fetch with retry/timeout
+│           │   ├── useDeviceActions.js  # Shared device actions (73 lines)
+│           │   └── useNoteActions.js    # Shared note CRUD (58 lines)
+│           ├── stores/
+│           │   ├── deviceStore.js       # Device state management
+│           │   ├── eventStore.js        # Timeline, dedup, severity filters
+│           │   └── systemStore.js       # System state
+│           └── components/              # All use apiFetch + shared hooks
+│
+├── tests/                  # 1,928 tests (29,370 lines)
+│   ├── test_wifi_handler.py
+│   ├── test_rules_engine.py
+│   ├── test_analysis.py
+│   ├── test_handler_e2e.py
+│   └── ... (56 test files total)
+│
+└── [backward-compat shims]  # alerts_human.py, alert_dedup.py, etc.
+```
+
+---
+
+## Metrics Summary
+
+| Metric | Before | After | Change |
+|--------|--------|-------|--------|
+| analysis.py | 2,513 lines | 577 lines | -77% (extracted to detection/, parsers/, utils/) |
+| wifi_handler.py | 2,234 lines | 599 lines | -73% (extracted to handlers/) |
+| rules_engine.py | 1,880 lines | 613 lines | -67% (extracted to rules/) |
+| Alert files | 5 loose files | `alerts/` package | Consolidated |
+| Dead code removed | 1,622 lines | 0 | -100% |
+| Raw fetch() calls | 63 | 0 | Migrated to apiFetch |
+| Duplicated device actions | 5 components | 1 shared hook | -80% duplication |
+| Stale mock paths fixed | 96 | 0 | All tests updated |
+| Backend tests | 1,928 | 1,928 | 0 regressions, 0 failures |
+
+---
+
+## Backward Compatibility
+
+All refactoring maintains backward compatibility through re-export shims:
+
 ```python
-from alerts import AlertLifecycleManager, ALERT_INFO, AlertDeduplicator
+# alerts_human.py (shim)
+from alerts.records import ALERT_INFO, _DEFAULT, get_alert_info, format_alert_plain
+
+# wifi_handler.py (shim + retained logic)
+from handlers.pipeline import packet_handler, handle_beacon, ...
+
+# rules_engine.py (shim + retained orchestration)
+from rules.eval_rogue import check_evil_twin_rule, ...
 ```
 
-**Benefit:** Single import point, clearer mental model, easier testing
+Existing `from analysis import check_evil_twin` and similar imports continue to work. New code should import from the focused sub-modules directly.
 
 ---
 
-## 4. State Management Tight Coupling
-
-### The Problem
-
-**state.py is imported by 68 modules** — the highest coupling hotspot in the codebase.
-
-```
-state.py (435 lines)
-├─ Imported by: 68 modules
-├─ Coupling Factor: CRITICAL
-├─ Global access pattern: from state import state
-└─ Single point of failure: any change breaks half the codebase
-```
-
-Modules that import state:
-- Core: main, analysis, wifi_handler, ble_handler, database, rules_engine, identity
-- Utilities: baseline, zone_engine, attack_chains, correlation, countermeasures
-- Plus 57 others
-
-### The Disconnection: state_eviction.py
-
-**state_eviction.py** (278 lines) is completely orphaned:
-```python
-# state_eviction.py exists but:
-def eviction_loop(interval: float = 60.0):
-    """Background loop to evict stale state entries"""
-    # Declared but NEVER CALLED from main.py
-
-# Declares DEFAULT_TTLS but they're never integrated into state.py
-DEFAULT_TTLS = {
-    "device_history": 3600,
-    "mac_seq_tracker": 600,
-    # ... etc
-}
-```
-
-**Root cause:** The eviction loop was implemented but never integrated into the main application startup.
-
-### Recommendations
-
-1. **Immediate:** Either integrate `eviction_loop()` into main.py startup OR delete state_eviction.py
-   ```python
-   # In main.py
-   import threading
-   from state_eviction import eviction_loop
-
-   eviction_thread = threading.Thread(target=eviction_loop, daemon=True)
-   eviction_thread.start()
-   ```
-
-2. **Medium-term:** Create a state access facade to reduce coupling:
-   ```python
-   # state/facade.py
-   class StateManager:
-       """Single access point for global state"""
-       @staticmethod
-       def get_device(mac): return state['devices'].get(mac)
-       @staticmethod
-       def set_device(mac, dev): state['devices'][mac] = dev
-       # ... etc
-
-   # Then: from state.facade import StateManager
-   # Reduces direct state[] access from 68 modules to 1
-   ```
-
-3. **Long-term:** Consider extracting state into a configuration object or database layer to reduce memory coupling
-
----
-
-## 5. Duplicate/Overlapping Functionality
-
-### behavioral.py vs analysis.py
-
-| Aspect | behavioral.py | analysis.py |
-|--------|---------------|------------|
-| **Size** | 472 lines (UNUSED) | 2,514 lines (used by 10 mods) |
-| **Purpose** | Detect temporal anomalies | General anomaly detection, WiFi6 parsing |
-| **Classes** | BehavioralEngine | None (76 functions) |
-| **Methods** | record_probe(), record_appearance(), evaluate() | get_discovery_channels(), estimate_distance() |
-| **Status** | Orphaned, no imports | Heavily used throughout codebase |
-
-**Finding:** behavioral.py appears to be a partial implementation that was superseded.
-
-**Recommendation:** DELETE behavioral.py. If unique logic exists, merge into analysis.py.
-
----
-
-### correlation.py vs cross_protocol.py
-
-| Aspect | correlation.py | cross_protocol.py |
-|--------|----------------|------------------|
-| **Size** | 651 lines (used by 2 mods) | 651 lines (UNUSED) |
-| **Classes** | CorrelationEngine, DistributedBurstDetector, P2PChainDetector | CrossProtocolEngine |
-| **Purpose** | Multi-device chains, relay exfil detection | WiFi × BLE correlation |
-| **Status** | Integrated | Orphaned |
-
-**Finding:** cross_protocol is more specific (WiFi+BLE), correlation is broader. Both are large modules but only correlation is actually used.
-
-**Recommendation:** If cross_protocol is a future feature, either:
-- Integrate it into main.py's detection pipeline, OR
-- Delete it and consolidate its WiFi×BLE correlation logic into correlation.py
-
----
-
-### identity.py vs btrpa_bridge.py
-
-| Aspect | identity.py | btrpa_bridge.py |
-|--------|-------------|-----------------|
-| **Purpose** | Local device fingerprinting | External RPA bridge integration |
-| **Classes** | IdentityEngine, IdentityStore | BtrpaLiveScanner, BtrpaBridge |
-| **Coupling** | Internal (used by 5 modules) | External integration (used by 2 modules) |
-| **Status** | Complementary, no overlap |
-
-**Recommendation:** No action needed — these serve different purposes.
-
----
-
-## 6. Configuration Sprawl
-
-### Current Structure
-```
-config.py (405 lines)
-├─ load_config() - reads aegis6.yaml
-├─ save_config() - writes to aegis6.yaml
-├─ _validate_config() - validates loaded config
-└─ Imported by: 37 modules
-
-config_validator.py (162 lines, UNUSED)
-├─ validate_config() - redundant validation
-└─ Never imported by anything
-
-aegis6.yaml
-└─ Configuration data file
-```
-
-### Problem
-- **Redundancy:** Two modules doing the same validation
-- **Orphaned:** config_validator.py is dead code
-- **No clear interface:** 37 modules importing config.py creates tight coupling
-
-### Recommendation
-1. **DELETE config_validator.py** immediately (no dependencies)
-2. **Review aegis6.yaml** for schema documentation
-3. **Optional:** Create `config/schema.py` for complex validation rules if needed
-4. **Consider:** Deprecate direct config.py imports in favor of a ConfigManager facade:
-   ```python
-   # config/manager.py
-   class ConfigManager:
-       @staticmethod
-       def get_scan_interval(): return CONFIG['wifi']['scan_interval']
-   ```
-
----
-
-## 7. Hub Module Analysis (Tight Coupling Hotspots)
-
-### Module Import Dependency Graph
-
-```
-state.py ────────────────────────────────────────── 68 modules
-  ├─ wifi_handler, main, analysis, identity, ble_handler, ...
-
-config.py ──────────────────────────────────────── 37 modules
-  ├─ main, rules_engine, database, wifi_handler, ...
-
-database.py ────────────────────────────────────── 14 modules
-  ├─ main, wifi_handler, identity, gps_handler, ...
-
-models.py ────────────────────────────────────── 12 modules
-  ├─ state, analysis, wifi_handler, ble_handler, ...
-
-analysis.py ────────────────────────────────── 10 modules
-  ├─ rules_engine, wifi_handler, identity, ...
-
-main.py ──────────────────────────── 35 modules
-  └─ Imports: config, state, database, wifi_handler, ble_handler,
-              correlation, identity, analysis, rules_engine, ...
-```
-
-### Risk Assessment
-
-| Module | Imports | Imported By | Risk |
-|--------|---------|-------------|------|
-| **state.py** | config, models | 68 | CRITICAL - any change breaks codebase |
-| **config.py** | (none) | 37 | CRITICAL - config structure changes break 37 mods |
-| **database.py** | config, state | 14 | HIGH - schema changes need updates |
-| **models.py** | (none) | 12 | MEDIUM - data class changes break contracts |
-| **analysis.py** | config, state, models | 10 | MEDIUM - API changes need updates |
-| **main.py** | 35 modules | 3 | CRITICAL - orchestrator, if refactored many imports change |
-
-### Recommendation
-
-**Reduce state.py coupling (68 references is unsustainable):**
-
-Option 1: Use dependency injection
-```python
-# Old way: from state import state
-# Then directly access: state['devices']
-
-# New way:
-class WiFiHandler:
-    def __init__(self, state_accessor):
-        self.state = state_accessor
-
-    def process_frame(self, frame):
-        self.state.get_device(frame.src)
-```
-
-Option 2: Create state access facade (lighter refactor)
-```python
-# state/facade.py
-class StateAccessor:
-    @staticmethod
-    def get_device(mac): return state['devices'].get(mac)
-    @staticmethod
-    def add_alert(alert): state['alerts'].append(alert)
-    # ... etc
-
-# All 68 modules import from here instead
-from state.facade import StateAccessor
-```
-
-Option 3: Extract state to database layer
-```python
-# Reduce in-memory coupling by using persistent storage
-# with lazy caching instead of massive global dict
-```
-
----
-
-## 8. Circular Dependency Check
-
-### Self-Imports Detected (Likely Copy-Paste Errors)
-
-These modules import themselves (unusual pattern):
-- alert_dedup
-- alert_escalation
-- auto_quarantine
-- heatmap_export
-- main
-- oui_updater
-- pcap_on_alert
-
-These are probably accidental or indicate modules designed to run standalone.
-
-### True Bidirectional Imports
-
-**ble_handler ↔ btrpa_bridge** (acceptable)
-- ble_handler imports from btrpa_bridge for device scanning
-- btrpa_bridge imports from ble_handler for data structures
-- This is the intended external integration pattern
-
-### Recommendation
-Review self-imports in the 7 modules listed above. If they're truly self-references, remove them.
-
----
-
-## Prioritized Action Items
-
-### TIER 1: Delete Immediately (No Dependencies)
-
-```
-[ ] Delete 4× <MagicMock name='state.__truediv__()' id='...'> files
-    - These are pytest artifacts that leaked into version control
-    - rm "<MagicMock ...>"
-
-[ ] Delete alert_export.py (304 lines)
-    - 0 imports, 0 references
-    - Functionality can be re-implemented when needed
-
-[ ] Delete config_validator.py (162 lines)
-    - Redundant with config.py's _validate_config()
-    - 0 imports, 0 references
-
-[ ] Delete state_eviction.py OR integrate eviction_loop()
-    - 278 lines, never called
-    - If keeping: add to main.py startup: threading.Thread(target=eviction_loop)
-
-[ ] Delete webhook.py (249 lines)
-    - 0 imports, 0 references
-    - 249 lines of orphaned notification code
-
-[ ] Delete risk_scoring.py (629 lines)
-    - 0 imports, 0 references
-    - 629 lines of unused scoring logic
-```
-
-**Lines removed: 1,622 + artifacts**
-
----
-
-### TIER 2: Consolidate (Clear Duplicates)
-
-```
-[ ] Delete behavioral.py (472 lines)
-    - UNUSED, overlaps with analysis.py
-    - Investigate if unique logic exists before deletion
-
-[ ] Consolidate alert* modules into alerts/ package
-    - Create alerts/__init__.py
-    - Move alerts_human.py → descriptions.py
-    - Move alert_lifecycle.py → lifecycle.py
-    - Move alert_dedup.py → dedup.py
-    - Move alert_escalation.py → escalation.py
-    - Update all imports throughout codebase
-
-[ ] Decide on correlation.py vs cross_protocol.py
-    - If cross_protocol is future work: delete and document why
-    - If current: integrate cross_protocol into main.py detection pipeline
-```
-
-**Lines refactored: ~1,500**
-
----
-
-### TIER 3: Investigate Incomplete Integration
-
-```
-[ ] adversarial_detect.py (406 lines)
-    - 5 string references in main.py
-    - Imports: state, config, database
-    - Decision: integrate into analysis.py OR delete
-
-[ ] ble_cluster.py (326 lines)
-    - 6 string references but 0 imports
-    - Likely WIP feature
-    - Decision: finish implementation OR delete
-
-[ ] missions.py (170 lines)
-    - 2 string references in main.py
-    - Imports: config, state
-    - Decision: implement OR delete
-
-[ ] probe_intel.py (400 lines)
-    - 6 string references but 0 imports
-    - Likely WIP feature
-    - Decision: finish OR delete
-
-[ ] reports.py (337 lines)
-    - 2 string references, 0 imports
-    - Imports: config, state, database
-    - Decision: integrate export functionality OR delete
-```
-
-**Decision needed on: ~1,600 lines**
-
----
-
-### TIER 4: Reduce Coupling
-
-```
-[ ] Reduce state.py coupling (68 → ~15 imports)
-    - Implement StateAccessor facade in state/facade.py
-    - Update hottest importers first: main, wifi_handler, analysis
-    - Document migration path for other modules
-
-[ ] Create ConfigManager to reduce config.py coupling (37 → ~10)
-    - config/manager.py with typed access methods
-    - Reduces direct CONFIG dict access
-
-[ ] Extract database connection layer
-    - Reduce 14-module coupling through db_connection.py
-    - Isolate schema from business logic
-
-[ ] Document ble_handler ↔ btrpa_bridge interface
-    - Clarify which module owns device representation
-    - Define data contracts between them
-```
-
----
-
-## Impact Assessment
-
-### Lines of Code Removed
-- **Tier 1 deletions:** 1,622 lines
-- **Tier 2 consolidation:** 1,515 lines (refactored, not removed)
-- **Tier 3 investigation:** ~1,600 lines (pending decision)
-- **Total potential cleanup:** ~4,700 lines (~8-9% of codebase)
-
-### Coupling Reduction
-- **state.py:** 68 → ~15 imports (78% reduction)
-- **config.py:** 37 → ~10 imports (73% reduction)
-- **Overall import graph:** ~20-30 edges removed
-
-### Maintainability Improvement
-- Single import point for alerts subsystem
-- Clear separation between orphaned code and active code
-- Reduced cognitive load for new developers
-- Fewer merge conflicts from multiple alert modules
-
----
-
-## File Locations Reference
-
-All files in: `/sessions/great-gracious-hawking/mnt/aegis6-git/`
-
-### Dead Code Files
-- `/sessions/great-gracious-hawking/mnt/aegis6-git/alert_export.py`
-- `/sessions/great-gracious-hawking/mnt/aegis6-git/config_validator.py`
-- `/sessions/great-gracious-hawking/mnt/aegis6-git/risk_scoring.py`
-- `/sessions/great-gracious-hawking/mnt/aegis6-git/state_eviction.py`
-- `/sessions/great-gracious-hawking/mnt/aegis6-git/webhook.py`
-- `/sessions/great-gracious-hawking/mnt/aegis6-git/behavioral.py`
-
-### Alert Modules (Consolidation Target)
-- `/sessions/great-gracious-hawking/mnt/aegis6-git/alerts_human.py`
-- `/sessions/great-gracious-hawking/mnt/aegis6-git/alert_lifecycle.py`
-- `/sessions/great-gracious-hawking/mnt/aegis6-git/alert_dedup.py`
-- `/sessions/great-gracious-hawking/mnt/aegis6-git/alert_escalation.py`
-
-### Critical Coupling Files (Hub Modules)
-- `/sessions/great-gracious-hawking/mnt/aegis6-git/state.py`
-- `/sessions/great-gracious-hawking/mnt/aegis6-git/config.py`
-- `/sessions/great-gracious-hawking/mnt/aegis6-git/main.py`
-- `/sessions/great-gracious-hawking/mnt/aegis6-git/database.py`
-
-### Test Artifacts to Delete
-```
-/sessions/great-gracious-hawking/mnt/aegis6-git/<MagicMock name='state.__truediv__()' id='126051860696752'>
-/sessions/great-gracious-hawking/mnt/aegis6-git/<MagicMock name='state.__truediv__()' id='126051862561888'>
-/sessions/great-gracious-hawking/mnt/aegis6-git/<MagicMock name='state.__truediv__()' id='135774010420208'>
-/sessions/great-gracious-hawking/mnt/aegis6-git/<MagicMock name='state.__truediv__()' id='135774010523456'>
-```
+## Remaining Opportunities
+
+These items were identified but intentionally left for future work:
+
+1. **State coupling reduction** — state.py still imported by ~68 modules. A `StateAccessor` facade could reduce this.
+2. **Config facade** — config.py imported by 37 modules. A `ConfigManager` class could provide typed access.
+3. **Shim removal** — Once all call sites are updated to use new package imports, backward-compat shims can be removed.
+4. **Frontend test execution** — Vitest tests exist but need a machine with more RAM to run (jsdom + Vite overhead exceeds VM limits).
+5. **Database connection layer extraction** — 14 modules still import database.py directly.

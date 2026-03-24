@@ -1,24 +1,26 @@
 """
-Aegis-6 Dashboard — Serves React SPA or legacy template based on config.
+Aegis-6 Dashboard — Serves React SPA from the Vite build output.
 """
 import os
-from flask import render_template, send_from_directory
-from config import CONFIG
+from flask import send_from_directory, abort
 
 
 def register_dashboard(app):
-    frontend = CONFIG.get("ui_frontend", "kernelcon")
     build_dir = os.path.join(os.path.dirname(__file__), "frontend", "dist")
 
-    if frontend == "kernelcon" and os.path.isdir(build_dir):
-        @app.route("/")
-        def dashboard():
-            return send_from_directory(build_dir, "index.html")
+    if not os.path.isdir(build_dir):
+        import logging
+        logging.getLogger("aegis6.dashboard").warning(
+            "React build not found at %s — run 'npm run build' in web/frontend/",
+            build_dir,
+        )
 
-        @app.route("/assets/<path:filename>")
-        def dashboard_assets(filename):
-            return send_from_directory(os.path.join(build_dir, "assets"), filename)
-    else:
-        @app.route("/")
-        def dashboard():
-            return render_template("index.html")
+    @app.route("/")
+    def dashboard():
+        if not os.path.isdir(build_dir):
+            abort(503, description="UI not built. Run: cd web/frontend && npm run build")
+        return send_from_directory(build_dir, "index.html")
+
+    @app.route("/assets/<path:filename>")
+    def dashboard_assets(filename):
+        return send_from_directory(os.path.join(build_dir, "assets"), filename)

@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { apiFetch } from '../../hooks/useApi'
 
 const BANDS = ['all', '2ghz', '5ghz', '6ghz']
 
@@ -14,25 +15,21 @@ export function DiscoveryScan() {
   }, [])
 
   const loadStatus = async () => {
-    try {
-      const res = await fetch('/api/scan/discovery/status')
-      setStatus(await res.json())
-    } catch (err) {
-      console.warn('[DiscoveryScan] status load error: ' + err.message)
-    }
+    const data = await apiFetch('/api/scan/discovery/status')
+    if (data) setStatus(data)
   }
 
   const triggerScan = async () => {
     setMsg('Scan queued...')
-    try {
-      await fetch('/api/scan/discovery', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ band }),
-      })
+    const data = await apiFetch('/api/scan/discovery', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ band }),
+    }, { retries: 1 })
+    if (data) {
       setMsg(`${band} scan queued`)
-    } catch (e) {
-      setMsg('Error: ' + e.message)
+    } else {
+      setMsg('Error: Failed to queue scan')
     }
     setTimeout(() => setMsg(''), 3000)
   }

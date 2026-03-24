@@ -62,74 +62,6 @@ class TestDequeMaxlenEnforcement(unittest.TestCase):
             state.tods_burst_tracker.pop("TEST_MAC", None)
 
 
-class TestDictGrowthBounds(unittest.TestCase):
-    """Verify dict-based trackers get pruned by evict_stale_state."""
-
-    def setUp(self):
-        """Snapshot and clear state dicts so other tests' data doesn't interfere."""
-        with state.lock:
-            self._saved_device_history = dict(state.device_history)
-            self._saved_mac_seq = dict(state.mac_seq_tracker)
-            self._saved_probe = dict(state.probe_tracker)
-            self._saved_mac_bssid = dict(state.mac_bssid_map)
-            state.device_history.clear()
-            state.mac_seq_tracker.clear()
-            state.probe_tracker.clear()
-            state.mac_bssid_map.clear()
-
-    def tearDown(self):
-        with state.lock:
-            state.device_history.clear()
-            state.device_history.update(self._saved_device_history)
-            state.mac_seq_tracker.clear()
-            state.mac_seq_tracker.update(self._saved_mac_seq)
-            state.probe_tracker.clear()
-            state.probe_tracker.update(self._saved_probe)
-            state.mac_bssid_map.clear()
-            state.mac_bssid_map.update(self._saved_mac_bssid)
-
-    def test_mac_seq_tracker_evictable(self):
-        from state_eviction import evict_stale_state
-        with state.lock:
-            now = time.time()
-            for i in range(500):
-                mac = f"FF:FF:FF:{i:02X}:{i:02X}:00"
-                state.mac_seq_tracker[mac] = {
-                    "last_seq": i, "last_rssi": -70,
-                    "anomaly_count": 0, "last_seen": now - 7200
-                }
-        evict_stale_state()
-        with state.lock:
-            remaining = sum(1 for k in state.mac_seq_tracker if k.startswith("FF:FF:FF:"))
-            self.assertEqual(remaining, 0)
-
-    def test_device_history_evictable(self):
-        from state_eviction import evict_stale_state
-        with state.lock:
-            for i in range(200):
-                bssid = f"EE:EE:EE:{i:02X}:{i:02X}:00"
-                dev = MagicMock()
-                dev.last_seen = time.time() - 7200
-                state.device_history[bssid] = dev
-        evict_stale_state()
-        with state.lock:
-            remaining = sum(1 for k in state.device_history if k.startswith("EE:EE:EE:"))
-            self.assertEqual(remaining, 0)
-
-    def test_probe_tracker_no_crash_on_eviction(self):
-        """Probe tracker entries don't crash eviction even without timestamps."""
-        from state_eviction import evict_stale_state
-        with state.lock:
-            for i in range(100):
-                mac = f"DD:DD:DD:{i:02X}:{i:02X}:00"
-                state.probe_tracker[mac] = {"SomeSSID"}
-        evict_stale_state()  # Should not crash
-        with state.lock:
-            for mac in list(state.probe_tracker):
-                if mac.startswith("DD:DD:DD:"):
-                    del state.probe_tracker[mac]
-
-
 class TestPcapRingBuffer(unittest.TestCase):
     """Verify the PCAP ring buffer doesn't grow unboundedly."""
 
@@ -170,7 +102,7 @@ class TestAlertDedupMemory(unittest.TestCase):
             for i in range(200):
                 dedup.record(f"TYPE_{i % 5}", f"BSSID_{i % 10}", "HIGH", f"detail {i}")
             # Mock time to simulate window expiry without sleeping
-            with patch("alert_dedup.time.time") as mock_time:
+            with patch("alerts.dedup.time.time") as mock_time:
                 mock_time.return_value = time.time() + 0.3  # Simulate time passed
                 dedup.flush()
             self.assertEqual(len(dedup.get_active_groups()), 0)
@@ -187,7 +119,7 @@ class TestAlertDedupMemory(unittest.TestCase):
                 dedup.record(f"T{i}", f"B{i}", "LOW", "d")
             # Mock time to simulate window expiry without sleeping
             future = time.time() + 0.1
-            with patch("alert_dedup.time.time", return_value=future):
+            with patch("alerts.dedup.time.time", return_value=future):
                 dedup.flush()
             self.assertEqual(len(dedup.get_active_groups()), 0)
 
@@ -207,7 +139,7 @@ class TestEscalatorMemory(unittest.TestCase):
                 esc.on_alert(f"BSSID_{i % 10}", f"TYPE_{i}", "HIGH")
             # Mock time to simulate window expiry without sleeping
             future = time.time() + 0.3
-            with patch("alert_escalation.time.time", return_value=future):
+            with patch("alerts.escalation.time.time", return_value=future):
                 esc.prune()
             stats = esc.get_stats()
             self.assertEqual(stats["tracked_devices"], 0)

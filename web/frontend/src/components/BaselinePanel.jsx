@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { showToast } from './ActionToast'
+import { apiFetch } from '../hooks/useApi'
 
 export function BaselinePanel({ onClose }) {
   const [baselines, setBaselines] = useState([])
@@ -9,10 +10,8 @@ export function BaselinePanel({ onClose }) {
   const [loading, setLoading] = useState(true)
 
   const fetchBaselines = useCallback(async () => {
-    try {
-      const res = await fetch('/api/baselines')
-      if (res.ok) setBaselines(await res.json())
-    } catch {}
+    const data = await apiFetch('/api/baselines')
+    if (data) setBaselines(data)
     setLoading(false)
   }, [])
 
@@ -20,11 +19,11 @@ export function BaselinePanel({ onClose }) {
 
   const capture = async () => {
     const name = newName.trim() || `baseline-${new Date().toISOString().slice(0, 16).replace('T', '-')}`
-    const res = await fetch('/api/baselines/capture', {
+    const data = await apiFetch('/api/baselines/capture', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name }),
-    })
-    if (res.ok) {
+    }, { retries: 1 })
+    if (data) {
       showToast(`Baseline "${name}" captured`)
       setNewName('')
       fetchBaselines()
@@ -32,8 +31,8 @@ export function BaselinePanel({ onClose }) {
   }
 
   const activate = async (name) => {
-    const res = await fetch(`/api/baselines/${encodeURIComponent(name)}/activate`, { method: 'POST' })
-    if (res.ok) {
+    const data = await apiFetch(`/api/baselines/${encodeURIComponent(name)}/activate`, { method: 'POST' }, { retries: 1 })
+    if (data) {
       setActiveBaseline(name)
       showToast(`Baseline "${name}" activated`)
       await compare()
@@ -41,20 +40,20 @@ export function BaselinePanel({ onClose }) {
   }
 
   const deactivate = async () => {
-    await fetch('/api/baselines/deactivate', { method: 'POST' })
+    await apiFetch('/api/baselines/deactivate', { method: 'POST' }, { retries: 1 })
     setActiveBaseline(null)
     setComparison(null)
     showToast('Baseline deactivated')
   }
 
   const compare = async () => {
-    const res = await fetch('/api/baselines/compare')
-    if (res.ok) setComparison(await res.json())
+    const data = await apiFetch('/api/baselines/compare')
+    if (data) setComparison(data)
   }
 
   const deleteBaseline = async (name) => {
-    const res = await fetch(`/api/baselines/${encodeURIComponent(name)}`, { method: 'DELETE' })
-    if (res.ok) {
+    const data = await apiFetch(`/api/baselines/${encodeURIComponent(name)}`, { method: 'DELETE' }, { retries: 1 })
+    if (data) {
       showToast(`Baseline "${name}" deleted`, 'warning')
       if (activeBaseline === name) { setActiveBaseline(null); setComparison(null) }
       fetchBaselines()

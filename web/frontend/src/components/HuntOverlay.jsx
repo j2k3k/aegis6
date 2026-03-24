@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { useDeviceStore } from '../stores/deviceStore'
 import { useEventStore } from '../stores/eventStore'
 import { showToast } from './ActionToast'
+import { apiFetch } from '../hooks/useApi'
 
 const STATE_LABELS = { idle: 'Idle', acquiring: 'Acquiring...', tracking: 'Tracking', converging: 'CONVERGING', lost: 'Signal Lost' }
 const STATE_COLORS = { idle: 'var(--aegis-muted)', acquiring: 'var(--aegis-accent)', tracking: 'var(--aegis-info)', converging: 'var(--aegis-success)', lost: 'var(--aegis-danger)' }
@@ -83,52 +84,46 @@ export function HuntOverlay({ onClose, initialMac }) {
 
   const startHunt = async () => {
     if (!targetMac.trim()) return showToast('Enter a target MAC', 'warning')
-    try {
-      const res = await fetch('/api/hunt/start', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mac: targetMac.trim().toLowerCase(), channel: parseInt(targetChannel) || 0,
-          device_type: targetType, audio: audioOn, antenna_mode: antennaMode,
-        }),
-      })
-      const data = await res.json()
-      if (data.error) showToast(data.error, 'error')
-      else showToast('Hunt started')
-    } catch (err) { showToast('Failed to start hunt', 'error') }
+    const data = await apiFetch('/api/hunt/start', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mac: targetMac.trim().toLowerCase(), channel: parseInt(targetChannel) || 0,
+        device_type: targetType, audio: audioOn, antenna_mode: antennaMode,
+      }),
+    }, { retries: 1 })
+    if (data?.error) showToast(data.error, 'error')
+    else if (data) showToast('Hunt started')
+    else showToast('Failed to start hunt', 'error')
   }
 
   const stopHunt = async () => {
-    try {
-      await fetch('/api/hunt/stop', { method: 'POST' })
-      showToast('Hunt stopped')
-    } catch { showToast('Failed to stop hunt', 'error') }
+    const data = await apiFetch('/api/hunt/stop', { method: 'POST' }, { retries: 1 })
+    if (data) showToast('Hunt stopped')
+    else showToast('Failed to stop hunt', 'error')
     rssiHistory.current = []
   }
 
   const startBearing = async () => {
     setBearingAngle(0)
-    try {
-      await fetch('/api/hunt/bearing/start', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ antenna_mode: antennaMode }),
-      })
-    } catch { showToast('Failed to start bearing sweep', 'error') }
+    const data = await apiFetch('/api/hunt/bearing/start', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ antenna_mode: antennaMode }),
+    }, { retries: 1 })
+    if (!data) showToast('Failed to start bearing sweep', 'error')
   }
 
   const feedBearing = async () => {
-    try {
-      await fetch('/api/hunt/bearing/sample', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ angle: bearingAngle }),
-      })
-      setBearingAngle((bearingAngle + 15) % 360)
-    } catch { showToast('Failed to record bearing sample', 'error') }
+    const data = await apiFetch('/api/hunt/bearing/sample', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ angle: bearingAngle }),
+    }, { retries: 1 })
+    if (data) setBearingAngle((bearingAngle + 15) % 360)
+    else showToast('Failed to record bearing sample', 'error')
   }
 
   const stopBearing = async () => {
-    try {
-      await fetch('/api/hunt/bearing/stop', { method: 'POST' })
-    } catch { showToast('Failed to stop bearing sweep', 'error') }
+    const data = await apiFetch('/api/hunt/bearing/stop', { method: 'POST' }, { retries: 1 })
+    if (!data) showToast('Failed to stop bearing sweep', 'error')
   }
 
   const isActive = telemetry && telemetry.state !== 'idle'

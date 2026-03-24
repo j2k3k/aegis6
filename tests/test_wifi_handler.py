@@ -93,42 +93,42 @@ class TestPacketHandlerRouting(unittest.TestCase):
             state.pcap_active = False
             state.pcap_writer = None
 
-    @patch("wifi_handler.handle_beacon")
+    @patch("handlers.pipeline.handle_beacon")
     def test_beacon_routes_to_handle_beacon(self, mock_hb):
         from wifi_handler import packet_handler
         pkt = _make_pkt(layers={Dot11Beacon})
         packet_handler(pkt)
         mock_hb.assert_called_once_with(pkt)
 
-    @patch("wifi_handler.handle_probe_request")
+    @patch("handlers.pipeline.handle_probe_request")
     def test_probe_req_routes(self, mock_hp):
         from wifi_handler import packet_handler
         pkt = _make_pkt(layers={Dot11ProbeReq})
         packet_handler(pkt)
         mock_hp.assert_called_once_with(pkt)
 
-    @patch("wifi_handler.handle_probe_response")
+    @patch("handlers.pipeline.handle_probe_response")
     def test_probe_resp_routes(self, mock_hp):
         from wifi_handler import packet_handler
         pkt = _make_pkt(layers={Dot11ProbeResp})
         packet_handler(pkt)
         mock_hp.assert_called_once_with(pkt)
 
-    @patch("wifi_handler.handle_deauth")
+    @patch("handlers.pipeline.handle_deauth")
     def test_deauth_routes(self, mock_hd):
         from wifi_handler import packet_handler
         pkt = _make_pkt(layers={Dot11Deauth})
         packet_handler(pkt)
         mock_hd.assert_called_once_with(pkt)
 
-    @patch("wifi_handler.handle_deauth")
+    @patch("handlers.pipeline.handle_deauth")
     def test_disas_routes_to_deauth_handler(self, mock_hd):
         from wifi_handler import packet_handler
         pkt = _make_pkt(layers={Dot11Disas})
         packet_handler(pkt)
         mock_hd.assert_called_once_with(pkt)
 
-    @patch("wifi_handler.handle_data_frame")
+    @patch("handlers.pipeline.handle_data_frame")
     def test_data_frame_routes(self, mock_hdf):
         from wifi_handler import packet_handler
         pkt = _make_pkt(layers={Dot11}, pkt_type=2, subtype=0)
@@ -137,7 +137,7 @@ class TestPacketHandlerRouting(unittest.TestCase):
         packet_handler(pkt)
         mock_hdf.assert_called_once_with(pkt)
 
-    @patch("wifi_handler.handle_association")
+    @patch("handlers.pipeline.handle_association")
     def test_association_routes(self, mock_ha):
         from wifi_handler import packet_handler
         # subtype 0 = assoc request, type 0 = mgmt
@@ -146,7 +146,7 @@ class TestPacketHandlerRouting(unittest.TestCase):
         packet_handler(pkt)
         mock_ha.assert_called_once_with(pkt)
 
-    @patch("wifi_handler.handle_association")
+    @patch("handlers.pipeline.handle_association")
     def test_reassociation_routes(self, mock_ha):
         from wifi_handler import packet_handler
         pkt = _make_pkt(layers={Dot11}, pkt_type=0, subtype=2)
@@ -154,7 +154,7 @@ class TestPacketHandlerRouting(unittest.TestCase):
         packet_handler(pkt)
         mock_ha.assert_called_once_with(pkt)
 
-    @patch("wifi_handler.handle_auth")
+    @patch("handlers.pipeline.handle_auth")
     def test_auth_routes(self, mock_ha):
         from wifi_handler import packet_handler
         pkt = _make_pkt(layers={Dot11}, pkt_type=0, subtype=11)
@@ -162,7 +162,7 @@ class TestPacketHandlerRouting(unittest.TestCase):
         packet_handler(pkt)
         mock_ha.assert_called_once_with(pkt)
 
-    @patch("wifi_handler.handle_action_frame")
+    @patch("handlers.pipeline.handle_action_frame")
     def test_action_frame_routes(self, mock_haf):
         from wifi_handler import packet_handler
         pkt = _make_pkt(layers={Dot11}, pkt_type=0, subtype=13)
@@ -170,7 +170,7 @@ class TestPacketHandlerRouting(unittest.TestCase):
         packet_handler(pkt)
         mock_haf.assert_called_once_with(pkt)
 
-    @patch("wifi_handler.handle_trigger_frame")
+    @patch("handlers.pipeline.handle_trigger_frame")
     def test_trigger_frame_routes(self, mock_htf):
         from wifi_handler import packet_handler
         # Control frame (type 1), subtype 2 = trigger
@@ -234,9 +234,9 @@ class TestHandleDeauth(unittest.TestCase):
         except ImportError:
             pass
 
-    @patch("wifi_handler.execute_countermeasure")
-    @patch("wifi_handler.get_gps", return_value={"lat": 0, "lon": 0})
-    @patch("wifi_handler.check_deauth_flood")
+    @patch("handlers.mgmt.execute_countermeasure")
+    @patch("handlers.mgmt.get_gps", return_value={"lat": 0, "lon": 0})
+    @patch("handlers.mgmt.check_deauth_flood")
     def test_deauth_flood_triggers_alert(self, mock_flood, mock_gps, mock_cm):
         from wifi_handler import handle_deauth
         mock_flood.return_value = True
@@ -257,8 +257,8 @@ class TestHandleDeauth(unittest.TestCase):
         self.assertEqual(deauth_alerts[0].severity, "CRITICAL")
         mock_cm.assert_called_once()
 
-    @patch("wifi_handler.get_gps", return_value={"lat": 0, "lon": 0})
-    @patch("wifi_handler.check_deauth_flood")
+    @patch("handlers.mgmt.get_gps", return_value={"lat": 0, "lon": 0})
+    @patch("handlers.mgmt.check_deauth_flood")
     def test_deauth_no_flood_no_alert(self, mock_flood, mock_gps):
         from wifi_handler import handle_deauth
         mock_flood.return_value = False
@@ -335,27 +335,27 @@ class TestAirsnitchThrottling(unittest.TestCase):
     """Test the AirSnitch alert throttle mechanism."""
 
     def setUp(self):
-        from wifi_handler import _airsnitch_last_alert
+        from handlers.pipeline import _airsnitch_last_alert
         _airsnitch_last_alert.clear()
 
     def test_first_alert_not_throttled(self):
-        from wifi_handler import _airsnitch_throttled
+        from handlers.pipeline import _airsnitch_throttled
         self.assertFalse(_airsnitch_throttled("gtk_abuse", "AA:BB:CC:DD:EE:01", time.time()))
 
     def test_repeat_alert_throttled(self):
-        from wifi_handler import _airsnitch_throttled
+        from handlers.pipeline import _airsnitch_throttled
         now = time.time()
         _airsnitch_throttled("gtk_abuse", "AA:BB:CC:DD:EE:01", now)
         self.assertTrue(_airsnitch_throttled("gtk_abuse", "AA:BB:CC:DD:EE:01", now + 5))
 
     def test_different_detector_not_throttled(self):
-        from wifi_handler import _airsnitch_throttled
+        from handlers.pipeline import _airsnitch_throttled
         now = time.time()
         _airsnitch_throttled("gtk_abuse", "AA:BB:CC:DD:EE:01", now)
         self.assertFalse(_airsnitch_throttled("port_steal", "AA:BB:CC:DD:EE:01", now))
 
     def test_cooldown_expires(self):
-        from wifi_handler import _airsnitch_throttled, _AIRSNITCH_ALERT_COOLDOWN
+        from handlers.pipeline import _airsnitch_throttled, _AIRSNITCH_ALERT_COOLDOWN
         now = time.time()
         _airsnitch_throttled("gtk_abuse", "AA:BB:CC:DD:EE:01", now)
         # After cooldown expires
@@ -368,7 +368,7 @@ class TestAirsnitchThrottling(unittest.TestCase):
 @unittest.skipUnless(HAS_SCAPY, "scapy not installed")
 class TestPruneAirsnitchCache(unittest.TestCase):
     def test_prunes_stale_entries(self):
-        from wifi_handler import _airsnitch_last_alert, prune_airsnitch_throttle_cache, _AIRSNITCH_ALERT_COOLDOWN
+        from handlers.pipeline import _airsnitch_last_alert, prune_airsnitch_throttle_cache, _AIRSNITCH_ALERT_COOLDOWN
         now = time.time()
         _airsnitch_last_alert.clear()
         _airsnitch_last_alert[("old", "AA:BB")] = now - _AIRSNITCH_ALERT_COOLDOWN * 20
@@ -402,9 +402,9 @@ class TestHandleProbeResponse(unittest.TestCase):
         while not state.alert_queue.empty():
             state.alert_queue.get_nowait()
 
-    @patch("wifi_handler.extract_mac_fingerprint")
-    @patch("wifi_handler.cluster_mac")
-    @patch("wifi_handler.get_ssid", return_value="TestNetwork")
+    @patch("handlers.probe.extract_mac_fingerprint")
+    @patch("handlers.probe.cluster_mac")
+    @patch("handlers.probe.get_ssid", return_value="TestNetwork")
     def test_probe_response_basic(self, mock_ssid, mock_cluster, mock_fp):
         from wifi_handler import handle_probe_response
 
@@ -424,8 +424,8 @@ class TestHandleProbeResponse(unittest.TestCase):
         mock_fp.assert_called_once()
         mock_cluster.assert_called_once()
 
-    @patch("wifi_handler.extract_mac_fingerprint")
-    @patch("wifi_handler.get_ssid", return_value="<HIDDEN>")
+    @patch("handlers.probe.extract_mac_fingerprint")
+    @patch("handlers.probe.get_ssid", return_value="<HIDDEN>")
     def test_probe_response_hidden_ssid(self, mock_ssid, mock_fp):
         from wifi_handler import handle_probe_response
 
@@ -444,9 +444,9 @@ class TestHandleProbeResponse(unittest.TestCase):
         # Should still process even with hidden SSID
         mock_fp.assert_called_once()
 
-    @patch("wifi_handler.extract_mac_fingerprint")
-    @patch("wifi_handler.cluster_mac")
-    @patch("wifi_handler.get_ssid", return_value=None)
+    @patch("handlers.probe.extract_mac_fingerprint")
+    @patch("handlers.probe.cluster_mac")
+    @patch("handlers.probe.get_ssid", return_value=None)
     def test_probe_response_no_ssid(self, mock_ssid, mock_cluster, mock_fp):
         from wifi_handler import handle_probe_response
 
@@ -487,10 +487,10 @@ class TestHandleProbeRequest(unittest.TestCase):
         while not state.signal_queue.empty():
             state.signal_queue.get_nowait()
 
-    @patch("wifi_handler.get_gps", return_value={"lat": 37.0, "lon": -122.0})
-    @patch("wifi_handler.get_vendor", return_value="Apple")
-    @patch("wifi_handler._track_probe_device")
-    @patch("wifi_handler._run_probe_detections")
+    @patch("handlers.probe.get_gps", return_value={"lat": 37.0, "lon": -122.0})
+    @patch("handlers.probe.get_vendor", return_value="Apple")
+    @patch("handlers.probe._track_probe_device")
+    @patch("handlers.probe._run_probe_detections")
     def test_probe_request_basic(self, mock_detect, mock_track, mock_vendor, mock_gps):
         from wifi_handler import handle_probe_request
 
@@ -512,7 +512,7 @@ class TestHandleProbeRequest(unittest.TestCase):
         self.assertEqual(record.anomaly_type, "PROBE_REQ")
         self.assertEqual(record.signal_dbm, -60)
 
-    @patch("wifi_handler.get_gps", return_value={"lat": 0, "lon": 0})
+    @patch("handlers.probe.get_gps", return_value={"lat": 0, "lon": 0})
     def test_probe_request_no_client_mac(self, mock_gps):
         from wifi_handler import handle_probe_request
 
@@ -537,8 +537,8 @@ class TestHandleActionFrame(unittest.TestCase):
         while not state.alert_queue.empty():
             state.alert_queue.get_nowait()
 
-    @patch("wifi_handler._airsnitch_throttled", return_value=False)
-    @patch("wifi_handler.check_mesh_action_frame", return_value=None)
+    @patch("handlers.mgmt._airsnitch_throttled", return_value=False)
+    @patch("handlers.mgmt.check_mesh_action_frame", return_value=None)
     def test_action_frame_basic(self, mock_mesh, mock_throttle):
         from wifi_handler import handle_action_frame
 
@@ -604,11 +604,11 @@ class TestHandleDataFrame(unittest.TestCase):
             state.data_only_devices.clear()
             state.association_map.clear()
 
-    @patch("wifi_handler._resolve_data_frame_bssid")
-    @patch("wifi_handler._extract_ccmp_key_id", return_value=0)
-    @patch("wifi_handler.parse_radiotap_he", return_value=None)
-    @patch("wifi_handler.update_seq_tracker")
-    @patch("wifi_handler._track_data_device")
+    @patch("handlers.data._resolve_data_frame_bssid")
+    @patch("handlers.data._extract_ccmp_key_id", return_value=0)
+    @patch("handlers.data.parse_radiotap_he", return_value=None)
+    @patch("handlers.data.update_seq_tracker")
+    @patch("handlers.data._track_data_device")
     def test_data_frame_basic(self, mock_track, mock_seq, mock_he, mock_ccmp, mock_resolve):
         from wifi_handler import handle_data_frame
 
@@ -625,7 +625,7 @@ class TestHandleDataFrame(unittest.TestCase):
         handle_data_frame(pkt)
         mock_track.assert_called_once()
 
-    @patch("wifi_handler._resolve_data_frame_bssid")
+    @patch("handlers.data._resolve_data_frame_bssid")
     def test_data_frame_no_bssid(self, mock_resolve):
         from wifi_handler import handle_data_frame
 
@@ -657,9 +657,9 @@ class TestHandleAssociation(unittest.TestCase):
             state.hidden_ssid_map.clear()
             state.unassociated_data_devices.clear()
 
-    @patch("wifi_handler.extract_mac_fingerprint")
-    @patch("wifi_handler.cluster_mac")
-    @patch("wifi_handler.get_ssid", return_value="MyNetwork")
+    @patch("handlers.mgmt.extract_mac_fingerprint")
+    @patch("handlers.mgmt.cluster_mac")
+    @patch("handlers.mgmt.get_ssid", return_value="MyNetwork")
     def test_assoc_req_tracking(self, mock_ssid, mock_cluster, mock_fp):
         from wifi_handler import handle_association
 
@@ -682,9 +682,9 @@ class TestHandleAssociation(unittest.TestCase):
         handle_association(pkt)
         mock_fp.assert_called_once()
 
-    @patch("wifi_handler.extract_mac_fingerprint")
-    @patch("wifi_handler.cluster_mac")
-    @patch("wifi_handler.get_ssid", return_value="MyNetwork")
+    @patch("handlers.mgmt.extract_mac_fingerprint")
+    @patch("handlers.mgmt.cluster_mac")
+    @patch("handlers.mgmt.get_ssid", return_value="MyNetwork")
     def test_assoc_resp_mapping(self, mock_ssid, mock_cluster, mock_fp):
         from wifi_handler import handle_association
 
@@ -710,7 +710,7 @@ class TestHandleAssociation(unittest.TestCase):
         with state.lock:
             self.assertEqual(state.association_map.get(client), ap)
 
-    @patch("wifi_handler.get_ssid", return_value=None)
+    @patch("handlers.mgmt.get_ssid", return_value=None)
     def test_assoc_no_ssid(self, mock_ssid):
         from wifi_handler import handle_association
 
@@ -749,7 +749,7 @@ class TestHandleAuth(unittest.TestCase):
     def setUp(self):
         pass
 
-    @patch("wifi_handler.TransmitEvent")
+    @patch("handlers.mgmt.TransmitEvent")
     def test_auth_frame_basic(self, mock_event):
         from wifi_handler import handle_auth
 
@@ -793,8 +793,8 @@ class TestHandleTriggerFrame(unittest.TestCase):
     def setUp(self):
         pass
 
-    @patch("wifi_handler.parse_trigger_frame")
-    @patch("wifi_handler.track_trigger_patterns")
+    @patch("handlers.mgmt.parse_trigger_frame")
+    @patch("handlers.mgmt.track_trigger_patterns")
     def test_trigger_frame_basic(self, mock_track, mock_parse):
         from wifi_handler import handle_trigger_frame
 
@@ -822,7 +822,7 @@ class TestHandleTriggerFrame(unittest.TestCase):
         # Should return early
         handle_trigger_frame(pkt)
 
-    @patch("wifi_handler.parse_trigger_frame", return_value=None)
+    @patch("handlers.mgmt.parse_trigger_frame", return_value=None)
     def test_trigger_frame_parse_fails(self, mock_parse):
         from wifi_handler import handle_trigger_frame
 
