@@ -37,6 +37,7 @@ def _find_gps_port() -> str:
     """Auto-detect GPS serial port."""
     configured = CONFIG.get("gps_serial_port", "")
     if configured:
+        logger.debug(f"GPS: using configured port: {configured}")
         return configured
 
     candidates = (
@@ -53,6 +54,10 @@ def _find_gps_port() -> str:
         + glob.glob("/dev/serial/by-id/*CP210*")
         + glob.glob("/dev/serial/by-id/*SiRF*")
     )
+    if candidates:
+        logger.debug(f"GPS: found serial candidates: {candidates}")
+    else:
+        logger.debug("GPS: no serial candidates found in /dev/ttyUSB*, /dev/ttyACM*, /dev/serial/by-id/*")
     return candidates[0] if candidates else ""
 
 
@@ -131,6 +136,7 @@ def _gpsd_connect(sock, buf, connected, reconnect_count):
 
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     s.settimeout(5.0)
+    logger.debug(f"GPS: connecting to gpsd at {GPSD_HOST}:{GPSD_PORT}")
     s.connect((GPSD_HOST, GPSD_PORT))
     # Read the version banner
     s.recv(4096)
@@ -192,6 +198,7 @@ def _gpsd_handle_tpv_report(report, satellites_seen, last_track, last_diag_log, 
         last_diag_log = now
     elif mode >= 2:
         fix_type = "3D" if mode == 3 else "2D"
+        logger.debug(f"GPS: {fix_type} fix — lat={lat:.6f} lon={lon:.6f} alt={alt:.1f}m speed={speed:.1f}m/s")
         state.service_status["GPS"] = {
             "status": "running",
             "detail": f"{fix_type} fix, {lat:.6f},{lon:.6f}",
@@ -257,7 +264,8 @@ def _gpsd_parse_json_lines(buf):
 
     try:
         report = json.loads(line.decode("utf-8", errors="replace"))
-    except (json.JSONDecodeError, UnicodeDecodeError):
+    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        logger.debug(f"GPS: malformed JSON from gpsd: {e} — {line[:80]}")
         return None, buf
 
     if not isinstance(report, dict):

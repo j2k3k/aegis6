@@ -10,6 +10,8 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, soundEnabl
   const status = useSystemStore(s => s.status)
   const toggleSystemTray = useSystemStore(s => s.toggleSystemTray)
   const systemTrayOpen = useSystemStore(s => s.systemTrayOpen)
+  const theme = useSystemStore(s => s.theme)
+  const setTheme = useSystemStore(s => s.setTheme)
   const setSearchQuery = useDeviceStore(s => s.setSearchQuery)
   const searchQuery = useDeviceStore(s => s.searchQuery)
   const deviceCollapsed = useDeviceStore(s => s.panelCollapsed)
@@ -259,6 +261,19 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, soundEnabl
               aria-label={soundEnabled ? 'Mute sound alerts' : 'Enable sound alerts'}
               aria-pressed={soundEnabled}>
         {soundEnabled ? '♪' : '♩'}
+      </button>
+
+      {/* Theme toggle */}
+      <button onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+              className="px-2 py-1 text-xs rounded border shrink-0"
+              style={{
+                background: 'var(--aegis-bg)',
+                borderColor: 'var(--aegis-border)',
+                color: 'var(--aegis-muted)',
+              }}
+              title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              aria-label="Toggle theme">
+        {theme === 'dark' ? '☀' : '☾'}
       </button>
 
       {/* System Tray toggle */}

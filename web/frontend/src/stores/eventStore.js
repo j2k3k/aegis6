@@ -157,6 +157,7 @@ export const useEventStore = create((set, get) => ({
     const raw = paused && pausedSnapshot ? pausedSnapshot : get().getTimeline()
 
     // Group consecutive identical alert types from same BSSID
+    // IMPORTANT: never mutate items — always create fresh objects
     const deduped = []
     for (let i = 0; i < raw.length; i++) {
       const item = raw[i]
@@ -165,13 +166,12 @@ export const useEventStore = create((set, get) => ({
         if (prev.eventType === 'alert' &&
             prev.anomaly_type === item.anomaly_type &&
             prev.bssid === item.bssid) {
-          // Group with previous
-          if (!prev._grouped) {
-            prev._grouped = [prev]
-            prev._groupCount = 1
+          // Replace previous entry with a new grouped object
+          deduped[deduped.length - 1] = {
+            ...prev,
+            _grouped: [...(prev._grouped || [prev]), item],
+            _groupCount: (prev._groupCount || 1) + 1,
           }
-          prev._grouped.push(item)
-          prev._groupCount++
           continue
         }
       }
