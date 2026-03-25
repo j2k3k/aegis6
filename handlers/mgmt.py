@@ -162,10 +162,10 @@ def handle_eapol(pkt):
         if client_mac:
             state.pmkid_sweep_tracker[client_mac][bssid.upper()].append(timestamp)
 
-    if attempts > 3:
+    if attempts > 10:
         alert = AlertRecord(
             timestamp=timestamp, bssid=bssid, anomaly_type="PMKID_HARVEST",
-            severity="HIGH", details="Multiple EAPOL key exchanges",
+            severity="HIGH", details=f"{attempts} incomplete EAPOL exchanges",
         )
         state.alert_queue.put(alert)
 

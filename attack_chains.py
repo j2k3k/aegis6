@@ -398,7 +398,7 @@ class AttackChainEngine:
         }
 
         self.completed_chains.append(result)
-        logger.warning(
+        logger.debug(
             "[AttackChain] DETECTED: %s (severity=%s, key=%s, "
             "steps=%d/%d, duration=%.1fs)",
             tmpl.name, tmpl.severity, chain.match_key,

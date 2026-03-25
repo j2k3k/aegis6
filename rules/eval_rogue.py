@@ -14,22 +14,36 @@ logger = logging.getLogger("aegis6.rules")
 
 
 def _eval_evil_twin(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
-    """Detect same SSID from different BSSID with mismatched security."""
+    """Detect same SSID from different BSSID with mismatched security.
+
+    Exempt same-OUI BSSIDs — legitimate mesh/multi-AP setups (UniFi, etc.)
+    use the same vendor prefix across all APs broadcasting the same SSID.
+    Only alert when security differs between same-OUI siblings (e.g., one OPEN
+    copy alongside a WPA3 copy = captive portal attack).
+    """
     ssid = ctx.get("ssid", "")
     security = ctx.get("security", "OPEN")
     if not ssid or ssid == "<hidden>":
         return False, ""
+
+    my_oui = bssid[:8].upper()
 
     # FIX #1: snapshot the set under lock to avoid iteration race
     with state.lock:
         known = set(state.ssid_bssid_map.get(ssid, set()))
 
     for known_bssid, known_sec in known:
-        if known_bssid != bssid:
-            if known_sec != security:
-                return True, f"SSID '{ssid}' seen on {bssid} ({security}) vs {known_bssid} ({known_sec})"
-            else:
-                return True, f"SSID '{ssid}' on multiple BSSIDs: {bssid}, {known_bssid}"
+        if known_bssid == bssid:
+            continue
+        same_oui = known_bssid[:8].upper() == my_oui
+        if same_oui and known_sec == security:
+            # Same vendor, same security = legitimate mesh AP — skip
+            continue
+        if known_sec != security:
+            return True, f"SSID '{ssid}' seen on {bssid} ({security}) vs {known_bssid} ({known_sec})"
+        # Different OUI, same security — still suspicious
+        if not same_oui:
+            return True, f"SSID '{ssid}' on different-vendor BSSIDs: {bssid} vs {known_bssid}"
     return False, ""
 
 
@@ -77,17 +91,16 @@ def _eval_hidden_ssid(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, st
             if abs(dev.first_seen - other_dev.first_seen) < 60:
                 timing_correlated += 1
 
-    # Escalate based on cluster size — single hidden SSIDs are common
-    # and benign; only alert when clustering evidence exists
-    if hidden_neighbors >= 3 and timing_correlated >= 2:
+    # Escalate based on cluster size — mesh networks normally have 5-10+
+    # hidden BSSIDs (backhaul links). Only alert on truly anomalous clusters.
+    min_cluster = CONFIG.get("hidden_ssid_cluster_min", 8)
+    min_timing = CONFIG.get("hidden_ssid_timing_min", 5)
+    if hidden_neighbors >= min_cluster and timing_correlated >= min_timing:
         return True, (
             f"Hidden SSID cluster: {hidden_neighbors + 1} hidden APs in proximity, "
             f"{timing_correlated + 1} appeared within 60s — possible rogue mesh"
         )
-    elif hidden_neighbors >= 2:
-        return True, f"Hidden SSID with {hidden_neighbors} nearby hidden APs"
-    else:
-        return False, ""
+    return False, ""
 
 
 def _eval_shared_probe_ssid(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
@@ -162,26 +175,45 @@ def _eval_clock_skew_mismatch(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[
 def _eval_beacon_hash_change(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
     """
     Phase 4A: Detect beacon content changes for known APs.
-    If same BSSID but hash changes → firmware update or AP replacement/compromise.
+    Beacons naturally vary (counters, IEs, channel switch). Only alert after
+    multiple distinct hashes in a short window — single changes are normal.
     """
     current_hash = ctx.get("beacon_hash", "")
     if not current_hash:
         return False, ""
 
+    now = time.time()
+    change_window = CONFIG.get("beacon_hash_change_window", 300)  # 5 min
+    change_threshold = CONFIG.get("beacon_hash_change_threshold", 5)  # distinct hashes
+
     with state.lock:
         baseline = state.beacon_hash_baseline.get(bssid)
         if not baseline:
-            # First time — set baseline
+            # First time — set baseline, init change tracker
             state.beacon_hash_baseline[bssid] = current_hash
             return False, ""
         if baseline == current_hash:
             return False, ""
-        # Hash changed!
+
+        # Track distinct hashes seen recently
+        if not hasattr(state, '_beacon_hash_history'):
+            state._beacon_hash_history = {}
+        history = state._beacon_hash_history.setdefault(bssid, [])
+        history.append((now, current_hash))
+        # Prune old entries
+        history[:] = [(t, h) for t, h in history if now - t < change_window]
+
+        # Update baseline to latest
         old_hash = baseline
         state.beacon_hash_baseline[bssid] = current_hash
 
-    return True, (
-        f"Beacon content changed for {bssid}: "
-        f"old={old_hash[:12]}… new={current_hash[:12]}… "
-        f"— possible AP replacement or compromise"
-    )
+        # Count distinct hashes in window
+        distinct = len(set(h for _, h in history))
+
+    if distinct >= change_threshold:
+        return True, (
+            f"Beacon content unstable for {bssid}: "
+            f"{distinct} distinct hashes in {change_window}s "
+            f"— possible AP replacement or compromise"
+        )
+    return False, ""

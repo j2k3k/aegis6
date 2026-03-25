@@ -61,7 +61,7 @@ DEFAULTS = {
     "correlation_window": 60,
     "correlation_threshold": 0.85,  # was 0.7 — too many false chains at lower values
     "distributed_burst_window": 5.0,
-    "distributed_burst_threshold": 150000,  # was 50KB — too sensitive for normal traffic
+    "distributed_burst_threshold": 500000,  # 500KB — was 150KB, too sensitive for mesh networks
     "p2p_session_timeout": 300,
 
     # Alert rate limiting
@@ -129,9 +129,9 @@ DEFAULTS = {
     "mesh_viz_enabled": True,
 
     # Mesh detection
-    "rogue_mesh_score_threshold": 50,  # minimum score to trigger ROGUE_MESH
+    "rogue_mesh_score_threshold": 100, # minimum score to trigger ROGUE_MESH (was 50 — too sensitive for mesh homes)
     "shared_probe_min_devices": 3,     # min devices probing same SSID to alert
-    "unassociated_data_min_age": 60,   # seconds before flagging unassociated device (was 30)
+    "unassociated_data_min_age": 120,  # seconds before flagging unassociated device (was 60)
     "startup_grace_period": 90,        # suppress non-CRITICAL alerts for N seconds after start
 
     # AirSnitch attack detection thresholds
@@ -149,7 +149,7 @@ DEFAULTS = {
     "clock_skew_confidence_threshold": 0.95, # min R² for reliable skew estimate
 
     # Phase 3: Covert channel detection
-    "covert_beacon_jitter_threshold": 10.0,  # ms std dev for beacon timing anomaly
+    "covert_beacon_jitter_threshold": 500.0,  # ms std dev for beacon timing anomaly (was 10 — channel hopping causes 100-4000ms jitter normally)
     "covert_sn_gap_min_pattern": 5,          # min structured SN gaps for alert
 
     # Phase 4: PSC channel list (6 GHz Preferred Scanning Channels)

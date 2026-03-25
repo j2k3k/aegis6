@@ -311,7 +311,7 @@ class CrossProtocolEngine:
                     )
                     self.links[key] = link
                     results.append(link)
-                    logger.info(
+                    logger.debug(
                         "[CrossProtocol] Link: WiFi %s <-> BLE %s "
                         "(confidence=%.2f, factors=%s)",
                         wmac, bmac, score, factors)

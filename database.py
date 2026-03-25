@@ -627,7 +627,7 @@ def _do_unauthorize(con, data: dict):
     try:
         con.execute("DELETE FROM authorized_devices WHERE bssid = ?", [bssid])
         state.authorized_devices.discard(bssid)
-        logger.info(f"Unauthorized device: {bssid}")
+        logger.debug(f"Unauthorized device: {bssid}")
     except Exception as e:
         logger.error(f"Unauthorize failed for {bssid}: {e}")
 

@@ -491,7 +491,7 @@ class RulesEngine:
                 )
                 state.alert_queue.put(alert)
 
-                logger.info(f"RULE {rule.id} [{rule.severity.value}] {bssid}: {details}")
+                logger.debug(f"RULE {rule.id} [{rule.severity.value}] {bssid}: {details}")
 
         return triggered
 
@@ -537,7 +537,7 @@ class RulesEngine:
             try:
                 triggered = self.evaluate_all_devices()
                 if triggered:
-                    logger.info(f"Periodic scan: {len(triggered)} rules triggered")
+                    logger.debug(f"Periodic scan: {len(triggered)} rules triggered")
             except Exception as e:
                 logger.error(f"Rules evaluation error: {e}")
             state.shutdown.wait(interval)

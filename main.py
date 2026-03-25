@@ -803,7 +803,7 @@ def _build_thread_defs():
                 try:
                     new_links = state.cross_protocol_engine.analyze()
                     for link in new_links:
-                        logger.info(
+                        logger.debug(
                             f"[CrossProtocol] New link: {link.wifi_mac} ↔ "
                             f"{link.ble_mac} (conf={link.confidence:.2f})")
                     anomalies = state.cross_protocol_engine.detect_anomalies(state)

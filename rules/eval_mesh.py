@@ -329,9 +329,15 @@ def _eval_rogue_mesh(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str
 
 
 def _eval_chain_correlation(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
-    """Check if device is part of a detected timing-correlated chain."""
+    """Check if device is part of a detected timing-correlated chain.
+
+    Only alert on chains of 3+ devices with very high correlation — 2-device
+    correlations are common in normal mesh/AP traffic.
+    """
     if not state.correlation_engine:
         return False, ""
+
+    min_chain_size = CONFIG.get("chain_alert_min_devices", 4)
 
     with state.lock:
         chains = getattr(state, 'detected_chains', [])
@@ -339,7 +345,9 @@ def _eval_chain_correlation(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bo
     for chain in chains:
         if bssid in chain.get('devices', []):
             score = chain.get('correlation_score', 0)
-            return True, f"Part of {len(chain['devices'])}-device chain (r={score:.2f})"
+            size = len(chain['devices'])
+            if size >= min_chain_size and score >= 0.9:
+                return True, f"Part of {size}-device chain (r={score:.2f})"
     return False, ""
 
 

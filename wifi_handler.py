@@ -595,5 +595,6 @@ def run_discovery_scan(interface: str = None, band: str = "all",
     except Exception as e:
         logger.debug(f"Failed to restore channel {original_channel}: {e}")
 
+    state.last_discovery_scan_end = time.time()
     logger.info(f"Discovery scan complete: swept {len(channels)} channels")
     return {"channels_scanned": len(channels), "band": band}

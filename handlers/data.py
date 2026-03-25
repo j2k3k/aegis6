@@ -103,8 +103,8 @@ def _track_potential_gateway(sa_mac: str, dest_mac: str):
 
         if len(_gateway_candidates[sa]) >= 5:
             state.known_gateways.add(sa)
-            logger.info(f"Auto-detected gateway MAC: {sa} "
-                        f"(seen delivering to {len(_gateway_candidates[sa])} clients)")
+            logger.debug(f"Auto-detected gateway MAC: {sa} "
+                         f"(seen delivering to {len(_gateway_candidates[sa])} clients)")
             _gateway_candidates.pop(sa, None)
 
 

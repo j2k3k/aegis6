@@ -63,8 +63,17 @@ def _eval_unauthorized_device(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[
 
 
 def _eval_rapid_channel_hop(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
-    """Detect device rapidly switching channels — potential scanner/attacker."""
+    """Detect device rapidly switching channels — potential scanner/attacker.
+
+    Suppress during/after discovery scans — our own channel sweep makes every
+    AP appear to hop channels rapidly.
+    """
     if not dev or not hasattr(dev, 'channel_history'):
+        return False, ""
+
+    # Suppress if a discovery scan ran recently (scan causes apparent channel hops)
+    last_scan = getattr(state, 'last_discovery_scan_end', 0)
+    if time.time() - last_scan < 30:
         return False, ""
 
     ch_hist = getattr(dev, 'channel_history', [])
@@ -81,11 +90,22 @@ def _eval_rapid_channel_hop(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bo
 
 
 def _eval_open_network(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
-    """Policy: flag open (unencrypted) networks."""
+    """Policy: flag open (unencrypted) networks.
+
+    Only alert for SSIDs that don't also have a secured BSSID — open guest
+    networks alongside WPA2/WPA3 are intentional.
+    """
     security = ctx.get("security", "OPEN")
     if security == "OPEN":
         ssid = ctx.get("ssid", "")
-        if ssid and ssid != "<hidden>":
+        if ssid and ssid not in ("", "<hidden>", "<HIDDEN>"):
+            # Check if the same SSID exists on a secured BSSID
+            with state.lock:
+                known = state.ssid_bssid_map.get(ssid, set())
+                has_secured = any(sec != "OPEN" for _, sec in known)
+            if has_secured:
+                # Intentional open+secured dual-BSSID setup (captive portal, etc.)
+                return False, ""
             return True, f"Open network '{ssid}' detected"
     return False, ""
 
@@ -114,9 +134,10 @@ def _eval_unassociated_data(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bo
     if age < min_age:
         return False, ""
 
-    # Require minimum frame count to avoid flagging devices seen only briefly
+    # Require substantial frame count — mesh relay nodes legitimately send
+    # unassociated data. Low counts are normal for backhaul traffic.
     frame_count = getattr(dev, 'frame_count', 0)
-    if frame_count < 10:
+    if frame_count < 50:
         return False, ""
 
     vendor = ctx.get("vendor", "Unknown")
