@@ -85,8 +85,13 @@ export function HardwarePanel() {
         <div>
           {gps ? (
             <div className="space-y-0.5">
-              <div>Mode: <span className="font-medium">{gps.mode >= 2 ? `${gps.mode}D Fix` : 'No Fix'}</span></div>
+              <div>Mode: <span className="font-medium">{
+                gps.mode >= 2 ? `${gps.mode}D Fix` :
+                gps.mode === 1 ? `WiFi (±${gps.accuracy?.toFixed(0) || '?'}m)` :
+                'No Fix'
+              }</span></div>
               {gps.lat && <div>Lat: {gps.lat?.toFixed(6)}, Lon: {gps.lon?.toFixed(6)}</div>}
+              {gps.source === 'wifi' && <div style={{ color: 'var(--aegis-muted)', fontSize: '0.75rem' }}>WiFi geolocation (approximate)</div>}
             </div>
           ) : <span style={{ color: 'var(--aegis-muted)' }}>GPS data unavailable</span>}
         </div>

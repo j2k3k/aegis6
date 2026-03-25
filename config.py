@@ -91,6 +91,12 @@ DEFAULTS = {
     "gps_serial_port": "",      # auto-detect if empty, or set e.g. /dev/ttyUSB0
     "gps_serial_baud": 0,       # auto-detect if 0, or set 4800 for BU-353N
 
+    # WiFi-based geolocation fallback (for indoor / no-GPS-fix)
+    "wifi_geo_enabled": True,           # enable WiFi geolocation when GPS has no fix
+    "wifi_geo_provider": "beacondb",    # "beacondb" (free) or "google" (requires API key)
+    "wifi_geo_api_key": "",             # API key for Google Geolocation API (if provider=google)
+    "wifi_geo_interval": 60,            # seconds between WiFi geolocation lookups
+
     # Missions & profiles
     "missions_dir": "missions",
     "reports_dir": "reports",

@@ -68,6 +68,8 @@ def _eval_rapid_channel_hop(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bo
     Suppress during/after discovery scans — our own channel sweep makes every
     AP appear to hop channels rapidly.
     """
+    if bssid in state.authorized_devices:
+        return False, ""
     if not dev or not hasattr(dev, 'channel_history'):
         return False, ""
 
@@ -95,6 +97,8 @@ def _eval_open_network(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, s
     Only alert for SSIDs that don't also have a secured BSSID — open guest
     networks alongside WPA2/WPA3 are intentional.
     """
+    if bssid in state.authorized_devices:
+        return False, ""
     security = ctx.get("security", "OPEN")
     if security == "OPEN":
         ssid = ctx.get("ssid", "")

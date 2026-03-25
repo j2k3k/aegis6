@@ -11,7 +11,7 @@ from flask import jsonify, request, send_file
 from config import CONFIG
 from state import state
 from database import db_read
-from analysis import normalize_oui_prefix
+from analysis import normalize_oui_prefix, start_learning_mode, finish_learning
 from system_control import (
     stop_monitor_mode, stop_ble, get_system_status,
     start_pcap_capture, stop_pcap_capture,
@@ -217,6 +217,156 @@ def api_setup_complete():
     })
 
 
+# ── Setup Wizard — Baseline Learning ─────────────────────────
+
+def api_baseline_start():
+    """Start learning mode: observe environment for N seconds, record all APs."""
+    data = request.get_json(silent=True) or {}
+    duration = _clamp_int(data.get("duration", 120), 30, 600, 120)
+    with state.lock:
+        if state.learning_mode:
+            return jsonify({"error": "Learning already in progress"}), 409
+    start_learning_mode(float(duration))
+    return jsonify({"status": "learning", "duration": duration})
+
+
+def api_baseline_stop():
+    """Force-stop learning early."""
+    with state.lock:
+        if not state.learning_mode:
+            return jsonify({"error": "Not in learning mode"}), 409
+        state.learning_mode = False
+    return jsonify({"status": "stopped"})
+
+
+def api_baseline_status():
+    """Return learning progress."""
+    with state.lock:
+        active = state.learning_mode
+        start_t = getattr(state, "learning_start", 0)
+        device_count = len(state.learned_devices)
+    elapsed = time.time() - start_t if start_t else 0
+    return jsonify({
+        "active": active,
+        "elapsed": round(elapsed, 1),
+        "devices_found": device_count,
+        "authorized_count": len(state.authorized_devices),
+    })
+
+
+def api_baseline_results():
+    """
+    End learning and return grouped results for user review.
+    Groups devices by OUI prefix + SSID so mesh APs cluster together.
+    """
+    with state.lock:
+        if state.learning_mode:
+            state.learning_mode = False
+        devices = dict(state.learned_devices)
+
+    # Build stable list (beacon_count >= threshold)
+    stable_threshold = CONFIG.get("learning_stable_beacons", 10)
+    groups = {}  # key = (oui, ssid) → list of device dicts
+
+    for bssid, profile in devices.items():
+        if bssid in state.authorized_devices:
+            continue  # already authorized
+        if profile["beacon_count"] < stable_threshold:
+            continue  # not stable enough
+
+        oui = bssid[:8].upper()
+        ssid = profile.get("ssid", "<HIDDEN>")
+        key = (oui, ssid)
+
+        vendor = profile.get("vendor", "")
+        if not vendor and oui.replace(":", "") in state.oui_db:
+            vendor = state.oui_db.get(oui.replace(":", ""), "")
+
+        if key not in groups:
+            groups[key] = {
+                "oui": oui,
+                "ssid": ssid,
+                "vendor": vendor,
+                "devices": [],
+            }
+
+        groups[key]["devices"].append({
+            "bssid": bssid,
+            "security": profile.get("security", ""),
+            "channels": sorted(profile.get("channels", set())),
+            "beacon_count": profile["beacon_count"],
+            "he_capable": profile.get("he_capable", False),
+        })
+
+    # Sort groups: most devices first (likely your real infrastructure)
+    result = sorted(groups.values(), key=lambda g: len(g["devices"]), reverse=True)
+    return jsonify({
+        "groups": result,
+        "total_stable": sum(len(g["devices"]) for g in result),
+        "total_seen": len(devices),
+        "already_authorized": len(state.authorized_devices),
+    })
+
+
+def api_baseline_approve():
+    """
+    Approve specific BSSIDs from the learning results.
+    Body: {"bssids": ["AA:BB:CC:DD:EE:FF", ...]}
+    Only BSSIDs that were actually seen during learning can be approved.
+    """
+    data = request.get_json(silent=True) or {}
+    bssids = data.get("bssids", [])
+    if not bssids or not isinstance(bssids, list):
+        return jsonify({"error": "bssids list required"}), 400
+
+    approved = 0
+    skipped = 0
+    with state.lock:
+        learned = set(state.learned_devices.keys())
+
+    for bssid in bssids:
+        bssid = bssid.strip().upper()
+        if bssid not in learned:
+            skipped += 1
+            continue  # refuse to authorize devices not seen during learning
+        if bssid in state.authorized_devices:
+            skipped += 1
+            continue
+
+        profile = state.learned_devices.get(bssid, {})
+        state.write_queue.put(("authorize", {
+            "bssid": bssid,
+            "vendor": profile.get("vendor", ""),
+            "ssid": profile.get("ssid", ""),
+        }))
+        approved += 1
+
+    return jsonify({
+        "approved": approved,
+        "skipped": skipped,
+        "total_authorized": len(state.authorized_devices) + approved,
+    })
+
+
+def api_baseline_needs_setup():
+    """Check if the user should be prompted to run the setup wizard."""
+    auth_count = len(state.authorized_devices)
+    setup_done = CONFIG.get("baseline_setup_complete", False)
+    return jsonify({
+        "needs_setup": auth_count < 3 and not setup_done,
+        "authorized_count": auth_count,
+        "setup_complete": setup_done,
+    })
+
+
+def api_baseline_complete_setup():
+    """Mark baseline setup as complete so we stop prompting."""
+    from config import save_config
+    CONFIG["baseline_setup_complete"] = True
+    save_config(CONFIG)
+    return jsonify({"status": "ok"})
+
+
 # ── Antenna Profiles ──────────────────────────────────────────
 
 def api_antenna_profiles():
@@ -347,6 +497,15 @@ def register_system_routes(app):
     app.add_url_rule('/api/hardware/auto_setup', 'api_auto_setup', api_auto_setup, methods=['POST'])
     app.add_url_rule('/api/setup/detect', 'api_setup_detect', api_setup_detect)
     app.add_url_rule('/api/setup/complete', 'api_setup_complete', api_setup_complete, methods=['POST'])
+    # Baseline / Setup Wizard
+    app.add_url_rule('/api/baseline/start', 'api_baseline_start', api_baseline_start, methods=['POST'])
+    app.add_url_rule('/api/baseline/stop', 'api_baseline_stop', api_baseline_stop, methods=['POST'])
+    app.add_url_rule('/api/baseline/status', 'api_baseline_status', api_baseline_status)
+    app.add_url_rule('/api/baseline/results', 'api_baseline_results', api_baseline_results)
+    app.add_url_rule('/api/baseline/approve', 'api_baseline_approve', api_baseline_approve, methods=['POST'])
+    app.add_url_rule('/api/baseline/needs-setup', 'api_baseline_needs_setup', api_baseline_needs_setup)
+    app.add_url_rule('/api/baseline/complete-setup', 'api_baseline_complete_setup', api_baseline_complete_setup, methods=['POST'])
+
     app.add_url_rule('/api/antenna/profiles', 'api_antenna_profiles', api_antenna_profiles)
     app.add_url_rule('/api/antenna/active', 'api_antenna_active', api_antenna_active)
     app.add_url_rule('/api/antenna/set', 'api_antenna_set', api_antenna_set, methods=['POST'])

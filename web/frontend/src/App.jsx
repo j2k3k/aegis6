@@ -17,6 +17,7 @@ const HuntOverlay = lazy(() => import('./components/HuntOverlay').then(m => ({ d
 const BaselinePanel = lazy(() => import('./components/BaselinePanel').then(m => ({ default: m.BaselinePanel })))
 const ExportPanel = lazy(() => import('./components/ExportPanel').then(m => ({ default: m.ExportPanel })))
 const MissionPanel = lazy(() => import('./components/MissionPanel').then(m => ({ default: m.MissionPanel })))
+const SetupWizard = lazy(() => import('./components/SetupWizard').then(m => ({ default: m.SetupWizard })))
 const SystemTray = lazy(() => import('./components/SystemTray/SystemTray').then(m => ({ default: m.SystemTray })))
 
 export default function App() {
@@ -33,12 +34,29 @@ export default function App() {
   const [baselineOpen, setBaselineOpen] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
   const [missionOpen, setMissionOpen] = useState(false)
+  const [setupWizardOpen, setSetupWizardOpen] = useState(false)
   const [soundEnabled, setSoundEnabled] = useState(() => {
     try { return localStorage.getItem('aegis-sound') !== 'false' } catch { return true }
   })
 
   // Sound alerts hook
   useSoundAlerts(soundEnabled)
+
+  // First-run setup prompt: check if baseline learning has been done
+  useEffect(() => {
+    const checkSetup = async () => {
+      try {
+        const resp = await fetch('/api/baseline/needs-setup')
+        if (resp.ok) {
+          const data = await resp.json()
+          if (data.needs_setup) setSetupWizardOpen(true)
+        }
+      } catch { /* ignore — backend may not be ready yet */ }
+    }
+    // Delay check to avoid blocking initial render
+    const timer = setTimeout(checkSetup, 3000)
+    return () => clearTimeout(timer)
+  }, [])
 
   const toggleSound = useCallback(() => {
     setSoundEnabled(prev => {
@@ -72,7 +90,7 @@ export default function App() {
       // Escape → close overlays first (they have their own handlers), then clear selection
       if (e.key === 'Escape') {
         // If any overlay is open, let the overlay's own Escape handler close it — don't also clear state
-        if (huntOpen || baselineOpen || exportOpen || missionOpen) return
+        if (huntOpen || baselineOpen || exportOpen || missionOpen || setupWizardOpen) return
         useDeviceStore.getState().selectDevice(null)
         useDeviceStore.getState().setSearchQuery('')
         useEventStore.getState().setSelectedMacFilter(null)
@@ -98,7 +116,7 @@ export default function App() {
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [huntOpen, baselineOpen, exportOpen, missionOpen])
+  }, [huntOpen, baselineOpen, exportOpen, missionOpen, setupWizardOpen])
 
   const leftWidth = deviceCollapsed ? '48px' : timelineCollapsed ? 'calc(100% - 48px)' : `${splitPercent}%`
   const rightWidth = timelineCollapsed ? '48px' : deviceCollapsed ? 'calc(100% - 48px)' : `${100 - splitPercent}%`
@@ -108,6 +126,7 @@ export default function App() {
       <ErrorBoundary name="CommandBar">
         <CommandBar
           onHunt={() => setHuntOpen(true)}
+          onSetupWizard={() => setSetupWizardOpen(true)}
           onBaseline={() => setBaselineOpen(true)}
           onExport={() => setExportOpen(true)}
           onMission={() => setMissionOpen(true)}
@@ -176,6 +195,16 @@ export default function App() {
         <ErrorBoundary name="MissionPanel">
           <Suspense fallback={null}>
             <MissionPanel onClose={() => setMissionOpen(false)} />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+      {setupWizardOpen && (
+        <ErrorBoundary name="SetupWizard">
+          <Suspense fallback={null}>
+            <SetupWizard
+              onClose={() => setSetupWizardOpen(false)}
+              onComplete={() => setSetupWizardOpen(false)}
+            />
           </Suspense>
         </ErrorBoundary>
       )}

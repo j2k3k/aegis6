@@ -1,7 +1,8 @@
 """
 Aegis-6 GPS Handler — polls gpsd via raw TCP JSON protocol, caches position,
 logs tracks. Falls back to direct serial NMEA parsing (e.g. GlobalSat BU-353N)
-if gpsd is not available.
+if gpsd is not available. Falls back further to WiFi-based geolocation when
+GPS has no satellite fix (e.g. indoors).
 
 NOTE: We do NOT use the python 'gps' module because it is broken on Python 3.9+
 (passes removed 'encoding' kwarg to json.JSONDecoder). Instead we speak the gpsd
@@ -16,6 +17,8 @@ import socket
 import time
 import glob
 import logging
+import urllib.request
+import urllib.error
 from config import CONFIG
 from state import state
 from models import GPSTrackPoint
@@ -142,6 +145,8 @@ def _gpsd_connect(sock, buf, connected, reconnect_count):
     s.recv(4096)
     # Enable JSON watch mode
     s.sendall(GPSD_WATCH_CMD)
+    # Also request a DEVICES poll to confirm device is active
+    s.sendall(b'?DEVICES;\n')
     s.settimeout(10.0)  # read timeout for ongoing data
     buf = b""
     sock = s
@@ -297,6 +302,10 @@ def _try_gpsd() -> bool:
     _reconnect_count = 0
     _last_auto_add_attempt = 0.0  # cooldown for _auto_add_device_to_gpsd
 
+    _tpv_count = 0
+    _sky_count = 0
+    _last_status_log = 0.0
+
     while not state.shutdown.is_set():
         try:
             if sock is None:
@@ -322,9 +331,11 @@ def _try_gpsd() -> bool:
                 report_class = report.get("class", "")
 
                 if report_class == "SKY":
+                    _sky_count += 1
                     satellites_seen = _gpsd_handle_sky_report(report, satellites_seen)
 
                 elif report_class == "TPV":
+                    _tpv_count += 1
                     last_track, last_diag_log = _gpsd_handle_tpv_report(
                         report, satellites_seen, last_track, last_diag_log, track_interval
                     )
@@ -333,6 +344,9 @@ def _try_gpsd() -> bool:
                     sock, buf, _last_auto_add_attempt = _gpsd_handle_devices_report(
                         report, sock, buf, _last_auto_add_attempt
                     )
+
+                else:
+                    logger.debug(f"GPS: gpsd report class={report_class}")
 
         except ConnectionRefusedError:
             if not connected:
@@ -343,7 +357,18 @@ def _try_gpsd() -> bool:
             sock = None
             time.sleep(5)
         except socket.timeout:
-            # No data in 10s — gpsd might be idle (no GPS device), keep trying
+            # No data in 10s — log diagnostic if we've never gotten useful data
+            now = time.time()
+            if (now - _last_status_log) >= 30:
+                _last_status_log = now
+                mode = state.gps_cache.get("mode", 0)
+                logger.info(
+                    f"GPS: status — mode={mode}, TPV={_tpv_count}, SKY={_sky_count}, "
+                    f"sats={satellites_seen}. "
+                    + ("No TPV/SKY reports from gpsd — check receiver/antenna."
+                       if _tpv_count == 0 and _sky_count == 0
+                       else f"fix={'yes' if mode >= 2 else 'no'}")
+                )
             continue
         except OSError as e:
             sock, should_return = _gpsd_handle_connection_error(sock, connected)
@@ -613,14 +638,165 @@ def _try_serial_gps() -> bool:
 
 
 # ═══════════════════════════════════════════════════════════════════
+#  Fallback: WiFi-based geolocation (indoor / no-GPS-fix)
+# ═══════════════════════════════════════════════════════════════════
+
+# Supported providers (MLS/Ichnaea-compatible JSON format)
+_WIFI_GEO_PROVIDERS = {
+    "beacondb": "https://api.beacondb.net/v1/geolocate",
+    "google":   "https://www.googleapis.com/geolocation/v1/geolocate",
+    # Add more Ichnaea-compatible endpoints here
+}
+
+
+def _gather_wifi_aps(min_aps: int = 2) -> list:
+    """Collect visible WiFi APs from state for geolocation lookup.
+    Returns list of dicts with macAddress, signalStrength, channel."""
+    aps = []
+    with state.lock:
+        for bssid, dev in state.device_history.items():
+            if bssid.startswith("deauth_") or not dev.signal_history:
+                continue
+            rssi = dev.signal_history[-1] if dev.signal_history else -100
+            if rssi < -95:
+                continue  # too weak to be useful
+            channel = getattr(dev, 'channel', 0) or 0
+            aps.append({
+                "macAddress": bssid.upper(),
+                "signalStrength": int(rssi),
+                "channel": int(channel),
+            })
+    # Sort by signal strength (strongest first), limit to top 20
+    aps.sort(key=lambda a: a["signalStrength"], reverse=True)
+    return aps[:20] if len(aps) >= min_aps else []
+
+
+def _wifi_geolocate(aps: list) -> dict:
+    """Query WiFi geolocation API. Returns {lat, lon, accuracy} or empty dict.
+
+    Supports BeaconDB (free, no key) and Google Geolocation API (requires key).
+    Both use the Ichnaea/MLS-compatible JSON format.
+    """
+    provider = CONFIG.get("wifi_geo_provider", "beacondb")
+    api_key = CONFIG.get("wifi_geo_api_key", "")
+
+    url = _WIFI_GEO_PROVIDERS.get(provider)
+    if not url:
+        logger.warning(f"GPS: unknown wifi_geo_provider '{provider}'. "
+                       f"Valid: {', '.join(_WIFI_GEO_PROVIDERS.keys())}")
+        return {}
+
+    if provider == "google":
+        if not api_key:
+            logger.debug("GPS: Google geolocation requires wifi_geo_api_key in aegis6.yaml")
+            return {}
+        url += f"?key={api_key}"
+
+    payload = json.dumps({"wifiAccessPoints": aps}).encode("utf-8")
+
+    req = urllib.request.Request(
+        url, data=payload,
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "Aegis6-WIDS/1.0",
+        },
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        loc = data.get("location", {})
+        lat = loc.get("lat", loc.get("latitude", 0.0))
+        lon = loc.get("lng", loc.get("longitude", 0.0))
+        accuracy = data.get("accuracy", 100.0)
+        if lat and lon:
+            logger.info(f"GPS: WiFi geolocation fix — lat={lat:.6f} lon={lon:.6f} "
+                        f"accuracy={accuracy:.0f}m ({provider}, {len(aps)} APs)")
+            return {"lat": lat, "lon": lon, "accuracy": accuracy}
+    except urllib.error.HTTPError as e:
+        body = ""
+        try:
+            body = e.read().decode("utf-8", errors="replace")[:200]
+        except Exception:
+            pass
+        logger.debug(f"GPS: WiFi geolocation HTTP {e.code}: {body}")
+    except Exception as e:
+        logger.debug(f"GPS: WiFi geolocation error: {e}")
+
+    return {}
+
+
+def _wifi_geo_loop():
+    """Background loop: periodically estimate position from WiFi APs
+    when GPS has no satellite fix. Updates gps_cache with WiFi-derived
+    position (mode=1 to distinguish from satellite fix)."""
+    interval = CONFIG.get("wifi_geo_interval", 60)  # seconds between lookups
+    logger.info("GPS: WiFi geolocation fallback enabled "
+                f"(provider={CONFIG.get('wifi_geo_provider', 'beacondb')}, "
+                f"interval={interval}s)")
+
+    while not state.shutdown.is_set():
+        state.shutdown.wait(interval)
+        if state.shutdown.is_set():
+            break
+
+        # Only run if GPS doesn't have a satellite fix
+        mode = state.gps_cache.get("mode", 0)
+        if mode >= 2:
+            # Satellite fix is active — WiFi geolocation not needed
+            continue
+
+        aps = _gather_wifi_aps(min_aps=2)
+        if not aps:
+            logger.debug("GPS: WiFi geolocation skipped — fewer than 2 APs with signal")
+            continue
+
+        result = _wifi_geolocate(aps)
+        if result:
+            now = time.time()
+            with state.lock:
+                state.gps_cache.update({
+                    "lat": result["lat"],
+                    "lon": result["lon"],
+                    "alt": 0.0,
+                    "speed": 0.0,
+                    "heading": 0.0,
+                    "mode": 1,  # 1 = WiFi-estimated (not satellite)
+                    "accuracy": result["accuracy"],
+                    "source": "wifi",
+                    "timestamp": now,
+                })
+            state.service_status["GPS"] = {
+                "status": "running",
+                "detail": f"WiFi fix, {result['lat']:.6f},{result['lon']:.6f} "
+                          f"(±{result['accuracy']:.0f}m)",
+            }
+            # Log track point
+            tp = GPSTrackPoint(
+                timestamp=now, lat=result["lat"], lon=result["lon"],
+                alt=0.0, speed=0.0, heading=0.0,
+            )
+            queue_track(tp)
+            state.gps_track.append(tp)
+
+
+# ═══════════════════════════════════════════════════════════════════
 #  Entry point — called from main.py as a thread target
 # ═══════════════════════════════════════════════════════════════════
 
 def gps_poller():
     """
     Background GPS thread. Tries gpsd first, then falls back to
-    direct serial NMEA parsing. Retries on failure.
+    direct serial NMEA parsing. Also starts WiFi geolocation as a
+    parallel fallback for indoor/no-fix scenarios.
     """
+    import threading
+
+    # Start WiFi geolocation fallback thread (runs alongside GPS)
+    if CONFIG.get("wifi_geo_enabled", True):
+        wifi_t = threading.Thread(target=_wifi_geo_loop, daemon=True, name="WiFiGeo")
+        wifi_t.start()
+
     while not state.shutdown.is_set():
         # Try gpsd first
         if _try_gpsd():

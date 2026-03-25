@@ -52,7 +52,7 @@ def api_health():
 
     services = state.get_service_status_snapshot()
     with state.lock:
-        gps_fix = state.gps_cache.get("mode", 0) >= 2
+        gps_fix = state.gps_cache.get("mode", 0) >= 1  # 1=WiFi, 2=2D, 3=3D
         device_count = len(state.device_history)
         ble_count = len(state.ble_devices)
         probe_count = len(state.probe_tracker)

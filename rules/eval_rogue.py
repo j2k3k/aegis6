@@ -21,6 +21,9 @@ def _eval_evil_twin(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]
     Only alert when security differs between same-OUI siblings (e.g., one OPEN
     copy alongside a WPA3 copy = captive portal attack).
     """
+    # Authorized infrastructure is trusted — skip
+    if bssid in state.authorized_devices:
+        return False, ""
     ssid = ctx.get("ssid", "")
     security = ctx.get("security", "OPEN")
     if not ssid or ssid == "<hidden>":
@@ -49,6 +52,8 @@ def _eval_evil_twin(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]
 
 def _eval_karma_attack(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
     """Detect Karma/MANA attacks — AP responding to many different SSIDs."""
+    if bssid in state.authorized_devices:
+        return False, ""
     if not dev:
         return False, ""
     ssid_count = len(dev.ssids_probed)
@@ -62,6 +67,8 @@ def _eval_hidden_ssid(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, st
     Enhanced hidden SSID detection.
     Escalates severity when multiple hidden SSIDs cluster by timing/proximity.
     """
+    if bssid in state.authorized_devices:
+        return False, ""
     ssid = ctx.get("ssid", "")
     if ssid not in ("", "<hidden>", "<HIDDEN>"):
         return False, ""
@@ -178,6 +185,8 @@ def _eval_beacon_hash_change(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[b
     Beacons naturally vary (counters, IEs, channel switch). Only alert after
     multiple distinct hashes in a short window — single changes are normal.
     """
+    if bssid in state.authorized_devices:
+        return False, ""
     current_hash = ctx.get("beacon_hash", "")
     if not current_hash:
         return False, ""
