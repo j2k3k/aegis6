@@ -6,6 +6,8 @@ This file keeps: stop ops, OUI download, system status, PCAP capture.
 """
 
 import os
+import struct
+import threading
 import time
 import subprocess
 import logging
@@ -183,6 +185,45 @@ def get_system_status():
 
 # ── PCAP Capture ──────────────────────────────────────────────────
 
+class ThreadSafePcapWriter:
+    """Minimal thread-safe pcap writer using raw file I/O.
+
+    Scapy's PcapWriter is not thread-safe and corrupts files under concurrent
+    writes from sniff callbacks. This writer uses a lock and explicit flush
+    to guarantee atomic packet writes.
+    """
+    PCAP_GLOBAL_HEADER = struct.pack(
+        '<IHHIIII', 0xa1b2c3d4, 2, 4, 0, 0, 65535, 127  # radiotap
+    )
+
+    def __init__(self, filepath):
+        self._lock = threading.Lock()
+        self._f = open(filepath, 'wb')
+        self._f.write(self.PCAP_GLOBAL_HEADER)
+        self._f.flush()
+        self._closed = False
+
+    def write(self, pkt):
+        """Write a single packet (bytes or scapy packet) atomically."""
+        raw = bytes(pkt)
+        ts = float(pkt.time) if hasattr(pkt, 'time') else time.time()
+        ts_sec = int(ts)
+        ts_usec = int((ts - ts_sec) * 1_000_000)
+        pkt_hdr = struct.pack('<IIII', ts_sec, ts_usec, len(raw), len(raw))
+        with self._lock:
+            if self._closed:
+                return
+            self._f.write(pkt_hdr + raw)
+            self._f.flush()
+
+    def close(self):
+        with self._lock:
+            if not self._closed:
+                self._closed = True
+                self._f.flush()
+                self._f.close()
+
+
 def start_pcap_capture(filename=None):
     """Start packet capture to file."""
     if getattr(state, "pcap_active", False):
@@ -196,8 +237,7 @@ def start_pcap_capture(filename=None):
     os.makedirs(os.path.dirname(filepath), exist_ok=True)
 
     try:
-        from scapy.all import PcapWriter
-        writer = PcapWriter(filepath, append=False, sync=True)
+        writer = ThreadSafePcapWriter(filepath)
         with state.lock:
             state.pcap_writer = writer
             state.pcap_file = filepath
