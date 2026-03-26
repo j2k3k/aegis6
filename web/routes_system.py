@@ -217,9 +217,9 @@ def api_setup_complete():
     })
 
 
-# ── Setup Wizard — Baseline Learning ─────────────────────────
+# ── Setup Wizard — Infrastructure Learning ───────────────────
 
-def api_baseline_start():
+def api_infra_learn_start():
     """Start learning mode: observe environment for N seconds, record all APs."""
     data = request.get_json(silent=True) or {}
     duration = _clamp_int(data.get("duration", 120), 30, 600, 120)
@@ -230,7 +230,7 @@ def api_baseline_start():
     return jsonify({"status": "learning", "duration": duration})
 
 
-def api_baseline_stop():
+def api_infra_learn_stop():
     """Force-stop learning early."""
     with state.lock:
         if not state.learning_mode:
@@ -239,7 +239,7 @@ def api_baseline_stop():
     return jsonify({"status": "stopped"})
 
 
-def api_baseline_status():
+def api_infra_learn_status():
     """Return learning progress."""
     with state.lock:
         active = state.learning_mode
@@ -254,7 +254,7 @@ def api_baseline_status():
     })
 
 
-def api_baseline_results():
+def api_infra_learn_results():
     """
     End learning and return grouped results for user review.
     Groups devices by OUI prefix + SSID so mesh APs cluster together.
@@ -308,7 +308,7 @@ def api_baseline_results():
     })
 
 
-def api_baseline_approve():
+def api_infra_approve():
     """
     Approve specific BSSIDs from the learning results.
     Body: {"bssids": ["AA:BB:CC:DD:EE:FF", ...]}
@@ -348,7 +348,7 @@ def api_baseline_approve():
     })
 
 
-def api_baseline_needs_setup():
+def api_infra_needs_setup():
     """Check if the user should be prompted to run the setup wizard."""
     auth_count = len(state.authorized_devices)
     setup_done = CONFIG.get("baseline_setup_complete", False)
@@ -359,7 +359,7 @@ def api_baseline_needs_setup():
     })
 
 
-def api_baseline_complete_setup():
+def api_infra_complete_setup():
     """Mark baseline setup as complete so we stop prompting."""
     from config import save_config
     CONFIG["baseline_setup_complete"] = True
@@ -497,14 +497,14 @@ def register_system_routes(app):
     app.add_url_rule('/api/hardware/auto_setup', 'api_auto_setup', api_auto_setup, methods=['POST'])
     app.add_url_rule('/api/setup/detect', 'api_setup_detect', api_setup_detect)
     app.add_url_rule('/api/setup/complete', 'api_setup_complete', api_setup_complete, methods=['POST'])
-    # Baseline / Setup Wizard
-    app.add_url_rule('/api/baseline/start', 'api_baseline_start', api_baseline_start, methods=['POST'])
-    app.add_url_rule('/api/baseline/stop', 'api_baseline_stop', api_baseline_stop, methods=['POST'])
-    app.add_url_rule('/api/baseline/status', 'api_baseline_status', api_baseline_status)
-    app.add_url_rule('/api/baseline/results', 'api_baseline_results', api_baseline_results)
-    app.add_url_rule('/api/baseline/approve', 'api_baseline_approve', api_baseline_approve, methods=['POST'])
-    app.add_url_rule('/api/baseline/needs-setup', 'api_baseline_needs_setup', api_baseline_needs_setup)
-    app.add_url_rule('/api/baseline/complete-setup', 'api_baseline_complete_setup', api_baseline_complete_setup, methods=['POST'])
+    # Infrastructure Setup Wizard
+    app.add_url_rule('/api/infrastructure/learn/start', 'api_infra_learn_start', api_infra_learn_start, methods=['POST'])
+    app.add_url_rule('/api/infrastructure/learn/stop', 'api_infra_learn_stop', api_infra_learn_stop, methods=['POST'])
+    app.add_url_rule('/api/infrastructure/learn/status', 'api_infra_learn_status', api_infra_learn_status)
+    app.add_url_rule('/api/infrastructure/learn/results', 'api_infra_learn_results', api_infra_learn_results)
+    app.add_url_rule('/api/infrastructure/approve', 'api_infra_approve', api_infra_approve, methods=['POST'])
+    app.add_url_rule('/api/infrastructure/needs-setup', 'api_infra_needs_setup', api_infra_needs_setup)
+    app.add_url_rule('/api/infrastructure/complete-setup', 'api_infra_complete_setup', api_infra_complete_setup, methods=['POST'])
 
     app.add_url_rule('/api/antenna/profiles', 'api_antenna_profiles', api_antenna_profiles)
     app.add_url_rule('/api/antenna/active', 'api_antenna_active', api_antenna_active)

@@ -222,13 +222,13 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, onSetupWiz
         ⊕
       </button>
 
-      {/* Setup Wizard */}
+      {/* Infrastructure Setup Wizard */}
       <button onClick={onSetupWizard}
               className="px-2 py-1 text-xs rounded border shrink-0"
               style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-muted)' }}
               title="Infrastructure Setup Wizard"
               aria-label="Infrastructure Setup Wizard">
-        ⚙
+        ⊞
       </button>
 
       {/* Baseline */}

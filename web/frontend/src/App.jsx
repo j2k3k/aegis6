@@ -42,18 +42,24 @@ export default function App() {
   // Sound alerts hook
   useSoundAlerts(soundEnabled)
 
-  // First-run setup prompt: check if baseline learning has been done
+  // First-run setup prompt: check if infrastructure learning has been done
+  // Only auto-prompt once per browser session to avoid nagging after skip
   useEffect(() => {
     const checkSetup = async () => {
       try {
-        const resp = await fetch('/api/baseline/needs-setup')
+        if (sessionStorage.getItem('aegis-setup-dismissed')) return
+      } catch { /* private browsing */ }
+      try {
+        const resp = await fetch('/api/infrastructure/needs-setup')
         if (resp.ok) {
           const data = await resp.json()
-          if (data.needs_setup) setSetupWizardOpen(true)
+          if (data.needs_setup) {
+            setSetupWizardOpen(true)
+            try { sessionStorage.setItem('aegis-setup-dismissed', '1') } catch {}
+          }
         }
       } catch { /* ignore — backend may not be ready yet */ }
     }
-    // Delay check to avoid blocking initial render
     const timer = setTimeout(checkSetup, 3000)
     return () => clearTimeout(timer)
   }, [])
