@@ -295,7 +295,8 @@ class TestHandleEapol(unittest.TestCase):
         from wifi_handler import handle_eapol
 
         bssid = "AA:BB:CC:DD:EE:99"
-        for i in range(5):
+        # Real threshold is > 10 attempts (fires on 11th)
+        for i in range(12):
             pkt = MagicMock()
             pkt.haslayer = lambda cls: True  # has EAPOL
             pkt.addr3 = bssid
@@ -303,7 +304,6 @@ class TestHandleEapol(unittest.TestCase):
             pkt.time = time.time()
             handle_eapol(pkt)
 
-        # After 4+ attempts, should fire PMKID alert
         alerts = []
         while not state.alert_queue.empty():
             alerts.append(state.alert_queue.get_nowait())
