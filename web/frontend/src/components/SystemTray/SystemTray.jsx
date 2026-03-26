@@ -6,7 +6,7 @@ import { OuiPanel } from './OuiPanel'
 import { DiscoveryScan } from './DiscoveryScan'
 import { BtrpaControls } from './BtrpaControls'
 import { SettingsPanel } from './SettingsPanel'
-import { SetupWizard } from './SetupWizard'
+// Old SetupWizard removed — unified wizard is now in components/SetupWizard.jsx
 import { HuntMode } from './HuntMode'
 import { DebugPanel } from './DebugPanel'
 import { CrossProtocolPanel } from './CrossProtocolPanel'
@@ -57,7 +57,7 @@ export function SystemTray() {
       case 'discovery': return <DiscoveryScan />
       case 'btrpa': return <BtrpaControls />
       case 'settings': return <SettingsPanel />
-      case 'setup': return <SetupWizard />
+      case 'setup': return <SetupRedirect />
       case 'xproto': return <CrossProtocolPanel />
       case 'chains': return <AttackChainPanel />
       case 'probes': return <ProbeIntelPanel />
@@ -182,6 +182,15 @@ export function SystemTray() {
            onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
       />
       {trayContent}
+    </div>
+  )
+}
+
+function SetupRedirect() {
+  return (
+    <div className="flex flex-col items-center justify-center gap-3 p-8" style={{ color: 'var(--aegis-muted)' }}>
+      <div className="text-sm">The setup wizard has moved to the main toolbar.</div>
+      <div className="text-xs">Click the <span style={{ color: 'var(--aegis-accent)', fontWeight: 600 }}>⊞</span> button in the command bar to launch the unified setup wizard.</div>
     </div>
   )
 }

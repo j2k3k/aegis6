@@ -11,7 +11,18 @@ from flask import jsonify, request, send_file
 from config import CONFIG
 from state import state
 from database import db_read
-from analysis import normalize_oui_prefix, start_learning_mode, finish_learning
+from analysis import normalize_oui_prefix, start_learning_mode, finish_learning, get_frequency_from_channel
+from utils.distance import calculate_distance
+from rules.eval_tools import HAK5_OUIS, ESPRESSIF_ALL, REALTEK_OUIS
+
+
+def _channel_to_band(ch: int) -> str:
+    """Map WiFi channel number to band label."""
+    if ch <= 14:
+        return "2.4GHz"
+    elif ch <= 177:
+        return "5GHz"
+    return "6GHz"
 from system_control import (
     stop_monitor_mode, stop_ble, get_system_status,
     start_pcap_capture, stop_pcap_capture,
@@ -265,10 +276,39 @@ def api_infra_learn_status():
     })
 
 
+def _classify_threat_oui(oui_lower: str):
+    """Check if an OUI matches known attack tool vendors.
+    Returns (threat_level, tool_name) or (None, None)."""
+    if oui_lower in HAK5_OUIS:
+        return "critical", "Hak5 WiFi Pineapple"
+    if oui_lower in ESPRESSIF_ALL:
+        return "warning", "Espressif (ESP32/ESP8266) — common in Flipper/Marauder"
+    if oui_lower in REALTEK_OUIS:
+        return "warning", "Realtek — common in USB implant adapters"
+    return None, None
+
+
+def _estimate_distance(profile: dict) -> dict:
+    """Compute median distance from RSSI samples captured during learning."""
+    samples = profile.get("rssi_samples", [])
+    freq = profile.get("frequency", 2437)
+    if not samples:
+        return {"dist_ft": 0, "rssi_avg": -100, "rssi_min": -100, "rssi_max": -100}
+    s = sorted(samples)
+    median_rssi = s[len(s) // 2]
+    return {
+        "dist_ft": calculate_distance(median_rssi, freq),
+        "rssi_avg": round(sum(s) / len(s), 1),
+        "rssi_min": s[0],
+        "rssi_max": s[-1],
+    }
+
+
 def api_infra_learn_results():
     """
     End learning and return grouped results for user review.
     Groups devices by OUI prefix + SSID so mesh APs cluster together.
+    Includes distance estimation and attacker tool OUI flagging.
     """
     with state.lock:
         if state.learning_mode:
@@ -278,6 +318,7 @@ def api_infra_learn_results():
     # Build stable list (beacon_count >= threshold)
     stable_threshold = CONFIG.get("learning_stable_beacons", 10)
     groups = {}  # key = (oui, ssid) → list of device dicts
+    threat_flags = []
 
     for bssid, profile in devices.items():
         if bssid in state.authorized_devices:
@@ -286,6 +327,7 @@ def api_infra_learn_results():
             continue  # not stable enough
 
         oui = bssid[:8].upper()
+        oui_lower = bssid[:8].lower()
         ssid = profile.get("ssid", "<HIDDEN>")
         key = (oui, ssid)
 
@@ -293,29 +335,74 @@ def api_infra_learn_results():
         if not vendor and oui.replace(":", "") in state.oui_db:
             vendor = state.oui_db.get(oui.replace(":", ""), "")
 
+        # Threat tool OUI check
+        threat_level, tool_name = _classify_threat_oui(oui_lower)
+
         if key not in groups:
             groups[key] = {
                 "oui": oui,
                 "ssid": ssid,
                 "vendor": vendor,
                 "devices": [],
+                "threat_level": threat_level,
+                "threat_tool": tool_name,
             }
+        # Escalate group threat to worst device
+        if threat_level == "critical":
+            groups[key]["threat_level"] = "critical"
+            groups[key]["threat_tool"] = tool_name
 
+        dist = _estimate_distance(profile)
         groups[key]["devices"].append({
             "bssid": bssid,
             "security": profile.get("security", ""),
             "channels": sorted(profile.get("channels", set())),
             "beacon_count": profile["beacon_count"],
             "he_capable": profile.get("he_capable", False),
+            "dist_ft": dist["dist_ft"],
+            "rssi_avg": dist["rssi_avg"],
+            "rssi_min": dist["rssi_min"],
+            "rssi_max": dist["rssi_max"],
+            "threat_level": threat_level,
+            "threat_tool": tool_name,
         })
 
-    # Sort groups: most devices first (likely your real infrastructure)
-    result = sorted(groups.values(), key=lambda g: len(g["devices"]), reverse=True)
+        if threat_level:
+            threat_flags.append({
+                "bssid": bssid, "oui": oui, "vendor": vendor,
+                "level": threat_level, "tool": tool_name,
+            })
+
+    # Sort: flagged threats first (so they're visible), then by device count
+    def _sort_key(g):
+        t = 0 if g.get("threat_level") == "critical" else 1 if g.get("threat_level") else 2
+        return (t, -len(g["devices"]))
+
+    result = sorted(groups.values(), key=_sort_key)
+
+    # Security posture summary from scanned devices
+    sec_counts = {}
+    he_count = 0
+    total_devices = 0
+    for g in result:
+        for d in g["devices"]:
+            total_devices += 1
+            sec = d.get("security", "OPEN") or "OPEN"
+            sec_counts[sec] = sec_counts.get(sec, 0) + 1
+            if d.get("he_capable"):
+                he_count += 1
+
     return jsonify({
         "groups": result,
         "total_stable": sum(len(g["devices"]) for g in result),
         "total_seen": len(devices),
         "already_authorized": len(state.authorized_devices),
+        "threat_flags": threat_flags,
+        "posture_summary": {
+            "security_breakdown": sec_counts,
+            "wifi6_count": he_count,
+            "total_devices": total_devices,
+        },
     })
 
 
@@ -360,13 +447,20 @@ def api_infra_approve():
 
 
 def api_infra_needs_setup():
-    """Check if the user should be prompted to run the setup wizard."""
+    """Check if the user should be prompted to run the unified setup wizard.
+    Triggers when either hardware or infrastructure setup is incomplete."""
     auth_count = len(state.authorized_devices)
-    setup_done = CONFIG.get("baseline_setup_complete", False)
+    infra_done = CONFIG.get("baseline_setup_complete", False)
+    hw_done = CONFIG.get("setup_complete", False)
+    needs_infra = auth_count < 3 and not infra_done
+    needs_hw = not hw_done
     return jsonify({
-        "needs_setup": auth_count < 3 and not setup_done,
+        "needs_setup": needs_infra or needs_hw,
+        "needs_hardware": needs_hw,
+        "needs_infrastructure": needs_infra,
         "authorized_count": auth_count,
-        "setup_complete": setup_done,
+        "hardware_complete": hw_done,
+        "infrastructure_complete": infra_done,
     })
 
 
@@ -376,6 +470,270 @@ def api_infra_complete_setup():
     CONFIG["baseline_setup_complete"] = True
     save_config(CONFIG)
     return jsonify({"status": "ok"})
+
+
+_ENVIRONMENT_PRESETS = {
+    "secure_facility": {
+        "description": "Zero tolerance — alert on everything. Expect OT/ICS and possibly existing WIDS sensors.",
+        "deauth_threshold": 10,
+        "burst_threshold": 20,
+        "jitter_threshold": 5.0,
+        "alert_cooldown": 10,
+    },
+    "corporate": {
+        "description": "Standard office — balanced thresholds for typical enterprise WiFi.",
+        "deauth_threshold": 50,
+        "burst_threshold": 55,
+        "jitter_threshold": 12.0,
+        "alert_cooldown": 30,
+    },
+    "conference": {
+        "description": "High-noise — many APs and clients expected. Raised thresholds to reduce noise.",
+        "deauth_threshold": 150,
+        "burst_threshold": 120,
+        "jitter_threshold": 25.0,
+        "alert_cooldown": 60,
+    },
+    "field_ops": {
+        "description": "Tactical / mobile — aggressive detection, short cooldowns.",
+        "deauth_threshold": 20,
+        "burst_threshold": 30,
+        "jitter_threshold": 8.0,
+        "alert_cooldown": 15,
+    },
+    "home_lab": {
+        "description": "Development / testing — relaxed thresholds, longer cooldowns.",
+        "deauth_threshold": 100,
+        "burst_threshold": 100,
+        "jitter_threshold": 20.0,
+        "alert_cooldown": 60,
+    },
+}
+
+
+def api_infra_environment_apply():
+    """Apply an environment profile preset to runtime CONFIG.
+    Body: {"profile": "secure_facility" | "corporate" | "conference" | "field_ops" | "home_lab"}
+    """
+    from config import save_config
+
+    data = request.get_json(silent=True) or {}
+    profile_key = data.get("profile", "")
+    preset = _ENVIRONMENT_PRESETS.get(profile_key)
+    if not preset:
+        return jsonify({"error": f"Unknown profile: {profile_key}",
+                        "available": list(_ENVIRONMENT_PRESETS.keys())}), 400
+
+    for k, v in preset.items():
+        if k != "description":
+            CONFIG[k] = v
+    save_config(CONFIG)
+
+    logger.info(f"Environment profile applied: {profile_key}")
+    return jsonify({
+        "status": "ok",
+        "profile": profile_key,
+        "description": preset["description"],
+        "applied": {k: v for k, v in preset.items() if k != "description"},
+    })
+
+
+def api_infra_channel_survey():
+    """Return channel usage from all currently known devices for the setup wizard.
+    Useful for helping the operator understand their RF environment before scanning."""
+    channel_data = {}  # channel → {count, ssids, bands}
+
+    with state.lock:
+        devices = dict(state.device_history)
+
+    for bssid, dev in devices.items():
+        channels = list(getattr(dev, 'channels', set()) or set())
+        ssid = getattr(dev, 'ssid', '') or ''
+        for ch in channels:
+            if ch not in channel_data:
+                channel_data[ch] = {"count": 0, "ssids": set()}
+            channel_data[ch]["count"] += 1
+            if ssid and ssid != '<HIDDEN>':
+                channel_data[ch]["ssids"].add(ssid)
+
+    # Build response with band labels
+    result = []
+    for ch, info in sorted(channel_data.items()):
+        result.append({
+            "channel": ch,
+            "band": _channel_to_band(ch),
+            "ap_count": info["count"],
+            "ssids": sorted(info["ssids"])[:5],
+        })
+
+    # Current configured channels
+    configured = {
+        "channels_2g": CONFIG.get("channels_2g", [1, 6, 11]),
+        "channels_5g": CONFIG.get("channels_5g", []),
+        "channels_6g": CONFIG.get("channels_6g", []),
+        "enable_6g": CONFIG.get("enable_6g", False),
+    }
+
+    return jsonify({
+        "channels": result,
+        "total_channels_active": len(result),
+        "configured": configured,
+    })
+
+
+def api_infra_save_mission():
+    """Save current setup as a named mission profile.
+    Body: {"name": "...", "description": "..."}
+    """
+    from missions import save_current_as_mission
+
+    data = request.get_json(silent=True) or {}
+    name = (data.get("name") or "").strip()
+    if not name:
+        return jsonify({"error": "Mission name required"}), 400
+    description = data.get("description", "")
+
+    ok = save_current_as_mission(name, description)
+    if ok:
+        return jsonify({"status": "ok", "name": name})
+    return jsonify({"error": "Failed to save mission"}), 500
+
+
+def api_security_posture():
+    """
+    Comprehensive security posture dashboard from all known devices.
+    Aggregates security types, MFP adoption, WiFi 6 usage, open networks,
+    authorized vs unauthorized breakdown, distance estimates, and warnings.
+    """
+    sec_counts = {}       # security type → count
+    mfp_count = 0
+    he_count = 0
+    open_aps = []
+    wep_aps = []
+    hidden_ssid_aps = []
+    channel_usage = {}    # channel → count
+    band_counts = {"2.4GHz": 0, "5GHz": 0, "6GHz": 0}
+    authorized_count = len(state.authorized_devices)
+    total_aps = 0
+    vendor_counts = {}
+    distance_data = []    # (bssid, ssid, dist_ft, rssi_avg)
+    threat_devices = []
+
+    with state.lock:
+        devices = dict(state.device_history)
+
+    for bssid, dev in devices.items():
+        if not hasattr(dev, 'security'):
+            continue
+        total_aps += 1
+
+        sec = getattr(dev, 'security', 'OPEN') or 'OPEN'
+        sec_counts[sec] = sec_counts.get(sec, 0) + 1
+
+        if getattr(dev, 'mfp_capable', False):
+            mfp_count += 1
+        if getattr(dev, 'he_capable', False):
+            he_count += 1
+
+        ssid = getattr(dev, 'ssid', '') or ''
+        vendor = getattr(dev, 'vendor', '') or ''
+
+        if sec == 'OPEN':
+            open_aps.append({"bssid": bssid, "ssid": ssid, "vendor": vendor})
+        if sec == 'WEP':
+            wep_aps.append({"bssid": bssid, "ssid": ssid, "vendor": vendor})
+        if not ssid or ssid == '<HIDDEN>':
+            hidden_ssid_aps.append({"bssid": bssid, "vendor": vendor})
+
+        # Channel + band
+        channels = list(getattr(dev, 'channels', set()) or set())
+        for ch in channels:
+            channel_usage[ch] = channel_usage.get(ch, 0) + 1
+            band_counts[_channel_to_band(ch)] += 1
+
+        # Vendor
+        if vendor:
+            vendor_counts[vendor] = vendor_counts.get(vendor, 0) + 1
+
+        # Distance from RSSI
+        sigs = list(getattr(dev, 'signal_history', []))
+        if sigs:
+            s_sorted = sorted(sigs)
+            median_rssi = s_sorted[len(s_sorted) // 2]
+            freq_mhz = get_frequency_from_channel(channels[0]) if channels else 2437
+            dist = calculate_distance(median_rssi, freq_mhz)
+            distance_data.append({
+                "bssid": bssid, "ssid": ssid,
+                "dist_ft": dist, "rssi_avg": round(sum(sigs) / len(sigs), 1),
+                "authorized": bssid in state.authorized_devices,
+            })
+
+        # Threat OUI check
+        oui_lower = bssid[:8].lower()
+        threat_level, tool_name = _classify_threat_oui(oui_lower)
+        if threat_level:
+            threat_devices.append({
+                "bssid": bssid, "ssid": ssid, "vendor": vendor,
+                "level": threat_level, "tool": tool_name,
+                "authorized": bssid in state.authorized_devices,
+            })
+
+    # Sort distance data by dist_ft descending (farthest first)
+    distance_data.sort(key=lambda d: d["dist_ft"], reverse=True)
+
+    # Top vendors
+    top_vendors = sorted(vendor_counts.items(), key=lambda x: -x[1])[:10]
+
+    # Compute security score (simple heuristic: 100 base, penalties)
+    score = 100
+    if total_aps > 0:
+        open_pct = len(open_aps) / total_aps
+        wep_pct = len(wep_aps) / total_aps
+        mfp_pct = mfp_count / total_aps
+        score -= int(open_pct * 40)   # -40 for all-open
+        score -= int(wep_pct * 30)    # -30 for all-WEP
+        score -= int((1 - mfp_pct) * 15)  # -15 for no MFP
+        if authorized_count < 3:
+            score -= 15  # not set up yet
+
+    # Environment warnings
+    warnings = []
+    if open_aps:
+        warnings.append(f"{len(open_aps)} open (unencrypted) network{'s' if len(open_aps) != 1 else ''} detected")
+    if wep_aps:
+        warnings.append(f"{len(wep_aps)} WEP network{'s' if len(wep_aps) != 1 else ''} — trivially crackable encryption")
+    if he_count == 0 and total_aps > 0:
+        warnings.append("No WiFi 6 (802.11ax) capable APs detected")
+    if mfp_count == 0 and total_aps > 0:
+        warnings.append("No APs support Management Frame Protection (802.11w)")
+    if authorized_count == 0:
+        warnings.append("No authorized infrastructure — setup wizard not completed")
+    if threat_devices:
+        warnings.append(f"{len(threat_devices)} device{'s' if len(threat_devices) != 1 else ''} matched attack tool OUI signatures")
+    # OT/ICS / existing WIDS warning
+    espressif_count = sum(1 for d in devices.values()
+                         if (getattr(d, 'vendor', '') or '').lower().startswith('espressif'))
+    if espressif_count > 3:
+        warnings.append(f"{espressif_count} Espressif devices — may indicate OT/ICS/IoT equipment or existing WIDS sensors. Verify before classifying as threats")
+
+    return jsonify({
+        "score": max(0, min(100, score)),
+        "total_aps": total_aps,
+        "authorized_count": authorized_count,
+        "unauthorized_count": total_aps - authorized_count,
+        "security_breakdown": sec_counts,
+        "mfp_count": mfp_count,
+        "wifi6_count": he_count,
+        "band_distribution": band_counts,
+        "channel_usage": channel_usage,
+        "open_networks": open_aps,
+        "wep_networks": wep_aps,
+        "hidden_ssids": hidden_ssid_aps,
+        "top_vendors": [{"vendor": v, "count": c} for v, c in top_vendors],
+        "distance_map": distance_data[:50],
+        "threat_devices": threat_devices,
+        "warnings": warnings,
+    })
 
 
 # ── Antenna Profiles ──────────────────────────────────────────
@@ -516,6 +874,10 @@ def register_system_routes(app):
     app.add_url_rule('/api/infrastructure/approve', 'api_infra_approve', api_infra_approve, methods=['POST'])
     app.add_url_rule('/api/infrastructure/needs-setup', 'api_infra_needs_setup', api_infra_needs_setup)
     app.add_url_rule('/api/infrastructure/complete-setup', 'api_infra_complete_setup', api_infra_complete_setup, methods=['POST'])
+    app.add_url_rule('/api/infrastructure/environment', 'api_infra_environment_apply', api_infra_environment_apply, methods=['POST'])
+    app.add_url_rule('/api/infrastructure/channels', 'api_infra_channel_survey', api_infra_channel_survey)
+    app.add_url_rule('/api/infrastructure/save-mission', 'api_infra_save_mission', api_infra_save_mission, methods=['POST'])
+    app.add_url_rule('/api/security/posture', 'api_security_posture', api_security_posture)
 
     app.add_url_rule('/api/antenna/profiles', 'api_antenna_profiles', api_antenna_profiles)
     app.add_url_rule('/api/antenna/active', 'api_antenna_active', api_antenna_active)

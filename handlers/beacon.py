@@ -467,7 +467,8 @@ def handle_beacon(pkt):
             logger.error(f"Failed to update zone for BSSID {bssid}: {e}")
 
     # Baseline learning mode: record device during learning phase
-    learn_device(bssid, ssid, vendor, meta["security"], meta["he_capable"], channel, timestamp)
+    learn_device(bssid, ssid, vendor, meta["security"], meta["he_capable"], channel, timestamp,
+                 signal_dbm=signal_dbm, frequency=meta["frequency"])
 
     # Timing analysis (needed for jitter value in SignalRecord)
     jitter, timing_anomaly = analyze_timing(bssid, timestamp)

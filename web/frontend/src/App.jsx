@@ -18,6 +18,7 @@ const BaselinePanel = lazy(() => import('./components/BaselinePanel').then(m => 
 const ExportPanel = lazy(() => import('./components/ExportPanel').then(m => ({ default: m.ExportPanel })))
 const MissionPanel = lazy(() => import('./components/MissionPanel').then(m => ({ default: m.MissionPanel })))
 const SetupWizard = lazy(() => import('./components/SetupWizard').then(m => ({ default: m.SetupWizard })))
+const PostureDashboard = lazy(() => import('./components/PostureDashboard').then(m => ({ default: m.PostureDashboard })))
 const SystemTray = lazy(() => import('./components/SystemTray/SystemTray').then(m => ({ default: m.SystemTray })))
 
 export default function App() {
@@ -35,6 +36,7 @@ export default function App() {
   const [exportOpen, setExportOpen] = useState(false)
   const [missionOpen, setMissionOpen] = useState(false)
   const [setupWizardOpen, setSetupWizardOpen] = useState(false)
+  const [postureOpen, setPostureOpen] = useState(false)
   const [soundEnabled, setSoundEnabled] = useState(() => {
     try { return localStorage.getItem('aegis-sound') !== 'false' } catch { return true }
   })
@@ -96,7 +98,7 @@ export default function App() {
       // Escape → close overlays first (they have their own handlers), then clear selection
       if (e.key === 'Escape') {
         // If any overlay is open, let the overlay's own Escape handler close it — don't also clear state
-        if (huntOpen || baselineOpen || exportOpen || missionOpen || setupWizardOpen) return
+        if (huntOpen || baselineOpen || exportOpen || missionOpen || setupWizardOpen || postureOpen) return
         useDeviceStore.getState().selectDevice(null)
         useDeviceStore.getState().setSearchQuery('')
         useEventStore.getState().setSelectedMacFilter(null)
@@ -122,7 +124,7 @@ export default function App() {
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [huntOpen, baselineOpen, exportOpen, missionOpen, setupWizardOpen])
+  }, [huntOpen, baselineOpen, exportOpen, missionOpen, setupWizardOpen, postureOpen])
 
   const leftWidth = deviceCollapsed ? '48px' : timelineCollapsed ? 'calc(100% - 48px)' : `${splitPercent}%`
   const rightWidth = timelineCollapsed ? '48px' : deviceCollapsed ? 'calc(100% - 48px)' : `${100 - splitPercent}%`
@@ -133,6 +135,7 @@ export default function App() {
         <CommandBar
           onHunt={() => setHuntOpen(true)}
           onSetupWizard={() => setSetupWizardOpen(true)}
+          onPosture={() => setPostureOpen(true)}
           onBaseline={() => setBaselineOpen(true)}
           onExport={() => setExportOpen(true)}
           onMission={() => setMissionOpen(true)}
@@ -211,6 +214,13 @@ export default function App() {
               onClose={() => setSetupWizardOpen(false)}
               onComplete={() => setSetupWizardOpen(false)}
             />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+      {postureOpen && (
+        <ErrorBoundary name="PostureDashboard">
+          <Suspense fallback={null}>
+            <PostureDashboard onClose={() => setPostureOpen(false)} />
           </Suspense>
         </ErrorBoundary>
       )}

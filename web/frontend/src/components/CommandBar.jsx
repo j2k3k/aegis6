@@ -5,7 +5,7 @@ import { useDeviceStore } from '../stores/deviceStore'
 import { useEventStore } from '../stores/eventStore'
 import { apiFetch } from '../hooks/useApi'
 
-export function CommandBar({ onHunt, onBaseline, onExport, onMission, onSetupWizard, soundEnabled, onToggleSound }) {
+export function CommandBar({ onHunt, onBaseline, onExport, onMission, onSetupWizard, onPosture, soundEnabled, onToggleSound }) {
   const connected = useSystemStore(s => s.connected)
   const status = useSystemStore(s => s.status)
   const toggleSystemTray = useSystemStore(s => s.toggleSystemTray)
@@ -229,6 +229,15 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, onSetupWiz
               title="Infrastructure Setup Wizard"
               aria-label="Infrastructure Setup Wizard">
         ⊞
+      </button>
+
+      {/* Security Posture Dashboard */}
+      <button onClick={onPosture}
+              className="px-2 py-1 text-xs rounded border shrink-0"
+              style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-muted)' }}
+              title="Security Posture"
+              aria-label="Security Posture Dashboard">
+        ◉
       </button>
 
       {/* Baseline */}

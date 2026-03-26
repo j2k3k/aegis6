@@ -411,8 +411,10 @@ def start_learning_mode(duration: float = 300.0):
 
 def learn_device(bssid: str, ssid: str, vendor: str,
                  security: str, he_capable: bool, channel: int,
-                 timestamp: float):
-    """Record a device observation during learning mode."""
+                 timestamp: float, signal_dbm: int = -100,
+                 frequency: int = 2437):
+    """Record a device observation during learning mode.
+    Tracks RSSI samples + frequency for distance estimation."""
     with state.lock:
         if not state.learning_mode:
             return
@@ -426,12 +428,19 @@ def learn_device(bssid: str, ssid: str, vendor: str,
                 "first_seen": timestamp,
                 "last_seen": timestamp,
                 "beacon_count": 1,
+                "rssi_samples": [signal_dbm],
+                "frequency": frequency,
             }
         else:
             dev = state.learned_devices[bssid]
             dev["last_seen"] = timestamp
             dev["beacon_count"] += 1
             dev["channels"].add(channel)
+            dev["rssi_samples"].append(signal_dbm)
+            if len(dev["rssi_samples"]) > 200:
+                dev["rssi_samples"] = dev["rssi_samples"][-200:]
+            if frequency:
+                dev["frequency"] = frequency
             if ssid and ssid != "<HIDDEN>":
                 dev["ssid"] = ssid
 

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { showToast } from './ActionToast'
 import { apiFetch } from '../hooks/useApi'
+import { overlay } from './panelStyles'
 
 export function MissionPanel({ onClose }) {
   const [missions, setMissions] = useState([])
@@ -55,10 +56,7 @@ export function MissionPanel({ onClose }) {
   }
 
   return (
-    <div style={{
-      position: 'fixed', inset: 0, zIndex: 9998,
-      background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center',
-    }} onClick={onClose} role="dialog" aria-modal="true" aria-label="Mission Profiles">
+    <div style={overlay} onClick={onClose} role="dialog" aria-modal="true" aria-label="Mission Profiles">
       <div style={{
         background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)',
         borderRadius: '8px', width: '100%', maxWidth: '500px', maxHeight: '80vh',

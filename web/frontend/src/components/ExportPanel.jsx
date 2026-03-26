@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { showToast } from './ActionToast'
 import { apiFetch } from '../hooks/useApi'
+import { overlay } from './panelStyles'
 
 export function ExportPanel({ onClose }) {
   const [reports, setReports] = useState([])
@@ -60,10 +61,7 @@ export function ExportPanel({ onClose }) {
   }
 
   return (
-    <div style={{
-      position: 'fixed', inset: 0, zIndex: 9999,
-      background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center',
-    }} onClick={onClose} role="dialog" aria-modal="true" aria-label="Export & Reports">
+    <div style={overlay} onClick={onClose} role="dialog" aria-modal="true" aria-label="Export & Reports">
       <div className="w-full max-w-lg max-h-[80vh] overflow-auto rounded-lg"
            style={{ background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)' }}
            onClick={e => e.stopPropagation()}>
