@@ -404,6 +404,7 @@ def start_learning_mode(duration: float = 300.0):
     with state.lock:
         state.learning_mode = True
         state.learning_start = time.time()
+        state.learning_duration = duration
         state.learned_devices.clear()
     logger.info(f"Learning mode started ({duration}s)")
 

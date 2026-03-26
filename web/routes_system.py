@@ -240,15 +240,26 @@ def api_infra_learn_stop():
 
 
 def api_infra_learn_status():
-    """Return learning progress."""
+    """Return learning progress. Auto-stops when duration expires."""
     with state.lock:
         active = state.learning_mode
         start_t = getattr(state, "learning_start", 0)
+        duration = getattr(state, "learning_duration", 120)
         device_count = len(state.learned_devices)
+
     elapsed = time.time() - start_t if start_t else 0
+
+    # Auto-stop when timer expires
+    if active and elapsed >= duration:
+        with state.lock:
+            state.learning_mode = False
+        active = False
+        logger.info(f"Learning mode auto-stopped after {duration}s ({device_count} devices)")
+
     return jsonify({
         "active": active,
-        "elapsed": round(elapsed, 1),
+        "elapsed": round(min(elapsed, duration), 1),
+        "duration": duration,
         "devices_found": device_count,
         "authorized_count": len(state.authorized_devices),
     })

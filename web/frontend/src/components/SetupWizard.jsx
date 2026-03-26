@@ -72,6 +72,8 @@ export function SetupWizard({ onClose, onComplete }) {
       const data = await apiFetch('/api/infrastructure/learn/status')
       if (!data) return
       setProgress(data)
+      // Sync duration from backend in case of desync
+      if (data.duration) setDuration(data.duration)
       if (!data.active) {
         clearInterval(pollRef.current)
         await fetchResults()

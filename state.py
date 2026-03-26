@@ -276,6 +276,7 @@ class GlobalState:
         # ── Baseline learning ───────────────────────────────────────
         self.learning_mode: bool = False
         self.learning_start: float = 0.0
+        self.learning_duration: float = 120.0
         self.learned_devices: Dict[str, Dict] = {}  # bssid → profile
 
     def _init_detection_correlation(self):
