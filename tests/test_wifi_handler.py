@@ -489,7 +489,7 @@ class TestHandleProbeRequest(unittest.TestCase):
 
     @patch("handlers.probe.get_gps", return_value={"lat": 37.0, "lon": -122.0})
     @patch("handlers.probe.get_vendor", return_value="Apple")
-    @patch("handlers.probe._track_probe_device")
+    @patch("handlers.probe._track_probe_device", return_value=(None, None))
     @patch("handlers.probe._run_probe_detections")
     def test_probe_request_basic(self, mock_detect, mock_track, mock_vendor, mock_gps):
         from wifi_handler import handle_probe_request
@@ -537,7 +537,7 @@ class TestHandleActionFrame(unittest.TestCase):
         while not state.alert_queue.empty():
             state.alert_queue.get_nowait()
 
-    @patch("handlers.mgmt._airsnitch_throttled", return_value=False)
+    @patch("handlers.mgmt.airsnitch_throttled", return_value=False)
     @patch("handlers.mgmt.check_mesh_action_frame", return_value=None)
     def test_action_frame_basic(self, mock_mesh, mock_throttle):
         from wifi_handler import handle_action_frame
@@ -710,9 +710,13 @@ class TestHandleAssociation(unittest.TestCase):
         with state.lock:
             self.assertEqual(state.association_map.get(client), ap)
 
+    @patch("handlers.mgmt.extract_mac_fingerprint")
+    @patch("handlers.mgmt.cluster_mac")
     @patch("handlers.mgmt.get_ssid", return_value=None)
-    def test_assoc_no_ssid(self, mock_ssid):
+    def test_assoc_no_ssid(self, mock_ssid, mock_cluster, mock_fp):
         from wifi_handler import handle_association
+
+        mock_fp.return_value = MagicMock(supported_rates=[], he_capabilities=None)
 
         pkt = _make_pkt(
             layers={Dot11},

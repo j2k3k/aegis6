@@ -4,6 +4,7 @@ Aegis-6 Configuration — loads from aegis6.yaml if present, else defaults.
 
 import os
 import logging
+from copy import deepcopy
 
 logger = logging.getLogger("aegis6.config")
 
@@ -15,10 +16,10 @@ DEFAULTS = {
     "wifi_interface_6g": None,
     "wifi_phy_6g": None,
     "hop_interval": 0.3,
-    "channels_2g": [1, 6, 11],
-    "channels_5g": [36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112,
-                    116, 120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161, 165],
-    "channels_6g": [1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 45, 49, 53, 57, 61],
+    "channels_2g": (1, 6, 11),
+    "channels_5g": (36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112,
+                    116, 120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161, 165),
+    "channels_6g": (1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 45, 49, 53, 57, 61),
     "enable_6g": True,
 
     # Adaptive dwell
@@ -45,7 +46,7 @@ DEFAULTS = {
     "btrpa_rssi_window": 5,
     "btrpa_alert_within": 0.0,
     "btrpa_active_scan": False,
-    "btrpa_extra_args": [],
+    "btrpa_extra_args": (),
 
     # Detection thresholds
     "deauth_threshold": 50,
@@ -111,7 +112,7 @@ DEFAULTS = {
     "map_default_zoom": 17,
 
     # Web
-    "web_host": "0.0.0.0",
+    "web_host": "127.0.0.1",
     "web_port": 5000,
     "api_key": "",              # set to require X-API-Key header on all API requests
     "log_json": False,          # set to true for structured JSON log output
@@ -147,19 +148,21 @@ DEFAULTS = {
     "gtk_abuse_rate_multiplier": 3.0,       # broadcast rate multiplier vs baseline
     "port_steal_burst_threshold": 100,      # ToDS frames in 2s for port stealing
     "gateway_bounce_correlation_window": 0.005,  # 5ms RTT for local bounce detection
-    "known_gateway_macs": [],               # manually configured gateway MACs
+    "known_gateway_macs": (),               # manually configured gateway MACs
 
     # Phase 1C: Clock skew thresholds
     "clock_skew_min_samples": 50,           # minimum beacons before computing skew
     "clock_skew_similarity_ppm": 0.5,       # PPM tolerance for same-hardware match
     "clock_skew_confidence_threshold": 0.95, # min R² for reliable skew estimate
+    "clock_skew_swap_threshold_ppm": 2.0,   # PPM delta to flag device swap
+    "clock_skew_interval": 15,              # seconds between background analysis cycles
 
     # Phase 3: Covert channel detection
     "covert_beacon_jitter_threshold": 500.0,  # ms std dev for beacon timing anomaly (was 10 — channel hopping causes 100-4000ms jitter normally)
     "covert_sn_gap_min_pattern": 5,          # min structured SN gaps for alert
 
     # Phase 4: PSC channel list (6 GHz Preferred Scanning Channels)
-    "psc_channels_6g": [5, 21, 37, 53, 69, 85, 101, 117, 133, 149, 165, 181, 197, 213, 229],
+    "psc_channels_6g": (5, 21, 37, 53, 69, 85, 101, 117, 133, 149, 165, 181, 197, 213, 229),
     # 3-phase adaptive scanning dwell times (ms)
     "scan_phase1_dwell": 200,   # Priority channels (1,6,11 + non-DFS 5G + PSC 6G)
     "scan_phase2_dwell": 100,   # Secondary (remaining 2.4G + DFS 5G + non-PSC 6G)
@@ -320,7 +323,7 @@ DEFAULTS = {
 
 
 def _validate_config(cfg: dict[str, object]) -> dict[str, object]:
-    """Validate and coerce config values. Logs warnings for invalid values and falls back to defaults."""
+    """Validate and coerce config values. Logs errors for invalid values and falls back to defaults."""
     # Type-check numeric fields: must be int or float, positive where appropriate
     _positive_numbers = [
         "hop_interval", "ble_scan_duration", "deauth_threshold", "deauth_window",
@@ -331,28 +334,46 @@ def _validate_config(cfg: dict[str, object]) -> dict[str, object]:
     for key in _positive_numbers:
         val = cfg.get(key)
         if val is not None and (not isinstance(val, (int, float)) or val <= 0):
-            logger.warning(f"Config '{key}' must be a positive number, got {val!r} — using default")
+            logger.error(f"Config '{key}' must be a positive number, got {val!r} — using default")
             cfg[key] = DEFAULTS[key]
 
     # Port range
     port = cfg.get("web_port")
     if port is not None and (not isinstance(port, int) or port < 1 or port > 65535):
-        logger.warning(f"Config 'web_port' out of range (1-65535), got {port} — using default")
+        logger.error(f"Config 'web_port' out of range (1-65535), got {port} — using default")
         cfg["web_port"] = DEFAULTS["web_port"]
 
-    # Channel lists must be lists of ints
+    # Channel lists must be list/tuple of ints — convert to tuple for immutability
     for key in ("channels_2g", "channels_5g", "channels_6g", "psc_channels_6g"):
         val = cfg.get(key)
         if val is not None:
-            if not isinstance(val, list) or not all(isinstance(c, int) for c in val):
-                logger.warning(f"Config '{key}' must be a list of ints — using default")
+            if not isinstance(val, (list, tuple)) or not all(isinstance(c, int) for c in val):
+                logger.error(f"Config '{key}' must be a list/tuple of ints — using default")
                 cfg[key] = DEFAULTS[key]
+            else:
+                # Convert lists to tuples for immutability
+                if isinstance(val, list):
+                    cfg[key] = tuple(val)
 
-    # known_gateway_macs must be list of strings
+    # known_gateway_macs must be list/tuple of strings — convert to tuple
     gw = cfg.get("known_gateway_macs")
-    if gw is not None and (not isinstance(gw, list) or not all(isinstance(m, str) for m in gw)):
-        logger.warning("Config 'known_gateway_macs' must be a list of MAC strings — using default")
-        cfg["known_gateway_macs"] = DEFAULTS["known_gateway_macs"]
+    if gw is not None:
+        if not isinstance(gw, (list, tuple)) or not all(isinstance(m, str) for m in gw):
+            logger.error("Config 'known_gateway_macs' must be a list/tuple of MAC strings — using default")
+            cfg["known_gateway_macs"] = DEFAULTS["known_gateway_macs"]
+        else:
+            # Convert lists to tuples for immutability
+            if isinstance(gw, list):
+                cfg["known_gateway_macs"] = tuple(gw)
+
+    # btrpa_extra_args must be list/tuple — convert to tuple
+    btrpa = cfg.get("btrpa_extra_args")
+    if btrpa is not None:
+        if isinstance(btrpa, list):
+            cfg["btrpa_extra_args"] = tuple(btrpa)
+        elif not isinstance(btrpa, tuple):
+            logger.error("Config 'btrpa_extra_args' must be a list/tuple — using default")
+            cfg["btrpa_extra_args"] = DEFAULTS["btrpa_extra_args"]
 
     # Boolean fields
     _booleans = [
@@ -363,14 +384,48 @@ def _validate_config(cfg: dict[str, object]) -> dict[str, object]:
     for key in _booleans:
         val = cfg.get(key)
         if val is not None and not isinstance(val, bool):
-            logger.warning(f"Config '{key}' must be boolean, got {val!r} — using default")
+            logger.error(f"Config '{key}' must be boolean, got {val!r} — using default")
             cfg[key] = DEFAULTS[key]
 
     return cfg
 
 
+def _apply_secret_overrides(cfg: dict[str, object]) -> None:
+    """Apply environment variable overrides for secrets, with logging."""
+    # api_key: env var → yaml value → empty string
+    api_key_env = os.environ.get("AEGIS6_API_KEY")
+    if api_key_env is not None:
+        cfg["api_key"] = api_key_env
+    elif cfg.get("api_key") == "":
+        logger.warning("Security: api_key not set. Set AEGIS6_API_KEY environment variable or configure in aegis6.yaml")
+    else:
+        logger.warning("Security: api_key loaded from aegis6.yaml instead of AEGIS6_API_KEY environment variable")
+
+    # wifi_geo_api_key: env var → yaml value → empty string
+    geo_key_env = os.environ.get("AEGIS6_GEO_API_KEY")
+    if geo_key_env is not None:
+        cfg["wifi_geo_api_key"] = geo_key_env
+    elif cfg.get("wifi_geo_api_key") == "":
+        logger.warning("Security: wifi_geo_api_key not set. Set AEGIS6_GEO_API_KEY environment variable if using Google geolocation")
+    else:
+        logger.warning("Security: wifi_geo_api_key loaded from aegis6.yaml instead of AEGIS6_GEO_API_KEY environment variable")
+
+
+def _check_startup_warnings(cfg: dict[str, object]) -> None:
+    """Check for security/configuration warnings at startup."""
+    api_key = cfg.get("api_key", "")
+    web_host = cfg.get("web_host", "")
+
+    # Warning: api_key empty AND web_host is 0.0.0.0
+    if not api_key and web_host == "0.0.0.0":
+        logger.error(
+            "SECURITY: API is exposed on 0.0.0.0 without authentication! "
+            "Set api_key or change web_host to 127.0.0.1"
+        )
+
+
 def load_config() -> dict[str, object]:
-    cfg: dict[str, object] = dict(DEFAULTS)
+    cfg: dict[str, object] = deepcopy(DEFAULTS)
     yaml_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aegis6.yaml")
 
     if os.path.exists(yaml_path):
@@ -388,6 +443,8 @@ def load_config() -> dict[str, object]:
         logger.info("No aegis6.yaml — using defaults")
 
     cfg = _validate_config(cfg)
+    _apply_secret_overrides(cfg)
+    _check_startup_warnings(cfg)
     return cfg
 
 

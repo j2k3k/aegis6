@@ -4,6 +4,7 @@ from typing import Optional
 from collections import defaultdict, deque
 from state import state
 from config import CONFIG
+from utils.validation import validate_mac, sanitize_ssid, validate_timestamp
 
 import numpy as np
 
@@ -13,8 +14,32 @@ logger = logging.getLogger("aegis6.detection.anomaly")
 # ── Threat Checks ─────────────────────────────────────────────────
 
 def check_evil_twin(bssid: str, ssid: str, security: str) -> bool:
+    """
+    Detect evil twin networks (multiple BSSIDs with same SSID, different security).
+
+    Args:
+        bssid: BSSID (MAC address of access point)
+        ssid: SSID (network name)
+        security: Security protocol (WPA2, WPA3, Open, etc.)
+
+    Returns:
+        True if evil twin detected, False otherwise
+    """
+    try:
+        bssid = validate_mac(bssid)
+    except ValueError as e:
+        logger.warning(f"Invalid BSSID in check_evil_twin: {e}")
+        return False
+
     if not ssid or ssid == "<HIDDEN>":
         return False
+
+    try:
+        ssid = sanitize_ssid(ssid)
+    except ValueError as e:
+        logger.warning(f"Invalid SSID in check_evil_twin: {e}")
+        return False
+
     with state.lock:
         bssids_for_ssid = state.ssid_bssid_map.get(ssid, set())
         if len(bssids_for_ssid) < 2:
@@ -27,7 +52,28 @@ def check_evil_twin(bssid: str, ssid: str, security: str) -> bool:
 
 
 def check_karma_attack(bssid: str, ssid: str) -> bool:
-    """Detect AP responding to many different SSIDs (karma/MANA)."""
+    """
+    Detect AP responding to many different SSIDs (karma/MANA attack).
+
+    Args:
+        bssid: BSSID (MAC address of access point)
+        ssid: SSID (network name)
+
+    Returns:
+        True if karma/MANA attack detected (>5 different SSIDs), False otherwise
+    """
+    try:
+        bssid = validate_mac(bssid)
+    except ValueError as e:
+        logger.warning(f"Invalid BSSID in check_karma_attack: {e}")
+        return False
+
+    try:
+        ssid = sanitize_ssid(ssid)
+    except ValueError as e:
+        logger.warning(f"Invalid SSID in check_karma_attack: {e}")
+        return False
+
     with state.lock:
         dev = state.device_history.get(bssid)
         if not dev:
@@ -37,7 +83,29 @@ def check_karma_attack(bssid: str, ssid: str) -> bool:
 
 
 def check_signal_anomaly(bssid: str, signal_dbm: int) -> bool:
-    """Detect sudden signal strength changes (device moved or spoofed)."""
+    """
+    Detect sudden signal strength changes (device moved or spoofed).
+
+    Args:
+        bssid: BSSID (MAC address)
+        signal_dbm: Signal strength in dBm
+
+    Returns:
+        True if signal anomaly detected (>20 dBm change), False otherwise
+    """
+    try:
+        bssid = validate_mac(bssid)
+    except ValueError as e:
+        logger.warning(f"Invalid BSSID in check_signal_anomaly: {e}")
+        return False
+
+    try:
+        from utils.validation import validate_rssi
+        signal_dbm = validate_rssi(signal_dbm)
+    except ValueError as e:
+        logger.warning(f"Invalid RSSI in check_signal_anomaly: {e}")
+        return False
+
     with state.lock:
         dev = state.device_history.get(bssid)
         if not dev or len(dev.signals) < 5:
@@ -57,7 +125,25 @@ def record_near_miss(bssid: str, score: int, threshold: int,
     Record a rogue mesh evaluation that didn't quite trigger.
     Repeated near-misses over time indicate an attacker deliberately
     staying below the detection threshold.
+
+    Args:
+        bssid: BSSID (MAC address)
+        score: Detection score
+        threshold: Detection threshold
+        timestamp: Event timestamp (epoch seconds)
     """
+    try:
+        bssid = validate_mac(bssid)
+    except ValueError as e:
+        logger.warning(f"Invalid BSSID in record_near_miss: {e}")
+        return
+
+    try:
+        timestamp = validate_timestamp(timestamp)
+    except ValueError as e:
+        logger.warning(f"Invalid timestamp in record_near_miss: {e}")
+        return
+
     if score < threshold * 0.4:
         return  # Too low to be interesting
     with state.lock:
@@ -69,7 +155,26 @@ def check_slow_burn(bssid: str, timestamp: float) -> Optional[str]:
     Detect devices that repeatedly almost-trigger detection.
     If a device scores near the threshold N+ times in a window,
     escalate to an alert even though no single evaluation crossed.
+
+    Args:
+        bssid: BSSID (MAC address)
+        timestamp: Current timestamp (epoch seconds)
+
+    Returns:
+        Alert message if slow-burn detected, None otherwise
     """
+    try:
+        bssid = validate_mac(bssid)
+    except ValueError as e:
+        logger.warning(f"Invalid BSSID in check_slow_burn: {e}")
+        return None
+
+    try:
+        timestamp = validate_timestamp(timestamp)
+    except ValueError as e:
+        logger.warning(f"Invalid timestamp in check_slow_burn: {e}")
+        return None
+
     burn_window = CONFIG.get("slow_burn_window", 600)  # 10 min
     burn_min_hits = CONFIG.get("slow_burn_min_hits", 3)
 
@@ -104,7 +209,25 @@ def flag_suspicion(mac: str, reason: str, score: int,
     Mark a device as suspicious. This flag survives state eviction —
     even if the attacker goes quiet, the suspicion persists so future
     activity from this MAC is evaluated more aggressively.
+
+    Args:
+        mac: MAC address to flag
+        reason: Reason for suspicion
+        score: Suspicion score
+        timestamp: Timestamp when flagged (epoch seconds)
     """
+    try:
+        mac = validate_mac(mac)
+    except ValueError as e:
+        logger.warning(f"Invalid MAC in flag_suspicion: {e}")
+        return
+
+    try:
+        timestamp = validate_timestamp(timestamp)
+    except ValueError as e:
+        logger.warning(f"Invalid timestamp in flag_suspicion: {e}")
+        return
+
     mac_upper = mac.upper()
     with state.lock:
         if mac_upper in state.authorized_devices:
@@ -150,7 +273,24 @@ def record_detection_hit(mac: str, detection_type: str,
     Record that a specific detection type fired for this device.
     When multiple independent detectors flag the same MAC in a window,
     the compound evidence is much stronger than any single signal.
+
+    Args:
+        mac: MAC address that triggered detection
+        detection_type: Type of detection (string identifier)
+        timestamp: Timestamp when hit occurred (epoch seconds)
     """
+    try:
+        mac = validate_mac(mac)
+    except ValueError as e:
+        logger.warning(f"Invalid MAC in record_detection_hit: {e}")
+        return
+
+    try:
+        timestamp = validate_timestamp(timestamp)
+    except ValueError as e:
+        logger.warning(f"Invalid timestamp in record_detection_hit: {e}")
+        return
+
     mac_upper = mac.upper()
     with state.lock:
         state.detection_hits[mac_upper][detection_type] = timestamp
@@ -161,7 +301,26 @@ def check_cross_detection(mac: str, timestamp: float) -> Optional[str]:
     Check if multiple independent detection types have fired for
     the same device within a correlation window. 3+ independent
     detections = high-confidence compound alert.
+
+    Args:
+        mac: MAC address to check
+        timestamp: Current timestamp (epoch seconds)
+
+    Returns:
+        Alert message if cross-detection alert triggered, None otherwise
     """
+    try:
+        mac = validate_mac(mac)
+    except ValueError as e:
+        logger.warning(f"Invalid MAC in check_cross_detection: {e}")
+        return None
+
+    try:
+        timestamp = validate_timestamp(timestamp)
+    except ValueError as e:
+        logger.warning(f"Invalid timestamp in check_cross_detection: {e}")
+        return None
+
     corr_window = CONFIG.get("cross_detection_window", 300)
     corr_min_types = CONFIG.get("cross_detection_min_types", 3)
     cutoff = timestamp - corr_window
@@ -193,12 +352,27 @@ def check_beacon_timing_anomaly(bssid: str) -> Optional[str]:
     """
     Check for covert channels encoded in beacon inter-arrival timing.
     Normal: ~1-2ms jitter. Covert channel: >10ms structured variation.
+
+    Args:
+        bssid: BSSID (MAC address) to check
+
+    Returns:
+        Alert message if covert channel timing detected, None otherwise
     """
+    try:
+        bssid = validate_mac(bssid)
+    except ValueError as e:
+        logger.warning(f"Invalid BSSID in check_beacon_timing_anomaly: {e}")
+        return None
+
     with state.lock:
         dev = state.device_history.get(bssid)
         if not dev or len(dev.times) < 30:
             return None
         timestamps = list(dev.times)[-50:]
+
+    if len(timestamps) < 2:
+        return None
 
     intervals = np.diff(timestamps) * 1000  # convert to ms
     if len(intervals) < 20:

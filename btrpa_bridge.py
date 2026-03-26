@@ -315,12 +315,24 @@ class BtrpaLiveScanner:
             self._start_time = time.time()
 
             # Start log reader thread to ingest device data
-            self._reader_thread = threading.Thread(
-                target=self._read_log_loop,
-                daemon=True,
-                name="btrpa-log-reader",
-            )
-            self._reader_thread.start()
+            try:
+                self._reader_thread = threading.Thread(
+                    target=self._read_log_loop,
+                    daemon=True,
+                    name="btrpa-log-reader",
+                )
+                self._reader_thread.start()
+            except Exception as thread_err:
+                # Thread failed to start — terminate subprocess to prevent orphan
+                logger.error(f"Failed to start reader thread: {thread_err}")
+                self._running = False
+                self._proc.terminate()
+                try:
+                    self._proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    self._proc.kill()
+                self._proc = None
+                return False
 
             logger.info(f"btrpa live scanner started (PID {self._proc.pid}), "
                         f"GUI at {self.gui_url}")

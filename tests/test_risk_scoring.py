@@ -665,16 +665,19 @@ class TestScoreAllDevices(unittest.TestCase):
             "AA:BB:CC:DD:EE:FF": _make_dev(),
             "deauth_counter": _make_dev(),
         }
+        mock_state.recent_alerts = []
         mock_score.return_value = {"bssid": "AA:BB:CC:DD:EE:FF", "score": 10}
         results = score_all_devices()
         # Only the real device should be scored
-        mock_score.assert_called_once_with("AA:BB:CC:DD:EE:FF")
+        mock_score.assert_called_once()
+        self.assertEqual(mock_score.call_args[0][0], "AA:BB:CC:DD:EE:FF")
 
     @patch("risk_scoring.state")
     @patch("risk_scoring.score_device")
     def test_sorted_highest_first(self, mock_score, mock_state):
         mock_state.lock = MagicMock()
         mock_state.device_history = {"A": _make_dev(), "B": _make_dev()}
+        mock_state.recent_alerts = []
         mock_score.side_effect = [
             {"bssid": "A", "score": 20},
             {"bssid": "B", "score": 80},

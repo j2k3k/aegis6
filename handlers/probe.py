@@ -45,10 +45,7 @@ def _extract_probe_metadata(pkt):
 def _track_probe_device(client_mac, meta, pkt):
     """Track probe source: MAC fingerprinting, de-randomization, WPS UUID.
 
-    Args:
-        client_mac: MAC address of probe source
-        meta: dict from _extract_probe_metadata
-        pkt: packet object
+    Returns extracted fingerprint (or None) so callers don't re-extract.
     """
     ssid = meta["ssid"]
     timestamp = meta["timestamp"]
@@ -58,14 +55,13 @@ def _track_probe_device(client_mac, meta, pkt):
     if ssid and ssid != "<HIDDEN>":
         with state.lock:
             state.probe_tracker[client_mac].add(ssid)
-            # #7: Track shared probe SSIDs for mesh discovery detection
             state.shared_probe_ssids[ssid].add(client_mac)
 
-    # #1: MAC fingerprinting for randomized MAC clustering
+    # MAC fingerprinting + HE cap enrichment
+    fp = None
     try:
         fp = extract_mac_fingerprint(pkt)
         if fp.supported_rates or fp.he_capabilities:
-            # Phase 1A: Add HE cap hashes to fingerprint if present
             he_full = parse_he_capabilities_full(pkt)
             if he_full:
                 fp.he_mac_cap_hash = he_full.get("mac_cap_hash", "")
@@ -74,7 +70,27 @@ def _track_probe_device(client_mac, meta, pkt):
     except Exception as e:
         logger.debug(f"Fingerprint extraction failed for {client_mac}: {e}")
 
-    # Phase 2A: IE fingerprint hash + SN continuity for de-randomization
+    # WPS UUID-E extraction (persists across MAC rotations)
+    uuid_e = None
+    try:
+        uuid_e = extract_wps_uuid(pkt)
+        if uuid_e:
+            with state.lock:
+                prev_macs = state.wps_uuid_to_macs[uuid_e]
+                prev_macs.add(client_mac)
+                # UUID-E matches across different MACs = same physical device
+                if len(prev_macs) > 1 and randomized:
+                    other = next(m for m in prev_macs if m != client_mac)
+                    logger.info(f"MAC de-randomized: {client_mac} ← {other} (WPS UUID-E)")
+                    state.emit_alert(
+                        "MAC_DERANDOMIZED", client_mac, "MEDIUM",
+                        f"WPS UUID-E links {client_mac} to {other}",
+                        cooldown=120,
+                    )
+    except Exception as e:
+        logger.debug(f"WPS UUID extraction failed for {client_mac}: {e}")
+
+    # SN continuity for de-randomization (randomized MACs only)
     if randomized:
         try:
             fp_hash = ie_fingerprint_hash(pkt)
@@ -84,31 +100,42 @@ def _track_probe_device(client_mac, meta, pkt):
                 prev_mac = check_sn_continuity(client_mac, seq, timestamp, fp_hash)
                 if prev_mac:
                     logger.info(f"MAC de-randomized: {client_mac} ← {prev_mac} (SN continuity)")
+                    state.emit_alert(
+                        "MAC_DERANDOMIZED", client_mac, "MEDIUM",
+                        f"SN continuity links {client_mac} to {prev_mac}",
+                        cooldown=120,
+                    )
                     # Link into existing cluster
                     with state.lock:
                         for cid, members in state.mac_clusters.items():
                             if prev_mac in members:
                                 members.add(client_mac)
                                 break
+                    # Merge identities in identity engine
+                    if state.identity_engine:
+                        try:
+                            id_a = state.identity_engine.get_identity(prev_mac)
+                            id_b = state.identity_engine.get_identity(client_mac)
+                            if id_a and id_b and id_a.identity_id != id_b.identity_id:
+                                state.identity_engine.merge_identities(
+                                    id_a.identity_id, id_b.identity_id)
+                        except Exception as e:
+                            logger.debug(f"Identity merge after SN continuity failed: {e}")
         except Exception as e:
             logger.debug(f"SN continuity check failed for {client_mac}: {e}")
 
-    # Phase 2C: WPS UUID-E extraction
-    try:
-        uuid_e = extract_wps_uuid(pkt)
-        if uuid_e:
-            logger.debug(f"WPS UUID-E for {client_mac}: {uuid_e.hex()}")
-    except Exception as e:
-        logger.error(f"Failed to extract WPS UUID for {client_mac}: {e}")
+    return fp, uuid_e
 
 
-def _run_probe_detections(client_mac, meta, pkt):
+def _run_probe_detections(client_mac, meta, pkt, fp=None, uuid_e=None):
     """Run detection engines for probe request.
 
     Args:
         client_mac: MAC address of probe source
         meta: dict from _extract_probe_metadata
         pkt: packet object
+        fp: MACFingerprint from _track_probe_device (avoids double extraction)
+        uuid_e: WPS UUID-E bytes from _track_probe_device
     """
     ssid = meta["ssid"]
     timestamp = meta["timestamp"]
@@ -119,17 +146,12 @@ def _run_probe_detections(client_mac, meta, pkt):
         try:
             from identity import extract_ie_type_order
             ie_types = extract_ie_type_order(pkt)
-            # Try to get fingerprint if available from earlier extraction
-            fp = None
-            try:
-                fp = extract_mac_fingerprint(pkt)
-            except Exception:
-                pass
             state.identity_engine.observe(
                 mac=client_mac,
                 fingerprint=fp,
                 clock_skew=None,
                 ie_types=ie_types,
+                wps_uuid=uuid_e,
                 rssi=signal_dbm,
                 channel=state.current_channel,
                 timestamp=timestamp,
@@ -195,10 +217,10 @@ def handle_probe_request(pkt):
     randomized = meta["randomized"]
 
     # Track device (fingerprinting, de-randomization, WPS UUID)
-    _track_probe_device(client_mac, meta, pkt)
+    fp, uuid_e = _track_probe_device(client_mac, meta, pkt)
 
-    # Run detection engines
-    _run_probe_detections(client_mac, meta, pkt)
+    # Run detection engines (reuse fingerprint + UUID to avoid double extraction)
+    _run_probe_detections(client_mac, meta, pkt, fp=fp, uuid_e=uuid_e)
 
     # Create and queue signal record
     gps = get_gps()

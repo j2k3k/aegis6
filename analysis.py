@@ -60,6 +60,7 @@ from detection.mesh import (  # noqa: F401
     track_dual_role, check_dual_role_device,
     check_ie_fingerprint_mesh, track_new_ap, check_multi_channel_mesh,
     track_frame_size, check_frame_size_bimodal,
+    detect_easymesh_ie, build_mesh_clusters,
 )
 from detection.exfil import (  # noqa: F401
     check_exfil_pattern, track_sustained_flow, check_sustained_flow,
@@ -349,22 +350,12 @@ def analyze_timing(bssid: str, timestamp: float) -> Tuple[float, str]:
 # ═══════════════════════════════════════════════════════════════════
 
 def is_mac_randomized(mac: str) -> bool:
+    """Check if a MAC is locally administered (randomized).
+
+    Delegates to oui.is_randomized_mac — single source of truth for LAA detection.
     """
-    Check if a MAC is locally administered (randomized).
-    Bit 1 of first octet = locally administered flag.
-    Cross-references OUI database for known vendor prefixes.
-    """
-    try:
-        first_octet = int(mac.split(":")[0], 16)
-        if first_octet & 0x02:  # Locally administered bit set
-            return True
-        # Also check if OUI is unknown (no vendor = likely randomized)
-        oui = mac[:8].upper().replace(":", "")
-        if oui not in state.oui_db and not (first_octet & 0x01):
-            return False  # Unknown unicast OUI is suspicious but not definitive
-    except (ValueError, IndexError):
-        pass
-    return False
+    from oui import is_randomized_mac
+    return is_randomized_mac(mac)
 
 
 # ═══════════════════════════════════════════════════════════════════

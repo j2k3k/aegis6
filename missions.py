@@ -22,9 +22,34 @@ def _missions_dir() -> str:
     return d
 
 
+def _sanitize_filename(name: str, max_length: int = 255) -> str:
+    """
+    Sanitize mission name for use as filename.
+    Whitelist approach: allow only alphanumeric, hyphens, underscores.
+    Strip path separators, null bytes, and limit length.
+    """
+    # Remove null bytes and path separators
+    name = name.replace('\0', '').replace('/', '').replace('\\', '')
+
+    # Keep only alphanumeric, hyphen, underscore, and spaces
+    # Then collapse spaces to underscores
+    name = "".join(c if c.isalnum() or c in "-_" else "_" for c in name)
+
+    # Remove leading/trailing underscores and ensure not empty
+    name = name.strip("_") or "unnamed"
+
+    # Limit length (leave room for .json extension and safety margin)
+    max_name_len = max_length - 5  # Reserve space for .json
+    name = name[:max_name_len]
+
+    # One final safety check: no path traversal
+    name = os.path.basename(name)
+
+    return name
+
+
 def _profile_path(name: str) -> str:
-    safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in name)
-    safe_name = os.path.basename(safe_name) or "unnamed"
+    safe_name = _sanitize_filename(name)
     return os.path.join(_missions_dir(), f"{safe_name}.json")
 
 

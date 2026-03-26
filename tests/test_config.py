@@ -111,14 +111,14 @@ class TestValidateConfigChannels(unittest.TestCase):
         """Empty channel list should be valid."""
         cfg = {"channels_2g": []}
         result = _validate_config(cfg)
-        self.assertEqual(result["channels_2g"], [])
+        self.assertEqual(result["channels_2g"], ())
 
     def test_channels_valid_list_unchanged(self):
         """Valid channel list should remain unchanged."""
         channels = [1, 6, 11, 13]
         cfg = {"channels_2g": channels}
         result = _validate_config(cfg)
-        self.assertEqual(result["channels_2g"], channels)
+        self.assertEqual(result["channels_2g"], (1, 6, 11, 13))
 
 
 class TestValidateConfigBooleans(unittest.TestCase):
@@ -184,7 +184,7 @@ class TestValidateConfigValid(unittest.TestCase):
         result = _validate_config(cfg)
         self.assertEqual(result["hop_interval"], 0.3)
         self.assertEqual(result["web_port"], 5000)
-        self.assertEqual(result["channels_2g"], [1, 6, 11])
+        self.assertEqual(result["channels_2g"], (1, 6, 11))
         self.assertEqual(result["ble_enabled"], True)
         self.assertEqual(result["audio_alerts"], False)
         self.assertEqual(result["alert_cooldown"], 30)

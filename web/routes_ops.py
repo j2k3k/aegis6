@@ -67,17 +67,17 @@ def api_notes_update(note_id):
     if not note:
         return jsonify({"error": "note is required"}), 400
     state.write_queue.put(("note_update", {"id": note_id, "note": note}))
-    return jsonify({"status": "updated"})
+    return jsonify({})
 
 
 def api_notes_delete(note_id):
     state.write_queue.put(("note_delete", {"id": note_id}))
-    return jsonify({"status": "deleted"})
+    return jsonify({})
 
 
 def api_notes_restore(note_id):
     state.write_queue.put(("note_restore", {"id": note_id}))
-    return jsonify({"status": "restored"})
+    return jsonify({})
 
 
 # ── Auth / Operator ───────────────────────────────────────────
@@ -93,7 +93,7 @@ def api_set_operator():
     data = get_json_body()
     name = data.get('name', '').strip()
     state.operator_name = name
-    return jsonify({"status": "ok", "operator": name})
+    return jsonify({"operator": name})
 
 
 # ── AI Agent ──────────────────────────────────────────────────
@@ -139,7 +139,7 @@ def agent_clear():
     agent = getattr(state, 'agent', None)
     if agent:
         agent.clear_history()
-    return jsonify({"status": "ok"})
+    return jsonify({})
 
 
 # ── Reports ───────────────────────────────────────────────────
@@ -149,9 +149,14 @@ def api_generate_report():
     try:
         data = get_json_body()
         path = generate_report(title=data.get("title"), notes=data.get("notes", ""))
-        return jsonify({"status": "ok", "path": path})
+        return jsonify({"path": path})
+    except (ValueError, TypeError) as e:
+        # JSON parsing or type conversion errors
+        logger.warning(f"Invalid report request: {e}")
+        return jsonify({"error": "Invalid report parameters"}), 400
     except Exception as e:
-        logger.error(f"Report generation failed: {e}")
+        # Catch-all for unexpected errors — log traceback
+        logger.error(f"Report generation failed: {e}", exc_info=True)
         return jsonify({"error": "Report generation failed"}), 500
 
 
@@ -194,7 +199,7 @@ def authorize_device():
     else:
         state.authorized_devices.discard(bssid)
         state.write_queue.put(("unauthorize", {"bssid": bssid}))
-    return jsonify({"status": "ok", "bssid": bssid, "authorized": authorized})
+    return jsonify({"bssid": bssid, "authorized": authorized})
 
 
 def save_mission_log():
@@ -209,7 +214,7 @@ def save_mission_log():
         "id": note_id, "timestamp": datetime.now(),
         "operator": operator, "note": note, "mission": mission,
     }))
-    return jsonify({"status": "saved", "id": note_id})
+    return jsonify({"id": note_id})
 
 
 def cleanup():
@@ -217,7 +222,7 @@ def cleanup():
     with state.lock:
         state.chain_candidates.clear()
         state.reported_chains.clear()
-    return jsonify({"status": "cleanup queued"})
+    return jsonify({})
 
 
 def toggle_countermeasures():
@@ -241,7 +246,9 @@ def api_baselines_capture():
     if not _valid_baseline_name(name):
         return jsonify({"error": "Invalid baseline name"}), 400
     ok = capture_baseline(name)
-    return jsonify({"status": "captured" if ok else "error", "name": name}), 200 if ok else 500
+    if not ok:
+        return jsonify({"error": "Failed to capture baseline"}), 500
+    return jsonify({"name": name})
 
 
 def api_baselines_activate(name):
@@ -249,13 +256,15 @@ def api_baselines_activate(name):
         return jsonify({"error": "Invalid baseline name"}), 400
     from baseline import activate_baseline
     ok = activate_baseline(name)
-    return jsonify({"status": "activated" if ok else "error", "name": name}), 200 if ok else 404
+    if not ok:
+        return jsonify({"error": "Baseline not found"}), 404
+    return jsonify({"name": name})
 
 
 def api_baselines_deactivate():
     from baseline import deactivate_baseline
     deactivate_baseline()
-    return jsonify({"status": "deactivated"})
+    return jsonify({})
 
 
 def api_baselines_compare():
@@ -271,7 +280,9 @@ def api_baselines_delete(name):
         return jsonify({"error": "Invalid baseline name"}), 400
     from baseline import delete_baseline
     ok = delete_baseline(name)
-    return jsonify({"status": "deleted" if ok else "error"}), 200 if ok else 404
+    if not ok:
+        return jsonify({"error": "Baseline not found"}), 404
+    return jsonify({})
 
 
 # ── Missions ──────────────────────────────────────────────────
@@ -288,7 +299,9 @@ def api_save_mission():
     if not name:
         return jsonify({"error": "Name required"}), 400
     ok = save_current_as_mission(name, data.get('description', ''))
-    return jsonify({"status": "saved" if ok else "error"})
+    if not ok:
+        return jsonify({"error": "Failed to save mission"}), 500
+    return jsonify({})
 
 
 def api_activate_mission():
@@ -298,7 +311,9 @@ def api_activate_mission():
     if not name:
         return jsonify({"error": "Name required"}), 400
     ok = activate_mission(name)
-    return jsonify({"status": "activated" if ok else "error"})
+    if not ok:
+        return jsonify({"error": "Mission not found"}), 404
+    return jsonify({})
 
 
 def api_delete_mission():
@@ -308,7 +323,9 @@ def api_delete_mission():
     if not name:
         return jsonify({"error": "Name required"}), 400
     ok = delete_mission(name)
-    return jsonify({"status": "deleted" if ok else "error"})
+    if not ok:
+        return jsonify({"error": "Mission not found"}), 404
+    return jsonify({})
 
 
 # ── IRK / btrpa ───────────────────────────────────────────────
@@ -326,9 +343,9 @@ def api_irk_add(bridge):
     data = request.get_json()
     if not data:
         return jsonify({"error": "JSON body required"}), 400
-    if bridge.add_irk(data.get("irk", ""), data.get("label", ""), data.get("identity_address", "")):
-        return jsonify({"status": "ok", "count": len(bridge.irks)})
-    return jsonify({"error": "Invalid IRK (need 32 hex chars)"}), 400
+    if not bridge.add_irk(data.get("irk", ""), data.get("label", ""), data.get("identity_address", "")):
+        return jsonify({"error": "Invalid IRK (need 32 hex chars)"}), 400
+    return jsonify({"count": len(bridge.irks)})
 
 
 @require_bridge('btrpa_bridge', error_msg=_BTRPA_ERR)
@@ -342,8 +359,27 @@ def api_irk_remove(bridge):
 
 
 def api_irk_resolve_log():
+    # Parse and validate pagination parameters
+    limit = request.args.get('limit', 100, type=int)
+    offset = request.args.get('offset', 0, type=int)
+
+    # Clamp limit to reasonable bounds (1-1000)
+    limit = max(1, min(limit, 1000))
+    offset = max(0, offset)
+
     with state.lock:
-        return jsonify(list(state.rpa_resolve_log))
+        all_logs = list(state.rpa_resolve_log)
+        total = len(all_logs)
+        logs_slice = all_logs[offset:offset + limit]
+
+    return jsonify({
+        "data": logs_slice,
+        "pagination": {
+            "limit": limit,
+            "offset": offset,
+            "total": total
+        }
+    })
 
 
 def api_btrpa_status():
@@ -425,6 +461,14 @@ def api_airsnitch_mac_bssid():
 
 
 def api_airsnitch_seq_tracker():
+    # Parse and validate pagination parameters
+    limit = request.args.get('limit', 50, type=int)
+    offset = request.args.get('offset', 0, type=int)
+
+    # Clamp limit to reasonable bounds (1-1000)
+    limit = max(1, min(limit, 1000))
+    offset = max(0, offset)
+
     with state.lock:
         result = []
         for mac, tracker in state.mac_seq_tracker.items():
@@ -437,7 +481,17 @@ def api_airsnitch_seq_tracker():
                     "last_rssi": tracker.get("last_rssi", -100),
                 })
         result.sort(key=lambda r: r["sn_anomalies"] + r["rssi_jumps"], reverse=True)
-    return jsonify(result[:50])
+        total = len(result)
+        data = result[offset:offset + limit]
+
+    return jsonify({
+        "data": data,
+        "pagination": {
+            "limit": limit,
+            "offset": offset,
+            "total": total
+        }
+    })
 
 
 def api_airsnitch_mesh():
@@ -477,7 +531,13 @@ def api_device_detail(bssid):
         )
         result["alerts"] = [{"timestamp": str(r[0]), "anomaly_type": r[1],
                              "severity": r[2], "details": r[3]} for r in alerts]
-    except Exception:
+    except (OSError, IOError):
+        # Database connection/access errors
+        logger.warning(f"Could not fetch alerts from DB for {bssid}")
+        result["alerts"] = []
+    except Exception as e:
+        # Unexpected errors — log traceback
+        logger.error(f"Unexpected error fetching alerts for {bssid}: {e}", exc_info=True)
         result["alerts"] = []
 
     with state.lock:
@@ -553,7 +613,13 @@ def api_device_detail(bssid):
     try:
         from analysis import get_deauth_statistics
         result["deauth_stats"] = get_deauth_statistics(bssid_upper)
-    except Exception:
+    except (OSError, IOError):
+        # Database errors
+        logger.warning(f"Could not fetch deauth statistics for {bssid_upper}")
+        result["deauth_stats"] = None
+    except Exception as e:
+        # Unexpected errors — log traceback
+        logger.error(f"Unexpected error fetching deauth stats for {bssid_upper}: {e}", exc_info=True)
         result["deauth_stats"] = None
 
     try:
@@ -563,7 +629,13 @@ def api_device_detail(bssid):
             result["cross_protocol"] = cluster if isinstance(cluster, dict) else None
         else:
             result["cross_protocol"] = None
-    except Exception:
+    except (OSError, IOError):
+        # Database or engine errors
+        logger.warning(f"Could not fetch cross-protocol cluster for {bssid_upper}")
+        result["cross_protocol"] = None
+    except Exception as e:
+        # Unexpected errors — log traceback
+        logger.error(f"Unexpected error fetching cross-protocol data for {bssid_upper}: {e}", exc_info=True)
         result["cross_protocol"] = None
 
     return jsonify(result)

@@ -15,6 +15,7 @@ Rule evaluators have been extracted to focused modules:
 import time
 import logging
 import threading
+import queue
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Callable, Any, Tuple
 from enum import Enum
@@ -114,6 +115,7 @@ from rules.eval_anomaly import (  # noqa: E402
 )
 from rules.eval_mesh import (  # noqa: E402
     _eval_rogue_mesh, _eval_chain_correlation, _eval_p2p_activity,
+    _eval_external_mesh,
 )
 from rules.eval_tools import (  # noqa: E402
     _eval_pineapple, _eval_flipper, _eval_evil_twin_tool,
@@ -315,6 +317,13 @@ DEFAULT_RULES: List[Rule] = [
         cooldown_sec=120, score_points=30,
         evaluate=_eval_mesh_beacon,
     ),
+    Rule(
+        id="EXTERNAL_MESH", name="External Mesh Network Detected",
+        description="Neighbor mesh network (same SSID + OUI, all unauthorized, unknown SSID) in airspace",
+        category=RuleCategory.CHAIN, severity=Severity.MEDIUM,
+        cooldown_sec=300, score_points=10,
+        evaluate=_eval_external_mesh,
+    ),
 
     # Clock Skew Detection
     Rule(
@@ -489,7 +498,17 @@ class RulesEngine:
                     severity=rule.severity.value,
                     details=f"[{rule.name}] {details}",
                 )
-                state.alert_queue.put(alert)
+                # ── FIX: Use put_nowait to prevent blocking packet handler thread ──
+                try:
+                    state.alert_queue.put_nowait(alert)
+                except queue.Full:
+                    logger.warning(f"Alert queue full (rule {rule.id}), dropping oldest alert")
+                    try:
+                        state.alert_queue.get_nowait()
+                        state.alert_queue.put_nowait(alert)
+                    except queue.Empty:
+                        logger.warning(f"Could not retry rule {rule.id} alert (queue empty)")
+
 
                 logger.debug(f"RULE {rule.id} [{rule.severity.value}] {bssid}: {details}")
 

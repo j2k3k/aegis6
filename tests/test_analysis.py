@@ -161,7 +161,7 @@ class TestCheckKarmaAttack:
                                     __exit__=MagicMock(return_value=False))
         dev = DeviceState(first_seen=0, last_seen=0)
         dev.ssids_probed = {"A", "B", "C"}
-        mock_state.device_history = {"aa:bb:cc:dd:ee:ff": dev}
+        mock_state.device_history.get.return_value = dev
         assert check_karma_attack("aa:bb:cc:dd:ee:ff", "D") is False
 
     @patch("detection.anomaly.state")
@@ -171,7 +171,7 @@ class TestCheckKarmaAttack:
                                     __exit__=MagicMock(return_value=False))
         dev = DeviceState(first_seen=0, last_seen=0)
         dev.ssids_probed = {"A", "B", "C", "D", "E"}
-        mock_state.device_history = {"aa:bb:cc:dd:ee:ff": dev}
+        mock_state.device_history.get.return_value = dev
         assert check_karma_attack("aa:bb:cc:dd:ee:ff", "F") is True
 
     @patch("detection.anomaly.state")
@@ -191,7 +191,7 @@ class TestCheckSignalAnomaly:
                                     __exit__=MagicMock(return_value=False))
         dev = DeviceState(first_seen=0, last_seen=0)
         dev.signal_history = deque([-50, -51, -49])
-        mock_state.device_history = {"aa:bb:cc:dd:ee:ff": dev}
+        mock_state.device_history.get.return_value = dev
         assert check_signal_anomaly("aa:bb:cc:dd:ee:ff", -50) is False
 
     @patch("detection.anomaly.state")
@@ -201,7 +201,7 @@ class TestCheckSignalAnomaly:
                                     __exit__=MagicMock(return_value=False))
         dev = DeviceState(first_seen=0, last_seen=0)
         dev.signal_history = deque([-50] * 10)
-        mock_state.device_history = {"aa:bb:cc:dd:ee:ff": dev}
+        mock_state.device_history.get.return_value = dev
         assert not check_signal_anomaly("aa:bb:cc:dd:ee:ff", -52)
 
     @patch("detection.anomaly.state")
@@ -211,7 +211,7 @@ class TestCheckSignalAnomaly:
                                     __exit__=MagicMock(return_value=False))
         dev = DeviceState(first_seen=0, last_seen=0)
         dev.signal_history = deque([-50] * 10)
-        mock_state.device_history = {"aa:bb:cc:dd:ee:ff": dev}
+        mock_state.device_history.get.return_value = dev
         assert check_signal_anomaly("aa:bb:cc:dd:ee:ff", -20)
 
 
@@ -363,14 +363,16 @@ class TestCheckExfilPattern:
     })
     @patch("detection.exfil.state")
     def test_volume_exfil(self, mock_state):
+        import time
         from analysis import check_exfil_pattern
         mock_state.lock = MagicMock(__enter__=MagicMock(return_value=None),
                                     __exit__=MagicMock(return_value=False))
         dev = DeviceState(first_seen=0, last_seen=0)
-        dev.data_bytes = deque([(1.0, 300), (1.1, 300)], maxlen=500)
+        t0 = time.time()
+        dev.data_bytes = deque([(t0, 300), (t0 + 0.1, 300)], maxlen=500)
         dev.burst_frames = deque(maxlen=500)
         dev.times = deque(maxlen=200)
-        mock_state.device_history = {"aa:bb:cc:dd:ee:ff": dev}
+        mock_state.device_history.get.return_value = dev
 
-        result = check_exfil_pattern("aa:bb:cc:dd:ee:ff", 1.2, 100)
+        result = check_exfil_pattern("aa:bb:cc:dd:ee:ff", t0 + 0.2, 100)
         assert result == "VOLUME_EXFIL"

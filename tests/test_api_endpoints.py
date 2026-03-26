@@ -129,19 +129,28 @@ class TestAlertsEndpoint(APITestBase):
         resp = self.client.get("/api/alerts")
         self.assertEqual(resp.status_code, 200)
         data = json.loads(resp.data)
-        self.assertIsInstance(data, list)
-        self.assertEqual(len(data), 0)
+        self.assertIsInstance(data, dict)
+        self.assertIn("data", data)
+        self.assertIn("pagination", data)
+        self.assertEqual(len(data["data"]), 0)
 
     @patch("web.routes_core.db_read")
     def test_alerts_returns_from_db(self, mock_db_read):
-        mock_db_read.return_value = [
-            ("2024-01-01 12:00:00", "AA:BB:CC:DD:EE:01", "EVIL_TWIN",
-             "CRITICAL", "Duplicate SSID"),
-        ]
+        def side_effect_func(*args, **kwargs):
+            query = str(args[0]) if args else ""
+            if "COUNT" in query:
+                return [(1,)]  # Count result
+            else:
+                return [("2024-01-01 12:00:00", "AA:BB:CC:DD:EE:01", "EVIL_TWIN",
+                        "CRITICAL", "Duplicate SSID")]
+
+        mock_db_read.side_effect = side_effect_func
         resp = self.client.get("/api/alerts")
         data = json.loads(resp.data)
-        self.assertEqual(len(data), 1)
-        self.assertEqual(data[0]["anomaly_type"], "EVIL_TWIN")
+        self.assertIn("data", data)
+        self.assertIn("pagination", data)
+        self.assertEqual(len(data["data"]), 1)
+        self.assertEqual(data["data"][0]["anomaly_type"], "EVIL_TWIN")
 
 
 @unittest.skipUnless(HAS_FLASK, "flask not installed")
@@ -150,7 +159,9 @@ class TestProbesEndpoint(APITestBase):
         resp = self.client.get("/api/probes")
         self.assertEqual(resp.status_code, 200)
         data = json.loads(resp.data)
-        self.assertEqual(len(data), 0)
+        self.assertIn("data", data)
+        self.assertIn("pagination", data)
+        self.assertEqual(len(data["data"]), 0)
 
     def test_probes_with_data(self):
         with state.lock:
@@ -158,8 +169,10 @@ class TestProbesEndpoint(APITestBase):
 
         resp = self.client.get("/api/probes")
         data = json.loads(resp.data)
-        self.assertEqual(len(data), 1)
-        self.assertEqual(data[0]["client"], "AA:BB:CC:DD:EE:01")
+        self.assertIn("data", data)
+        self.assertIn("pagination", data)
+        self.assertEqual(len(data["data"]), 1)
+        self.assertEqual(data["data"][0]["client"], "AA:BB:CC:DD:EE:01")
 
 
 @unittest.skipUnless(HAS_FLASK, "flask not installed")

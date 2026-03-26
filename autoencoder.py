@@ -278,7 +278,7 @@ class Autoencoder:
     def train(self, data: np.ndarray, epochs: int = 100, lr: float = 0.001) -> dict:
         """
         Train on an array of feature vectors (N × input_dim).
-        Returns training stats.
+        Returns training stats. Stops early on NaN/Inf loss.
         """
         if data.shape[0] < 10:
             return {"error": "Need at least 10 samples"}
@@ -289,10 +289,49 @@ class Autoencoder:
         self.std[self.std < 1e-8] = 1.0  # Prevent div-by-zero
 
         losses = []
+        previous_weights = None
         for epoch in range(epochs):
+            # Save weights before backward pass
+            if epoch > 0:
+                previous_weights = {
+                    'W1': self.W1.copy(), 'b1': self.b1.copy(),
+                    'W2': self.W2.copy(), 'b2': self.b2.copy(),
+                    'W3': self.W3.copy(), 'b3': self.b3.copy(),
+                    'W4': self.W4.copy(), 'b4': self.b4.copy(),
+                    'W5': self.W5.copy(), 'b5': self.b5.copy(),
+                    'W6': self.W6.copy(), 'b6': self.b6.copy(),
+                }
+
             output, cache = self.forward(data)
             target = _sigmoid(self._normalize(data))
             loss = float(np.mean((output - target) ** 2))
+
+            # Check for NaN or Inf loss
+            if np.isnan(loss) or np.isinf(loss):
+                logger.warning(f"[autoencoder] Detected NaN/Inf loss at epoch {epoch}: {loss}")
+                # Restore previous weights if available
+                if previous_weights:
+                    logger.info("[autoencoder] Restoring weights from previous epoch")
+                    for name in ['W1','b1','W2','b2','W3','b3','W4','b4','W5','b5','W6','b6']:
+                        setattr(self, name, previous_weights[name])
+                    # Return last good loss
+                    return {
+                        "epochs": epoch,
+                        "final_loss": losses[-1] if losses else 0,
+                        "threshold": 0.0,
+                        "samples": data.shape[0],
+                        "error": "Training stopped: NaN/Inf detected, weights restored",
+                    }
+                else:
+                    # No previous weights to restore, stop training
+                    return {
+                        "epochs": epoch,
+                        "final_loss": losses[-1] if losses else 0,
+                        "threshold": 0.0,
+                        "samples": data.shape[0],
+                        "error": "Training stopped: NaN/Inf detected at epoch 0",
+                    }
+
             losses.append(loss)
             self._backward(output, cache, lr)
 

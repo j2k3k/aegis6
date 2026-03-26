@@ -5,6 +5,7 @@ Processes all 802.11 data frames with rules engine integration.
 
 import logging
 import threading
+import queue
 from typing import Optional, Tuple
 
 from scapy.layers.dot11 import Dot11
@@ -37,34 +38,30 @@ from analysis import (
     check_exfil_pattern,
     update_seq_tracker, track_frame_size,
     parse_radiotap_he, is_mac_randomized,
-    record_detection_hit,
+    record_detection_hit, check_duration_nav_anomaly,
 )
 from countermeasures import execute_countermeasure
+from handlers.shared import airsnitch_throttled
 
 logger = logging.getLogger("aegis6.wifi")
 
-# ── AirSnitch alert throttling ────────────────────────────────────
-# Prevents alert flooding: one alert per (detector, MAC) per cooldown period.
-_AIRSNITCH_ALERT_COOLDOWN = CONFIG.get("airsnitch_alert_cooldown", 30)
-_AIRSNITCH_ALERT_MAX_SIZE = CONFIG.get("airsnitch_cache_max_size", 1000)
-_airsnitch_last_alert: dict = {}  # (detector_name, mac) → timestamp
-_airsnitch_lock = threading.Lock()
+
+def _enqueue_alert_nowait(alert: AlertRecord, anomaly_name: str = "UNKNOWN"):
+    """Non-blocking alert enqueue. Drops oldest if queue is full."""
+    try:
+        state.alert_queue.put_nowait(alert)
+    except queue.Full:
+        logger.warning(f"Alert queue full ({anomaly_name}), dropping oldest alert")
+        try:
+            state.alert_queue.get_nowait()
+            state.alert_queue.put_nowait(alert)
+        except queue.Empty:
+            logger.warning(f"Could not retry {anomaly_name} alert (queue empty)")
 
 
 def _airsnitch_throttled(detector: str, mac: str, timestamp: float) -> bool:
-    """Return True if this alert should be suppressed (too recent)."""
-    key = (detector, mac)
-    with _airsnitch_lock:
-        last = _airsnitch_last_alert.get(key, 0)
-        if timestamp - last < _AIRSNITCH_ALERT_COOLDOWN:
-            return True
-        _airsnitch_last_alert[key] = timestamp
-        # Evict oldest entries if cache grows too large
-        if len(_airsnitch_last_alert) > _AIRSNITCH_ALERT_MAX_SIZE:
-            oldest = sorted(_airsnitch_last_alert, key=_airsnitch_last_alert.get)[:500]
-            for k in oldest:
-                del _airsnitch_last_alert[k]
-    return False
+    """Alias to airsnitch_throttled for backward compatibility."""
+    return airsnitch_throttled(detector, mac, timestamp)
 
 
 # ── Data Frame Handler ───────────────────────────────────────────
@@ -224,13 +221,13 @@ def _run_airsnitch_data_detectors(bssid: str, src: str, dst: str, addr3: str, ke
             key_id=key_id, seq=seq, rssi=signal_dbm,
             from_ds=from_ds, to_ds=to_ds, is_protected=is_protected,
         )
-        if gtk_result and not _airsnitch_throttled("GTK_ABUSE", src or bssid, timestamp):
+        if gtk_result and not airsnitch_throttled("GTK_ABUSE", src or bssid, timestamp):
             alert = AlertRecord(
                 timestamp=timestamp, bssid=src or bssid,
                 anomaly_type="GTK_ABUSE", severity="HIGH",
                 details=gtk_result,
             )
-            state.alert_queue.put(alert)
+            _enqueue_alert_nowait(alert, "GTK_ABUSE")
 
     # Broadcast Reflection Detection
     if to_ds and not from_ds:
@@ -239,13 +236,13 @@ def _run_airsnitch_data_detectors(bssid: str, src: str, dst: str, addr3: str, ke
             to_ds=to_ds, from_ds=from_ds,
             timestamp=timestamp,
         )
-        if bcast_result and not _airsnitch_throttled("BROADCAST_REFLECTION", src, timestamp):
+        if bcast_result and not airsnitch_throttled("BROADCAST_REFLECTION", src, timestamp):
             alert = AlertRecord(
                 timestamp=timestamp, bssid=src,
                 anomaly_type="BROADCAST_REFLECTION", severity="HIGH",
                 details=bcast_result,
             )
-            state.alert_queue.put(alert)
+            _enqueue_alert_nowait(alert, "BROADCAST_REFLECTION")
 
     # Port Stealing Detection
     if to_ds and not from_ds and src:
@@ -253,13 +250,13 @@ def _run_airsnitch_data_detectors(bssid: str, src: str, dst: str, addr3: str, ke
             src_mac=src, bssid=dst,  # In ToDS: addr1=RA(AP BSSID)
             dest_mac=addr3, timestamp=timestamp,
         )
-        if port_result and not _airsnitch_throttled("PORT_STEALING", src, timestamp):
+        if port_result and not airsnitch_throttled("PORT_STEALING", src, timestamp):
             alert = AlertRecord(
                 timestamp=timestamp, bssid=src,
                 anomaly_type="PORT_STEALING", severity="HIGH",
                 details=port_result,
             )
-            state.alert_queue.put(alert)
+            _enqueue_alert_nowait(alert, "PORT_STEALING")
 
     # Gateway Bounce Detection
     if state.known_gateways:
@@ -277,24 +274,24 @@ def _run_airsnitch_data_detectors(bssid: str, src: str, dst: str, addr3: str, ke
             bssid=bssid, from_ds=from_ds, to_ds=to_ds,
             timestamp=timestamp, frame_size=frame_size,
         )
-        if bounce_result and not _airsnitch_throttled("GATEWAY_BOUNCE", bounce_src, timestamp):
+        if bounce_result and not airsnitch_throttled("GATEWAY_BOUNCE", bounce_src, timestamp):
             alert = AlertRecord(
                 timestamp=timestamp, bssid=bounce_src,
                 anomaly_type="GATEWAY_BOUNCE", severity="MEDIUM",
                 details=bounce_result,
             )
-            state.alert_queue.put(alert)
+            _enqueue_alert_nowait(alert, "GATEWAY_BOUNCE")
 
     # MAC Spoofing Detection
     if src and src != "ff:ff:ff:ff:ff:ff":
         spoof_result = check_mac_spoofing(src_mac=src)
-        if spoof_result and not _airsnitch_throttled("MAC_SPOOFING", src, timestamp):
+        if spoof_result and not airsnitch_throttled("MAC_SPOOFING", src, timestamp):
             alert = AlertRecord(
                 timestamp=timestamp, bssid=src,
                 anomaly_type="MAC_SPOOFING", severity="HIGH",
                 details=spoof_result,
             )
-            state.alert_queue.put(alert)
+            _enqueue_alert_nowait(alert, "MAC_SPOOFING")
 
 
 def _run_mesh_data_detection(src: str, dst: str, addr3: str, bssid: str, to_ds: bool,
@@ -388,6 +385,12 @@ def handle_data_frame(pkt):
     if src and src != "ff:ff:ff:ff:ff:ff":
         update_seq_tracker(src, seq, signal_dbm, timestamp)
 
+    # Phase 3C: Duration/NAV covert channel — accumulate hits per-BSSID
+    nav_result = check_duration_nav_anomaly(pkt)
+    if nav_result and bssid:
+        with state.lock:
+            state.nav_anomaly_hits[bssid].append(timestamp)
+
     # Auto-detect gateways from traffic patterns
     if from_ds and not to_ds and addr3 and dst:
         if (addr3.lower() != "ff:ff:ff:ff:ff:ff" and
@@ -459,7 +462,7 @@ def handle_data_frame(pkt):
             anomaly_type=exfil_type, severity="HIGH",
             details=f"Traffic pattern: {exfil_type}, frame_size={frame_size}",
         )
-        state.alert_queue.put(alert)
+        _enqueue_alert_nowait(alert, exfil_type)
 
     # Track burst data for rules engine burst_exfil detection
     with state.lock:

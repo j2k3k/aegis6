@@ -25,6 +25,8 @@ from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Set, Tuple
 
+from utils.validation import validate_mac, validate_rssi, validate_timestamp
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -224,7 +226,33 @@ class CrossProtocolEngine:
 
     def record_wifi(self, mac: str, timestamp: float, rssi: int,
                     vendor: str = "") -> None:
-        """Record a WiFi observation (call from wifi_handler on each frame)."""
+        """
+        Record a WiFi observation (call from wifi_handler on each frame).
+
+        Args:
+            mac: WiFi MAC address
+            timestamp: Observation timestamp (epoch seconds)
+            rssi: Signal strength (dBm)
+            vendor: Optional vendor string
+        """
+        try:
+            mac = validate_mac(mac)
+        except ValueError as e:
+            logger.warning(f"Invalid MAC in record_wifi: {e}")
+            return
+
+        try:
+            timestamp = validate_timestamp(timestamp)
+        except ValueError as e:
+            logger.warning(f"Invalid timestamp in record_wifi: {e}")
+            return
+
+        try:
+            rssi = validate_rssi(rssi)
+        except ValueError as e:
+            logger.warning(f"Invalid RSSI in record_wifi: {e}")
+            return
+
         with self._lock:
             w = self._wifi.get(mac)
             if w is None:
@@ -238,7 +266,35 @@ class CrossProtocolEngine:
     def record_ble(self, mac: str, timestamp: float, rssi: int,
                    vendor: str = "", services: Optional[List[str]] = None,
                    mfr_data: Optional[bytes] = None) -> None:
-        """Record a BLE observation (call from ble_handler on each adv)."""
+        """
+        Record a BLE observation (call from ble_handler on each adv).
+
+        Args:
+            mac: BLE MAC address
+            timestamp: Observation timestamp (epoch seconds)
+            rssi: Signal strength (dBm)
+            vendor: Optional vendor string
+            services: Optional list of BLE service UUIDs
+            mfr_data: Optional manufacturer-specific data (bytes)
+        """
+        try:
+            mac = validate_mac(mac)
+        except ValueError as e:
+            logger.warning(f"Invalid MAC in record_ble: {e}")
+            return
+
+        try:
+            timestamp = validate_timestamp(timestamp)
+        except ValueError as e:
+            logger.warning(f"Invalid timestamp in record_ble: {e}")
+            return
+
+        try:
+            rssi = validate_rssi(rssi)
+        except ValueError as e:
+            logger.warning(f"Invalid RSSI in record_ble: {e}")
+            return
+
         with self._lock:
             b = self._ble.get(mac)
             if b is None:

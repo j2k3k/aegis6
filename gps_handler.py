@@ -166,9 +166,8 @@ def _gpsd_handle_sky_report(report, satellites_seen):
     satellites_seen = len(sats)
     sats_used = sum(1 for s in sats if s.get("used", False))
     logger.debug(f"GPS: {satellites_seen} satellites in view, {sats_used} used")
-    with state.lock:
-        state.gps_cache["satellites_seen"] = satellites_seen
-        state.gps_cache["satellites_used"] = sats_used
+    # FIX: Atomic dict swap instead of field-by-field update
+    state.set_gps_cache_atomic(satellites_seen=satellites_seen, satellites_used=sats_used)
     state.service_status["GPS"] = {
         "status": "running",
         "detail": f"{sats_used}/{satellites_seen} sats used" if satellites_seen else "waiting for satellites",
@@ -185,12 +184,12 @@ def _gpsd_handle_tpv_report(report, satellites_seen, last_track, last_diag_log, 
     heading = report.get("track", 0.0)
     mode = report.get("mode", 0)
 
-    with state.lock:
-        state.gps_cache.update({
-            "lat": lat, "lon": lon, "alt": alt,
-            "speed": speed, "heading": heading,
-            "mode": mode, "timestamp": time.time(),
-        })
+    # FIX: Atomic dict swap instead of field-by-field update
+    state.set_gps_cache_atomic(
+        lat=lat, lon=lon, alt=alt,
+        speed=speed, heading=heading,
+        mode=mode, timestamp=time.time(),
+    )
 
     now = time.time()
     if mode < 2 and (now - last_diag_log) >= 30:
@@ -203,10 +202,10 @@ def _gpsd_handle_tpv_report(report, satellites_seen, last_track, last_diag_log, 
         last_diag_log = now
     elif mode >= 2:
         fix_type = "3D" if mode == 3 else "2D"
-        logger.debug(f"GPS: {fix_type} fix — lat={lat:.6f} lon={lon:.6f} alt={alt:.1f}m speed={speed:.1f}m/s")
+        logger.debug(f"GPS: {fix_type} fix — lat={lat:.2f} lon={lon:.2f} alt={alt:.1f}m speed={speed:.1f}m/s")
         state.service_status["GPS"] = {
             "status": "running",
-            "detail": f"{fix_type} fix, {lat:.6f},{lon:.6f}",
+            "detail": f"{fix_type} fix, {lat:.2f},{lon:.2f}",
         }
 
     # Log track point periodically
@@ -500,17 +499,17 @@ def _serial_handle_gsa_sentence(msg):
 
 def _serial_handle_position_update(lat, lon, alt, speed_ms, heading, mode, last_track, track_interval):
     """Update GPS cache with position data and queue track if needed. Returns updated last_track."""
-    with state.lock:
-        state.gps_cache.update({
-            "lat": lat, "lon": lon, "alt": alt,
-            "speed": speed_ms, "heading": heading,
-            "mode": mode, "timestamp": time.time(),
-        })
+    # FIX: Atomic dict swap instead of field-by-field update
+    state.set_gps_cache_atomic(
+        lat=lat, lon=lon, alt=alt,
+        speed=speed_ms, heading=heading,
+        mode=mode, timestamp=time.time(),
+    )
 
     fix_type = "3D" if mode == 3 else "2D"
     state.service_status["GPS"] = {
         "status": "running",
-        "detail": f"{fix_type} fix, {lat:.6f},{lon:.6f} (serial)",
+        "detail": f"{fix_type} fix, {lat:.2f},{lon:.2f} (serial)",
     }
 
     now = time.time()
@@ -599,13 +598,13 @@ def _try_serial_gps() -> bool:
                 lat, lon, speed_kt, heading, mode, updated = _serial_handle_rmc_sentence(msg, gsa_fix_mode, speed_kt, heading)
                 if not updated and mode == 0:
                     # RMC void status — update timestamp
-                    with state.lock:
-                        state.gps_cache.update({"mode": 0, "timestamp": now})
+                    # FIX: Atomic dict swap
+                    state.set_gps_cache_atomic(mode=0, timestamp=now)
 
             elif hasattr(pynmea2.types.talker, 'GSA') and isinstance(msg, pynmea2.types.talker.GSA):
                 gsa_fix_mode = _serial_handle_gsa_sentence(msg)
-                with state.lock:
-                    state.gps_cache["mode"] = gsa_fix_mode
+                # FIX: Atomic dict swap
+                state.set_gps_cache_atomic(mode=gsa_fix_mode)
                 continue
 
             if updated and mode >= 2:
@@ -710,7 +709,7 @@ def _wifi_geolocate(aps: list) -> dict:
         lon = loc.get("lng", loc.get("longitude", 0.0))
         accuracy = data.get("accuracy", 100.0)
         if lat and lon:
-            logger.info(f"GPS: WiFi geolocation fix — lat={lat:.6f} lon={lon:.6f} "
+            logger.info(f"GPS: WiFi geolocation fix — lat={lat:.2f} lon={lon:.2f} "
                         f"accuracy={accuracy:.0f}m ({provider}, {len(aps)} APs)")
             return {"lat": lat, "lon": lon, "accuracy": accuracy}
     except urllib.error.HTTPError as e:
@@ -754,21 +753,21 @@ def _wifi_geo_loop():
         result = _wifi_geolocate(aps)
         if result:
             now = time.time()
-            with state.lock:
-                state.gps_cache.update({
-                    "lat": result["lat"],
-                    "lon": result["lon"],
-                    "alt": 0.0,
-                    "speed": 0.0,
-                    "heading": 0.0,
-                    "mode": 1,  # 1 = WiFi-estimated (not satellite)
-                    "accuracy": result["accuracy"],
-                    "source": "wifi",
-                    "timestamp": now,
-                })
+            # FIX: Atomic dict swap instead of field-by-field update
+            state.set_gps_cache_atomic(
+                lat=result["lat"],
+                lon=result["lon"],
+                alt=0.0,
+                speed=0.0,
+                heading=0.0,
+                mode=1,  # 1 = WiFi-estimated (not satellite)
+                accuracy=result["accuracy"],
+                source="wifi",
+                timestamp=now,
+            )
             state.service_status["GPS"] = {
                 "status": "running",
-                "detail": f"WiFi fix, {result['lat']:.6f},{result['lon']:.6f} "
+                "detail": f"WiFi fix, {result['lat']:.2f},{result['lon']:.2f} "
                           f"(±{result['accuracy']:.0f}m)",
             }
             # Log track point
@@ -816,5 +815,6 @@ def gps_poller():
 
 def get_gps() -> dict:
     """Return cached GPS data. Safe to call from any thread."""
-    with state.lock:
+    # FIX: Use gps_cache_lock (not state.lock) to reduce contention
+    with state.gps_cache_lock:
         return dict(state.gps_cache)

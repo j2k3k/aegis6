@@ -359,3 +359,34 @@ def _eval_p2p_activity(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, s
     if len(peers) >= 3:
         return True, f"P2P connections to {len(peers)} devices: {', '.join(list(peers)[:3])}"
     return False, ""
+
+
+def _eval_external_mesh(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """
+    Detect external (neighbor) mesh networks.
+
+    An external mesh is a cluster of 2+ BSSIDs sharing:
+      - Same SSID (not matching any authorized network)
+      - Same OUI prefix (same vendor hardware)
+      - All nodes unauthorized
+
+    Distinguished from ROGUE_MESH by intent: external meshes are
+    legitimate neighbor networks bleeding into our airspace, not
+    attacker-deployed infrastructure. Lower severity (MEDIUM vs HIGH).
+
+    Relies on build_mesh_clusters() having run recently (called from
+    beacon handler or rules engine periodic cycle).
+    """
+    if not dev:
+        return False, ""
+
+    with state.lock:
+        is_authorized = bssid in state.authorized_devices
+    if is_authorized:
+        return False, ""
+
+    from detection.mesh import eval_external_mesh
+    result = eval_external_mesh(bssid, time.time())
+    if result:
+        return True, result
+    return False, ""

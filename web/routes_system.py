@@ -890,10 +890,8 @@ def register_system_routes(app):
     app.add_url_rule('/api/export/pcap', 'export_pcap', export_pcap)
 
 
-def _build_diagnostics(_sp, now):
-    """Build the full diagnostics dict. Extracted from register_routes to reduce nesting."""
-    diag = {"sensors": {}, "subsystems": {}, "config": {}}
-
+def _diag_wifi_2g5g(_sp, now):
+    """Diagnose 2.4/5GHz WiFi interface status."""
     wifi_iface = CONFIG.get("wifi_interface", "")
     wifi_diag = {
         "interface": wifi_iface,
@@ -903,8 +901,7 @@ def _build_diagnostics(_sp, now):
     }
     if wifi_iface and _valid_iface(wifi_iface):
         try:
-            r = _sp.run(["iw", "dev", wifi_iface, "info"],
-                        capture_output=True, text=True, timeout=3)
+            r = _sp.run(["iw", "dev", wifi_iface, "info"], capture_output=True, text=True, timeout=3)
             if r.returncode == 0:
                 for line in r.stdout.splitlines():
                     line = line.strip()
@@ -930,14 +927,15 @@ def _build_diagnostics(_sp, now):
     elif wifi_iface:
         wifi_diag["status"] = "error"
         wifi_diag["error"] = f"Invalid interface name: {wifi_iface[:20]}"
-
     with state.lock:
         svc = dict(state.service_status.get("WiFiSniffer", {}))
     wifi_diag["service_status"] = svc.get("status", "unknown")
     wifi_diag["service_detail"] = svc.get("detail", "")
-    diag["sensors"]["wifi_2g5g"] = wifi_diag
+    return wifi_diag
 
-    # 6GHz
+
+def _diag_wifi_6g():
+    """Diagnose 6GHz WiFi interface status."""
     wifi6g_iface = CONFIG.get("wifi_interface_6g", "")
     wifi6g_diag = {
         "interface": wifi6g_iface or "(none)",
@@ -947,9 +945,11 @@ def _build_diagnostics(_sp, now):
     with state.lock:
         svc6 = dict(state.service_status.get("WiFiSniffer6G", {}))
     wifi6g_diag["service_status"] = svc6.get("status", "not_configured" if not wifi6g_iface else "unknown")
-    diag["sensors"]["wifi_6g"] = wifi6g_diag
+    return wifi6g_diag
 
-    # BLE
+
+def _diag_ble(_sp):
+    """Diagnose BLE interface status."""
     ble_iface = CONFIG.get("ble_interface", "hci0")
     with state.lock:
         ble_dev_count = len(getattr(state, "ble_devices", {}))
@@ -976,9 +976,11 @@ def _build_diagnostics(_sp, now):
     with state.lock:
         svc_ble = dict(state.service_status.get("BLEScanner", {}))
     ble_diag["service_status"] = svc_ble.get("status", "unknown")
-    diag["sensors"]["ble"] = ble_diag
+    return ble_diag
 
-    # GPS
+
+def _diag_gps(_sp, now):
+    """Diagnose GPS status."""
     with state.lock:
         gps = state.gps_cache.copy()
         gps_track_len = len(state.gps_track)
@@ -1001,45 +1003,69 @@ def _build_diagnostics(_sp, now):
         gps_diag["gpsd_running"] = r.returncode == 0
     except Exception:
         gps_diag["gpsd_running"] = None
-    diag["sensors"]["gps"] = gps_diag
+    return gps_diag
 
-    # Subsystems
+
+def _diag_subsystems():
+    """Diagnose subsystem status (correlation, rules, identity, etc.)."""
     with state.lock:
         chains_detected = len(state.reported_chains)
         chain_candidates = len(state.chain_candidates)
         identity_count = len(state.mac_to_identity)
 
-    diag["subsystems"]["database"] = {
-        "active": True,
-        "write_queue_size": state.write_queue.qsize(),
-        "write_queue_max": state.write_queue.maxsize,
+    subsystems = {
+        "database": {
+            "active": True,
+            "write_queue_size": state.write_queue.qsize(),
+            "write_queue_max": state.write_queue.maxsize,
+        },
+        "correlation": {
+            "active": state.correlation_engine is not None,
+            "chains_detected": chains_detected,
+            "chain_candidates": chain_candidates,
+        },
+        "rules_engine": {"active": state.rules_engine is not None},
+        "agent": {"active": state.agent is not None},
+        "identity_engine": {
+            "active": state.identity_engine is not None,
+            "identities": identity_count,
+        },
+        "pcap": {
+            "active": getattr(state, "pcap_active", False),
+            "file": getattr(state, "pcap_file", None),
+        },
     }
-    diag["subsystems"]["correlation"] = {
-        "active": state.correlation_engine is not None,
-        "chains_detected": chains_detected,
-        "chain_candidates": chain_candidates,
-    }
-    diag["subsystems"]["rules_engine"] = {"active": state.rules_engine is not None}
+
     if state.rules_engine:
         try:
             rs = state.rules_engine.get_rules_status()
-            diag["subsystems"]["rules_engine"]["rules_loaded"] = rs.get("total_rules", 0)
-            diag["subsystems"]["rules_engine"]["trigger_counts"] = rs.get("trigger_counts", {})
+            subsystems["rules_engine"]["rules_loaded"] = rs.get("total_rules", 0)
+            subsystems["rules_engine"]["trigger_counts"] = rs.get("trigger_counts", {})
         except Exception:
             pass
-    diag["subsystems"]["agent"] = {"active": state.agent is not None}
-    diag["subsystems"]["identity_engine"] = {
-        "active": state.identity_engine is not None,
-        "identities": identity_count,
-    }
-    diag["subsystems"]["pcap"] = {
-        "active": getattr(state, "pcap_active", False),
-        "file": getattr(state, "pcap_file", None),
-    }
-    diag["config"] = {
-        "setup_complete": CONFIG.get("setup_complete", False),
-        "wifi_interface": wifi_iface,
-        "wifi_interface_6g": wifi6g_iface,
-        "ble_interface": ble_iface,
+
+    return subsystems
+
+
+def _build_diagnostics(_sp, now):
+    """Build the full diagnostics dict."""
+    wifi_iface = CONFIG.get("wifi_interface", "")
+    wifi6g_iface = CONFIG.get("wifi_interface_6g", "")
+    ble_iface = CONFIG.get("ble_interface", "hci0")
+
+    diag = {
+        "sensors": {
+            "wifi_2g5g": _diag_wifi_2g5g(_sp, now),
+            "wifi_6g": _diag_wifi_6g(),
+            "ble": _diag_ble(_sp),
+            "gps": _diag_gps(_sp, now),
+        },
+        "subsystems": _diag_subsystems(),
+        "config": {
+            "setup_complete": CONFIG.get("setup_complete", False),
+            "wifi_interface": wifi_iface,
+            "wifi_interface_6g": wifi6g_iface,
+            "ble_interface": ble_iface,
+        },
     }
     return diag

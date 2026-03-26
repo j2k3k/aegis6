@@ -1,4 +1,5 @@
 import { useSSE } from './hooks/useSSE'
+import { apiFetch } from './hooks/useApi'
 import { CommandBar } from './components/CommandBar'
 import { DevicePanel } from './components/DevicePanel/DevicePanel'
 import { Timeline } from './components/Timeline/Timeline'
@@ -52,13 +53,10 @@ export default function App() {
         if (sessionStorage.getItem('aegis-setup-dismissed')) return
       } catch { /* private browsing */ }
       try {
-        const resp = await fetch('/api/infrastructure/needs-setup')
-        if (resp.ok) {
-          const data = await resp.json()
-          if (data.needs_setup) {
-            setSetupWizardOpen(true)
-            try { sessionStorage.setItem('aegis-setup-dismissed', '1') } catch {}
-          }
+        const data = await apiFetch('/api/infrastructure/needs-setup', {}, { retries: 1 })
+        if (data && data.needs_setup) {
+          setSetupWizardOpen(true)
+          try { sessionStorage.setItem('aegis-setup-dismissed', '1') } catch {}
         }
       } catch { /* ignore — backend may not be ready yet */ }
     }

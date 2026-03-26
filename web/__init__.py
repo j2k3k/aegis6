@@ -53,6 +53,68 @@ def create_app() -> Flask:
 
     from config import CONFIG
 
+    # ── CSRF/Origin protection middleware ────────────────────────────
+    @app.before_request
+    def check_csrf_origin():
+        """
+        Check Origin/Referer headers for state-changing requests (POST/PUT/DELETE/PATCH).
+        Skips GET and SSE endpoints.
+        Returns 403 JSON error if origin doesn't match server host.
+        """
+        # Only apply to state-changing methods
+        if flask_request.method not in ('POST', 'PUT', 'DELETE', 'PATCH'):
+            return None
+
+        # Skip SSE stream endpoint (GET streaming)
+        if flask_request.path == "/api/stream":
+            return None
+
+        # Get the expected origin (scheme + netloc from the request Host header)
+        host = flask_request.headers.get('Host', 'localhost')
+        # Determine scheme - check X-Forwarded-Proto for proxy scenarios
+        scheme = flask_request.headers.get('X-Forwarded-Proto', 'http' if app.debug else 'https')
+        expected_origin = f"{scheme}://{host}"
+
+        # Try Origin header first (browsers send this for cross-origin requests)
+        origin = flask_request.headers.get('Origin', '')
+
+        # Fall back to Referer header if Origin is missing
+        if not origin:
+            referer = flask_request.headers.get('Referer', '')
+            if referer:
+                # Extract origin from Referer URL (scheme://host:port)
+                try:
+                    from urllib.parse import urlparse
+                    parsed = urlparse(referer)
+                    origin = f"{parsed.scheme}://{parsed.netloc}"
+                except Exception as e:
+                    logger.warning(f"Failed to parse Referer header: {e}")
+                    origin = None
+
+        # If both Origin and Referer are missing/invalid, reject the request
+        if not origin:
+            logger.warning(
+                f"CSRF: Rejected {flask_request.method} {flask_request.path} "
+                f"from {flask_request.remote_addr} — no Origin or valid Referer header"
+            )
+            return jsonify({
+                "error": "CSRF protection: Origin or Referer header required for state-changing requests"
+            }), 403
+
+        # Check if origin matches expected origin
+        if origin != expected_origin:
+            logger.warning(
+                f"CSRF: Rejected {flask_request.method} {flask_request.path} "
+                f"from origin={origin} (expected {expected_origin})"
+            )
+            return jsonify({
+                "error": "CSRF protection: Origin mismatch"
+            }), 403
+
+        return None
+
+    logger.info("CSRF/Origin protection enabled for state-changing requests")
+
     # ── Rate limiting ──────────────────────────────────────────────
     rate_limit = CONFIG.get("api_rate_limit", 10)  # requests/sec per IP
     rate_burst = CONFIG.get("api_rate_burst", 30)   # burst allowance

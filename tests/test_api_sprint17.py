@@ -617,13 +617,17 @@ class TestRulesAPI(APITestBase):
 
     @patch("web.routes_core.db_read")
     def test_rule_hits(self, mock_db):
-        mock_db.return_value = [
-            ("2024-01-01", "rule1", "Test Rule", "AA:BB", "HIGH", "details"),
+        mock_db.side_effect = [
+            [(1,)],  # COUNT query
+            [("2024-01-01", "rule1", "Test Rule", "AA:BB", "HIGH", "details")],
         ]
         resp = self.client.get("/api/rules/hits")
         self.assertEqual(resp.status_code, 200)
-        data = json.loads(resp.data)
-        self.assertIsInstance(data, list)
+        body = json.loads(resp.data)
+        self.assertIn("data", body)
+        self.assertIsInstance(body["data"], list)
+        self.assertEqual(len(body["data"]), 1)
+        self.assertEqual(body["pagination"]["total"], 1)
 
 
 if __name__ == "__main__":

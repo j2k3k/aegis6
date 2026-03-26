@@ -17,6 +17,13 @@ from handlers.beacon import handle_beacon
 from handlers.probe import handle_probe_request, handle_probe_response
 from handlers.mgmt import handle_deauth, handle_association, handle_auth, handle_action_frame, handle_eapol, handle_trigger_frame
 from handlers.data import handle_data_frame
+from handlers.shared import (  # noqa: F401
+    airsnitch_throttled, prune_airsnitch_throttle_cache,
+    _AIRSNITCH_ALERT_COOLDOWN, _airsnitch_last_alert,
+)
+
+# Backward-compat aliases (tests and wifi_handler import the underscore-prefixed names)
+_airsnitch_throttled = airsnitch_throttled
 
 logger = logging.getLogger("aegis6.wifi")
 
@@ -24,47 +31,6 @@ logger = logging.getLogger("aegis6.wifi")
 _pcap_pkt_count = 0
 
 IGNORE_AUTHORIZED = False
-
-# ── AirSnitch alert throttling ────────────────────────────────────
-# Prevents alert flooding: one alert per (detector, MAC) per cooldown period.
-_AIRSNITCH_ALERT_COOLDOWN = CONFIG.get("airsnitch_alert_cooldown", 30)
-_AIRSNITCH_ALERT_MAX_SIZE = CONFIG.get("airsnitch_cache_max_size", 1000)
-_airsnitch_last_alert: dict = {}  # (detector_name, mac) → timestamp
-_airsnitch_lock = threading.Lock()
-
-
-def _airsnitch_throttled(detector: str, mac: str, timestamp: float) -> bool:
-    """Return True if this alert should be suppressed (too recent)."""
-    key = (detector, mac)
-    with _airsnitch_lock:
-        last = _airsnitch_last_alert.get(key, 0)
-        if timestamp - last < _AIRSNITCH_ALERT_COOLDOWN:
-            return True
-        _airsnitch_last_alert[key] = timestamp
-        # Evict oldest entries if cache grows too large
-        if len(_airsnitch_last_alert) > _AIRSNITCH_ALERT_MAX_SIZE:
-            oldest = sorted(_airsnitch_last_alert, key=_airsnitch_last_alert.get)[:500]
-            for k in oldest:
-                del _airsnitch_last_alert[k]
-    return False
-
-
-def prune_airsnitch_throttle_cache(now: float = None):
-    """Remove stale entries from _airsnitch_last_alert. Called by memory_pruner."""
-    if now is None:
-        now = time.time()
-    with _airsnitch_lock:
-        # Prune entries older than one cooldown period for more aggressive cleanup
-        cutoff = now - _AIRSNITCH_ALERT_COOLDOWN
-        stale = [k for k, ts in _airsnitch_last_alert.items() if ts < cutoff]
-        for k in stale:
-            del _airsnitch_last_alert[k]
-        # If still above 500 entries, keep only the 500 most recent
-        if len(_airsnitch_last_alert) > 500:
-            sorted_entries = sorted(_airsnitch_last_alert.items(), key=lambda x: x[1])
-            excess = sorted_entries[:-500]
-            for k, _ in excess:
-                del _airsnitch_last_alert[k]
 
 
 # ── Main Packet Dispatcher ───────────────────────────────────────

@@ -40,6 +40,7 @@ class DeviceIdentity:
     confidence: float = 0.0                   # 0.0-1.0 Bayesian confidence
     fingerprint_hash: Optional[int] = None    # IE fingerprint hash
     clock_skew_ppm: Optional[float] = None    # from compute_clock_skew
+    wps_uuid: Optional[bytes] = None          # WPS UUID-E (hardware-bound)
     probe_cadence_ms: Optional[float] = None  # mean inter-probe interval (EMA)
     ie_order_hash: Optional[str] = None       # SHA256 of ordered IE type sequence
     vendor: str = "Unknown"
@@ -69,8 +70,9 @@ def _gen_identity_id() -> str:
 # Axis confidence weights for Bayesian merge
 _AXIS_CONFIDENCE = {
     "fingerprint": 0.3,
-    "clock_skew": 0.5,
+    "clock_skew": 0.4,
     "ie_order": 0.2,
+    "wps_uuid": 0.7,  # hardware-bound, strongest de-randomization signal
 }
 
 # Fingerprint similarity threshold for merge
@@ -93,6 +95,7 @@ class IdentityEngine:
         self._mac_to_id: Dict[str, str] = {}                # mac → identity_id
         self._fp_hash_to_id: Dict[int, str] = {}            # fingerprint_hash → identity_id
         self._ie_hash_to_id: Dict[str, str] = {}            # ie_order_hash → identity_id
+        self._uuid_to_id: Dict[bytes, str] = {}             # wps_uuid → identity_id
         self._lock = threading.Lock()
 
     # ── Core observe method ───────────────────────────────────────
@@ -103,6 +106,7 @@ class IdentityEngine:
         fingerprint: Optional[MACFingerprint] = None,
         clock_skew: Optional[dict] = None,
         ie_types: Optional[List[int]] = None,
+        wps_uuid: Optional[bytes] = None,
         rssi: int = -100,
         channel: int = 0,
         timestamp: float = 0.0,
@@ -146,7 +150,7 @@ class IdentityEngine:
                 identity = self._identities.get(existing_id)
                 if identity:
                     self._update_identity(identity, mac, timestamp, rssi,
-                                          fingerprint, skew_ppm, ie_hash)
+                                          fingerprint, skew_ppm, ie_hash, wps_uuid)
                     return identity
                 # Stale mapping — clean it up
                 del self._mac_to_id[mac]
@@ -195,6 +199,13 @@ class IdentityEngine:
                             match_axis = "clock_skew"
                             break
 
+            # ── Try WPS UUID-E match (strongest signal) ────────────
+            if not matched_id and wps_uuid:
+                candidate = self._uuid_to_id.get(wps_uuid)
+                if candidate and candidate in self._identities:
+                    matched_id = candidate
+                    match_axis = "wps_uuid"
+
             # ── Try IE order hash match ───────────────────────────
             if not matched_id and ie_hash:
                 candidate = self._ie_hash_to_id.get(ie_hash)
@@ -212,12 +223,12 @@ class IdentityEngine:
                 axis_conf = _AXIS_CONFIDENCE.get(match_axis, 0.1)
                 identity.confidence = 1.0 - (1.0 - identity.confidence) * (1.0 - axis_conf)
                 self._update_identity(identity, mac, timestamp, rssi,
-                                      fingerprint, skew_ppm, ie_hash)
+                                      fingerprint, skew_ppm, ie_hash, wps_uuid)
                 return identity
             else:
                 # Create new identity
                 identity = self._create_identity(
-                    mac, timestamp, rssi, fingerprint, skew_ppm, ie_hash)
+                    mac, timestamp, rssi, fingerprint, skew_ppm, ie_hash, wps_uuid)
                 return identity
 
     # ── Lookup methods ────────────────────────────────────────────
@@ -275,6 +286,12 @@ class IdentityEngine:
             for k, v in list(self._ie_hash_to_id.items()):
                 if v == b_id:
                     self._ie_hash_to_id[k] = a_id
+            for k, v in list(self._uuid_to_id.items()):
+                if v == b_id:
+                    self._uuid_to_id[k] = a_id
+            # Merge UUID if b has one and a doesn't
+            if b.wps_uuid and not a.wps_uuid:
+                a.wps_uuid = b.wps_uuid
 
             return a
 
@@ -318,6 +335,8 @@ class IdentityEngine:
                     self._fp_hash_to_id.pop(ident.fingerprint_hash, None)
                 if ident.ie_order_hash:
                     self._ie_hash_to_id.pop(ident.ie_order_hash, None)
+                if ident.wps_uuid:
+                    self._uuid_to_id.pop(ident.wps_uuid, None)
             if stale:
                 logger.debug(f"Pruned {len(stale)} stale identities")
 
@@ -332,6 +351,7 @@ class IdentityEngine:
             "confidence": round(identity.confidence, 4),
             "fingerprint_hash": identity.fingerprint_hash,
             "clock_skew_ppm": identity.clock_skew_ppm,
+            "wps_uuid": identity.wps_uuid.hex() if identity.wps_uuid else None,
             "probe_cadence_ms": identity.probe_cadence_ms,
             "ie_order_hash": identity.ie_order_hash,
             "vendor": identity.vendor,
@@ -353,6 +373,7 @@ class IdentityEngine:
         fingerprint: Optional[MACFingerprint],
         skew_ppm: Optional[float],
         ie_hash: Optional[str],
+        wps_uuid: Optional[bytes] = None,
     ) -> DeviceIdentity:
         """Create a new identity for a previously unseen device. Must hold _lock."""
         from oui import get_vendor
@@ -373,6 +394,7 @@ class IdentityEngine:
             confidence=0.1,
             fingerprint_hash=fp_hash,
             clock_skew_ppm=skew_ppm,
+            wps_uuid=wps_uuid,
             ie_order_hash=ie_hash,
             vendor=get_vendor(mac),
             first_seen=timestamp,
@@ -387,6 +409,8 @@ class IdentityEngine:
             self._fp_hash_to_id[fp_hash] = iid
         if ie_hash:
             self._ie_hash_to_id[ie_hash] = iid
+        if wps_uuid:
+            self._uuid_to_id[wps_uuid] = iid
 
         return identity
 
@@ -394,6 +418,7 @@ class IdentityEngine:
         self, identity: DeviceIdentity, mac: str, timestamp: float,
         rssi: int, fingerprint: Optional[MACFingerprint],
         skew_ppm: Optional[float], ie_hash: Optional[str],
+        wps_uuid: Optional[bytes] = None,
     ):
         """Update an existing identity with new observation data. Must hold _lock."""
         identity.last_seen = timestamp
@@ -438,6 +463,11 @@ class IdentityEngine:
             identity.ie_order_hash = ie_hash
             self._ie_hash_to_id[ie_hash] = identity.identity_id
 
+        # Update WPS UUID-E if we have one
+        if wps_uuid and identity.wps_uuid is None:
+            identity.wps_uuid = wps_uuid
+            self._uuid_to_id[wps_uuid] = identity.identity_id
+
     def _get_stored_fingerprint(self, identity_id: str) -> Optional[MACFingerprint]:
         """Try to retrieve a stored fingerprint for comparison. Must hold _lock."""
         # We use the fingerprint stored in state.mac_fingerprints for the primary MAC
@@ -461,6 +491,8 @@ class IdentityEngine:
                     self._fp_hash_to_id[ident.fingerprint_hash] = iid
                 if ident.ie_order_hash:
                     self._ie_hash_to_id[ident.ie_order_hash] = iid
+                if ident.wps_uuid:
+                    self._uuid_to_id[ident.wps_uuid] = iid
             logger.info(f"Loaded {len(identities)} identities from store")
 
 
@@ -517,6 +549,7 @@ class IdentityStore:
             "confidence": identity.confidence,
             "fingerprint_hash": identity.fingerprint_hash,
             "clock_skew_ppm": identity.clock_skew_ppm,
+            "wps_uuid": identity.wps_uuid.hex() if identity.wps_uuid else "",
             "probe_cadence_ms": identity.probe_cadence_ms,
             "ie_order_hash": identity.ie_order_hash or "",
             "vendor": identity.vendor,

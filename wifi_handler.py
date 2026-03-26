@@ -23,6 +23,7 @@ from analysis import (
     get_frequency_from_channel, get_discovery_channels,
     CHANNELS_6GHZ, CHANNELS_5GHZ, CHANNELS_2G,
 )
+from web.validators import validate_interface, validate_channel
 
 logger = logging.getLogger("aegis6.wifi")
 
@@ -188,6 +189,14 @@ def _channel_hopper_mab(iface: str):
 def _set_channel(iface: str, ch: int):
     """Set channel on interface, handling 6GHz via frequency."""
     try:
+        # Validate inputs to prevent command injection
+        try:
+            iface = validate_interface(iface)
+            ch = validate_channel(ch)
+        except ValueError as e:
+            logger.warning(f"_set_channel: invalid interface/channel: {e}")
+            return
+
         if ch > 177:  # 6GHz channel — use frequency
             freq = get_frequency_from_channel(ch)
             result = subprocess.run(
@@ -218,6 +227,13 @@ def _ensure_monitor_mode(iface: str, is_6g: bool = False) -> tuple:
     Check interface mode and attempt to set monitor mode if needed.
     Returns (success: bool, message: str, diagnostics: dict).
     """
+    # Validate interface name to prevent path traversal
+    try:
+        iface = validate_interface(iface)
+    except ValueError as e:
+        diagnostics = {"interface": iface, "is_6g": is_6g, "error": "invalid_interface"}
+        return False, f"Invalid interface name: {e}", diagnostics
+
     diagnostics = {"interface": iface, "is_6g": is_6g}
 
     # Check if interface exists
@@ -520,6 +536,13 @@ def channel_hopper_6g():
     if not iface:
         return
 
+    # Validate interface name once at startup
+    try:
+        iface = validate_interface(iface)
+    except ValueError as e:
+        logger.error(f"6GHz channel hopper: invalid interface name: {e}")
+        return
+
     channels_6g = CONFIG.get("channels_6g", [1, 5, 9, 13, 17, 21, 25, 29])
     base_dwell = CONFIG.get("channel_dwell_6g", 0.5)
     idx = 0
@@ -529,11 +552,15 @@ def channel_hopper_6g():
     while not state.shutdown.is_set():
         ch = channels_6g[idx % len(channels_6g)]
         try:
+            # Validate channel before passing to subprocess
+            validated_ch = validate_channel(ch)
             subprocess.run(
-                ["iw", "dev", iface, "set", "channel", str(ch)],
+                ["iw", "dev", iface, "set", "channel", str(validated_ch)],
                 capture_output=True, timeout=2,
             )
             state.current_channel_6g = ch
+        except ValueError as e:
+            logger.error(f"6GHz channel hopper: invalid channel {ch}: {e}")
         except Exception as e:
             logger.error(f"Failed to set 6GHz channel {ch} on {iface}: {e}")
 
@@ -555,6 +582,13 @@ def run_discovery_scan(interface: str = None, band: str = "all",
     if not interface:
         interface = CONFIG.get("wifi_interface", "wlan0")
 
+    # Validate interface name to prevent command injection
+    try:
+        interface = validate_interface(interface)
+    except ValueError as e:
+        logger.error(f"Discovery scan: invalid interface name: {e}")
+        return {"error": f"Invalid interface: {e}", "channels_scanned": 0, "band": band}
+
     channels = get_discovery_channels(band)
     logger.info(f"Discovery scan: {len(channels)} channels ({band}), "
                 f"dwell={dwell_ms}ms on {interface}")
@@ -567,7 +601,9 @@ def run_discovery_scan(interface: str = None, band: str = "all",
             break
 
         try:
-            freq = get_frequency_from_channel(ch)
+            # Validate channel before using in subprocess
+            validated_ch = validate_channel(ch)
+            freq = get_frequency_from_channel(validated_ch)
             # Use iw to set frequency directly (works for 6 GHz)
             result = subprocess.run(
                 ["iw", "dev", interface, "set", "freq", str(freq)],
@@ -576,22 +612,28 @@ def run_discovery_scan(interface: str = None, band: str = "all",
             if result.returncode != 0:
                 # Fallback to channel number
                 subprocess.run(
-                    ["iw", "dev", interface, "set", "channel", str(ch)],
+                    ["iw", "dev", interface, "set", "channel", str(validated_ch)],
                     capture_output=True, timeout=2,
                 )
-            state.current_channel = ch
+            state.current_channel = validated_ch
             time.sleep(dwell_ms / 1000.0)
+        except ValueError as e:
+            logger.debug(f"Discovery scan: invalid channel {ch}: {e}")
+            continue
         except Exception as e:
             logger.debug(f"Discovery scan: failed to set channel {ch}: {e}")
             continue
 
     # Restore original channel
     try:
+        validated_original = validate_channel(original_channel)
         subprocess.run(
-            ["iw", "dev", interface, "set", "channel", str(original_channel)],
+            ["iw", "dev", interface, "set", "channel", str(validated_original)],
             capture_output=True, timeout=2,
         )
-        state.current_channel = original_channel
+        state.current_channel = validated_original
+    except ValueError as e:
+        logger.debug(f"Discovery scan: invalid original channel {original_channel}: {e}")
     except Exception as e:
         logger.debug(f"Failed to restore channel {original_channel}: {e}")
 

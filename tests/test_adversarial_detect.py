@@ -394,10 +394,13 @@ class TestScoreDevice:
         }.get(k, d)
 
         ts = time.time()
+        # Include some beacons so the "data/null only" rule doesn't fire first
+        for i in range(3):
+            detector.record_frame("AA:BB:CC:DD:EE:FF", 6, "beacon", timestamp=ts + i * 2)
         for i in range(15):
-            detector.record_frame("AA:BB:CC:DD:EE:FF", 6, "null", timestamp=ts + i * 2)
-        for i in range(10):
-            detector.record_frame("AA:BB:CC:DD:EE:FF", 6, "data", timestamp=ts + i * 2)
+            detector.record_frame("AA:BB:CC:DD:EE:FF", 6, "null", timestamp=ts + 6 + i * 2)
+        for i in range(7):
+            detector.record_frame("AA:BB:CC:DD:EE:FF", 6, "data", timestamp=ts + 6 + i * 2)
 
         score, indicators = detector._score_device("AA:BB:CC:DD:EE:FF")
         null_ratio = [ind for ind in indicators if "null" in ind["name"]]

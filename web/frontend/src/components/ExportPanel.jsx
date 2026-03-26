@@ -39,7 +39,7 @@ export function ExportPanel({ onClose }) {
 
   const downloadFile = async (url, fallbackName) => {
     try {
-      const res = await fetch(url)
+      const res = await fetch(url, { credentials: 'same-origin' })
       if (!res.ok) { showToast(`Download failed (${res.status})`, 'error'); return }
       const blob = await res.blob()
       const a = document.createElement('a')

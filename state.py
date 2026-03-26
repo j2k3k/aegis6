@@ -5,6 +5,7 @@ All shared mutable state lives here. Thread-safe access via state.lock.
 import time
 import threading
 import logging
+import queue
 from queue import Queue
 from typing import Dict, Set, Tuple, Optional, List, Callable
 from collections import defaultdict, deque
@@ -121,11 +122,14 @@ class GlobalState:
         self.current_channel: int = 1
         self.current_channel_6g: int = 0
         self.channel_activity: Dict[int, float] = defaultdict(float)
+        # ── GPS cache (FIX: written atomically via dict swap, not field-by-field) ──
         self.gps_cache: Dict = {
             "lat": 0.0, "lon": 0.0, "alt": 0.0,
             "speed": 0.0, "heading": 0.0,
             "mode": 0, "timestamp": 0,
         }
+        # Lock for atomic GPS cache replacement (separate from main lock to reduce contention)
+        self.gps_cache_lock = threading.Lock()
         self.oui_db: Dict[str, str] = {}
         self.monitor_mode_active: bool = False
         self.monitor_mode_6g_active: bool = False
@@ -208,14 +212,18 @@ class GlobalState:
     def _init_airsnitch_attack_detection(self):
         # ── AirSnitch attack detection state ─────────────────────
         # MAC → set of BSSIDs (for port stealing: same MAC on multiple BSSIDs)
+        # FIX: Cap at 10000 entries (evicted via prune_unbounded)
         self.mac_bssid_map: Dict[str, Set[str]] = defaultdict(set)
         # MAC → {"last_seq": int, "last_rssi": int, "last_time": float, "anomalies": int}
         self.mac_seq_tracker: Dict[str, Dict] = {}
         # BSSID → deque of (timestamp, seq_num) for AP broadcast SN stream
+        # FIX: Cap outer dict at 10000 BSSIDs (evicted via prune_unbounded)
         self.ap_broadcast_baseline: Dict[str, deque] = defaultdict(lambda: deque(maxlen=200))
         # BSSID → deque of timestamps for AP broadcast frame rate baseline
+        # FIX: Cap outer dict at 10000 BSSIDs (evicted via prune_unbounded)
         self.ap_broadcast_rate: Dict[str, deque] = defaultdict(lambda: deque(maxlen=500))
         # BSSID → deque of RSSI values for AP RSSI baseline
+        # FIX: Cap outer dict at 10000 BSSIDs (evicted via prune_unbounded)
         self.ap_rssi_baseline: Dict[str, deque] = defaultdict(lambda: deque(maxlen=100))
         # Gateway bounce tracking: (client_mac, timestamp) → pending correlation
         self.gateway_to_ds_events: deque = deque(maxlen=1000)
@@ -232,6 +240,10 @@ class GlobalState:
         self.mesh_beacons: Dict[str, Dict] = {}
         # Mesh action frame tracking: src_mac → set of category IDs seen
         self.mesh_action_sources: Dict[str, Set[int]] = defaultdict(set)
+        # ── External mesh cluster tracking ───────────────────────
+        # cluster_id → {ssid, oui, vendor, bssids, classification, ...}
+        # Atomic-swapped by build_mesh_clusters(); read by rules engine
+        self.mesh_clusters: Dict[str, Dict] = {}
 
     def _init_vendor_cluster_detection(self):
         # ── Rogue mesh / vendor cluster detection ──────────────────
@@ -283,6 +295,8 @@ class GlobalState:
         # ── Cross-detection correlation ─────────────────────────────
         # MAC → {detection_type → timestamp} for compounding signals
         self.detection_hits: Dict[str, Dict[str, float]] = defaultdict(dict)
+        # Duration/NAV anomaly hits: bssid → deque of timestamps
+        self.nav_anomaly_hits: Dict[str, deque] = defaultdict(lambda: deque(maxlen=50))
 
     def _init_mac_derandomization(self):
         # ── MAC De-Randomization Pipeline ────────────────────────
@@ -293,6 +307,8 @@ class GlobalState:
         self.ie_fingerprint_to_macs: Dict[int, set] = defaultdict(set)
         # fp_hash → {last_mac, last_seq, last_time} for SN continuity
         self.sn_continuity_candidates: Dict[int, dict] = {}
+        # WPS UUID-E → set of MACs sharing that UUID (persists across rotations)
+        self.wps_uuid_to_macs: Dict[bytes, set] = defaultdict(set)
 
     def _init_trigger_frames_and_beacon(self):
         # ── Trigger Frame Stats ──────────────────────────────────
@@ -335,6 +351,21 @@ class GlobalState:
         with self.service_lock:
             return dict(self.service_status)
 
+    # ── GPS cache atomic setter ──────────────────────────────────
+    def set_gps_cache_atomic(self, **kwargs):
+        """
+        Atomically update GPS cache by building new dict and swapping reference.
+        Thread-safe. FIX: Replaces field-by-field updates to prevent TOCTOU races.
+        Usage: state.set_gps_cache_atomic(lat=40.0, lon=-73.0, timestamp=time.time())
+        """
+        with self.gps_cache_lock:
+            # Start with current cache
+            new_cache = dict(self.gps_cache)
+            # Update with provided fields
+            new_cache.update(kwargs)
+            # Atomic swap
+            self.gps_cache = new_cache
+
     # ── Alert helper ─────────────────────────────────────────────
 
     def emit_alert(self, anomaly_type: str, bssid: str, severity: str,
@@ -343,7 +374,11 @@ class GlobalState:
         Thread-safe alert emission with per-type+bssid cooldown.
         Pushes to alert_queue, then fires registered callbacks
         (webhook, audio, etc.).
+        Details are sanitized to prevent log injection attacks.
         """
+        # Sanitize details to prevent log injection
+        from utils.validation import sanitize_alert_details
+        details = sanitize_alert_details(details)
         # ── Startup grace period ──────────────────────────────
         # Suppress non-CRITICAL alerts during first N seconds so the
         # rules engine can build baselines before flooding the user.
@@ -378,10 +413,12 @@ class GlobalState:
         key = f"{anomaly_type}:{bssid}"
         now = time.time()
 
+        # ── ATOMIC check-then-update under lock (FIX: TOCTOU race) ──
         with self.alert_lock:
             last = self._alert_cooldowns.get(key, 0)
             if now - last < cooldown:
                 return  # Still in cooldown
+            # Update cooldown timestamp BEFORE any other logic
             self._alert_cooldowns[key] = now
 
             alert = AlertRecord(
@@ -391,7 +428,17 @@ class GlobalState:
                 severity=severity,
                 details=details,
             )
-            self.alert_queue.put(alert)
+            # ── FIX: Use put_nowait to prevent blocking packet handler thread ──
+            try:
+                self.alert_queue.put_nowait(alert)
+            except queue.Full:
+                # Queue is full, log warning and optionally drop oldest
+                logger.warning(f"Alert queue full, dropping oldest alert to make room")
+                try:
+                    self.alert_queue.get_nowait()  # Drop oldest
+                    self.alert_queue.put_nowait(alert)  # Retry with new space
+                except queue.Empty:
+                    logger.warning(f"Could not drop oldest alert (queue empty?), skipping alert")
             # deque(maxlen=500) auto-evicts — no manual trim.
             self.recent_alerts.append(alert)
 
@@ -414,6 +461,35 @@ class GlobalState:
             except Exception as e:
                 # FIX #6: Log callback failures instead of silent swallow
                 logger.warning(f"Alert callback error: {e}")
+
+    # ── GPS track getter with staleness check ────────────────────
+    def get_gps_track_fresh(self, max_age: float = 30.0) -> 'deque':
+        """
+        Return GPS track points that are not stale (timestamp within max_age seconds).
+        Thread-safe. Returns deque of GPSTrackPoint, or empty deque if no fresh points.
+        FIX: Staleness check prevents returning ancient GPS data.
+        """
+        with self.lock:
+            now = time.time()
+            result = deque(maxlen=self.gps_track.maxlen)
+            for point in self.gps_track:
+                if now - point.timestamp <= max_age:
+                    result.append(point)
+            return result
+
+    # ── GPS cache freshness check ────────────────────────────────
+    def get_gps_if_fresh(self, max_age: float = 30.0) -> Optional[Dict]:
+        """
+        Return GPS cache dict only if timestamp field is within max_age seconds of time.time().
+        Returns None if GPS data is stale or missing.
+        Thread-safe. FIX: Prevents using hours-old GPS coordinates if thread crashes.
+        """
+        with self.gps_cache_lock:
+            now = time.time()
+            timestamp = self.gps_cache.get("timestamp", 0)
+            if timestamp > 0 and now - timestamp <= max_age:
+                return dict(self.gps_cache)
+            return None
 
     # ── Thread-safe accessors ────────────────────────────────────
     # Reduce the need for consumers to acquire state.lock manually.
@@ -459,7 +535,23 @@ class GlobalState:
     def prune_core(self, now: float, max_device_age: float = 3600,
                    max_deauth_age: float = 60, max_probe_clients: int = 500) -> int:
         """Prune device_history, deauth entries, probe_tracker, p2p_sessions, ble_devices.
-        Must be called under self.lock."""
+
+        Removes stale devices from core tracking structures. Deletes device_history entries
+        older than max_device_age, deauth pseudo-entries older than max_deauth_age,
+        excess probe_tracker entries (LRU), stale P2P sessions, and stale BLE devices.
+
+        Time complexity: O(n) where n is sum of all tracked devices/entries.
+        Idempotent: safe to call multiple times; only stale entries are removed once.
+        Lock: must be called under self.lock (caller's responsibility).
+
+        Args:
+            now: current timestamp (time.time())
+            max_device_age: devices not seen in this many seconds are pruned (default 3600s / 1h)
+            max_deauth_age: deauth pseudo-entries older than this are pruned (default 60s)
+            max_probe_clients: max probe_tracker size; excess entries evicted LRU
+
+        Returns: count of pruned entries.
+        """
         pruned = 0
 
         # Device history
@@ -501,7 +593,23 @@ class GlobalState:
 
     def prune_airsnitch(self, now: float, max_age: float = 600,
                         max_size: int = 1000) -> int:
-        """Prune AirSnitch tracking dicts. Must be called under self.lock."""
+        """Prune AirSnitch tracking dictionaries (sequence analysis, mesh, broadcast reflection).
+
+        Removes stale entries from AirSnitch-specific tracking structures including
+        mac_seq_tracker, mac_bssid_map, tods_burst_tracker, broadcast_reflection_tracker,
+        and several size-capped trackers (ap_broadcast_rate, ap_rssi_baseline, ap_broadcast_baseline).
+
+        Time complexity: O(n log n) for sorting, O(n) for iteration (n = tracked entries).
+        Idempotent: safe to call multiple times; entries evicted by age or size once.
+        Lock: must be called under self.lock (caller's responsibility).
+
+        Args:
+            now: current timestamp (time.time())
+            max_age: entries older than this are pruned (default 600s)
+            max_size: max size for rate/baseline trackers; excess evicted LRU (default 1000)
+
+        Returns: count of pruned entries.
+        """
         pruned = 0
 
         # mac_seq_tracker
@@ -558,11 +666,24 @@ class GlobalState:
         return pruned
 
     def prune_unbounded(self, max_size: int = 10000) -> int:
-        """Prune size-capped dicts by evicting LRU entries.
-        Must be called under self.lock."""
+        """Prune size-capped dictionaries by evicting LRU/oldest entries.
+
+        Reduces unbounded tracking dicts (suspicion_tracker, detection_hits, vendor_cluster_tracker,
+        etc.) to controlled sizes via least-recently-used eviction. Prevents memory exhaustion from
+        tracking arbitrarily many MACs, APs, and clusters.
+
+        Time complexity: O(n log n) due to sorting for LRU calculation; O(n) for iteration.
+        Idempotent: safe to call multiple times; entries evicted once they exceed max_size.
+        Lock: must be called under self.lock (caller's responsibility).
+
+        Args:
+            max_size: hard cap on tracker size; excess entries evicted LRU (default 10000)
+
+        Returns: count of pruned entries.
+        """
         pruned = 0
 
-        # Each (tracker, sort_key, keep_count)
+        # Each (tracker, sort_key, keep_count) — LRU by timestamp
         _CAPS = [
             (self.suspicion_tracker, lambda x: x[1].get("last_flagged", 0), 5000),
             (self.detection_hits, lambda x: max(x[1].values()) if x[1] else 0, 5000),
@@ -577,7 +698,7 @@ class GlobalState:
                     del tracker[k]
                 pruned += len(evict)
 
-        # Smaller dicts — hard-cap to max_size
+        # Smaller dicts — hard-cap to max_size (FIX: LRU eviction)
         for tracker in (self.clock_skew_cache, self.sn_continuity_candidates,
                         self.ie_fingerprint_to_macs, self.beacon_hash_baseline,
                         self.dual_role_tracker, self.esp_vendor_ies,
@@ -588,10 +709,42 @@ class GlobalState:
                     del tracker[k]
                 pruned += len(excess)
 
+        # FIX: Cap unbounded dicts from AirSnitch detection
+        # (ap_broadcast_baseline, ap_broadcast_rate, ap_rssi_baseline)
+        for tracker in (self.ap_broadcast_baseline, self.ap_broadcast_rate, self.ap_rssi_baseline):
+            if len(tracker) > max_size:
+                excess = list(tracker.keys())[: len(tracker) - max_size]
+                for k in excess:
+                    del tracker[k]
+                pruned += len(excess)
+
+        # FIX: Cap ssid_bssid_map, deauth_source_tracker, sustained_flow_tracker
+        for tracker in (self.ssid_bssid_map, self.deauth_source_tracker, self.sustained_flow_tracker):
+            if len(tracker) > max_size:
+                excess = list(tracker.keys())[: len(tracker) - max_size]
+                for k in excess:
+                    del tracker[k]
+                pruned += len(excess)
+
         return pruned
 
     def prune_cooldowns(self, now: float, max_age: float = 300) -> int:
-        """Prune expired alert cooldowns. Uses alert_lock (NOT self.lock)."""
+        """Prune expired alert cooldowns to reduce duplicate notifications.
+
+        Removes alert cooldown entries that have exceeded max_age, allowing the same
+        alert type to be re-emitted after cooldown expires. Prevents alert storms
+        while allowing important repeated alerts to surface.
+
+        Time complexity: O(n) where n is count of cooldown entries.
+        Idempotent: safe to call multiple times; expired entries removed once.
+        Lock: uses self.alert_lock (separate from self.lock to reduce contention).
+
+        Args:
+            now: current timestamp (time.time())
+            max_age: cooldown entries older than this expire and are removed (default 300s)
+
+        Returns: count of pruned cooldown entries.
+        """
         with self.alert_lock:
             stale = [k for k, t in self._alert_cooldowns.items()
                      if now - t > max_age]

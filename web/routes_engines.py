@@ -9,7 +9,7 @@ from flask import jsonify, request
 
 from config import CONFIG
 from state import state
-from web.validators import _valid_mac, _clamp_int, _valid_iface
+from web.validators import _valid_mac, _clamp_int, _valid_iface, _is_valid_channel
 from web.middleware import require_engine, require_bridge, get_json_body
 
 logger = logging.getLogger("aegis6.routes.engines")
@@ -38,9 +38,9 @@ def api_autoencoder_collect(engine):
     action = data.get("action", "start")
     if action == "start":
         engine.start_collection()
-        return jsonify({"status": "collecting"})
+        return jsonify({})
     elif action == "stop":
-        return jsonify({"status": "stopped", "samples": len(engine._training_data)})
+        return jsonify({"samples": len(engine._training_data)})
     return jsonify({"error": "Invalid action"}), 400
 
 
@@ -217,7 +217,7 @@ def api_channel_stats(engine):
 @require_engine('channel_scheduler')
 def api_channel_reset(engine):
     engine.reset()
-    return jsonify({"status": "reset"})
+    return jsonify({})
 
 
 @require_engine('channel_scheduler')
@@ -260,9 +260,9 @@ def api_geofences_add(engine):
 
 @require_engine('zone_engine')
 def api_geofences_remove(engine, fence_id):
-    if engine.remove_geofence(fence_id):
-        return jsonify({"status": "removed"})
-    return jsonify({"error": "Geofence not found"}), 404
+    if not engine.remove_geofence(fence_id):
+        return jsonify({"error": "Geofence not found"}), 404
+    return jsonify({})
 
 
 # ── Hunt Mode ───────────────────────────────────────────────────────────────
@@ -276,7 +276,10 @@ def api_hunt_start(engine):
     mac = data['mac'].strip().lower()
     if not _valid_mac(mac):
         return jsonify({"error": "Invalid MAC address format"}), 400
+    # Validate channel: 0=auto, 1-14 (2.4GHz), 32-177 (5GHz), 1-233 (6GHz)
     channel = _clamp_int(data.get('channel', 0), 0, 233, 0)
+    if not _is_valid_channel(channel):
+        return jsonify({"error": f"Invalid channel {channel}. Valid: 0 (auto), 1-14 (2.4GHz), 32-177 (5GHz), 1-233 (6GHz)"}), 400
     device_type = data.get('device_type', 'WIFI')
     if device_type not in ('WIFI', 'BLE'):
         device_type = 'WIFI'
@@ -326,7 +329,7 @@ def api_hunt_bearing_sample():
     except (TypeError, ValueError):
         return jsonify({"error": "Invalid angle"}), 400
     hm.feed_bearing_sample(angle)
-    return jsonify({"status": "ok"})
+    return jsonify({})
 
 
 def api_hunt_bearing_stop():
@@ -372,7 +375,7 @@ def api_identity_authorize(engine, identity_id):
         return jsonify({"error": "JSON body with 'status' required"}), 400
     try:
         engine.set_authorization(identity_id, data['status'])
-        return jsonify({"status": "ok"})
+        return jsonify({})
     except ValueError:
         return jsonify({"error": "Invalid authorization status"}), 400
 
@@ -386,7 +389,7 @@ def api_identity_tag(engine, identity_id):
         engine.add_tag(identity_id, data['add'])
     if 'remove' in data:
         engine.remove_tag(identity_id, data['remove'])
-    return jsonify({"status": "ok"})
+    return jsonify({})
 
 
 @require_engine('identity_engine')
@@ -420,7 +423,7 @@ def api_live_alert_detail(engine, alert_id):
 def api_resolve_alert(engine, alert_id):
     data = get_json_body()
     engine.resolve(alert_id, data.get("resolution", "operator_resolved"))
-    return jsonify({"status": "resolved"})
+    return jsonify({})
 
 
 @require_engine('alert_lifecycle')

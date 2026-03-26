@@ -9,19 +9,19 @@ class TestRecording:
 
     def test_record_wifi(self):
         engine = CrossProtocolEngine()
-        engine.record_wifi("AA:BB:CC:DD:EE:FF", 1000.0, -60, "Apple Inc.")
+        engine.record_wifi("AA:BB:CC:DD:EE:FF", time.time(), -60, "Apple Inc.")
         assert "AA:BB:CC:DD:EE:FF" in engine._wifi
 
     def test_record_ble(self):
         engine = CrossProtocolEngine()
-        engine.record_ble("11:22:33:44:55:66", 1000.0, -50, "Samsung",
+        engine.record_ble("11:22:33:44:55:66", time.time(), -50, "Samsung",
                           services=["0000180a-0000-1000-8000-00805f9b34fb"])
         assert "11:22:33:44:55:66" in engine._ble
         assert len(engine._ble_services["11:22:33:44:55:66"]) == 1
 
     def test_record_ble_with_mfr_data(self):
         engine = CrossProtocolEngine()
-        engine.record_ble("11:22:33:44:55:66", 1000.0, -50,
+        engine.record_ble("11:22:33:44:55:66", time.time(), -50,
                           mfr_data=b"\x4c\x00\x02\x15")
         assert "11:22:33:44:55:66" in engine._ble_mfr_data
 

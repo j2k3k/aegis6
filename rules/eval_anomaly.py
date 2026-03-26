@@ -169,6 +169,7 @@ def _eval_covert_channel(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool,
     SN gap patterns, or Duration/NAV encoding.
     """
     from analysis import check_beacon_timing_anomaly, check_sn_gap_pattern
+    import time
 
     indicators = []
 
@@ -181,6 +182,15 @@ def _eval_covert_channel(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool,
     sn_result = check_sn_gap_pattern(bssid)
     if sn_result:
         indicators.append(sn_result)
+
+    # Duration/NAV anomaly hits (accumulated per-frame in data handler)
+    with state.lock:
+        nav_hits = state.nav_anomaly_hits.get(bssid)
+        if nav_hits:
+            now = time.time()
+            recent = sum(1 for t in nav_hits if now - t < 60)
+            if recent >= 3:
+                indicators.append(f"Duration/NAV anomalies: {recent} in last 60s")
 
     if indicators:
         return True, f"Covert channel indicators: {'; '.join(indicators)}"

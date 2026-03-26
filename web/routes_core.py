@@ -106,41 +106,104 @@ def api_devices():
 
 
 def api_signals():
+    # Parse and validate pagination parameters
+    limit = request.args.get('limit', 100, type=int)
+    offset = request.args.get('offset', 0, type=int)
+
+    # Clamp limit to reasonable bounds (1-1000)
+    limit = max(1, min(limit, 1000))
+    offset = max(0, offset)
+
+    # Get total count
+    count_result = db_read("SELECT COUNT(*) FROM signals")
+    total = count_result[0][0] if count_result else 0
+
     rows = db_read("""
         SELECT timestamp, bssid, ssid, vendor, signal_dbm, dist_ft,
                jitter_ms, entropy, anomaly_type, lat, lon, channel,
                frequency, frame_type, he_capable, security, device_type
-        FROM signals ORDER BY timestamp DESC LIMIT 500
-    """)
-    return jsonify([{
+        FROM signals ORDER BY timestamp DESC LIMIT ? OFFSET ?
+    """, [limit, offset])
+
+    data = [{
         "timestamp": str(r[0]), "bssid": r[1], "ssid": r[2],
         "vendor": r[3], "signal_dbm": r[4], "dist_ft": r[5],
         "jitter_ms": r[6], "entropy": r[7], "anomaly_type": r[8],
         "lat": r[9], "lon": r[10], "channel": r[11],
         "frequency": r[12], "frame_type": r[13], "he_capable": r[14],
         "security": r[15], "device_type": r[16]
-    } for r in rows])
+    } for r in rows]
+
+    return jsonify({
+        "data": data,
+        "pagination": {
+            "limit": limit,
+            "offset": offset,
+            "total": total
+        }
+    })
 
 
 def api_alerts():
+    # Parse and validate pagination parameters
+    limit = request.args.get('limit', 100, type=int)
+    offset = request.args.get('offset', 0, type=int)
+
+    # Clamp limit to reasonable bounds (1-1000)
+    limit = max(1, min(limit, 1000))
+    offset = max(0, offset)
+
+    # Get total count
+    count_result = db_read("SELECT COUNT(*) FROM alerts")
+    total = count_result[0][0] if count_result else 0
+
     rows = db_read(
         "SELECT timestamp, bssid, anomaly_type, severity, details "
-        "FROM alerts ORDER BY timestamp DESC LIMIT 100"
+        "FROM alerts ORDER BY timestamp DESC LIMIT ? OFFSET ?",
+        [limit, offset]
     )
-    return jsonify([{
+    data = [{
         "timestamp": str(r[0]), "bssid": r[1],
         "vendor": get_vendor(r[1]) if r[1] else "Unknown",
         "anomaly_type": r[2], "severity": r[3], "details": r[4]
-    } for r in rows])
+    } for r in rows]
+
+    return jsonify({
+        "data": data,
+        "pagination": {
+            "limit": limit,
+            "offset": offset,
+            "total": total
+        }
+    })
 
 
 def api_probes():
+    # Parse and validate pagination parameters
+    limit = request.args.get('limit', 50, type=int)
+    offset = request.args.get('offset', 0, type=int)
+
+    # Clamp limit to reasonable bounds (1-1000)
+    limit = max(1, min(limit, 1000))
+    offset = max(0, offset)
+
     with state.lock:
+        all_probes = list(state.probe_tracker.items())
+        total = len(all_probes)
+        probes_slice = all_probes[offset:offset + limit]
         probes = [
             {"client": mac, "ssids": list(ssids)[:10]}
-            for mac, ssids in list(state.probe_tracker.items())[:50]
+            for mac, ssids in probes_slice
         ]
-    return jsonify(probes)
+
+    return jsonify({
+        "data": probes,
+        "pagination": {
+            "limit": limit,
+            "offset": offset,
+            "total": total
+        }
+    })
 
 
 def api_ble_devices():
@@ -169,36 +232,98 @@ def api_gps_status():
 
 
 def api_gps_track():
+    # Parse and validate pagination parameters
+    limit = request.args.get('limit', 100, type=int)
+    offset = request.args.get('offset', 0, type=int)
+
+    # Clamp limit to reasonable bounds (1-1000)
+    limit = max(1, min(limit, 1000))
+    offset = max(0, offset)
+
     if state.gps_track:
-        return jsonify([
+        all_tracks = list(state.gps_track)
+        total = len(all_tracks)
+        tracks_slice = all_tracks[offset:offset + limit]
+        data = [
             {"lat": tp.lat, "lon": tp.lon, "alt": tp.alt,
              "speed": tp.speed, "heading": tp.heading, "timestamp": tp.timestamp}
-            for tp in list(state.gps_track)
-        ])
+            for tp in tracks_slice
+        ]
+        return jsonify({
+            "data": data,
+            "pagination": {
+                "limit": limit,
+                "offset": offset,
+                "total": total
+            }
+        })
+
     try:
+        # Get total count
+        count_result = db_read("SELECT COUNT(*) FROM gps_track")
+        total = count_result[0][0] if count_result else 0
+
         rows = db_read(
             "SELECT timestamp, lat, lon, alt, speed, heading "
-            "FROM gps_track ORDER BY timestamp DESC LIMIT 500"
+            "FROM gps_track ORDER BY timestamp DESC LIMIT ? OFFSET ?",
+            [limit, offset]
         )
-        return jsonify([
+        data = [
             {"lat": r[1], "lon": r[2], "alt": r[3],
              "speed": r[4], "heading": r[5], "timestamp": str(r[0])}
             for r in reversed(rows)
-        ])
+        ]
+        return jsonify({
+            "data": data,
+            "pagination": {
+                "limit": limit,
+                "offset": offset,
+                "total": total
+            }
+        })
     except Exception as e:
         logger.error(f"gps_track query failed: {e}")
-        return jsonify([])
+        return jsonify({
+            "data": [],
+            "pagination": {
+                "limit": limit,
+                "offset": offset,
+                "total": 0
+            }
+        })
 
 
 def api_p2p_sessions():
+    # Parse and validate pagination parameters
+    limit = request.args.get('limit', 50, type=int)
+    offset = request.args.get('offset', 0, type=int)
+
+    # Clamp limit to reasonable bounds (1-1000)
+    limit = max(1, min(limit, 1000))
+    offset = max(0, offset)
+
+    # Get total count
+    count_result = db_read("SELECT COUNT(*) FROM p2p_sessions")
+    total = count_result[0][0] if count_result else 0
+
     rows = db_read(
         "SELECT timestamp, device_a, device_b, action_type, duration_sec "
-        "FROM p2p_sessions ORDER BY timestamp DESC LIMIT 50"
+        "FROM p2p_sessions ORDER BY timestamp DESC LIMIT ? OFFSET ?",
+        [limit, offset]
     )
-    return jsonify([{
+    data = [{
         "timestamp": str(r[0]), "device_a": r[1], "device_b": r[2],
         "action_type": r[3], "duration_sec": r[4]
-    } for r in rows])
+    } for r in rows]
+
+    return jsonify({
+        "data": data,
+        "pagination": {
+            "limit": limit,
+            "offset": offset,
+            "total": total
+        }
+    })
 
 
 # ── Risk Scoring ──────────────────────────────────────────────
@@ -227,14 +352,36 @@ def api_toggle_rule(rule_id):
 
 
 def api_rule_hits():
+    # Parse and validate pagination parameters
+    limit = request.args.get('limit', 100, type=int)
+    offset = request.args.get('offset', 0, type=int)
+
+    # Clamp limit to reasonable bounds (1-1000)
+    limit = max(1, min(limit, 1000))
+    offset = max(0, offset)
+
+    # Get total count
+    count_result = db_read("SELECT COUNT(*) FROM rule_hits")
+    total = count_result[0][0] if count_result else 0
+
     rows = db_read(
         "SELECT timestamp, rule_id, rule_name, bssid, severity, details "
-        "FROM rule_hits ORDER BY timestamp DESC LIMIT 100"
+        "FROM rule_hits ORDER BY timestamp DESC LIMIT ? OFFSET ?",
+        [limit, offset]
     )
-    return jsonify([{
+    data = [{
         "timestamp": str(r[0]), "rule_id": r[1], "rule_name": r[2],
         "bssid": r[3], "severity": r[4], "details": r[5]
-    } for r in rows])
+    } for r in rows]
+
+    return jsonify({
+        "data": data,
+        "pagination": {
+            "limit": limit,
+            "offset": offset,
+            "total": total
+        }
+    })
 
 
 def api_reset_cooldowns():

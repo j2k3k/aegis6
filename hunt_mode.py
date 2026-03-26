@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from typing import Optional, Dict, List, Tuple
 
 from config import CONFIG
+from web.validators import validate_interface, validate_channel
 
 logger = logging.getLogger("aegis6.hunt")
 
@@ -720,6 +721,14 @@ ANTENNA_GUIDANCE = {
 def lock_channel(interface: str, channel: int) -> bool:
     """Lock WiFi interface to a specific channel for hunt mode."""
     try:
+        # Validate inputs to prevent command injection
+        try:
+            interface = validate_interface(interface)
+            channel = validate_channel(channel)
+        except ValueError as e:
+            logger.warning(f"Hunt: invalid interface/channel: {e}")
+            return False
+
         result = subprocess.run(
             ["iw", "dev", interface, "set", "channel", str(channel), "HT20"],
             capture_output=True, timeout=5,

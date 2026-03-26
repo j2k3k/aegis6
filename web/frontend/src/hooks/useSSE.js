@@ -55,7 +55,7 @@ export function useSSE() {
       await Promise.allSettled(
         fetches.map(async ([url, setter]) => {
           try {
-            const res = await fetch(url)
+            const res = await fetch(url, { credentials: 'same-origin' })
             if (res.ok) setter(await res.json())
             else console.warn(`[useSSE] ${url} returned ${res.status}`)
           } catch (err) {

@@ -1,0 +1,52 @@
+"""
+Aegis-6 Handlers Shared State
+Consolidates common alert throttling and tracking shared between multiple handlers.
+"""
+
+import threading
+from config import CONFIG
+
+# ── AirSnitch alert throttling (shared by beacon.py, pipeline.py, mgmt.py, data.py) ──
+# Prevents alert flooding: one alert per (detector, MAC) per cooldown period.
+_AIRSNITCH_ALERT_COOLDOWN = CONFIG.get("airsnitch_alert_cooldown", 30)
+_AIRSNITCH_ALERT_MAX_SIZE = CONFIG.get("airsnitch_cache_max_size", 1000)
+_airsnitch_last_alert: dict = {}  # (detector_name, mac) → timestamp
+_airsnitch_lock = threading.Lock()
+
+
+def airsnitch_throttled(detector: str, mac: str, timestamp: float) -> bool:
+    """Return True if this alert should be suppressed (too recent).
+
+    Thread-safe. Shared across all handler modules for consistent alert throttling.
+    """
+    key = (detector, mac)
+    with _airsnitch_lock:
+        last = _airsnitch_last_alert.get(key, 0)
+        if timestamp - last < _AIRSNITCH_ALERT_COOLDOWN:
+            return True
+        _airsnitch_last_alert[key] = timestamp
+        # Evict oldest entries if cache grows too large
+        if len(_airsnitch_last_alert) > _AIRSNITCH_ALERT_MAX_SIZE:
+            oldest = sorted(_airsnitch_last_alert, key=_airsnitch_last_alert.get)[:500]
+            for k in oldest:
+                del _airsnitch_last_alert[k]
+    return False
+
+
+def prune_airsnitch_throttle_cache(now: float = None):
+    """Remove stale entries from _airsnitch_last_alert. Called by memory_pruner."""
+    import time
+    if now is None:
+        now = time.time()
+    with _airsnitch_lock:
+        # Prune entries older than one cooldown period for more aggressive cleanup
+        cutoff = now - _AIRSNITCH_ALERT_COOLDOWN
+        stale = [k for k, ts in _airsnitch_last_alert.items() if ts < cutoff]
+        for k in stale:
+            del _airsnitch_last_alert[k]
+        # If still above 500 entries, keep only the 500 most recent
+        if len(_airsnitch_last_alert) > 500:
+            sorted_entries = sorted(_airsnitch_last_alert.items(), key=lambda x: x[1])
+            excess = sorted_entries[:-500]
+            for k, _ in excess:
+                del _airsnitch_last_alert[k]

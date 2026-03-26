@@ -15,6 +15,7 @@ from collections import defaultdict, deque
 
 from config import CONFIG
 from state import state
+from utils.validation import validate_mac, validate_timestamp
 
 logger = logging.getLogger("aegis6.detection.exfil")
 
@@ -24,7 +25,36 @@ def check_exfil_pattern(bssid: str, timestamp: float,
     """
     Detect exfiltration based on traffic patterns, not payload entropy.
     Returns anomaly type string or None.
+
+    Args:
+        bssid: BSSID (MAC address) of device
+        timestamp: Timestamp of packet (epoch seconds)
+        frame_size: Size of frame in bytes
+
+    Returns:
+        Anomaly type string ('VOLUME_EXFIL', 'BURST_EXFIL', 'REGULAR_TIMING_EXFIL')
+        or None if no exfil detected
     """
+    try:
+        bssid = validate_mac(bssid)
+    except ValueError as e:
+        logger.warning(f"Invalid BSSID in check_exfil_pattern: {e}")
+        return None
+
+    try:
+        timestamp = validate_timestamp(timestamp)
+    except ValueError as e:
+        logger.warning(f"Invalid timestamp in check_exfil_pattern: {e}")
+        return None
+
+    try:
+        frame_size = int(frame_size)
+        if frame_size < 0 or frame_size > 65535:
+            raise ValueError(f"Frame size out of range: {frame_size}")
+    except (TypeError, ValueError) as e:
+        logger.warning(f"Invalid frame_size in check_exfil_pattern: {e}")
+        return None
+
     with state.lock:
         dev = state.device_history.get(bssid)
         if not dev:
@@ -49,10 +79,15 @@ def check_exfil_pattern(bssid: str, timestamp: float,
 
         # 3. Unusual timing regularity (machine-generated, not human)
         if len(dev.times) >= 20:
-            intervals = np.diff(list(dev.times)[-30:])
-            cv = float(np.std(intervals) / max(np.mean(intervals), 0.001))
-            if cv < 0.05:  # very regular = automated
-                return "REGULAR_TIMING_EXFIL"
+            time_list = list(dev.times)[-30:]
+            if len(time_list) >= 3:  # Need at least 3 samples for meaningful intervals
+                intervals = np.diff(time_list)
+                if len(intervals) >= 2:  # Ensure we have at least 2 intervals for std calc
+                    mean_interval = float(np.mean(intervals))
+                    std_interval = float(np.std(intervals))
+                    cv = std_interval / max(mean_interval, 0.001)
+                    if cv < 0.05:  # very regular = automated
+                        return "REGULAR_TIMING_EXFIL"
 
     return None
 
@@ -63,9 +98,42 @@ def track_sustained_flow(src: str, dst: str, timestamp: float,
     Track sustained data flows between device pairs.
     Streaming over mesh creates persistent high-throughput flows
     with consistent frame sizes — unlike normal bursty web traffic.
+
+    Args:
+        src: Source MAC address
+        dst: Destination MAC address
+        timestamp: Timestamp of packet (epoch seconds)
+        frame_size: Size of frame in bytes
     """
-    if not src or not dst or dst.lower() == "ff:ff:ff:ff:ff:ff":
+    try:
+        src = validate_mac(src)
+    except ValueError as e:
+        logger.debug(f"Invalid source MAC in track_sustained_flow: {e}")
         return
+
+    try:
+        dst = validate_mac(dst)
+    except ValueError as e:
+        logger.debug(f"Invalid destination MAC in track_sustained_flow: {e}")
+        return
+
+    try:
+        timestamp = validate_timestamp(timestamp)
+    except ValueError as e:
+        logger.debug(f"Invalid timestamp in track_sustained_flow: {e}")
+        return
+
+    try:
+        frame_size = int(frame_size)
+        if frame_size < 0 or frame_size > 65535:
+            raise ValueError(f"Frame size out of range: {frame_size}")
+    except (TypeError, ValueError) as e:
+        logger.debug(f"Invalid frame_size in track_sustained_flow: {e}")
+        return
+
+    if dst.lower() == "ff:ff:ff:ff:ff:ff":
+        return  # Skip broadcast
+
     pair = (src.upper(), dst.upper())
     with state.lock:
         state.sustained_flow_tracker[pair].append((timestamp, frame_size))
@@ -78,7 +146,26 @@ def check_sustained_flow(src: str, timestamp: float) -> Optional[str]:
     - Persistent flow duration (>30s of continuous traffic)
     - High frame rate (>10 frames/sec sustained)
     - Consistent frame sizes (low variance = CBR streaming)
+
+    Args:
+        src: Source MAC address
+        timestamp: Current timestamp (epoch seconds)
+
+    Returns:
+        Alert message if sustained flow detected, None otherwise
     """
+    try:
+        src = validate_mac(src)
+    except ValueError as e:
+        logger.warning(f"Invalid source MAC in check_sustained_flow: {e}")
+        return None
+
+    try:
+        timestamp = validate_timestamp(timestamp)
+    except ValueError as e:
+        logger.warning(f"Invalid timestamp in check_sustained_flow: {e}")
+        return None
+
     flow_window = CONFIG.get("sustained_flow_window", 60)
     flow_min_frames = CONFIG.get("sustained_flow_min_frames", 50)
     flow_min_rate = CONFIG.get("sustained_flow_min_rate", 10)  # frames/sec

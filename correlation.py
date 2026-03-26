@@ -35,6 +35,8 @@ class CorrelationEngine:
         self.analysis_interval: float = 10.0
         self.prune_interval: float = 5.0  # Don't prune every packet
         self.max_events_per_device: int = 500
+        self.max_correlation_devices: int = 200  # Limit pairwise comparisons
+        self.min_events_for_correlation: int = 5  # Skip low-activity devices
 
     def add_event(self, evt: TransmitEvent):
         with self._lock:
@@ -100,13 +102,21 @@ class CorrelationEngine:
         Returns: alerts emitted via state.emit_alert() for CROSS_CHANNEL_RELAY (HIGH) and
         CHAIN_EXFIL_MULTI_HOP (CRITICAL if 3+ hops or corr > 0.9, else HIGH).
         """
-        # Snapshot tx_events under lock to prevent TOCTOU races
+        # FIX: Snapshot AND convert to list inside lock to prevent TOCTOU races
         with self._lock:
-            snapshot = {b: list(evts) for b, evts in self.tx_events.items() if len(evts) >= 5}
+            snapshot = {b: list(evts) for b, evts in self.tx_events.items()
+                       if len(evts) >= self.min_events_for_correlation}
 
         devices = list(snapshot.keys())
         if len(devices) < 2:
             return
+
+        # FIX #7: Limit pairwise correlation to top-N most active devices
+        # to prevent O(n²) explosion with many tracked devices
+        if len(devices) > self.max_correlation_devices:
+            # Sort by event count (most active first)
+            devices = sorted(devices, key=lambda d: len(snapshot[d]), reverse=True)
+            devices = devices[:self.max_correlation_devices]
 
         window = CONFIG["correlation_window"]
         threshold = CONFIG["correlation_threshold"]

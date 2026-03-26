@@ -96,8 +96,16 @@ def _signal_handler(signum, frame):
 
 _tracked_threads: list = []  # [(name, thread, target_func)]
 
-# Threads that should auto-restart on crash (critical services)
-_RESTARTABLE = {"DBWriter", "MemPruner", "RulesEngine", "LifecycleTimeout"}
+# Threads that should auto-restart on crash (critical services).
+# Derived from thread target function names to avoid brittleness.
+# Format: thread_name -> function_name that should be auto-restarted.
+_RESTARTABLE_TARGETS = {
+    "db_batch_writer": "DBWriter",
+    "memory_pruner": "MemPruner",
+    "evaluation_loop": "RulesEngine",  # state.rules_engine.evaluation_loop
+    "lifecycle_timeout_checker": "LifecycleTimeout",
+}
+_RESTARTABLE = set()  # Will be populated in _build_thread_defs()
 
 
 def _thread_monitor():
@@ -431,14 +439,8 @@ def _init_engine(import_path, class_name, state_attr, service_name, post_init=No
         state.set_service_status(service_name, {"status": "down", "reason": str(e)})
 
 
-def _init_engines():
-    """Initialize all analysis engines (correlation, identity, behavioral, etc.)."""
-
-    # ──────────────────────────────────────────────────────────────
-    # TABLE-DRIVEN ENGINES (simple pattern)
-    # ──────────────────────────────────────────────────────────────
-
-    # Define simple engines: (import_path, class_name, state_attr, service_name, post_init)
+def _init_simple_engines():
+    """Initialize table-driven engines (correlation, behavioral, etc.)."""
     SIMPLE_ENGINES = [
         ("correlation", "CorrelationEngine", "correlation_engine", "Correlation", None),
         ("behavioral", "BehavioralEngine", "behavioral_engine", "BehavioralEngine", None),
@@ -449,11 +451,12 @@ def _init_engines():
         ("ble_cluster", "BLEClusterEngine", "ble_cluster_engine", "BLECluster", None),
         ("adversarial_detect", "AdversarialDetector", "adversarial_detector", "AdversarialDetect", None),
     ]
-
     for import_path, class_name, state_attr, service_name, post_init in SIMPLE_ENGINES:
         _init_engine(import_path, class_name, state_attr, service_name, post_init)
 
-    # ─── Multi-class engine: Correlation (burst detector) ────────────
+
+def _init_multi_class_engines():
+    """Initialize multi-class engines (burst, attack chains, autoencoder, rsn/deauth)."""
     try:
         from correlation import DistributedBurstDetector
         state.burst_detector = DistributedBurstDetector()
@@ -462,7 +465,6 @@ def _init_engines():
         logger.warning(f"Burst detector unavailable: {e}")
         state.burst_detector = None
 
-    # ─── Attack Chain Engine with template logging ──────────────────
     try:
         from attack_chains import AttackChainEngine
         state.attack_chain_engine = AttackChainEngine()
@@ -473,7 +475,6 @@ def _init_engines():
         state.attack_chain_engine = None
         state.set_service_status("AttackChains", {"status": "down", "reason": str(e)})
 
-    # ─── Autoencoder with idle status ────────────────────────────────
     try:
         from autoencoder import AutoencoderEngine
         state.autoencoder_engine = AutoencoderEngine()
@@ -484,7 +485,6 @@ def _init_engines():
         state.autoencoder_engine = None
         state.set_service_status("Autoencoder", {"status": "down", "reason": str(e)})
 
-    # ─── RSN Compare + Deauth Baseline (multi-class) ──────────────────
     try:
         from rsn_compare import RSNCompareEngine, DeauthBaseline
         state.rsn_compare_engine = RSNCompareEngine()
@@ -497,11 +497,9 @@ def _init_engines():
         state.deauth_baseline = None
         state.set_service_status("RSNCompare", {"status": "down", "reason": str(e)})
 
-    # ──────────────────────────────────────────────────────────────
-    # CUSTOM-INIT ENGINES (complex logic retained)
-    # ──────────────────────────────────────────────────────────────
 
-    # ── Initialize btrpa-scan bridge (optional) ──────────────────
+def _init_btrpa_bridge():
+    """Initialize btrpa-scan bridge for BLE RPA resolution."""
     try:
         from btrpa_bridge import BtrpaBridge
         bridge = BtrpaBridge()
@@ -511,44 +509,29 @@ def _init_engines():
             logger.info(f"btrpa-scan bridge: {irk_count} IRKs loaded")
         else:
             logger.info("btrpa-scan bridge ready (no IRKs yet)")
-
-        state.service_status["btrpa-scan"] = {
-            "status": "running",
-            "reason": f"{irk_count} IRKs loaded",
-        }
-
-        # Check if btrpa-scan itself is installed
+        state.service_status["btrpa-scan"] = {"status": "running", "reason": f"{irk_count} IRKs loaded"}
         if not bridge.live_scanner._find_script():
-            logger.info(
-                "btrpa-scan not installed — IRK management works, "
-                "live scanner/GUI unavailable. "
-                "Install for enhanced BLE: "
-                "git clone https://github.com/HackingDave/btrpa-scan.git"
-            )
+            logger.info("btrpa-scan not installed — IRK management works, live scanner/GUI unavailable. "
+                       "Install for enhanced BLE: git clone https://github.com/HackingDave/btrpa-scan.git")
             state.service_status["btrpa-scan"] = {
                 "status": "unavailable",
-                "reason": "Not installed. Provides BLE radar/map, RPA resolution, "
-                          "and proximity alerts.",
+                "reason": "Not installed. Provides BLE radar/map, RPA resolution, and proximity alerts.",
                 "install_hint": "git clone https://github.com/HackingDave/btrpa-scan.git && "
-                                "pip install -r btrpa-scan/requirements.txt",
+                               "pip install -r btrpa-scan/requirements.txt",
                 "install_url": "https://github.com/HackingDave/btrpa-scan",
             }
     except ImportError:
         logger.warning("btrpa_bridge module not found — RPA features disabled")
         state.btrpa_bridge = None
-        state.service_status["btrpa-scan"] = {
-            "status": "unavailable",
-            "reason": "btrpa_bridge.py missing from project",
-        }
+        state.service_status["btrpa-scan"] = {"status": "unavailable", "reason": "btrpa_bridge.py missing from project"}
     except Exception as e:
         logger.error(f"btrpa-scan bridge init error: {e}")
         state.btrpa_bridge = None
-        state.service_status["btrpa-scan"] = {
-            "status": "down",
-            "reason": str(e),
-        }
+        state.service_status["btrpa-scan"] = {"status": "down", "reason": str(e)}
 
-    # ── Initialize Device Identity Engine ────────────────────────
+
+def _init_identity_engine():
+    """Initialize device identity engine with persistence."""
     try:
         from identity import IdentityEngine, IdentityStore
         state.identity_engine = IdentityEngine()
@@ -563,12 +546,11 @@ def _init_engines():
     except Exception as e:
         logger.warning(f"Identity engine unavailable: {e}")
         state.identity_engine = None
-        state.service_status["IdentityEngine"] = {
-            "status": "down",
-            "reason": str(e),
-        }
+        state.service_status["IdentityEngine"] = {"status": "down", "reason": str(e)}
 
-    # ── Initialize Channel Scheduler (MAB) ──────────────────────
+
+def _init_channel_scheduler():
+    """Initialize channel scheduler (MAB-based)."""
     if CONFIG.get("mab_enabled", True):
         try:
             from channel_scheduler import ChannelScheduler
@@ -578,24 +560,20 @@ def _init_engines():
                 channels=all_channels,
                 exploration_weight=CONFIG.get("mab_exploration_weight", 2.0),
             )
-            logger.info(
-                f"Channel scheduler (UCB1): {len(all_channels)} channels, "
-                f"exploration_weight={CONFIG.get('mab_exploration_weight', 2.0)}"
-            )
+            logger.info(f"Channel scheduler (UCB1): {len(all_channels)} channels, "
+                       f"exploration_weight={CONFIG.get('mab_exploration_weight', 2.0)}")
             state.service_status["ChannelScheduler"] = {"status": "running", "reason": ""}
         except Exception as e:
             logger.warning(f"Channel scheduler unavailable: {e}")
             state.channel_scheduler = None
-            state.service_status["ChannelScheduler"] = {
-                "status": "down",
-                "reason": str(e),
-            }
+            state.service_status["ChannelScheduler"] = {"status": "down", "reason": str(e)}
 
-    # ── Initialize Zone Estimation Engine ─────────────────────────
+
+def _init_zone_engine():
+    """Initialize zone estimation engine."""
     try:
         from zone_engine import ZoneEngine, Geofence, Zone
         state.zone_engine = ZoneEngine()
-        # Auto-create a "suppress distant" geofence if configured
         if CONFIG.get("zone_suppress_distant", True):
             state.zone_engine.add_geofence(Geofence(
                 fence_id="auto-distant-suppress",
@@ -608,37 +586,22 @@ def _init_engines():
     except Exception as e:
         logger.warning(f"Zone engine unavailable: {e}")
         state.zone_engine = None
-        state.service_status["ZoneEngine"] = {
-            "status": "down",
-            "reason": str(e),
-        }
+        state.service_status["ZoneEngine"] = {"status": "down", "reason": str(e)}
 
-    # ── Initialize rules engine ──────────────────────────────────
+
+def _init_rules_engine():
+    """Initialize rules engine."""
     try:
         from rules_engine import RulesEngine
         state.rules_engine = RulesEngine()
         logger.info(f"Rules engine: {len(state.rules_engine.rules)} rules loaded")
     except Exception as e:
         logger.warning(f"Rules engine unavailable: {e}")
-        state.service_status["RulesEngine"] = {
-            "status": "down",
-            "reason": str(e),
-        }
+        state.service_status["RulesEngine"] = {"status": "down", "reason": str(e)}
 
-    # ── Restore engine state from database ──────────────────────
-    try:
-        from database import load_all_engine_state
-        load_all_engine_state()
-    except Exception as e:
-        logger.debug(f"Engine state restore: {e}")
 
-    # ── Load known gateway MACs from config ───────────────────────
-    gw_macs = CONFIG.get("known_gateway_macs", [])
-    if gw_macs:
-        state.known_gateways = set(m.lower() for m in gw_macs)
-        logger.info(f"Loaded {len(state.known_gateways)} known gateway MACs")
-
-    # ── Initialize AI Agent (optional — config-driven) ─────────────
+def _init_ai_agent():
+    """Initialize AI Agent if enabled."""
     try:
         agent_cfg = CONFIG.get("agent", {})
         if agent_cfg.get("enabled"):
@@ -648,87 +611,94 @@ def _init_engines():
                 logger.info("AI Agent (Aegis Analyst) initialized")
             else:
                 logger.warning("AI Agent enabled but client unavailable — check API key")
-                state.service_status["Agent"] = {
-                    "status": "down",
-                    "reason": "Client init failed. Check api_key and provider.",
-                }
+                state.service_status["Agent"] = {"status": "down", "reason": "Client init failed. Check api_key and provider."}
         else:
-            state.service_status["Agent"] = {
-                "status": "unavailable",
-                "reason": "AI Agent disabled. Set agent.enabled: true in aegis6.yaml",
-            }
+            state.service_status["Agent"] = {"status": "unavailable", "reason": "AI Agent disabled. Set agent.enabled: true in aegis6.yaml"}
     except ImportError:
         logger.info("AI Agent not available (pip install openai)")
         state.agent = None
-        state.service_status["Agent"] = {
-            "status": "unavailable",
-            "reason": "pip install openai",
-        }
+        state.service_status["Agent"] = {"status": "unavailable", "reason": "pip install openai"}
     except Exception as e:
         logger.error(f"Agent init error: {e}")
         state.agent = None
         state.service_status["Agent"] = {"status": "down", "reason": str(e)}
 
-    # ── Register notification callback ───────────────────────────
+
+def _init_engines():
+    """Initialize all analysis engines (main orchestrator)."""
+    _init_simple_engines()
+    _init_multi_class_engines()
+    _init_btrpa_bridge()
+    _init_identity_engine()
+    _init_channel_scheduler()
+    _init_zone_engine()
+    _init_rules_engine()
+
+    try:
+        from database import load_all_engine_state
+        load_all_engine_state()
+    except Exception as e:
+        logger.debug(f"Engine state restore: {e}")
+
+    gw_macs = CONFIG.get("known_gateway_macs", [])
+    if gw_macs:
+        state.known_gateways = set(m.lower() for m in gw_macs)
+        logger.info(f"Loaded {len(state.known_gateways)} known gateway MACs")
+
+    _init_ai_agent()
+
     try:
         from notifications import dispatch_alert
         state._alert_callbacks.append(
-            lambda atype, bssid, sev, details: dispatch_alert(
-                atype, bssid, sev, details, CONFIG
-            )
+            lambda atype, bssid, sev, details: dispatch_alert(atype, bssid, sev, details, CONFIG)
         )
         logger.info("Notification callbacks registered")
     except Exception as e:
         logger.warning(f"Notification system unavailable: {e}")
 
 
-def _build_thread_defs():
-    """Build the list of (name, target) pairs for all background threads."""
+def _build_db_threads():
+    """Build database writer and memory pruner threads."""
+    global _RESTARTABLE
     thread_defs = []
-
-    # -- Database writer & memory pruner (always try) --
     db_writer, db_err = _safe_import("database batch writer",
         lambda: __import__("database", fromlist=["db_batch_writer", "memory_pruner"]))
     if db_writer:
         thread_defs.append(("DBWriter", db_writer.db_batch_writer))
         thread_defs.append(("MemPruner", db_writer.memory_pruner))
+        for thread_name, target_func in [("DBWriter", db_writer.db_batch_writer), ("MemPruner", db_writer.memory_pruner)]:
+            func_name = getattr(target_func, '__name__', '')
+            if func_name in _RESTARTABLE_TARGETS:
+                _RESTARTABLE.add(thread_name)
     else:
         logger.warning(db_err)
         state.service_status["DBWriter"] = {"status": "down", "reason": db_err}
+    return thread_defs
 
-    # -- Hardware services: deferred if setup not complete --
-    _setup_done = CONFIG.get("setup_complete", False)
-    if not _setup_done:
-        logger.info("First-run setup pending — hardware services deferred until setup completes")
-        logger.info("  Open the dashboard to complete first-run setup")
-        for svc in ("GPS", "WiFiSniffer", "ChannelHop", "BLEScanner"):
-            state.service_status[svc] = {
-                "status": "waiting",
-                "reason": "Waiting for first-run setup",
-            }
 
-    # -- GPS poller --
+def _build_gps_threads(_setup_done):
+    """Build GPS handler thread."""
+    thread_defs = []
     gps_mod, gps_err = _safe_import("GPS handler",
         lambda: __import__("gps_handler", fromlist=["gps_poller"]))
     if gps_mod and not IS_WINDOWS and _setup_done:
         thread_defs.append(("GPS", gps_mod.gps_poller))
     elif IS_WINDOWS:
-        state.service_status["GPS"] = {
-            "status": "unavailable",
-            "reason": "GPS serial not supported on Windows",
-        }
+        state.service_status["GPS"] = {"status": "unavailable", "reason": "GPS serial not supported on Windows"}
     elif gps_err:
         logger.warning(gps_err)
         state.service_status["GPS"] = {"status": "down", "reason": gps_err}
+    return thread_defs
 
-    # -- WiFi sniffer & channel hopper --
+
+def _build_wifi_threads(_setup_done):
+    """Build WiFi sniffer and channel hopper threads (2.4/5GHz and 6GHz)."""
+    thread_defs = []
     wifi_mod, wifi_err = _safe_import("WiFi handler",
         lambda: __import__("wifi_handler", fromlist=["channel_hopper", "wifi_sniffer"]))
     if wifi_mod and IS_ROOT and not IS_WINDOWS and _setup_done:
         thread_defs.append(("ChannelHop", wifi_mod.channel_hopper))
         thread_defs.append(("WiFiSniffer", wifi_mod.wifi_sniffer))
-
-        # 6GHz dedicated threads if second adapter configured
         if CONFIG.get("wifi_interface_6g"):
             try:
                 from wifi_handler import channel_hopper_6g, wifi_sniffer_6g
@@ -742,8 +712,12 @@ def _build_thread_defs():
         logger.warning(f"WiFi sniffing unavailable: {reason}")
         state.service_status["WiFiSniffer"] = {"status": "unavailable", "reason": reason}
         state.service_status["ChannelHop"] = {"status": "unavailable", "reason": reason}
+    return thread_defs
 
-    # -- BLE scanner --
+
+def _build_ble_threads(_setup_done):
+    """Build BLE scanner thread."""
+    thread_defs = []
     if CONFIG.get("ble_enabled", True) and not IS_WINDOWS and _setup_done:
         ble_mod, ble_err = _safe_import("BLE handler",
             lambda: __import__("ble_handler", fromlist=["ble_scanner"]))
@@ -753,28 +727,48 @@ def _build_thread_defs():
             logger.warning(ble_err)
             state.service_status["BLEScanner"] = {"status": "down", "reason": ble_err}
     elif IS_WINDOWS:
-        state.service_status["BLEScanner"] = {
-            "status": "unavailable",
-            "reason": "BLE scanning not supported on Windows",
-        }
+        state.service_status["BLEScanner"] = {"status": "unavailable", "reason": "BLE scanning not supported on Windows"}
+    return thread_defs
 
-    # -- Hunt mode lost signal checker --
+
+def _build_hunt_and_lifecycle_threads():
+    """Build hunt mode and alert lifecycle threads."""
+    global _RESTARTABLE
+    thread_defs = []
     if state.hunt_mode:
         try:
             from hunt_mode import hunt_lost_checker
             thread_defs.append(("HuntLostChecker", hunt_lost_checker))
         except ImportError:
             pass
-
-    # -- Alert lifecycle timeout checker --
     if state.alert_lifecycle:
         try:
             from alert_lifecycle import lifecycle_timeout_checker
             thread_defs.append(("LifecycleTimeout", lifecycle_timeout_checker))
+            func_name = getattr(lifecycle_timeout_checker, '__name__', '')
+            if func_name in _RESTARTABLE_TARGETS:
+                _RESTARTABLE.add("LifecycleTimeout")
         except ImportError:
             pass
+    return thread_defs
 
-    # -- Identity engine periodic save + prune --
+
+def _build_thread_defs():
+    """Build the list of (name, target) pairs for all background threads."""
+    thread_defs = []
+    _setup_done = CONFIG.get("setup_complete", False)
+
+    if not _setup_done:
+        logger.info("First-run setup pending — hardware services deferred until setup completes")
+        logger.info("  Open the dashboard to complete first-run setup")
+        for svc in ("GPS", "WiFiSniffer", "ChannelHop", "BLEScanner"):
+            state.service_status[svc] = {"status": "waiting", "reason": "Waiting for first-run setup"}
+
+def _build_engine_threads():
+    """Build all engine-specific analysis threads (identity, cross-protocol, probe intel, BLE, autoencoder, adversarial, deauth, rules)."""
+    global _RESTARTABLE
+    thread_defs = []
+
     if state.identity_engine:
         def _identity_saver():
             """Periodically save identities to DB and prune stale ones."""
@@ -792,7 +786,6 @@ def _build_thread_defs():
                     logger.debug(f"Identity save error: {e}")
         thread_defs.append(("IdentitySaver", _identity_saver))
 
-    # -- Cross-protocol periodic analysis --
     if state.cross_protocol_engine:
         def _cross_protocol_loop():
             """Periodic cross-protocol analysis and anomaly detection."""
@@ -803,19 +796,14 @@ def _build_thread_defs():
                 try:
                     new_links = state.cross_protocol_engine.analyze()
                     for link in new_links:
-                        logger.debug(
-                            f"[CrossProtocol] New link: {link.wifi_mac} ↔ "
-                            f"{link.ble_mac} (conf={link.confidence:.2f})")
+                        logger.debug(f"[CrossProtocol] New link: {link.wifi_mac} ↔ {link.ble_mac} (conf={link.confidence:.2f})")
                     anomalies = state.cross_protocol_engine.detect_anomalies(state)
                     for anom in anomalies:
-                        state.emit_alert(
-                            anom["anomaly_type"], anom.get("bssid", ""),
-                            anom.get("severity", "MEDIUM"), anom.get("details", ""))
+                        state.emit_alert(anom["anomaly_type"], anom.get("bssid", ""), anom.get("severity", "MEDIUM"), anom.get("details", ""))
                 except Exception as e:
                     logger.debug(f"Cross-protocol analysis error: {e}")
         thread_defs.append(("CrossProtocol", _cross_protocol_loop))
 
-    # -- Probe intel periodic analysis --
     if state.probe_intel_engine:
         def _probe_intel_loop():
             """Periodic probe intelligence analysis."""
@@ -828,18 +816,13 @@ def _build_thread_defs():
                     for f in findings:
                         ftype = f.get("type", "")
                         if ftype == "MAC_ROTATION_DETECTED":
-                            state.emit_alert(
-                                "MAC_ROTATION", f.get("new_mac", ""),
-                                "MEDIUM", f.get("details", ""))
+                            state.emit_alert("MAC_ROTATION", f.get("new_mac", ""), "MEDIUM", f.get("details", ""))
                         elif ftype == "PROBE_BEHAVIOR_CHANGE":
-                            state.emit_alert(
-                                "PROBE_ANOMALY", f.get("mac", ""),
-                                f.get("severity", "MEDIUM"), f.get("details", ""))
+                            state.emit_alert("PROBE_ANOMALY", f.get("mac", ""), f.get("severity", "MEDIUM"), f.get("details", ""))
                 except Exception as e:
                     logger.debug(f"Probe intel analysis error: {e}")
         thread_defs.append(("ProbeIntel", _probe_intel_loop))
 
-    # -- BLE cluster periodic analysis --
     if state.ble_cluster_engine:
         def _ble_cluster_loop():
             """Periodic BLE identity clustering analysis."""
@@ -851,15 +834,11 @@ def _build_thread_defs():
                     events = state.ble_cluster_engine.analyze()
                     for evt in events:
                         if evt.get("type") == "BLE_MAC_ROTATION":
-                            state.emit_alert(
-                                "BLE_MAC_ROTATION", evt.get("new_mac", ""),
-                                "LOW",
-                                evt.get("details", "BLE MAC rotation detected"))
+                            state.emit_alert("BLE_MAC_ROTATION", evt.get("new_mac", ""), "LOW", evt.get("details", "BLE MAC rotation detected"))
                 except Exception as e:
                     logger.debug(f"BLE cluster analysis error: {e}")
         thread_defs.append(("BLECluster", _ble_cluster_loop))
 
-    # -- Autoencoder anomaly detection loop --
     if state.autoencoder_engine:
         def _autoencoder_loop():
             """Periodic autoencoder anomaly checks."""
@@ -868,20 +847,16 @@ def _build_thread_defs():
                 if state.shutdown.is_set():
                     break
                 try:
-                    # Collect during baseline learning, check after trained
                     if state.learning_mode:
                         state.autoencoder_engine.collect_sample()
                     else:
                         result = state.autoencoder_engine.check()
                         if result:
-                            logger.warning(
-                                f"[Autoencoder] Anomaly: error={result['error']:.4f} "
-                                f"({result['ratio']:.1f}x threshold)")
+                            logger.warning(f"[Autoencoder] Anomaly: error={result['error']:.4f} ({result['ratio']:.1f}x threshold)")
                 except Exception as e:
                     logger.debug(f"Autoencoder error: {e}")
         thread_defs.append(("Autoencoder", _autoencoder_loop))
 
-    # -- Adversarial presence detection loop --
     if state.adversarial_detector:
         def _adversarial_loop():
             """Periodic adversarial presence analysis."""
@@ -892,15 +867,12 @@ def _build_thread_defs():
                 try:
                     detections = state.adversarial_detector.analyze()
                     for d in detections:
-                        logger.warning(
-                            f"[Adversarial] Detection: {d['mac']} score={d['score']}")
-                    # Periodic pruning
+                        logger.warning(f"[Adversarial] Detection: {d['mac']} score={d['score']}")
                     state.adversarial_detector.prune()
                 except Exception as e:
                     logger.debug(f"Adversarial detection error: {e}")
         thread_defs.append(("AdversarialDetect", _adversarial_loop))
 
-    # -- Deauth baseline computation loop --
     if state.deauth_baseline:
         def _deauth_baseline_loop():
             """Periodic deauth baseline recomputation."""
@@ -910,25 +882,39 @@ def _build_thread_defs():
                     break
                 try:
                     state.deauth_baseline.compute_baselines()
-                    # Check all tracked sources for anomalies
                     with state.lock:
                         sources = list(state.deauth_source_tracker.keys())
-                    for src in sources[:50]:  # Cap to avoid CPU spike
+                    for src in sources[:50]:
                         state.deauth_baseline.check_anomaly(src)
                 except Exception as e:
                     logger.debug(f"Deauth baseline error: {e}")
         thread_defs.append(("DeauthBaseline", _deauth_baseline_loop))
 
-    # -- Rules engine evaluation loop --
     if state.rules_engine:
         thread_defs.append(("RulesEngine", state.rules_engine.evaluation_loop))
+        func_name = getattr(state.rules_engine.evaluation_loop, '__name__', '')
+        if func_name in _RESTARTABLE_TARGETS:
+            _RESTARTABLE.add("RulesEngine")
 
-    # -- Periodic engine state persistence (every 5 min) --
+    # Phase 1C: Clock skew fingerprinting — precomputes skew cache + device swap detection
+    try:
+        from clock_skew import clock_skew_loop
+        thread_defs.append(("ClockSkew", clock_skew_loop))
+    except ImportError:
+        logger.warning("Clock skew module not available")
+
+    return thread_defs
+
+
+def _build_utility_threads():
+    """Build utility threads (engine state saver, AI agent reviewer)."""
+    thread_defs = []
+
     def _engine_state_saver():
         """Periodically save engine states to DB."""
         from database import save_all_engine_state
         while not state.shutdown.is_set():
-            state.shutdown.wait(300)  # 5 minutes
+            state.shutdown.wait(300)
             if state.shutdown.is_set():
                 break
             try:
@@ -937,7 +923,6 @@ def _build_thread_defs():
                 logger.debug(f"Engine state save error: {e}")
     thread_defs.append(("EngineStateSaver", _engine_state_saver))
 
-    # -- AI Agent background reviewer (optional) --
     if getattr(state, 'agent', None) and state.agent.available:
         agent_cfg = CONFIG.get("agent", {})
         if agent_cfg.get("auto_review"):
@@ -946,6 +931,28 @@ def _build_thread_defs():
                 thread_defs.append(("AgentReviewer", agent_reviewer))
             except ImportError:
                 logger.warning("Agent reviewer import failed")
+
+    return thread_defs
+
+
+def _build_thread_defs():
+    """Build the list of (name, target) pairs for all background threads."""
+    thread_defs = []
+    _setup_done = CONFIG.get("setup_complete", False)
+
+    if not _setup_done:
+        logger.info("First-run setup pending — hardware services deferred until setup completes")
+        logger.info("  Open the dashboard to complete first-run setup")
+        for svc in ("GPS", "WiFiSniffer", "ChannelHop", "BLEScanner"):
+            state.service_status[svc] = {"status": "waiting", "reason": "Waiting for first-run setup"}
+
+    thread_defs.extend(_build_db_threads())
+    thread_defs.extend(_build_gps_threads(_setup_done))
+    thread_defs.extend(_build_wifi_threads(_setup_done))
+    thread_defs.extend(_build_ble_threads(_setup_done))
+    thread_defs.extend(_build_hunt_and_lifecycle_threads())
+    thread_defs.extend(_build_engine_threads())
+    thread_defs.extend(_build_utility_threads())
 
     return thread_defs
 

@@ -67,25 +67,36 @@ def _score_security(bssid: str, dev) -> Tuple[int, str]:
     return 0, ""
 
 
-def _score_alerts(bssid: str) -> Tuple[int, str]:
-    """Recent alerts against this device."""
+def _score_alerts(bssid: str, alerts_by_device: Dict[str, list] = None) -> Tuple[int, str]:
+    """Recent alerts against this device.
+
+    FIX #8: Accept pre-indexed alerts dict to avoid O(devices × alerts) pattern.
+    When alerts_by_device is provided, lookup is O(1) per device instead of O(alerts).
+    """
     points = 0
     reasons = []
-    with state.lock:
-        for alert in state.recent_alerts:
-            if alert.bssid == bssid:
-                if alert.severity == "CRITICAL":
-                    points += 30
-                    reasons.append(f"CRITICAL: {alert.anomaly_type}")
-                elif alert.severity == "HIGH":
-                    points += 20
-                    reasons.append(f"HIGH: {alert.anomaly_type}")
-                elif alert.severity == "MEDIUM":
-                    points += 10
-                    reasons.append(f"MEDIUM: {alert.anomaly_type}")
-                elif alert.severity == "LOW":
-                    points += 3
-                    reasons.append(f"LOW: {alert.anomaly_type}")
+
+    # Use provided alerts index if available (batch-loaded), otherwise fallback to old method
+    if alerts_by_device is not None:
+        alerts = alerts_by_device.get(bssid, [])
+    else:
+        with state.lock:
+            alerts = [alert for alert in state.recent_alerts if alert.bssid == bssid]
+
+    for alert in alerts:
+        if alert.severity == "CRITICAL":
+            points += 30
+            reasons.append(f"CRITICAL: {alert.anomaly_type}")
+        elif alert.severity == "HIGH":
+            points += 20
+            reasons.append(f"HIGH: {alert.anomaly_type}")
+        elif alert.severity == "MEDIUM":
+            points += 10
+            reasons.append(f"MEDIUM: {alert.anomaly_type}")
+        elif alert.severity == "LOW":
+            points += 3
+            reasons.append(f"LOW: {alert.anomaly_type}")
+
     # Cap alert score at 50
     points = min(points, 50)
     reason = "; ".join(reasons[:3]) if reasons else ""
@@ -565,10 +576,12 @@ SCORE_FUNCTIONS_NO_DEV = [
 ]
 
 
-def score_device(bssid: str) -> Dict[str, any]:
+def score_device(bssid: str, alerts_by_device: Dict[str, list] = None) -> Dict[str, any]:
     """
     Calculate composite risk score for a device.
     Returns dict with score, level, and itemized breakdown.
+
+    FIX #8: Accepts pre-indexed alerts_by_device to avoid O(n) alert lookup per device.
     """
     with state.lock:
         dev = state.device_history.get(bssid)
@@ -585,7 +598,11 @@ def score_device(bssid: str) -> Dict[str, any]:
             factors.append({"points": pts, "reason": reason})
 
     for fn in SCORE_FUNCTIONS_NO_DEV:
-        pts, reason = fn(bssid)
+        # Special handling for _score_alerts: pass pre-indexed alerts
+        if fn.__name__ == "_score_alerts":
+            pts, reason = fn(bssid, alerts_by_device)
+        else:
+            pts, reason = fn(bssid)
         if pts != 0 and reason:
             total += pts
             factors.append({"points": pts, "reason": reason})
@@ -615,11 +632,20 @@ def score_device(bssid: str) -> Dict[str, any]:
 
 
 def score_all_devices() -> List[Dict]:
-    """Score every tracked device and return sorted by risk (highest first)."""
+    """Score every tracked device and return sorted by risk (highest first).
+
+    FIX #8: Batch-load and pre-index all alerts once instead of per-device lookups.
+    This turns O(devices × alerts) into O(devices + alerts).
+    """
     with state.lock:
         bssids = [b for b in state.device_history.keys()
                   if not b.startswith("deauth_")]
-    results = [score_device(b) for b in bssids]
+        # Pre-index alerts by device MAC to avoid O(alerts) lookup per device
+        alerts_by_device: Dict[str, list] = defaultdict(list)
+        for alert in state.recent_alerts:
+            alerts_by_device[alert.bssid].append(alert)
+
+    results = [score_device(b, alerts_by_device) for b in bssids]
     results.sort(key=lambda r: r["score"], reverse=True)
     return results
 

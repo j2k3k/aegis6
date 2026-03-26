@@ -2,12 +2,38 @@ import time
 import logging
 import numpy as np
 from collections import defaultdict, deque
-from typing import Optional, List, Dict
+from typing import Optional, List, Dict, Set, Tuple
 from scapy.layers.dot11 import Dot11Elt
 from config import CONFIG
 from state import state
 
 logger = logging.getLogger("aegis6.detection.mesh")
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  EasyMesh / Wi-Fi Alliance Multi-AP constants
+# ═══════════════════════════════════════════════════════════════════
+_EASYMESH_OUI = b'\x50\x6f\x9a'
+_EASYMESH_MULTIAP_TYPE = 0x1B  # Wi-Fi Alliance Multi-AP IE subtype
+
+# Commercial mesh product OUI prefixes → product family.
+# Used for enrichment / alert detail, NOT as detection gatekeeper.
+_COMMERCIAL_MESH_VENDORS: Dict[str, str] = {
+    # Amazon eero
+    "F0:72:EA": "eero", "34:D2:70": "eero", "50:DC:E7": "eero",
+    # NETGEAR Orbi
+    "20:A6:CD": "Orbi", "A0:40:A0": "Orbi", "B0:B9:8A": "Orbi",
+    # TP-Link Deco
+    "54:AF:97": "Deco", "30:DE:4B": "Deco", "60:32:B1": "Deco",
+    # Ubiquiti UniFi
+    "74:AC:B9": "UniFi", "FC:EC:DA": "UniFi", "78:8A:20": "UniFi",
+    # Google Nest WiFi
+    "68:D7:9A": "Nest WiFi", "48:D6:D5": "Nest WiFi", "F4:F5:D8": "Nest WiFi",
+    # Linksys Velop
+    "58:CB:52": "Velop", "C0:56:27": "Velop",
+    # Samsung SmartThings
+    "18:3A:2D": "SmartThings",
+}
 
 
 def check_mesh_beacon(bssid: str, pkt) -> Optional[str]:
@@ -639,4 +665,218 @@ def check_frame_size_bimodal(mac: str) -> Optional[str]:
                 f"(avg {avg_large:.0f}B) frames with sparse middle — "
                 f"control+data pattern (mesh forwarding)"
             )
+    return None
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  External Mesh Network Detection
+#  Classifies mesh clusters as authorized / external / suspicious.
+#  Layers on top of existing ssid_bssid_map, vendor_cluster_tracker,
+#  beacon_hash_baseline, and authorized_devices — no new detection
+#  primitives, just aggregation + classification.
+# ═══════════════════════════════════════════════════════════════════
+
+def detect_easymesh_ie(bssid: str, pkt) -> Optional[str]:
+    """
+    Parse Wi-Fi Alliance EasyMesh / Multi-AP vendor IE (OUI 50:6F:9A,
+    subtype 0x1B) from beacons. Stores in esp_vendor_ies for cluster
+    correlation. Returns alert detail if found on unauthorized device.
+
+    Multi-AP IE payload byte 0 encodes role:
+      bit 5: backhaul STA, bit 6: backhaul BSS, bit 7: fronthaul BSS
+    """
+    elt = pkt.getlayer(Dot11Elt)
+    multiap_role = None
+
+    while elt:
+        eid = elt.ID if hasattr(elt, "ID") else -1
+        info = elt.info if hasattr(elt, "info") else b""
+
+        if eid == 221 and len(info) >= 5:
+            oui = bytes(info[:3])
+            subtype = info[3]
+            if oui == _EASYMESH_OUI and subtype == _EASYMESH_MULTIAP_TYPE:
+                role_byte = info[4]
+                roles = []
+                if role_byte & 0x20:
+                    roles.append("backhaul-STA")
+                if role_byte & 0x40:
+                    roles.append("backhaul-BSS")
+                if role_byte & 0x80:
+                    roles.append("fronthaul-BSS")
+                multiap_role = "+".join(roles) if roles else f"0x{role_byte:02x}"
+
+                # Store in existing vendor IE tracker for cluster correlation
+                with state.lock:
+                    state.esp_vendor_ies[bssid].add(
+                        (_EASYMESH_OUI.hex(), _EASYMESH_MULTIAP_TYPE))
+                break
+
+        next_elt = elt.payload
+        elt = next_elt.getlayer(Dot11Elt) if hasattr(next_elt, 'getlayer') else None
+
+    if multiap_role is None:
+        return None
+
+    with state.lock:
+        is_authorized = bssid in state.authorized_devices
+    if is_authorized:
+        return None
+
+    return (
+        f"EasyMesh Multi-AP IE from {bssid}: role={multiap_role} — "
+        f"Wi-Fi Alliance mesh node (OUI 50:6F:9A)"
+    )
+
+
+def _get_authorized_ssids() -> Set[str]:
+    """Collect SSIDs advertised by authorized devices. Caller holds NO lock."""
+    ssids = set()
+    with state.lock:
+        for auth_bssid in state.authorized_devices:
+            dev = state.device_history.get(auth_bssid)
+            if not dev:
+                continue
+            last = getattr(dev, 'last_ssid', '')
+            if last and last != "<HIDDEN>":
+                ssids.add(last)
+    return ssids
+
+
+def build_mesh_clusters(timestamp: float) -> Dict[str, dict]:
+    """
+    Aggregate BSSIDs into mesh clusters using existing state.
+
+    Clustering: same SSID + same OUI prefix + 2+ different BSSIDs.
+    Classification:
+      - authorized  : all nodes in authorized_devices
+      - partial      : some nodes authorized (expansion of known mesh?)
+      - suspicious   : SSID matches a known network but nodes aren't authorized
+      - external     : SSID unknown, all nodes unauthorized (neighbor mesh)
+
+    Reads: ssid_bssid_map, beacon_hash_baseline, mesh_beacons,
+           esp_vendor_ies, authorized_devices, device_history.
+    Writes: state.mesh_clusters (atomic swap).
+    """
+    authorized_ssids = _get_authorized_ssids()
+    clusters: Dict[str, dict] = {}
+
+    with state.lock:
+        for ssid, bssid_set in state.ssid_bssid_map.items():
+            if not ssid or ssid == "<HIDDEN>":
+                continue
+
+            # Group BSSIDs by OUI within this SSID
+            oui_groups: Dict[str, List[Tuple[str, str]]] = defaultdict(list)
+            for bssid, security in bssid_set:
+                oui = _get_oui_prefix(bssid)
+                if oui:
+                    oui_groups[oui].append((bssid, security))
+
+            for oui, members in oui_groups.items():
+                if len(members) < 2:
+                    continue  # single AP, not a mesh
+
+                bssids = [b for b, _ in members]
+                cluster_id = f"{ssid}::{oui}"
+
+                # Beacon hash similarity — same firmware → identical or near hash
+                hashes = {
+                    b: state.beacon_hash_baseline[b]
+                    for b in bssids if b in state.beacon_hash_baseline
+                }
+                unique_hashes = len(set(hashes.values())) if hashes else 0
+
+                # 802.11s or EasyMesh markers
+                has_802_11s = any(b in state.mesh_beacons for b in bssids)
+                has_easymesh = any(
+                    state.esp_vendor_ies.get(b)
+                    and any(
+                        oh == _EASYMESH_OUI.hex() and st == _EASYMESH_MULTIAP_TYPE
+                        for oh, st in state.esp_vendor_ies[b]
+                    )
+                    for b in bssids
+                )
+
+                # Authorization status
+                auth_count = sum(1 for b in bssids if b in state.authorized_devices)
+                all_auth = auth_count == len(bssids)
+                any_auth = auth_count > 0
+
+                # Vendor enrichment
+                vendor = (_COMMERCIAL_MESH_VENDORS.get(oui)
+                          or _MESH_PLATFORM_OUIS.get(oui))
+
+                # ── Classification ──────────────────────────────────
+                if all_auth:
+                    classification = "authorized"
+                elif any_auth:
+                    classification = "partial"
+                elif ssid in authorized_ssids:
+                    classification = "suspicious"
+                else:
+                    classification = "external"
+
+                clusters[cluster_id] = {
+                    "ssid": ssid,
+                    "oui": oui,
+                    "vendor": vendor,
+                    "bssids": set(bssids),
+                    "node_count": len(bssids),
+                    "beacon_hashes": hashes,
+                    "unique_hashes": unique_hashes,
+                    "is_802_11s": has_802_11s,
+                    "is_easymesh": has_easymesh,
+                    "auth_count": auth_count,
+                    "classification": classification,
+                    "timestamp": timestamp,
+                }
+
+    # Atomic swap — readers get a consistent snapshot
+    with state.lock:
+        state.mesh_clusters = clusters
+
+    return clusters
+
+
+def eval_external_mesh(bssid: str, timestamp: float) -> Optional[str]:
+    """
+    Check if bssid belongs to an external mesh cluster.
+    Called by _eval_external_mesh rule evaluator.
+
+    Returns alert detail string or None.
+    """
+    with state.lock:
+        clusters = getattr(state, 'mesh_clusters', {})
+
+    for cid, cluster in clusters.items():
+        if cluster["classification"] != "external":
+            continue
+        if bssid not in cluster["bssids"]:
+            continue
+
+        vendor_str = cluster["vendor"] or "unknown vendor"
+        mesh_type = []
+        if cluster["is_802_11s"]:
+            mesh_type.append("802.11s")
+        if cluster["is_easymesh"]:
+            mesh_type.append("EasyMesh")
+        if not mesh_type:
+            mesh_type.append("commercial")
+
+        bssid_list = ", ".join(sorted(cluster["bssids"])[:4])
+        extra = (f" (+{cluster['node_count'] - 4} more)"
+                 if cluster["node_count"] > 4 else "")
+
+        hash_note = ""
+        if cluster["unique_hashes"] == 1 and cluster["beacon_hashes"]:
+            hash_note = " [identical beacon fingerprints]"
+
+        return (
+            f"External mesh: SSID='{cluster['ssid']}' "
+            f"({', '.join(mesh_type)}, {vendor_str}) — "
+            f"{cluster['node_count']} nodes{hash_note}. "
+            f"BSSIDs: {bssid_list}{extra}"
+        )
+
     return None

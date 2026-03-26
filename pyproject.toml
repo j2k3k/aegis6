@@ -42,13 +42,13 @@ py-modules = [
     "correlation", "risk_scoring", "countermeasures", "hunt_mode",
     "rules_engine", "oui", "btrpa_bridge", "notifications",
     "adversarial_detect", "agent", "alert_dedup", "alert_escalation",
-    "alert_export", "alert_lifecycle", "alerts_human", "attack_chains",
+    "alert_lifecycle", "alerts_human", "attack_chains",
     "auto_quarantine", "autoencoder", "baseline", "behavioral",
-    "ble_cluster", "ble_handler", "channel_scheduler", "config_validator",
+    "ble_cluster", "ble_handler", "channel_scheduler",
     "cross_protocol", "gps_handler", "hardware_detect", "heatmap_export",
     "identity", "missions", "oui_updater", "pcap_on_alert",
-    "probe_intel", "reports", "rsn_compare", "state_eviction",
-    "system_control", "webhook", "wifi_handler", "zone_engine",
+    "probe_intel", "reports", "rsn_compare",
+    "system_control", "wifi_handler", "zone_engine",
 ]
 
 [tool.setuptools.packages.find]

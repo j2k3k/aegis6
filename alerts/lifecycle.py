@@ -89,7 +89,9 @@ def _gen_alert_id() -> str:
 
 @dataclass
 class LiveAlert:
-    """A stateful alert that evolves as evidence accumulates."""
+    """A stateful alert that evolves as evidence accumulates.
+    FIX: evidence list is protected by AlertLifecycleManager._lock.
+    """
     alert_id: str
     anomaly_type: str
     identity_id: Optional[str]
@@ -99,6 +101,7 @@ class LiveAlert:
     severity: str = "MEDIUM"
     created_at: float = 0.0
     updated_at: float = 0.0
+    # FIX: evidence list is mutable but only accessed under AlertLifecycleManager._lock
     evidence: List[dict] = field(default_factory=list)
     corroboration_count: int = 0
     auto_resolve_after: float = 0.0   # seconds, 0 = never
@@ -107,6 +110,8 @@ class LiveAlert:
     details: str = ""                  # initial details string
 
     def to_dict(self) -> dict:
+        # NOTE: Must be called under AlertLifecycleManager._lock to prevent
+        # races on self.evidence list access/modification.
         return {
             "alert_id": self.alert_id,
             "anomaly_type": self.anomaly_type,
@@ -117,7 +122,7 @@ class LiveAlert:
             "severity": self.severity,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
-            "evidence": self.evidence[-20:],   # last 20 evidence items
+            "evidence": self.evidence[-20:],   # last 20 evidence items (under lock)
             "corroboration_count": self.corroboration_count,
             "auto_resolve_after": self.auto_resolve_after,
             "resolved_at": self.resolved_at,

@@ -20,9 +20,17 @@ _read_local = threading.local()
 
 # ── Schema ────────────────────────────────────────────────────────
 
-def init_db():
-    """Create tables and load authorized devices into memory."""
-    con = duckdb.connect(CONFIG["db_path"])
+# Schema migrations: (table_name, column_name, column_type)
+_SCHEMA_MIGRATIONS = [
+    ("ble_devices", "distance_m", "FLOAT DEFAULT 0.0"),
+    ("mission_notes", "tag", "VARCHAR DEFAULT ''"),
+    ("signals", "mfp_capable", "BOOLEAN DEFAULT false"),
+    ("signals", "is_randomized_mac", "BOOLEAN DEFAULT false"),
+]
+
+
+def _create_core_tables(con):
+    """Create core signal and device tables."""
     con.execute("""
         CREATE TABLE IF NOT EXISTS signals (
             timestamp TIMESTAMP, bssid VARCHAR, ssid VARCHAR, vendor VARCHAR,
@@ -45,6 +53,12 @@ def init_db():
             timestamp TIMESTAMP, bssid VARCHAR, anomaly_type VARCHAR,
             severity VARCHAR, details VARCHAR
         );
+    """)
+
+
+def _create_metadata_tables(con):
+    """Create mission and operational metadata tables."""
+    con.execute("""
         CREATE TABLE IF NOT EXISTS mission_logs (timestamp TIMESTAMP, note TEXT);
         CREATE TABLE IF NOT EXISTS mission_notes (
             id          VARCHAR PRIMARY KEY,
@@ -58,6 +72,16 @@ def init_db():
         CREATE TABLE IF NOT EXISTS countermeasure_log (
             timestamp TIMESTAMP, target_bssid VARCHAR, action VARCHAR, packets_sent INTEGER
         );
+        CREATE TABLE IF NOT EXISTS gps_track (
+            timestamp TIMESTAMP, lat FLOAT, lon FLOAT, alt FLOAT,
+            speed FLOAT, heading FLOAT
+        );
+    """)
+
+
+def _create_analysis_tables(con):
+    """Create analysis and correlation tables."""
+    con.execute("""
         CREATE TABLE IF NOT EXISTS chain_detections (
             timestamp TIMESTAMP, chain_type VARCHAR, devices VARCHAR,
             correlation_score FLOAT, details VARCHAR
@@ -70,19 +94,12 @@ def init_db():
             timestamp TIMESTAMP, rule_id VARCHAR, rule_name VARCHAR,
             bssid VARCHAR, severity VARCHAR, details VARCHAR
         );
-        CREATE TABLE IF NOT EXISTS gps_track (
-            timestamp TIMESTAMP, lat FLOAT, lon FLOAT, alt FLOAT,
-            speed FLOAT, heading FLOAT
-        );
-        CREATE INDEX IF NOT EXISTS idx_signals_ts ON signals(timestamp);
-        CREATE INDEX IF NOT EXISTS idx_signals_bssid ON signals(bssid);
-        CREATE INDEX IF NOT EXISTS idx_signals_bssid_ts ON signals(bssid, timestamp);
-        CREATE INDEX IF NOT EXISTS idx_alerts_ts ON alerts(timestamp);
-        CREATE INDEX IF NOT EXISTS idx_alerts_bssid ON alerts(bssid);
-        CREATE INDEX IF NOT EXISTS idx_alerts_bssid_ts ON alerts(bssid, timestamp);
-        CREATE INDEX IF NOT EXISTS idx_ble_mac ON ble_devices(mac);
-        CREATE INDEX IF NOT EXISTS idx_ble_ts ON ble_devices(timestamp);
-        CREATE INDEX IF NOT EXISTS idx_rule_hits_bssid ON rule_hits(bssid);
+    """)
+
+
+def _create_engine_tables(con):
+    """Create identity and advanced engine tables."""
+    con.execute("""
         CREATE TABLE IF NOT EXISTS device_identities (
             identity_id VARCHAR PRIMARY KEY,
             primary_mac VARCHAR,
@@ -103,8 +120,6 @@ def init_db():
             tags VARCHAR,
             notes VARCHAR DEFAULT ''
         );
-
-        -- Autoencoder model persistence
         CREATE TABLE IF NOT EXISTS autoencoder_state (
             id          INTEGER PRIMARY KEY DEFAULT 1,
             weights     VARCHAR,
@@ -113,8 +128,6 @@ def init_db():
             train_samples INTEGER DEFAULT 0,
             updated_at  TIMESTAMP
         );
-
-        -- RSN IE baseline fingerprints
         CREATE TABLE IF NOT EXISTS rsn_baselines (
             bssid       VARCHAR PRIMARY KEY,
             rsn_hash    VARCHAR,
@@ -123,8 +136,6 @@ def init_db():
             last_seen   TIMESTAMP,
             change_count INTEGER DEFAULT 0
         );
-
-        -- RSN change history
         CREATE TABLE IF NOT EXISTS rsn_changes (
             timestamp   TIMESTAMP,
             bssid       VARCHAR,
@@ -134,9 +145,6 @@ def init_db():
             is_downgrade BOOLEAN,
             differences VARCHAR
         );
-        CREATE INDEX IF NOT EXISTS idx_rsn_changes_bssid ON rsn_changes(bssid);
-
-        -- Statistical deauth baselines
         CREATE TABLE IF NOT EXISTS deauth_baselines (
             source_mac  VARCHAR PRIMARY KEY,
             mean_rate   DOUBLE,
@@ -144,8 +152,6 @@ def init_db():
             sample_count INTEGER,
             updated_at  TIMESTAMP
         );
-
-        -- Adversarial detections log
         CREATE TABLE IF NOT EXISTS adversarial_detections (
             timestamp   TIMESTAMP,
             mac         VARCHAR,
@@ -153,15 +159,32 @@ def init_db():
             indicators  VARCHAR,
             details     VARCHAR
         );
-        CREATE INDEX IF NOT EXISTS idx_adversarial_ts ON adversarial_detections(timestamp);
+    """)
 
+
+def _create_indexes(con):
+    """Create all database indexes."""
+    con.execute("""
+        CREATE INDEX IF NOT EXISTS idx_signals_ts ON signals(timestamp);
+        CREATE INDEX IF NOT EXISTS idx_signals_bssid ON signals(bssid);
+        CREATE INDEX IF NOT EXISTS idx_signals_bssid_ts ON signals(bssid, timestamp);
+        CREATE INDEX IF NOT EXISTS idx_alerts_ts ON alerts(timestamp);
+        CREATE INDEX IF NOT EXISTS idx_alerts_bssid ON alerts(bssid);
+        CREATE INDEX IF NOT EXISTS idx_alerts_bssid_ts ON alerts(bssid, timestamp);
+        CREATE INDEX IF NOT EXISTS idx_ble_mac ON ble_devices(mac);
+        CREATE INDEX IF NOT EXISTS idx_ble_ts ON ble_devices(timestamp);
+        CREATE INDEX IF NOT EXISTS idx_rule_hits_bssid ON rule_hits(bssid);
+        CREATE INDEX IF NOT EXISTS idx_rsn_changes_bssid ON rsn_changes(bssid);
+        CREATE INDEX IF NOT EXISTS idx_adversarial_ts ON adversarial_detections(timestamp);
         CREATE INDEX IF NOT EXISTS idx_gps_ts ON gps_track(timestamp);
         CREATE INDEX IF NOT EXISTS idx_rule_hits_ts ON rule_hits(timestamp);
         CREATE INDEX IF NOT EXISTS idx_notes_ts ON mission_notes(timestamp);
         CREATE INDEX IF NOT EXISTS idx_identity_mac ON device_identities(primary_mac);
     """)
 
-    # ── Migrate legacy mission_logs → mission_notes (one-time) ────
+
+def _migrate_legacy_data(con):
+    """Migrate legacy mission_logs to mission_notes (one-time)."""
     try:
         old_count = con.execute("SELECT count(*) FROM mission_logs").fetchone()[0]
         new_count = con.execute("SELECT count(*) FROM mission_notes").fetchone()[0]
@@ -175,14 +198,10 @@ def init_db():
     except Exception as e:
         logger.error(f"Failed to migrate mission_logs to mission_notes: {e}")
 
-    # ── Schema migrations (add missing columns) ─────────────────
-    _MIGRATIONS = [
-        ("ble_devices", "distance_m", "FLOAT DEFAULT 0.0"),
-        ("mission_notes", "tag", "VARCHAR DEFAULT ''"),
-        ("signals", "mfp_capable", "BOOLEAN DEFAULT false"),
-        ("signals", "is_randomized_mac", "BOOLEAN DEFAULT false"),
-    ]
-    for table, column, col_type in _MIGRATIONS:
+
+def _apply_schema_migrations(con):
+    """Apply pending schema migrations (add missing columns)."""
+    for table, column, col_type in _SCHEMA_MIGRATIONS:
         try:
             cols = [r[0] for r in con.execute(
                 "SELECT column_name FROM information_schema.columns "
@@ -194,7 +213,20 @@ def init_db():
         except Exception as e:
             logger.debug(f"Migration check {table}.{column}: {e}")
 
-    # Load authorized devices into in-memory set
+
+def init_db():
+    """Create tables and load authorized devices into memory."""
+    con = duckdb.connect(CONFIG["db_path"])
+
+    _create_core_tables(con)
+    _create_metadata_tables(con)
+    _create_analysis_tables(con)
+    _create_engine_tables(con)
+    _create_indexes(con)
+
+    _migrate_legacy_data(con)
+    _apply_schema_migrations(con)
+
     rows = con.execute("SELECT bssid FROM authorized_devices").fetchall()
     state.authorized_devices = {r[0] for r in rows}
     logger.info(f"Loaded {len(state.authorized_devices)} authorized devices")
@@ -733,6 +765,13 @@ def _prune_external(now):
     try:
         from wifi_handler import prune_airsnitch_throttle_cache
         prune_airsnitch_throttle_cache(now)
+    except ImportError:
+        pass
+
+    # Prune clock skew tracking for BSSIDs no longer observed
+    try:
+        from clock_skew import prune
+        prune()
     except ImportError:
         pass
 

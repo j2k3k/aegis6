@@ -154,11 +154,112 @@ class AdversarialDetector:
 
         return results
 
+    def _score_channel_hopping(self, channels: list) -> Optional[dict]:
+        """Score channel hopping behavior (0-30 pts)."""
+        min_ch = CONFIG.get("adversarial_min_channels", 10)
+        ch_window = CONFIG.get("adversarial_channel_window_sec", 10)
+        if len(channels) < min_ch:
+            return None
+        ch_times = [(t, c) for t, c in channels]
+        if len(ch_times) < 5:
+            return None
+        left = 0
+        max_unique = 0
+        for right, (t_right, c_right) in enumerate(ch_times):
+            while left < right and ch_times[right][0] - ch_times[left][0] > ch_window:
+                left += 1
+            unique_in_window = {c for _, c in ch_times[left:right+1]}
+            max_unique = max(max_unique, len(unique_in_window))
+            if max_unique >= 4:
+                break
+        if max_unique >= 8:
+            return {"name": "rapid_channel_hop", "points": 30, "detail": f"{max_unique} channels in {ch_window}s window"}
+        elif max_unique >= 4:
+            return {"name": "channel_hopping", "points": 20, "detail": f"{max_unique} channels in {ch_window}s"}
+        return None
+
+    def _score_association_behavior(self, obs: dict, duration: float) -> Optional[dict]:
+        """Score lack of association/probes (0-25 pts)."""
+        no_assoc_frames = CONFIG.get("adversarial_no_assoc_min_frames", 10)
+        no_assoc_dur = CONFIG.get("adversarial_no_assoc_min_duration", 30)
+        if not obs["has_association"] and not obs["has_probes"]:
+            if obs["frame_count"] > no_assoc_frames and duration > no_assoc_dur:
+                return {
+                    "name": "no_association_no_probes", "points": 25,
+                    "detail": f"{obs['frame_count']} frames over {duration:.0f}s, never associated or probed"
+                }
+        return None
+
+    def _score_ack_leakage(self, ack_leaks: list) -> Optional[dict]:
+        """Score ACK leakage (0-20 pts)."""
+        ack_thresh = CONFIG.get("adversarial_ack_leak_threshold", 3)
+        if len(ack_leaks) >= ack_thresh:
+            return {"name": "ack_leakage", "points": 20, "detail": f"{len(ack_leaks)} ACK leaks detected"}
+        elif len(ack_leaks) >= 1:
+            return {"name": "ack_leakage_minor", "points": 10, "detail": f"{len(ack_leaks)} ACK leak(s)"}
+        return None
+
+    def _score_frame_type_anomaly(self, frame_types: dict) -> Optional[dict]:
+        """Score frame type anomalies (0-15 pts)."""
+        total_frames = sum(frame_types.values())
+        min_total = CONFIG.get("adversarial_min_total_frames", 20)
+        if total_frames <= min_total:
+            return None
+        has_beacons = frame_types.get('beacon', 0) > 0
+        has_probes = frame_types.get('probe_req', 0) > 0
+        has_data = frame_types.get('data', 0) > 0
+        has_null = frame_types.get('null', 0) > 0
+        if not has_beacons and not has_probes and (has_data or has_null):
+            return {"name": "frame_type_anomaly", "points": 15, "detail": "Data/null frames only — no beacons or probes"}
+        null_ratio = frame_types.get('null', 0) / total_frames
+        if null_ratio > 0.5:
+            return {"name": "high_null_ratio", "points": 10, "detail": f"{null_ratio:.0%} null frames"}
+        return None
+
+    def _score_signal_stability(self, obs: dict) -> Optional[dict]:
+        """Score signal strength stability (0-10 pts)."""
+        rssi_samples = list(obs.get("rssi_samples", []))
+        rssi_min_n = CONFIG.get("adversarial_rssi_min_samples", 10)
+        if len(rssi_samples) < rssi_min_n:
+            return None
+        import numpy as np
+        rssi_arr = np.array(rssi_samples)
+        rssi_std = float(np.std(rssi_arr))
+        rssi_max_std = CONFIG.get("adversarial_rssi_max_std", 2.0)
+        rssi_min_mean = CONFIG.get("adversarial_rssi_min_mean", -50)
+        if rssi_std < rssi_max_std and float(np.mean(rssi_arr)) > rssi_min_mean:
+            return {
+                "name": "stable_strong_signal", "points": 10,
+                "detail": f"RSSI σ={rssi_std:.1f}dB, mean={np.mean(rssi_arr):.0f}dBm — fixed nearby device"
+            }
+        return None
+
+    def _score_timing_regularity(self, channels: list) -> Optional[dict]:
+        """Score channel hop timing regularity (0-10 pts)."""
+        min_hop_n = CONFIG.get("adversarial_min_hop_samples", 20)
+        min_hop_iv = CONFIG.get("adversarial_min_hop_intervals", 10)
+        hop_cv_thresh = CONFIG.get("adversarial_hop_cv_threshold", 0.1)
+        if len(channels) < min_hop_n:
+            return None
+        intervals = [
+            channels[i+1][0] - channels[i][0]
+            for i in range(len(channels)-1)
+            if channels[i+1][1] != channels[i][1]
+        ]
+        if len(intervals) < min_hop_iv:
+            return None
+        import numpy as np
+        iv = np.array(intervals)
+        cv = float(np.std(iv) / max(np.mean(iv), 1e-6))
+        if cv < hop_cv_thresh and np.mean(iv) < 2.0:
+            return {
+                "name": "regular_hopping", "points": 10,
+                "detail": f"Channel hop interval CV={cv:.3f} — timer-driven hopping"
+            }
+        return None
+
     def _score_device(self, mac: str) -> Tuple[int, List[dict]]:
-        """
-        Score a device for adversarial indicators.
-        Returns (score 0-100, list of indicator dicts).
-        """
+        """Score a device for adversarial indicators (main orchestrator)."""
         indicators = []
 
         with self._lock:
@@ -173,125 +274,26 @@ class AdversarialDetector:
         duration = obs["last_seen"] - obs["first_seen"]
         min_obs = CONFIG.get("adversarial_min_observation_sec", 10)
         if duration < min_obs:
-            return 0, []  # Need minimum observation time
+            return 0, []
 
-        # ── 1. Channel hopping pattern (30 pts max) ─────────────
-        min_ch = CONFIG.get("adversarial_min_channels", 10)
-        ch_window = CONFIG.get("adversarial_channel_window_sec", 10)
-        if len(channels) >= min_ch:
-            ch_times = [(t, c) for t, c in channels]
-            if len(ch_times) >= 5:
-                unique_in_window = set()
-                for i, (t, c) in enumerate(ch_times):
-                    unique_in_window = {
-                        c2 for t2, c2 in ch_times
-                        if abs(t2 - t) <= ch_window
-                    }
-                    if len(unique_in_window) >= 4:
-                        break
-
-                if len(unique_in_window) >= 8:
-                    indicators.append({
-                        "name": "rapid_channel_hop",
-                        "points": 30,
-                        "detail": f"{len(unique_in_window)} channels in {ch_window}s window",
-                    })
-                elif len(unique_in_window) >= 4:
-                    indicators.append({
-                        "name": "channel_hopping",
-                        "points": 20,
-                        "detail": f"{len(unique_in_window)} channels in {ch_window}s",
-                    })
-
-        # ── 2. No association + no probes (25 pts) ──────────────
-        no_assoc_frames = CONFIG.get("adversarial_no_assoc_min_frames", 10)
-        no_assoc_dur = CONFIG.get("adversarial_no_assoc_min_duration", 30)
-        if not obs["has_association"] and not obs["has_probes"]:
-            if obs["frame_count"] > no_assoc_frames and duration > no_assoc_dur:
-                indicators.append({
-                    "name": "no_association_no_probes",
-                    "points": 25,
-                    "detail": f"{obs['frame_count']} frames over {duration:.0f}s, "
-                              f"never associated or probed",
-                })
-
-        # ── 3. ACK leakage (20 pts) ────────────────────────────
-        ack_thresh = CONFIG.get("adversarial_ack_leak_threshold", 3)
-        if len(ack_leaks) >= ack_thresh:
-            indicators.append({
-                "name": "ack_leakage",
-                "points": 20,
-                "detail": f"{len(ack_leaks)} ACK leaks detected",
-            })
-        elif len(ack_leaks) >= 1:
-            indicators.append({
-                "name": "ack_leakage_minor",
-                "points": 10,
-                "detail": f"{len(ack_leaks)} ACK leak(s)",
-            })
-
-        # ── 4. Frame type anomaly (15 pts) ─────────────────────
-        total_frames = sum(frame_types.values())
-        min_total = CONFIG.get("adversarial_min_total_frames", 20)
-        if total_frames > min_total:
-            has_beacons = frame_types.get('beacon', 0) > 0
-            has_probes = frame_types.get('probe_req', 0) > 0
-            has_data = frame_types.get('data', 0) > 0
-            has_null = frame_types.get('null', 0) > 0
-
-            if not has_beacons and not has_probes and (has_data or has_null):
-                indicators.append({
-                    "name": "frame_type_anomaly",
-                    "points": 15,
-                    "detail": "Data/null frames only — no beacons or probes",
-                })
-
-            null_ratio = frame_types.get('null', 0) / total_frames
-            if null_ratio > 0.5:
-                indicators.append({
-                    "name": "high_null_ratio",
-                    "points": 10,
-                    "detail": f"{null_ratio:.0%} null frames",
-                })
-
-        # ── 5. Signal strength consistency (10 pts) ────────────
-        rssi_samples = list(obs.get("rssi_samples", []))
-        rssi_min_n = CONFIG.get("adversarial_rssi_min_samples", 10)
-        if len(rssi_samples) >= rssi_min_n:
-            import numpy as np
-            rssi_arr = np.array(rssi_samples)
-            rssi_std = float(np.std(rssi_arr))
-            rssi_max_std = CONFIG.get("adversarial_rssi_max_std", 2.0)
-            rssi_min_mean = CONFIG.get("adversarial_rssi_min_mean", -50)
-            if rssi_std < rssi_max_std and float(np.mean(rssi_arr)) > rssi_min_mean:
-                indicators.append({
-                    "name": "stable_strong_signal",
-                    "points": 10,
-                    "detail": f"RSSI σ={rssi_std:.1f}dB, mean={np.mean(rssi_arr):.0f}dBm — "
-                              f"fixed nearby device",
-                })
-
-        # ── 6. Timing regularity (10 pts) ─────────────────────
-        min_hop_n = CONFIG.get("adversarial_min_hop_samples", 20)
-        min_hop_iv = CONFIG.get("adversarial_min_hop_intervals", 10)
-        hop_cv_thresh = CONFIG.get("adversarial_hop_cv_threshold", 0.1)
-        if len(channels) >= min_hop_n:
-            intervals = [
-                channels[i+1][0] - channels[i][0]
-                for i in range(len(channels)-1)
-                if channels[i+1][1] != channels[i][1]
-            ]
-            if len(intervals) >= min_hop_iv:
-                import numpy as np
-                iv = np.array(intervals)
-                cv = float(np.std(iv) / max(np.mean(iv), 1e-6))
-                if cv < hop_cv_thresh and np.mean(iv) < 2.0:
-                    indicators.append({
-                        "name": "regular_hopping",
-                        "points": 10,
-                        "detail": f"Channel hop interval CV={cv:.3f} — "
-                                  f"timer-driven hopping",
-                    })
+        score = self._score_channel_hopping(channels)
+        if score:
+            indicators.append(score)
+        score = self._score_association_behavior(obs, duration)
+        if score:
+            indicators.append(score)
+        score = self._score_ack_leakage(ack_leaks)
+        if score:
+            indicators.append(score)
+        score = self._score_frame_type_anomaly(frame_types)
+        if score:
+            indicators.append(score)
+        score = self._score_signal_stability(obs)
+        if score:
+            indicators.append(score)
+        score = self._score_timing_regularity(channels)
+        if score:
+            indicators.append(score)
 
         total_score = min(100, sum(i["points"] for i in indicators))
         indicators.sort(key=lambda x: x["points"], reverse=True)

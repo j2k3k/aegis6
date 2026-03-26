@@ -4,12 +4,34 @@ from typing import Dict
 from collections import deque
 from state import state
 from config import CONFIG
+from utils.validation import validate_mac, validate_rssi, validate_timestamp
 
 logger = logging.getLogger("aegis6.detection.deauth")
 
 
 def check_deauth_flood(bssid: str, timestamp: float) -> bool:
-    """Detect deauth frame floods."""
+    """
+    Detect deauth frame floods (too many deauth frames from one source).
+
+    Args:
+        bssid: BSSID (source MAC address of deauth frames)
+        timestamp: Timestamp of deauth frame (epoch seconds)
+
+    Returns:
+        True if flood detected, False otherwise
+    """
+    try:
+        bssid = validate_mac(bssid)
+    except ValueError as e:
+        logger.warning(f"Invalid BSSID in check_deauth_flood: {e}")
+        return False
+
+    try:
+        timestamp = validate_timestamp(timestamp)
+    except ValueError as e:
+        logger.warning(f"Invalid timestamp in check_deauth_flood: {e}")
+        return False
+
     key = f"deauth_{bssid}"
     with state.lock:
         if key not in state.device_history:
@@ -31,10 +53,23 @@ def get_deauth_statistics(bssid: str) -> Dict[str, any]:
     """
     Enhanced deauth statistics with sliding windows and trend analysis.
 
+    Args:
+        bssid: BSSID (source MAC address) to analyze
+
     Returns:
         dict with keys: total, rate_1m, rate_5m, rate_15m, targets,
                         unique_targets, is_targeted, is_broadcast
     """
+    try:
+        bssid = validate_mac(bssid)
+    except ValueError as e:
+        logger.warning(f"Invalid BSSID in get_deauth_statistics: {e}")
+        return {
+            "total": 0, "rate_1m": 0.0, "rate_5m": 0.0, "rate_15m": 0.0,
+            "targets": [], "unique_targets": 0,
+            "is_targeted": False, "is_broadcast": False,
+        }
+
     src_key = bssid.lower()
     now = time.time()
     result = {
@@ -63,8 +98,18 @@ def get_deauth_statistics(bssid: str) -> Dict[str, any]:
         targets = set()
         broadcast_count = 0
         for _, tgt in events:
-            if tgt and tgt.lower() != "ff:ff:ff:ff:ff:ff":
-                targets.add(tgt)
+            if tgt:
+                try:
+                    # Validate target MAC if present
+                    tgt = validate_mac(tgt)
+                    if tgt.lower() != "ff:ff:ff:ff:ff:ff":
+                        targets.add(tgt)
+                    else:
+                        broadcast_count += 1
+                except ValueError:
+                    # Invalid target MAC, skip it
+                    logger.debug(f"Skipping invalid target MAC in deauth stats: {tgt}")
+                    continue
             else:
                 broadcast_count += 1
 

@@ -14,6 +14,7 @@ const RETRY_DELAY_MS = 1000
 /**
  * Fetch with timeout, retry on network errors, and structured error logging.
  * Returns parsed JSON on success, null on failure.
+ * Includes credentials: 'same-origin' for CSRF protection via cookie-based auth.
  */
 export async function apiFetch(url, options = {}, { retries = MAX_RETRIES, timeout = DEFAULT_TIMEOUT_MS } = {}) {
   for (let attempt = 0; attempt <= retries; attempt++) {
@@ -21,7 +22,7 @@ export async function apiFetch(url, options = {}, { retries = MAX_RETRIES, timeo
     const timer = setTimeout(() => controller.abort(), timeout)
 
     try {
-      const res = await fetch(url, { ...options, signal: controller.signal })
+      const res = await fetch(url, { ...options, credentials: 'same-origin', signal: controller.signal })
       clearTimeout(timer)
 
       if (!res.ok) {

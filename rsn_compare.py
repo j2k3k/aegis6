@@ -126,6 +126,11 @@ class RSNFingerprint:
             fp.pairwise_count = struct.unpack_from('<H', data, offset)[0]
             offset += 2
 
+            # Clamp pairwise_count to maximum of 32 to prevent malformed IE attacks
+            if fp.pairwise_count > 32:
+                logger.warning(f"RSN pairwise_count {fp.pairwise_count} exceeds max 32, clamping")
+                fp.pairwise_count = 32
+
             # Pairwise Cipher Suites (4 bytes each)
             for _ in range(fp.pairwise_count):
                 if offset + 4 > len(data):

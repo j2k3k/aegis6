@@ -265,57 +265,57 @@ class TestSignalAnomalyDetection(unittest.TestCase):
 
     def test_stable_5dbi_no_anomaly(self):
         """5dBi omni, stable -55 to -60 dBm — no anomaly."""
-        self._seed_device("stable:5dbi", [-57, -58, -56, -59, -57, -58, -56, -55, -59, -57])
-        self.assertFalse(check_signal_anomaly("stable:5dbi", -58))
+        self._seed_device("AA:BB:CC:DD:EE:00", [-57, -58, -56, -59, -57, -58, -56, -55, -59, -57])
+        self.assertFalse(check_signal_anomaly("AA:BB:CC:DD:EE:00", -58))
 
     def test_5dbi_sudden_jump_anomaly(self):
         """5dBi omni, stable -55 then sudden -25 → anomaly."""
-        self._seed_device("jump:5dbi", [-55, -56, -54, -57, -55, -56, -54, -57, -55, -56])
-        self.assertTrue(check_signal_anomaly("jump:5dbi", -25))
+        self._seed_device("AA:BB:CC:DD:EE:05", [-55, -56, -54, -57, -55, -56, -54, -57, -55, -56])
+        self.assertTrue(check_signal_anomaly("AA:BB:CC:DD:EE:05", -25))
 
     def test_yagi_directional_narrow_variance(self):
         """15dBi yagi has very narrow signal variance when pointed."""
-        self._seed_device("yagi:15dbi", [-42, -43, -42, -43, -42, -43, -42, -43, -42, -42])
+        self._seed_device("AA:BB:CC:DD:EE:06", [-42, -43, -42, -43, -42, -43, -42, -43, -42, -42])
         # Small deviation — NOT an anomaly
-        self.assertFalse(check_signal_anomaly("yagi:15dbi", -45))
+        self.assertFalse(check_signal_anomaly("AA:BB:CC:DD:EE:06", -45))
         # Large deviation (someone moved the yagi) — anomaly
-        self.assertTrue(check_signal_anomaly("yagi:15dbi", -70))
+        self.assertTrue(check_signal_anomaly("AA:BB:CC:DD:EE:06", -70))
 
     def test_rubber_duck_noisy_baseline(self):
         """2dBi rubber duck has wider variance — a big jump still triggers."""
-        self._seed_device("duck:2dbi", [-65, -70, -62, -68, -64, -71, -60, -67, -63, -69])
+        self._seed_device("AA:BB:CC:DD:EE:07", [-65, -70, -62, -68, -64, -71, -60, -67, -63, -69])
         # Average ~-66dBm, normal variance is ~4dBm
-        self.assertFalse(check_signal_anomaly("duck:2dbi", -62))
-        self.assertTrue(check_signal_anomaly("duck:2dbi", -30))
+        self.assertFalse(check_signal_anomaly("AA:BB:CC:DD:EE:07", -62))
+        self.assertTrue(check_signal_anomaly("AA:BB:CC:DD:EE:07", -30))
 
     def test_parabolic_extreme_stability(self):
         """24dBi parabolic dish — very tight signal."""
-        self._seed_device("dish:24dbi", [-35] * 20)
-        self.assertFalse(check_signal_anomaly("dish:24dbi", -35))
-        self.assertFalse(check_signal_anomaly("dish:24dbi", -40))
-        self.assertTrue(check_signal_anomaly("dish:24dbi", -70))
+        self._seed_device("AA:BB:CC:DD:EE:08", [-35] * 20)
+        self.assertFalse(check_signal_anomaly("AA:BB:CC:DD:EE:08", -35))
+        self.assertFalse(check_signal_anomaly("AA:BB:CC:DD:EE:08", -40))
+        self.assertTrue(check_signal_anomaly("AA:BB:CC:DD:EE:08", -70))
 
     def test_too_few_samples_no_anomaly(self):
         """< 5 samples should never trigger anomaly (not enough data)."""
-        self._seed_device("new:device", [-50, -51, -52])
-        self.assertFalse(check_signal_anomaly("new:device", -90))
+        self._seed_device("AA:BB:CC:DD:EE:03", [-50, -51, -52])
+        self.assertFalse(check_signal_anomaly("AA:BB:CC:DD:EE:03", -90))
 
     def test_unknown_device_no_anomaly(self):
         """Unknown BSSID should return False."""
-        self.assertFalse(check_signal_anomaly("doesnt:exist:at:all:00:00", -50))
+        self.assertFalse(check_signal_anomaly("AA:BB:CC:DD:EE:FF", -50))
 
     def test_all_minus100_default_then_real_signal(self):
         """Device starts with -100 defaults, real signal comes in — anomaly?"""
-        self._seed_device("defaults:01", [-100, -100, -100, -100, -100, -100, -100])
+        self._seed_device("AA:BB:CC:DD:EE:01", [-100, -100, -100, -100, -100, -100, -100])
         # avg=-100, sudden -50 is delta=50 → anomaly
-        self.assertTrue(check_signal_anomaly("defaults:01", -50))
+        self.assertTrue(check_signal_anomaly("AA:BB:CC:DD:EE:01", -50))
 
     def test_gradual_signal_drift_no_anomaly(self):
         """Slow walk away: -50 → -70 over 20 samples (1dBm/sample drift)."""
         signals = list(range(-50, -70, -1))
-        self._seed_device("drift:01", signals)
+        self._seed_device("AA:BB:CC:DD:EE:02", signals)
         # Average of last 20 is ~ -59.5, current -70, delta=10.5 → NOT anomaly (< 20)
-        self.assertFalse(check_signal_anomaly("drift:01", -70))
+        self.assertFalse(check_signal_anomaly("AA:BB:CC:DD:EE:02", -70))
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -593,7 +593,7 @@ class TestRelayRSSIConsistency(unittest.TestCase):
         return [
             TransmitEvent(
                 timestamp=now + i * 0.1,
-                bssid=f"test:{i:012x}",
+                bssid=f"aa:bb:cc:dd:ee:{i:02x}",
                 frame_size=100,
                 channel=6,
                 signal_dbm=r,
@@ -676,8 +676,8 @@ class TestRadioTapEdgeCases(unittest.TestCase):
         """parse_radiotap_he with < 8 byte packet → empty dict."""
         from analysis import parse_radiotap_he
         pkt = MagicMock()
-        pkt.haslayer = lambda x: False
-        pkt.__bytes__ = lambda: b"\x00" * 4  # too short
+        pkt.getlayer.return_value = None  # no scapy HE layer
+        type(pkt).__bytes__ = lambda s: b"\x00" * 4  # too short
         result = parse_radiotap_he(pkt)
         self.assertEqual(result, {})
 
@@ -685,12 +685,12 @@ class TestRadioTapEdgeCases(unittest.TestCase):
         """parse_radiotap_he when no HE data present → empty dict."""
         from analysis import parse_radiotap_he
         pkt = MagicMock()
-        pkt.haslayer = lambda x: False
+        pkt.getlayer.return_value = None  # no scapy HE layer
         # Fake a valid RadioTap header with no HE bit
         rt_header = struct.pack("<BBH", 0, 0, 12)  # version, pad, len=12
         rt_header += struct.pack("<I", 0)           # present = 0 (no fields)
         rt_header += b"\x00" * 4                     # padding
-        pkt.__bytes__ = lambda: rt_header + b"\x00" * 20
+        type(pkt).__bytes__ = lambda s: rt_header + b"\x00" * 20
         result = parse_radiotap_he(pkt)
         self.assertEqual(result, {})
 

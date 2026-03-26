@@ -193,9 +193,8 @@ export const useDeviceStore = create((set, get) => ({
     const abort = new AbortController()
     _selectAbort = abort
     try {
-      const res = await fetch(`/api/device/${encodeURIComponent(bssid)}/detail`, { signal: abort.signal })
+      const data = await apiFetch(`/api/device/${encodeURIComponent(bssid)}/detail`, { signal: abort.signal }, { retries: 1 })
       if (abort.signal.aborted) return
-      const data = await res.json()
       set({ selectedDetail: data })
     } catch (err) {
       if (err.name !== 'AbortError') {

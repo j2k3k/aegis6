@@ -24,6 +24,10 @@ logger = logging.getLogger("aegis6.events")
 _clients: list = []       # List of Queue objects, one per connected client
 _clients_lock = threading.Lock()
 
+# ── Per-IP connection tracking ────────────────────────────────────
+_ip_connection_count: dict = {}  # IP address → connection count
+MAX_CONNECTIONS_PER_IP = 5
+
 # How often to push each data type (seconds)
 INTERVALS = {
     "status": 2.0,
@@ -58,7 +62,11 @@ INTERVALS = {
 # ── SSE helpers ───────────────────────────────────────────────────
 
 def _broadcast(event: str, data):
-    """Send an SSE event to all connected clients."""
+    """
+    Send an SSE event to all connected clients.
+    Dead queues (client disconnected but not yet cleaned up) are identified
+    and removed immediately rather than waiting for timeout.
+    """
     msg = f"event: {event}\ndata: {json.dumps(data, default=str)}\n\n"
     dead = []
     with _clients_lock:
@@ -66,7 +74,9 @@ def _broadcast(event: str, data):
             try:
                 q.put_nowait(msg)
             except Exception:
+                # Queue is dead (client disconnected, queue full, or error)
                 dead.append(q)
+        # Remove dead queues immediately, don't wait for timeout
         for q in dead:
             _clients.remove(q)
 
@@ -78,10 +88,25 @@ def register_sse(app):
 
     @app.route("/api/stream")
     def sse_stream():
+        from flask import request as flask_request, jsonify as _jf
+
+        # Get client IP address
+        client_ip = flask_request.remote_addr
+
         with _clients_lock:
+            # Check global SSE client limit
             if len(_clients) >= MAX_SSE_CLIENTS:
-                from flask import jsonify as _jf
                 return _jf({"error": "Too many SSE connections"}), 429
+
+            # Check per-IP connection limit
+            ip_count = _ip_connection_count.get(client_ip, 0)
+            if ip_count >= MAX_CONNECTIONS_PER_IP:
+                logger.warning(f"Per-IP SSE limit exceeded for {client_ip} ({ip_count} connections)")
+                return _jf({"error": "Too many connections from this IP"}), 429
+
+            # Increment per-IP counter
+            _ip_connection_count[client_ip] = ip_count + 1
+
         q = Queue(maxsize=100)
         with _clients_lock:
             _clients.append(q)
@@ -103,6 +128,11 @@ def register_sse(app):
                 with _clients_lock:
                     if q in _clients:
                         _clients.remove(q)
+                    # Decrement per-IP connection counter
+                    if client_ip in _ip_connection_count:
+                        _ip_connection_count[client_ip] -= 1
+                        if _ip_connection_count[client_ip] <= 0:
+                            del _ip_connection_count[client_ip]
 
         return Response(
             generate(),
