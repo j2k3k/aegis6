@@ -668,7 +668,7 @@ class TestNewConfig(unittest.TestCase):
         self.assertEqual(CONFIG["scan_phase3_dwell"], 400)
 
     def test_covert_thresholds(self):
-        self.assertEqual(CONFIG["covert_beacon_jitter_threshold"], 10.0)
+        self.assertEqual(CONFIG["covert_beacon_jitter_threshold"], 500.0)
         self.assertEqual(CONFIG["covert_sn_gap_min_pattern"], 5)
 
 

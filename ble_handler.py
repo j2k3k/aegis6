@@ -26,7 +26,7 @@ from oui import get_vendor, is_randomized_mac
 from gps_handler import get_gps
 from database import queue_ble
 
-logger = logging.getLogger("aegis6.ble")
+logger = logging.getLogger(__name__)
 
 
 # ═══════════════════════════════════════════════════════════════════

@@ -6,7 +6,7 @@ from state import state
 from config import CONFIG
 from utils.validation import validate_mac, validate_rssi, validate_timestamp
 
-logger = logging.getLogger("aegis6.detection.deauth")
+logger = logging.getLogger(__name__)
 
 
 def check_deauth_flood(bssid: str, timestamp: float) -> bool:

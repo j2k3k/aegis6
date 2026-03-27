@@ -19,7 +19,7 @@ from state import state
 from database import db_read
 from alerts_human import get_alert_info
 
-logger = logging.getLogger("aegis6.reports")
+logger = logging.getLogger(__name__)
 
 
 def _reports_dir() -> str:

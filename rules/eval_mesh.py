@@ -10,7 +10,7 @@ from state import state
 from config import CONFIG
 from models import DeviceState
 
-logger = logging.getLogger("aegis6.rules")
+logger = logging.getLogger(__name__)
 
 
 def _mesh_standard_indicators(bssid: str, dev: DeviceState,
@@ -49,6 +49,13 @@ def _mesh_standard_indicators(bssid: str, dev: DeviceState,
                     score += 25
                     evidence.append(f"fingerprint cluster ({hidden_in_cluster} hidden)")
                 break
+
+    # SN monotonicity violation (two physical transmitters on same BSSID)
+    from detection.airsnitch import check_sn_monotonicity
+    sn_violations, sn_transitions = check_sn_monotonicity(bssid)
+    if sn_violations > 0 and sn_transitions >= 10:
+        score += 25
+        evidence.append(f"SN non-monotonic ({sn_violations}/{sn_transitions} backward)")
 
     # Unassociated data activity (relay behavior)
     with state.lock:
@@ -387,6 +394,27 @@ def _eval_external_mesh(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, 
 
     from detection.mesh import eval_external_mesh
     result = eval_external_mesh(bssid, time.time())
+    if result:
+        return True, result
+    return False, ""
+
+
+def _eval_suspicious_mesh(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """
+    Detect suspicious mesh networks (same SSID as authorized, all nodes unauthorized).
+
+    Higher severity than external mesh — potential evil twin mesh attack.
+    """
+    if not dev:
+        return False, ""
+
+    with state.lock:
+        is_authorized = bssid in state.authorized_devices
+    if is_authorized:
+        return False, ""
+
+    from detection.mesh import eval_suspicious_mesh
+    result = eval_suspicious_mesh(bssid, time.time())
     if result:
         return True, result
     return False, ""

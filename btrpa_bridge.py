@@ -42,7 +42,7 @@ from collections import deque
 
 from config import CONFIG
 
-logger = logging.getLogger("aegis6.btrpa")
+logger = logging.getLogger(__name__)
 
 # ── Module-level state ────────────────────────────────────────────
 _btrpa_available = False
@@ -731,6 +731,104 @@ class BtrpaBridge:
         except Exception as e:
             logger.error(f"btrpa-scan subprocess error: {e}")
             return None
+
+    def import_irks(self, data: str, fmt: str = "auto") -> List[dict]:
+        """
+        Import IRKs from various formats.
+        Supported formats:
+          - wireshark: Wireshark BLE identity resolving key table (CSV/text)
+          - hci: HCI dump log with IRK entries
+          - json: JSON array of {irk, label, identity_address}
+          - auto: try to detect format
+
+        Returns list of {"irk": ..., "label": ..., "status": "added"|"exists"|"invalid"}.
+        """
+        results = []
+        lines = data.strip().splitlines()
+
+        if fmt == "auto":
+            fmt = self._detect_irk_format(data)
+
+        if fmt == "json":
+            try:
+                entries = json.loads(data)
+                if not isinstance(entries, list):
+                    entries = [entries]
+                for entry in entries:
+                    irk = entry.get("irk", "")
+                    label = entry.get("label", "")
+                    identity = entry.get("identity_address", "")
+                    results.append(self._try_import_irk(irk, label, identity))
+            except json.JSONDecodeError:
+                results.append({"irk": "", "label": "", "status": "invalid", "error": "Invalid JSON"})
+
+        elif fmt == "wireshark":
+            # Wireshark exports: "address","irk" or comma-separated
+            for line in lines:
+                line = line.strip()
+                if not line or line.startswith("#") or line.lower().startswith("address"):
+                    continue
+                # Strip quotes, split on comma or whitespace
+                parts = [p.strip().strip('"').strip("'") for p in line.replace(",", " ").split()]
+                if len(parts) >= 2:
+                    # Could be addr,irk or irk,addr — detect by length
+                    if len(parts[0].replace(":", "").replace("-", "")) == 32:
+                        irk, addr = parts[0], parts[1] if len(parts) > 1 else ""
+                    elif len(parts[1].replace(":", "").replace("-", "")) == 32:
+                        addr, irk = parts[0], parts[1]
+                    else:
+                        continue
+                    label = parts[2] if len(parts) > 2 else addr
+                    results.append(self._try_import_irk(irk, label, addr))
+
+        elif fmt == "hci":
+            # HCI dump: look for lines containing IRK hex strings (32 hex chars)
+            import re
+            irk_pattern = re.compile(r'(?:IRK|irk)[:\s=]*([0-9a-fA-F]{32})')
+            addr_pattern = re.compile(r'([0-9a-fA-F]{2}(?:[:-][0-9a-fA-F]{2}){5})')
+            current_addr = ""
+            for line in lines:
+                addr_match = addr_pattern.search(line)
+                if addr_match:
+                    current_addr = addr_match.group(1)
+                irk_match = irk_pattern.search(line)
+                if irk_match:
+                    irk = irk_match.group(1)
+                    results.append(self._try_import_irk(irk, current_addr, current_addr))
+
+        else:
+            # Plain hex — one IRK per line
+            for line in lines:
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                results.append(self._try_import_irk(line, "", ""))
+
+        return results
+
+    def _try_import_irk(self, irk_hex: str, label: str, identity: str) -> dict:
+        """Attempt to add a single IRK, return status dict."""
+        clean = self._normalize_irk(irk_hex)
+        if not clean:
+            return {"irk": irk_hex[:16], "label": label, "status": "invalid"}
+        with self._lock:
+            if clean in self.irks:
+                return {"irk": clean[:16], "label": label, "status": "exists"}
+        if self.add_irk(clean, label, identity):
+            return {"irk": clean[:16], "label": label, "status": "added"}
+        return {"irk": clean[:16], "label": label, "status": "error"}
+
+    @staticmethod
+    def _detect_irk_format(data: str) -> str:
+        """Auto-detect IRK import format."""
+        stripped = data.strip()
+        if stripped.startswith("[") or stripped.startswith("{"):
+            return "json"
+        if "IRK" in data or "irk:" in data.lower():
+            return "hci"
+        if '"' in data and "," in data:
+            return "wireshark"
+        return "plain"
 
     def get_status(self) -> dict:
         """Full status for dashboard/API."""

@@ -25,7 +25,7 @@ from handlers.shared import (  # noqa: F401
 # Backward-compat aliases (tests and wifi_handler import the underscore-prefixed names)
 _airsnitch_throttled = airsnitch_throttled
 
-logger = logging.getLogger("aegis6.wifi")
+logger = logging.getLogger(__name__)
 
 # Module-level counter for throttling rotation checks
 _pcap_pkt_count = 0

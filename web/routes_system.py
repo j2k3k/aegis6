@@ -34,7 +34,7 @@ from hardware_detect import (
     get_active_antenna, run_auto_setup,
 )
 
-logger = logging.getLogger("aegis6.routes.system")
+logger = logging.getLogger(__name__)
 
 # ── Input validation (shared) ────────────────────────────────────
 from web.validators import _valid_iface, _clamp_int, _sanitize_error
@@ -75,10 +75,14 @@ def api_ble_stop():
 
 
 def toggle_auth_filter():
-    from wifi_handler import set_ignore_authorized, get_ignore_authorized
-    current = get_ignore_authorized()
-    set_ignore_authorized(not current)
-    return jsonify({"ignore_authorized": not current})
+    try:
+        from wifi_handler import set_ignore_authorized, get_ignore_authorized
+        current = get_ignore_authorized()
+        set_ignore_authorized(not current)
+        return jsonify({"ignore_authorized": not current})
+    except Exception as e:
+        logger.error(f"Auth filter toggle error: {e}")
+        return jsonify({"error": "WiFi handler not available"}), 503
 
 
 # ── OUI ───────────────────────────────────────────────────────
@@ -210,8 +214,8 @@ def api_setup_detect():
 
 
 def api_setup_complete():
-    from config import save_config
-    CONFIG["setup_complete"] = True
+    from config import save_config, config_update
+    config_update("setup_complete", True)
     saved = save_config(CONFIG)
     svc_result = {}
     try:
@@ -304,17 +308,15 @@ def _estimate_distance(profile: dict) -> dict:
     }
 
 
-def api_infra_learn_results():
+def _compile_infra_results(devices):
     """
-    End learning and return grouped results for user review.
-    Groups devices by OUI prefix + SSID so mesh APs cluster together.
-    Includes distance estimation and attacker tool OUI flagging.
-    """
-    with state.lock:
-        if state.learning_mode:
-            state.learning_mode = False
-        devices = dict(state.learned_devices)
+    Compile infrastructure learning results: groups by OUI+SSID,
+    detects threats, computes security summary.
 
+    Returns:
+        dict with keys: groups, total_stable, total_seen, already_authorized,
+        threat_flags, posture_summary
+    """
     # Build stable list (beacon_count >= threshold)
     stable_threshold = CONFIG.get("learning_stable_beacons", 10)
     groups = {}  # key = (oui, ssid) → list of device dicts
@@ -392,7 +394,7 @@ def api_infra_learn_results():
             if d.get("he_capable"):
                 he_count += 1
 
-    return jsonify({
+    return {
         "groups": result,
         "total_stable": sum(len(g["devices"]) for g in result),
         "total_seen": len(devices),
@@ -403,7 +405,22 @@ def api_infra_learn_results():
             "wifi6_count": he_count,
             "total_devices": total_devices,
         },
-    })
+    }
+
+
+def api_infra_learn_results():
+    """
+    End learning and return grouped results for user review.
+    Groups devices by OUI prefix + SSID so mesh APs cluster together.
+    Includes distance estimation and attacker tool OUI flagging.
+    """
+    with state.lock:
+        if state.learning_mode:
+            state.learning_mode = False
+        devices = dict(state.learned_devices)
+
+    results = _compile_infra_results(devices)
+    return jsonify(results)
 
 
 def api_infra_approve():
@@ -466,8 +483,8 @@ def api_infra_needs_setup():
 
 def api_infra_complete_setup():
     """Mark baseline setup as complete so we stop prompting."""
-    from config import save_config
-    CONFIG["baseline_setup_complete"] = True
+    from config import save_config, config_update
+    config_update("baseline_setup_complete", True)
     save_config(CONFIG)
     return jsonify({"status": "ok"})
 
@@ -524,9 +541,10 @@ def api_infra_environment_apply():
         return jsonify({"error": f"Unknown profile: {profile_key}",
                         "available": list(_ENVIRONMENT_PRESETS.keys())}), 400
 
+    from config import config_update
     for k, v in preset.items():
         if k != "description":
-            CONFIG[k] = v
+            config_update(k, v)
     save_config(CONFIG)
 
     logger.info(f"Environment profile applied: {profile_key}")
@@ -599,11 +617,15 @@ def api_infra_save_mission():
     return jsonify({"error": "Failed to save mission"}), 500
 
 
-def api_security_posture():
+def _compute_security_posture(devices):
     """
-    Comprehensive security posture dashboard from all known devices.
-    Aggregates security types, MFP adoption, WiFi 6 usage, open networks,
-    authorized vs unauthorized breakdown, distance estimates, and warnings.
+    Compute comprehensive security posture from device history.
+
+    Returns:
+        dict with keys: score, total_aps, authorized_count, unauthorized_count,
+        security_breakdown, mfp_count, wifi6_count, band_distribution,
+        channel_usage, open_networks, wep_networks, hidden_ssids,
+        top_vendors, distance_map, threat_devices, warnings
     """
     sec_counts = {}       # security type → count
     mfp_count = 0
@@ -618,9 +640,6 @@ def api_security_posture():
     vendor_counts = {}
     distance_data = []    # (bssid, ssid, dist_ft, rssi_avg)
     threat_devices = []
-
-    with state.lock:
-        devices = dict(state.device_history)
 
     for bssid, dev in devices.items():
         if not hasattr(dev, 'security'):
@@ -716,7 +735,7 @@ def api_security_posture():
     if espressif_count > 3:
         warnings.append(f"{espressif_count} Espressif devices — may indicate OT/ICS/IoT equipment or existing WIDS sensors. Verify before classifying as threats")
 
-    return jsonify({
+    return {
         "score": max(0, min(100, score)),
         "total_aps": total_aps,
         "authorized_count": authorized_count,
@@ -733,7 +752,20 @@ def api_security_posture():
         "distance_map": distance_data[:50],
         "threat_devices": threat_devices,
         "warnings": warnings,
-    })
+    }
+
+
+def api_security_posture():
+    """
+    Comprehensive security posture dashboard from all known devices.
+    Aggregates security types, MFP adoption, WiFi 6 usage, open networks,
+    authorized vs unauthorized breakdown, distance estimates, and warnings.
+    """
+    with state.lock:
+        devices = dict(state.device_history)
+
+    posture = _compute_security_posture(devices)
+    return jsonify(posture)
 
 
 # ── Antenna Profiles ──────────────────────────────────────────
@@ -826,7 +858,7 @@ def export_csv_route():
 
 
 def export_pcap():
-    pcap_dir = os.path.abspath(CONFIG.get("pcap_dir", "captures"))
+    pcap_dir = os.path.realpath(os.path.abspath(CONFIG.get("pcap_dir", "captures")))
     if os.path.exists(pcap_dir):
         pcaps = sorted(
             [f for f in os.listdir(pcap_dir) if f.endswith('.pcap')],
@@ -835,9 +867,12 @@ def export_pcap():
         if pcaps:
             safe_pcap = os.path.basename(pcaps[0])
             pcap_path = os.path.join(pcap_dir, safe_pcap)
-            if not os.path.isfile(pcap_path) or os.path.islink(pcap_path):
+            canonical = os.path.realpath(pcap_path)
+            if not canonical.startswith(pcap_dir + os.sep) and canonical != pcap_dir:
+                return jsonify({"error": "Invalid path"}), 403
+            if not os.path.isfile(canonical) or os.path.islink(pcap_path):
                 return jsonify({"error": "PCAP not accessible"}), 404
-            return send_file(pcap_path, as_attachment=True)
+            return send_file(canonical, as_attachment=True)
     return jsonify({"error": "No captures available"}), 404
 
 

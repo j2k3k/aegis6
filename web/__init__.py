@@ -9,7 +9,7 @@ import threading
 import logging
 from flask import Flask, request as flask_request, jsonify
 
-logger = logging.getLogger("aegis6.web")
+logger = logging.getLogger(__name__)
 
 
 # ── Simple per-IP token bucket rate limiter ────────────────────────
@@ -71,8 +71,9 @@ def create_app() -> Flask:
 
         # Get the expected origin (scheme + netloc from the request Host header)
         host = flask_request.headers.get('Host', 'localhost')
-        # Determine scheme - check X-Forwarded-Proto for proxy scenarios
-        scheme = flask_request.headers.get('X-Forwarded-Proto', 'http' if app.debug else 'https')
+        # Determine scheme - check X-Forwarded-Proto for proxy scenarios,
+        # fall back to request scheme (respects actual protocol in use)
+        scheme = flask_request.headers.get('X-Forwarded-Proto', flask_request.scheme)
         expected_origin = f"{scheme}://{host}"
 
         # Try Origin header first (browsers send this for cross-origin requests)
@@ -156,10 +157,8 @@ def create_app() -> Flask:
                     or flask_request.path.endswith(".png")
                     or flask_request.path.endswith(".ico")):
                 return None
-            # SSE stream uses query param: /api/stream?key=...
-            key = (flask_request.headers.get("X-API-Key")
-                   or flask_request.args.get("key")
-                   or "")
+            # Header-only auth; SSE streams pass key via Last-Event-ID or header
+            key = flask_request.headers.get("X-API-Key", "")
             if not hmac.compare_digest(key, api_key):
                 return jsonify({"error": "Unauthorized. Provide X-API-Key header."}), 401
 

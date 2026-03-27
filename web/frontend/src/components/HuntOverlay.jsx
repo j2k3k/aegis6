@@ -19,6 +19,8 @@ export function HuntOverlay({ onClose, initialMac }) {
   const [antennaMode, setAntennaMode] = useState('omni')
   const [audioOn, setAudioOn] = useState(true)
   const [bearingAngle, setBearingAngle] = useState(0)
+  const [brief, setBrief] = useState(null)
+  const [briefLoading, setBriefLoading] = useState(false)
   const rssiHistory = useRef([])
   const geigerRef = useRef(null)
   const audioCtxRef = useRef(null)
@@ -124,6 +126,15 @@ export function HuntOverlay({ onClose, initialMac }) {
   const stopBearing = async () => {
     const data = await apiFetch('/api/hunt/bearing/stop', { method: 'POST' }, { retries: 1 })
     if (!data) showToast('Failed to stop bearing sweep', 'error')
+  }
+
+  const getBrief = async () => {
+    setBriefLoading(true)
+    const data = await apiFetch('/api/agent/hunt/brief', { method: 'POST' }, { retries: 1, timeout: 30000 })
+    if (data?.brief) setBrief({ text: data.brief, ts: Date.now() })
+    else if (data?.error) setBrief({ text: `Error: ${data.error}`, ts: Date.now() })
+    else setBrief({ text: 'Brief unavailable — is the agent running?', ts: Date.now() })
+    setBriefLoading(false)
   }
 
   const isActive = telemetry && telemetry.state !== 'idle'
@@ -391,6 +402,31 @@ export function HuntOverlay({ onClose, initialMac }) {
               {bearingDeg != null && (
                 <div className="mt-2 text-xs font-bold" style={{ color: 'var(--aegis-accent)' }}>
                   Estimated bearing: {Math.round(bearingDeg)}°
+                </div>
+              )}
+            </div>
+
+            {/* AI Advisor */}
+            <div className="rounded p-3" style={{ background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)' }}>
+              <div className="flex items-center justify-between mb-2">
+                <div className="text-[10px] font-medium" style={{ color: 'var(--aegis-muted)' }}>AI ADVISOR</div>
+                <button onClick={getBrief} disabled={briefLoading}
+                        className="px-2.5 py-1 rounded text-[10px] font-bold"
+                        style={{ background: 'var(--aegis-accent)', color: '#fff', opacity: briefLoading ? 0.6 : 1 }}>
+                  {briefLoading ? 'Analyzing...' : 'Get Brief'}
+                </button>
+              </div>
+              {brief && (
+                <div className="text-xs leading-relaxed" style={{ color: 'var(--aegis-text)', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                  {brief.text}
+                  <div className="text-[9px] mt-1" style={{ color: 'var(--aegis-muted)' }}>
+                    {new Date(brief.ts).toLocaleTimeString()}
+                  </div>
+                </div>
+              )}
+              {!brief && !briefLoading && (
+                <div className="text-[10px]" style={{ color: 'var(--aegis-muted)' }}>
+                  Get tactical intel on the target
                 </div>
               )}
             </div>

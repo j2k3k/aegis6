@@ -19,7 +19,7 @@ import threading
 from config import CONFIG
 from state import state
 
-logger = logging.getLogger("aegis6.oui_updater")
+logger = logging.getLogger(__name__)
 
 DEFAULT_CHECK_INTERVAL = 86400      # Check once per day
 DEFAULT_MAX_AGE_DAYS = 7            # Re-download if older than 7 days

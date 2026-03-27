@@ -21,7 +21,7 @@ from state import state
 from config import CONFIG
 from analysis import compute_clock_skew
 
-logger = logging.getLogger("aegis6.clock_skew")
+logger = logging.getLogger(__name__)
 
 # bssid → last known skew_ppm for device-swap detection
 _previous_skew: Dict[str, float] = {}

@@ -27,7 +27,7 @@ from typing import Dict, List, Optional, Tuple
 from state import state
 from config import CONFIG
 
-logger = logging.getLogger("aegis6.autoencoder")
+logger = logging.getLogger(__name__)
 
 # ── Feature extraction ──────────────────────────────────────────────
 

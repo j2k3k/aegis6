@@ -24,7 +24,7 @@ from state import state
 from models import GPSTrackPoint
 from database import queue_track
 
-logger = logging.getLogger("aegis6.gps")
+logger = logging.getLogger(__name__)
 
 # Common GPS receiver baud rates (tried in order)
 GPS_BAUD_RATES = [4800, 9600, 38400, 115200]

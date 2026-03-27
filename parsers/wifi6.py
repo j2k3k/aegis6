@@ -11,7 +11,7 @@ from scapy.layers.dot11 import Dot11Elt
 from state import state
 from config import CONFIG
 
-logger = logging.getLogger("aegis6.parsers.wifi6")
+logger = logging.getLogger(__name__)
 
 
 # ── Radiotap field tables (module-level constants, not rebuilt per call) ──

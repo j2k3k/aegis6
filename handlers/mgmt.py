@@ -26,7 +26,7 @@ from analysis import (
 from countermeasures import execute_countermeasure
 from handlers.shared import airsnitch_throttled, enqueue_alert_nowait
 
-logger = logging.getLogger("aegis6.wifi")
+logger = logging.getLogger(__name__)
 
 
 # ── Deauth Handler ───────────────────────────────────────────────

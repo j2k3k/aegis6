@@ -23,7 +23,7 @@ from typing import List, Dict, Optional
 
 from config import CONFIG
 
-logger = logging.getLogger("aegis6.alert_dedup")
+logger = logging.getLogger(__name__)
 
 DEFAULT_GROUP_WINDOW = 300      # 5 minutes
 DEFAULT_MIN_GROUP_SIZE = 3      # min occurrences before grouping

@@ -79,13 +79,13 @@ export function ExportPanel({ onClose }) {
             <div className="flex gap-2">
               <button onClick={downloadCSV} className="flex-1 py-3 rounded text-xs font-bold flex flex-col items-center gap-1"
                       style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)', color: 'var(--aegis-text)' }}>
-                <span className="text-lg">📄</span>
+                <span className="text-lg">⊞</span>
                 <span>Signal Data (CSV)</span>
                 <span className="text-[9px]" style={{ color: 'var(--aegis-muted)' }}>Up to 100k rows</span>
               </button>
               <button onClick={downloadPCAP} className="flex-1 py-3 rounded text-xs font-bold flex flex-col items-center gap-1"
                       style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)', color: 'var(--aegis-text)' }}>
-                <span className="text-lg">📦</span>
+                <span className="text-lg">⬡</span>
                 <span>Latest PCAP</span>
                 <span className="text-[9px]" style={{ color: 'var(--aegis-muted)' }}>Raw packet capture</span>
               </button>

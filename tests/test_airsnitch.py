@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from analysis import (
     check_gtk_abuse, check_port_stealing, check_gateway_bounce,
     check_broadcast_reflection, check_mac_spoofing, update_seq_tracker,
+    check_sn_monotonicity,
 )
 from state import state
 from config import CONFIG
@@ -609,6 +610,71 @@ class TestAirSnitchEdgeCases(AirSnitchTestBase):
         self.assertIn("BB:BB:BB:BB:BB:BB", state.mac_seq_tracker)
         self.assertEqual(state.mac_seq_tracker["AA:AA:AA:AA:AA:AA"]["last_seq"], 100)
         self.assertEqual(state.mac_seq_tracker["BB:BB:BB:BB:BB:BB"]["last_seq"], 200)
+
+
+class TestSNMonotonicity(AirSnitchTestBase):
+    """Tests for check_sn_monotonicity() — dual-transmitter detection."""
+
+    BSSID = "AA:BB:CC:DD:EE:FF"
+
+    def test_monotonic_stream_no_violations(self):
+        """Strictly increasing SN stream → 0 violations."""
+        now = time.time()
+        with state.lock:
+            for i in range(20):
+                state.ap_broadcast_baseline[self.BSSID].append((now + i, i * 10))
+        violations, transitions = check_sn_monotonicity(self.BSSID)
+        self.assertEqual(violations, 0)
+        self.assertEqual(transitions, 19)
+
+    def test_backward_jump_detected(self):
+        """SN backward jump (gap > 2048) → violation counted."""
+        now = time.time()
+        with state.lock:
+            for i in range(10):
+                state.ap_broadcast_baseline[self.BSSID].append((now + i, i * 10))
+            # Backward jump: 90 → 50 (gap = (50-90) % 4096 = 4056 > 2048)
+            state.ap_broadcast_baseline[self.BSSID].append((now + 10, 50))
+        violations, transitions = check_sn_monotonicity(self.BSSID)
+        self.assertEqual(violations, 1)
+
+    def test_wrap_around_not_violation(self):
+        """Normal wrap at 4096 boundary should not be a violation."""
+        now = time.time()
+        with state.lock:
+            for i in range(10):
+                state.ap_broadcast_baseline[self.BSSID].append(
+                    (now + i, (4080 + i * 5) % 4096))
+        violations, _ = check_sn_monotonicity(self.BSSID)
+        self.assertEqual(violations, 0)
+
+    def test_insufficient_samples(self):
+        """< 2 samples → (0, 0)."""
+        now = time.time()
+        with state.lock:
+            state.ap_broadcast_baseline[self.BSSID].append((now, 100))
+        violations, transitions = check_sn_monotonicity(self.BSSID)
+        self.assertEqual(violations, 0)
+        self.assertEqual(transitions, 0)
+
+    def test_unknown_bssid(self):
+        """Unknown BSSID → (0, 0)."""
+        violations, transitions = check_sn_monotonicity("FF:FF:FF:FF:FF:FF")
+        self.assertEqual(violations, 0)
+        self.assertEqual(transitions, 0)
+
+    def test_window_filtering(self):
+        """Only samples within window_sec are considered."""
+        now = time.time()
+        with state.lock:
+            # Old backward jump (outside 60s window)
+            state.ap_broadcast_baseline[self.BSSID].append((now - 120, 100))
+            state.ap_broadcast_baseline[self.BSSID].append((now - 119, 10))
+            # Recent monotonic stream
+            for i in range(10):
+                state.ap_broadcast_baseline[self.BSSID].append((now + i, i * 10))
+        violations, _ = check_sn_monotonicity(self.BSSID, window_sec=60.0)
+        self.assertEqual(violations, 0)
 
 
 if __name__ == "__main__":

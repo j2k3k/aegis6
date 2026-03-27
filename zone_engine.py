@@ -20,28 +20,37 @@ from collections import defaultdict
 
 from config import CONFIG
 
-logger = logging.getLogger("aegis6.zone")
+logger = logging.getLogger(__name__)
 
 
 # ═══════════════════════════════════════════════════════════════════
 #  RSSI-to-Distance Estimation
 # ═══════════════════════════════════════════════════════════════════
 
-def estimate_distance_ft(
+METERS_TO_FEET = 3.28084
+
+
+def estimate_zone_distance_ft(
     rssi_dbm: int,
     tx_power: int = -40,
     path_loss_exp: float = 2.7,
 ) -> float:
     """
-    Free-space path loss model with configurable exponent.
+    Indoor path-loss model with configurable exponent for zone classification.
     Default path_loss_exp=2.7 works for indoor with light walls.
     Returns estimated distance in feet.
+
+    For frequency-based FSPL (dashboard display), use utils.distance.estimate_distance_ft.
     """
     if rssi_dbm >= tx_power:
         return 1.0  # Can't be closer than 1 foot
     ratio = (tx_power - rssi_dbm) / (10 * path_loss_exp)
     meters = 10 ** ratio
-    return meters * 3.28084  # Convert to feet
+    return meters * METERS_TO_FEET
+
+
+# Backward compat alias
+estimate_distance_ft = estimate_zone_distance_ft
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -70,7 +79,7 @@ def classify_zone(rssi_dbm: int) -> Zone:
     """Classify device into proximity zone based on RSSI."""
     tx_power = CONFIG.get("zone_tx_power", -40)
     path_loss = CONFIG.get("zone_path_loss_exp", 2.7)
-    dist = estimate_distance_ft(rssi_dbm, tx_power, path_loss)
+    dist = estimate_zone_distance_ft(rssi_dbm, tx_power, path_loss)
     if dist < CONFIG.get("zone_boundary_immediate", 10):
         return Zone.IMMEDIATE
     if dist < CONFIG.get("zone_boundary_near", 50):

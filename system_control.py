@@ -23,7 +23,7 @@ from hardware_detect import (
     get_active_antenna,
 )
 
-logger = logging.getLogger("aegis6.system")
+logger = logging.getLogger(__name__)
 
 OUI_URLS = [
     "https://standards-oui.ieee.org/oui/oui.txt",

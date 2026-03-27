@@ -13,7 +13,7 @@ from scapy.layers.dot11 import Dot11, Dot11Beacon, Dot11Deauth, Dot11Elt
 from config import CONFIG
 from state import state
 
-logger = logging.getLogger("aegis6.cm")
+logger = logging.getLogger(__name__)
 
 
 def _can_transmit() -> bool:

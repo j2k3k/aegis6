@@ -25,7 +25,7 @@ from typing import Dict, List, Optional, Set
 from config import CONFIG
 from state import state
 
-logger = logging.getLogger("aegis6.quarantine")
+logger = logging.getLogger(__name__)
 
 DEFAULT_QUARANTINE_THRESHOLD = 5    # alerts to auto-quarantine
 DEFAULT_QUARANTINE_WINDOW = 300     # seconds to count alerts in

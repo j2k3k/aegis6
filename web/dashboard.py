@@ -10,7 +10,7 @@ def register_dashboard(app):
 
     if not os.path.isdir(build_dir):
         import logging
-        logging.getLogger("aegis6.dashboard").warning(
+        logging.getLogger(__name__).warning(
             "React build not found at %s — run 'npm run build' in web/frontend/",
             build_dir,
         )

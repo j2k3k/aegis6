@@ -28,7 +28,7 @@ from config import CONFIG
 from state import state
 from models import DeviceState, AlertRecord, MACFingerprint
 
-logger = logging.getLogger("aegis6.analysis")
+logger = logging.getLogger(__name__)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -60,7 +60,8 @@ from detection.mesh import (  # noqa: F401
     track_dual_role, check_dual_role_device,
     check_ie_fingerprint_mesh, track_new_ap, check_multi_channel_mesh,
     track_frame_size, check_frame_size_bimodal,
-    detect_easymesh_ie, build_mesh_clusters,
+    detect_easymesh_ie, build_mesh_clusters, eval_suspicious_mesh,
+    check_rssi_spatial_consistency,
 )
 from detection.exfil import (  # noqa: F401
     check_exfil_pattern, track_sustained_flow, check_sustained_flow,
@@ -70,11 +71,12 @@ from detection.airsnitch import (  # noqa: F401
     _SEQ_ANOMALY_WINDOW,
     update_seq_tracker, check_gtk_abuse, check_port_stealing,
     check_gateway_bounce, check_broadcast_reflection, check_mac_spoofing,
-    check_sn_continuity, check_sn_gap_pattern,
+    check_sn_continuity, check_sn_gap_pattern, check_sn_monotonicity,
 )
 from detection.anomaly import (  # noqa: F401
     check_evil_twin, check_karma_attack, check_signal_anomaly,
     check_beacon_timing_anomaly, check_duration_nav_anomaly,
+    compute_beacon_interval_stats,
     record_near_miss, check_slow_burn,
     flag_suspicion, get_suspicion_bonus,
     record_detection_hit, check_cross_detection,

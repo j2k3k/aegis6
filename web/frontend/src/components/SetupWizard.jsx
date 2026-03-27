@@ -26,15 +26,15 @@ const phaseToStep = (p) => p <= 2 ? p : p === 3 ? 3 : p <= 5 ? 4 : p === 6 ? 5 :
 
 // ── Environment presets (must match backend _ENVIRONMENT_PRESETS keys) ──
 const ENV_PROFILES = [
-  { key: 'secure_facility', label: 'Secure Facility', icon: '🔒',
+  { key: 'secure_facility', label: 'Secure Facility', icon: '⛊',
     desc: 'Zero tolerance. Alert on everything. May have OT/ICS equipment or existing WIDS sensors — verify Espressif devices before classifying as threats.' },
-  { key: 'corporate', label: 'Corporate Office', icon: '🏢',
+  { key: 'corporate', label: 'Corporate Office', icon: '▦',
     desc: 'Balanced thresholds for typical enterprise WiFi. Good default for most deployments.' },
-  { key: 'conference', label: 'Conference / Event', icon: '📡',
+  { key: 'conference', label: 'Conference / Event', icon: '⌁',
     desc: 'High noise expected — many APs, clients, and transient devices. Raised thresholds to reduce alert fatigue.' },
-  { key: 'field_ops', label: 'Field Operations', icon: '🎯',
+  { key: 'field_ops', label: 'Field Operations', icon: '◎',
     desc: 'Tactical / mobile. Aggressive detection with short cooldowns for rapid response.' },
-  { key: 'home_lab', label: 'Home Lab', icon: '🧪',
+  { key: 'home_lab', label: 'Home Lab', icon: '⚙',
     desc: 'Development and testing. Relaxed thresholds, longer cooldowns.' },
 ]
 

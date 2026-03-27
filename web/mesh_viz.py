@@ -14,7 +14,7 @@ from analysis import (
     _get_oui_prefix, _MESH_PLATFORM_OUIS, get_vendor_cluster_info,
 )
 
-logger = logging.getLogger("aegis6.mesh_viz")
+logger = logging.getLogger(__name__)
 
 
 def mesh_viz_topology():

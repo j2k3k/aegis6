@@ -25,7 +25,7 @@ from config import CONFIG
 from models import AlertRecord, DeviceState
 from state import state
 
-logger = logging.getLogger("aegis6.rules")
+logger = logging.getLogger(__name__)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -115,7 +115,7 @@ from rules.eval_anomaly import (  # noqa: E402
 )
 from rules.eval_mesh import (  # noqa: E402
     _eval_rogue_mesh, _eval_chain_correlation, _eval_p2p_activity,
-    _eval_external_mesh,
+    _eval_external_mesh, _eval_suspicious_mesh,
 )
 from rules.eval_tools import (  # noqa: E402
     _eval_pineapple, _eval_flipper, _eval_evil_twin_tool,
@@ -124,6 +124,7 @@ from rules.eval_tools import (  # noqa: E402
 from rules.eval_ble import (  # noqa: E402
     _eval_ble_rpa_resolved, _eval_ble_rssi_anomaly,
     _eval_ble_mac_randomization, _eval_behavioral,
+    _eval_ble_proximity_alert, _eval_ble_wifi_correlation,
 )
 
 
@@ -324,6 +325,13 @@ DEFAULT_RULES: List[Rule] = [
         cooldown_sec=300, score_points=10,
         evaluate=_eval_external_mesh,
     ),
+    Rule(
+        id="SUSPICIOUS_MESH", name="Suspicious Mesh Network Detected",
+        description="Mesh network using authorized SSID but all nodes unauthorized — potential evil twin mesh",
+        category=RuleCategory.CHAIN, severity=Severity.HIGH,
+        cooldown_sec=120, score_points=40,
+        evaluate=_eval_suspicious_mesh,
+    ),
 
     # Clock Skew Detection
     Rule(
@@ -384,6 +392,20 @@ DEFAULT_RULES: List[Rule] = [
         category=RuleCategory.BLE, severity=Severity.LOW,
         cooldown_sec=120, score_points=5,
         evaluate=_eval_ble_mac_randomization,
+    ),
+    Rule(
+        id="BLE_PROXIMITY_ALERT", name="Known BLE Device in Proximity",
+        description="Resolved BLE identity entered close range (btrpa distance estimation)",
+        category=RuleCategory.BLE, severity=Severity.MEDIUM,
+        cooldown_sec=60, score_points=10,
+        evaluate=_eval_ble_proximity_alert,
+    ),
+    Rule(
+        id="BLE_WIFI_CORRELATION", name="BLE Identity Near WiFi Threat",
+        description="Resolved BLE device detected near active evil twin or rogue AP",
+        category=RuleCategory.BLE, severity=Severity.CRITICAL,
+        cooldown_sec=120, score_points=45,
+        evaluate=_eval_ble_wifi_correlation,
     ),
 
     # Behavioral signatures

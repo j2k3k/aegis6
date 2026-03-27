@@ -4,13 +4,12 @@ Unit tests for Aegis-6 Agent module.
 Tests cover:
   - AegisAgent initialization (with/without API key, different providers)
   - available property (client presence check)
-  - chat() method with mocked API client and context building
-  - background_review() LLM analysis and finding parsing
+  - chat() method delegating to agent_loop.run_agent_loop
+  - background_review() delegating to patrol hypotheses
   - agent_reviewer() background task with shutdown handling
   - get_findings() / get_chat_history() / clear_history() data access
-  - Error handling: API failures, missing keys, import errors, JSON decode errors
+  - Error handling: API failures, missing keys, import errors
   - Thread safety with concurrent operations
-  - Config-driven behavior (custom system prompts, model selection, etc.)
 """
 
 import sys
@@ -28,6 +27,14 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.modules["openai"] = MagicMock()
 
 from agent import AegisAgent, ChatMessage, AgentFinding, agent_reviewer, SYSTEM_PROMPT
+
+
+def _mock_state():
+    """Create a MagicMock state with hunt_mode=None (prevents spurious hunt hypothesis injection)."""
+    s = MagicMock()
+    s.hunt_mode = None
+    s.situation_tracker = None
+    return s
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -93,6 +100,13 @@ class TestAgentFinding(unittest.TestCase):
         self.assertEqual(len(finding.devices), 2)
         self.assertIn("AA:BB:CC:DD:EE:FF", finding.devices)
 
+    def test_agent_finding_tools_used_default(self):
+        """AgentFinding tools_used defaults to empty list."""
+        finding = AgentFinding(
+            summary="Test", severity="LOW", devices=[], details=""
+        )
+        self.assertEqual(finding.tools_used, [])
+
 
 # ═══════════════════════════════════════════════════════════════════
 #  AegisAgent Initialization Tests
@@ -149,166 +163,63 @@ class TestAegisAgentInitialization(unittest.TestCase):
             self.assertEqual(call_kwargs["base_url"], "http://localhost:11434/v1")
             self.assertEqual(call_kwargs["api_key"], "ollama")
 
-    @patch("agent.CONFIG", {"agent": {"enabled": True, "provider": "openai", "api_key": "sk-test", "base_url": "https://custom.api.com"}})
+    @patch("agent.CONFIG", {"agent": {"enabled": True, "provider": "ollama", "base_url": "http://custom:11434/v1"}})
     @patch("agent.logging")
-    def test_agent_init_custom_base_url(self, mock_logging):
-        """Initialize agent with custom base URL."""
+    def test_agent_init_ollama_custom_base_url(self, mock_logging):
+        """Initialize agent with custom Ollama base URL."""
         with patch("openai.OpenAI") as mock_openai_class:
             mock_client = MagicMock()
             mock_openai_class.return_value = mock_client
 
             agent = AegisAgent()
             call_kwargs = mock_openai_class.call_args[1]
-            self.assertEqual(call_kwargs["base_url"], "https://custom.api.com")
+            self.assertEqual(call_kwargs["base_url"], "http://custom:11434/v1")
 
-    @patch("agent.CONFIG", {"agent": {"enabled": True, "provider": "openai", "api_key": "sk-test"}})
-    @patch("agent.logging")
-    def test_agent_init_openai_import_error(self, mock_logging):
-        """Handle ImportError when openai package not installed."""
-        with patch("openai.OpenAI", side_effect=ImportError("No module named 'openai'")):
-            agent = AegisAgent()
-            self.assertIsNone(agent._client)
+    @patch("agent.CONFIG", {"agent": {"enabled": True, "provider": "openai", "api_key": "sk-test", "model": "gpt-4o-mini"}})
+    @patch("openai.OpenAI")
+    def test_agent_init_model_config(self, mock_openai_class):
+        """Agent uses model from config."""
+        agent = AegisAgent()
+        self.assertEqual(agent._model, "gpt-4o-mini")
 
-    @patch("agent.CONFIG", {"agent": {"enabled": True, "provider": "openai", "api_key": "sk-test"}})
-    def test_agent_init_generic_exception(self):
-        """Handle generic exception during client initialization."""
-        with patch("openai.OpenAI", side_effect=RuntimeError("Connection failed")):
-            agent = AegisAgent()
-            self.assertIsNone(agent._client)
-
-    def test_agent_internal_state_initialization(self):
-        """Test agent internal state (history, findings, lock) initialized correctly."""
-        with patch("agent.CONFIG", {"agent": {"enabled": True, "provider": "openai", "api_key": "sk-test"}}):
-            with patch("openai.OpenAI"):
-                agent = AegisAgent()
-                self.assertIsInstance(agent._chat_history, deque)
-                self.assertIsInstance(agent._findings, deque)
-                self.assertEqual(agent._chat_history.maxlen, 50)
-                self.assertEqual(agent._findings.maxlen, 100)
-                self.assertIsInstance(agent._lock, type(threading.Lock()))
-
-
-# ═══════════════════════════════════════════════════════════════════
-#  AegisAgent.available Property Tests
-# ═══════════════════════════════════════════════════════════════════
-
-class TestAegisAgentAvailable(unittest.TestCase):
-    """Test available property."""
+    @patch("agent.CONFIG", {"agent": {"enabled": True, "provider": "ollama"}})
+    @patch("openai.OpenAI")
+    def test_agent_init_default_model(self, mock_openai_class):
+        """Agent defaults to llama3.1:8b model."""
+        agent = AegisAgent()
+        self.assertEqual(agent._model, "llama3.1:8b")
 
     @patch("agent.CONFIG", {"agent": {"enabled": True, "provider": "openai", "api_key": "sk-test"}})
     @patch("openai.OpenAI")
-    def test_available_when_client_initialized(self, mock_openai):
-        """available returns True when client is initialized."""
+    def test_agent_available_property(self, mock_openai_class):
+        """available property returns True when client is initialized."""
         agent = AegisAgent()
         self.assertTrue(agent.available)
 
     @patch("agent.CONFIG", {"agent": {"enabled": True, "provider": "openai", "api_key": ""}})
     @patch.dict(os.environ, {}, clear=True)
-    def test_available_when_no_api_key(self):
-        """available returns False when client is not initialized."""
+    def test_agent_not_available_without_key(self):
+        """available property returns False without API key."""
         agent = AegisAgent()
         self.assertFalse(agent.available)
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  AegisAgent.chat() Tests
+#  AegisAgent.chat() Tests — mocks agent_loop.run_agent_loop
 # ═══════════════════════════════════════════════════════════════════
 
 class TestAegisAgentChat(unittest.TestCase):
-    """Test chat() method."""
+    """Test chat() method with mocked agent_loop."""
 
-    @patch("agent.CONFIG", {"agent": {"enabled": True, "provider": "openai", "api_key": "", "model": "gpt-4o-mini"}})
-    @patch.dict(os.environ, {}, clear=True)
-    def test_chat_when_unavailable(self):
-        """chat() returns error message when agent unavailable."""
-        agent = AegisAgent()
-        result = agent.chat("Hello")
-        self.assertIn("not available", result.lower())
-
-    @patch("agent.CONFIG", {
-        "agent": {
-            "enabled": True,
-            "provider": "openai",
-            "api_key": "sk-test",
-            "model": "gpt-4o-mini",
-            "temperature": 0.3,
-            "max_tokens": 1024
-        }
-    })
-    @patch("agent.state", MagicMock())
-    @patch("openai.OpenAI")
-    def test_chat_success(self, mock_openai_class):
-        """Successful chat returns LLM response."""
-        mock_client = MagicMock()
-        mock_openai_class.return_value = mock_client
-
-        # Mock the API response
-        mock_response = MagicMock()
-        mock_response.choices = [MagicMock()]
-        mock_response.choices[0].message.content = "This is a test response"
-        mock_client.chat.completions.create.return_value = mock_response
-
-        agent = AegisAgent()
-        result = agent.chat("What is the RF environment?")
-
-        self.assertEqual(result, "This is a test response")
-        mock_client.chat.completions.create.assert_called_once()
-
-    @patch("agent.CONFIG", {
-        "agent": {
-            "enabled": True,
-            "provider": "openai",
-            "api_key": "sk-test",
-            "model": "gpt-4o-mini",
-            "temperature": 0.5,
-            "max_tokens": 2048
-        }
-    })
-    @patch("agent.state", MagicMock())
-    @patch("openai.OpenAI")
-    def test_chat_uses_config_model_and_params(self, mock_openai_class):
-        """chat() uses model and parameters from config."""
-        mock_client = MagicMock()
-        mock_openai_class.return_value = mock_client
-        mock_response = MagicMock()
-        mock_response.choices = [MagicMock()]
-        mock_response.choices[0].message.content = "Response"
-        mock_client.chat.completions.create.return_value = mock_response
-
-        agent = AegisAgent()
-        agent.chat("Test")
-
-        call_kwargs = mock_client.chat.completions.create.call_args[1]
-        self.assertEqual(call_kwargs["model"], "gpt-4o-mini")
-        self.assertEqual(call_kwargs["temperature"], 0.5)
-        self.assertEqual(call_kwargs["max_tokens"], 2048)
-
-    @patch("agent.CONFIG", {
-        "agent": {
-            "enabled": True,
-            "provider": "openai",
-            "api_key": "sk-test",
-            "model": "gpt-4o-mini",
-            "system_prompt": "Custom system prompt"
-        }
-    })
-    @patch("agent.state", MagicMock())
-    @patch("openai.OpenAI")
-    def test_chat_uses_custom_system_prompt(self, mock_openai_class):
-        """chat() uses custom system prompt from config."""
-        mock_client = MagicMock()
-        mock_openai_class.return_value = mock_client
-        mock_response = MagicMock()
-        mock_response.choices = [MagicMock()]
-        mock_response.choices[0].message.content = "Response"
-        mock_client.chat.completions.create.return_value = mock_response
-
-        agent = AegisAgent()
-        agent.chat("Test")
-
-        call_kwargs = mock_client.chat.completions.create.call_args[1]
-        messages = call_kwargs["messages"]
-        self.assertTrue(any("Custom system prompt" in str(m.get("content", "")) for m in messages))
+    def _mock_agent_loop(self, return_value=("Ok", [])):
+        """Helper: returns a context manager that patches run_agent_loop in agent.chat()."""
+        # agent.py does `from agent_loop import run_agent_loop` inside chat(),
+        # so we mock the module-level function that gets imported.
+        mock_mod = MagicMock()
+        mock_mod.run_agent_loop = MagicMock(return_value=return_value)
+        mock_mod.run_patrol_hypothesis = MagicMock(return_value=return_value)
+        mock_mod.PATROL_HYPOTHESES = [{"id": "test", "prompt": "Check {interval}"}]
+        return patch.dict(sys.modules, {"agent_loop": mock_mod})
 
     @patch("agent.CONFIG", {
         "agent": {
@@ -318,24 +229,16 @@ class TestAegisAgentChat(unittest.TestCase):
             "model": "gpt-4o-mini"
         }
     })
-    @patch("agent.state", MagicMock())
+    @patch("agent.state", _mock_state())
     @patch("openai.OpenAI")
-    def test_chat_builds_context(self, mock_openai_class):
-        """chat() includes environment context in system message."""
-        mock_client = MagicMock()
-        mock_openai_class.return_value = mock_client
-        mock_response = MagicMock()
-        mock_response.choices = [MagicMock()]
-        mock_response.choices[0].message.content = "Response"
-        mock_client.chat.completions.create.return_value = mock_response
-
+    def test_chat_returns_answer(self, mock_openai_class):
+        """chat() returns the answer from run_agent_loop."""
         agent = AegisAgent()
-        agent.chat("What devices are nearby?")
 
-        call_kwargs = mock_client.chat.completions.create.call_args[1]
-        messages = call_kwargs["messages"]
-        # System message should contain context marker
-        self.assertTrue(any("CURRENT ENVIRONMENT" in str(m.get("content", "")) for m in messages))
+        with self._mock_agent_loop(("Analysis complete.", [])):
+            result = agent.chat("What devices are nearby?")
+
+        self.assertEqual(result, "Analysis complete.")
 
     @patch("agent.CONFIG", {
         "agent": {
@@ -345,19 +248,14 @@ class TestAegisAgentChat(unittest.TestCase):
             "model": "gpt-4o-mini"
         }
     })
-    @patch("agent.state", MagicMock())
+    @patch("agent.state", _mock_state())
     @patch("openai.OpenAI")
     def test_chat_stores_message_history(self, mock_openai_class):
         """chat() appends user and assistant messages to history."""
-        mock_client = MagicMock()
-        mock_openai_class.return_value = mock_client
-        mock_response = MagicMock()
-        mock_response.choices = [MagicMock()]
-        mock_response.choices[0].message.content = "Assistant reply"
-        mock_client.chat.completions.create.return_value = mock_response
-
         agent = AegisAgent()
-        agent.chat("User question")
+
+        with self._mock_agent_loop(("Assistant reply", [])):
+            agent.chat("User question")
 
         history = agent.get_chat_history()
         self.assertEqual(len(history), 2)
@@ -374,26 +272,49 @@ class TestAegisAgentChat(unittest.TestCase):
             "model": "gpt-4o-mini"
         }
     })
-    @patch("agent.state", MagicMock())
+    @patch("agent.state", _mock_state())
     @patch("openai.OpenAI")
-    def test_chat_includes_previous_messages(self, mock_openai_class):
-        """chat() includes previous messages in conversation context."""
-        mock_client = MagicMock()
-        mock_openai_class.return_value = mock_client
-        mock_response = MagicMock()
-        mock_response.choices = [MagicMock()]
-        mock_response.choices[0].message.content = "Response 2"
-        mock_client.chat.completions.create.return_value = mock_response
-
+    def test_chat_passes_history_to_loop(self, mock_openai_class):
+        """chat() passes previous messages as chat_history to agent loop."""
         agent = AegisAgent()
-        agent.chat("First message")
-        agent.chat("Second message")
 
-        call_kwargs = mock_client.chat.completions.create.call_args[1]
-        messages = call_kwargs["messages"]
-        # Should include system, first user, first response, second user
-        user_messages = [m for m in messages if m.get("role") == "user"]
-        self.assertGreaterEqual(len(user_messages), 2)
+        mock_mod = MagicMock()
+        mock_mod.run_agent_loop = MagicMock(return_value=("R1", []))
+        with patch.dict(sys.modules, {"agent_loop": mock_mod}):
+            agent.chat("First message")
+            mock_mod.run_agent_loop.return_value = ("R2", [])
+            agent.chat("Second message")
+
+        call_kwargs = mock_mod.run_agent_loop.call_args[1]
+        history = call_kwargs["chat_history"]
+        self.assertEqual(len(history), 2)
+        self.assertEqual(history[0]["role"], "user")
+        self.assertEqual(history[0]["content"], "First message")
+        self.assertEqual(history[1]["role"], "assistant")
+        self.assertEqual(history[1]["content"], "R1")
+
+    @patch("agent.CONFIG", {
+        "agent": {
+            "enabled": True,
+            "provider": "openai",
+            "api_key": "sk-test",
+            "model": "gpt-4o-mini",
+            "system_prompt": "Custom system prompt"
+        }
+    })
+    @patch("agent.state", _mock_state())
+    @patch("openai.OpenAI")
+    def test_chat_uses_custom_system_prompt(self, mock_openai_class):
+        """chat() passes custom system prompt from config to agent loop."""
+        agent = AegisAgent()
+
+        mock_mod = MagicMock()
+        mock_mod.run_agent_loop = MagicMock(return_value=("Ok", []))
+        with patch.dict(sys.modules, {"agent_loop": mock_mod}):
+            agent.chat("Test")
+
+        call_kwargs = mock_mod.run_agent_loop.call_args[1]
+        self.assertEqual(call_kwargs["system_prompt"], "Custom system prompt")
 
     @patch("agent.CONFIG", {
         "agent": {
@@ -403,17 +324,65 @@ class TestAegisAgentChat(unittest.TestCase):
             "model": "gpt-4o-mini"
         }
     })
-    @patch("agent.state", MagicMock())
+    @patch("agent.state", _mock_state())
+    @patch("openai.OpenAI")
+    def test_chat_uses_default_system_prompt(self, mock_openai_class):
+        """chat() falls back to SYSTEM_PROMPT when no custom prompt configured."""
+        agent = AegisAgent()
+
+        mock_mod = MagicMock()
+        mock_mod.run_agent_loop = MagicMock(return_value=("Ok", []))
+        with patch.dict(sys.modules, {"agent_loop": mock_mod}):
+            agent.chat("Test")
+
+        call_kwargs = mock_mod.run_agent_loop.call_args[1]
+        self.assertEqual(call_kwargs["system_prompt"], SYSTEM_PROMPT)
+
+    @patch("agent.CONFIG", {
+        "agent": {
+            "enabled": True,
+            "provider": "openai",
+            "api_key": "sk-test",
+            "model": "gpt-4o-mini"
+        }
+    })
+    @patch("agent.state", _mock_state())
+    @patch("openai.OpenAI")
+    def test_chat_passes_client_and_model(self, mock_openai_class):
+        """chat() passes correct client and model to agent loop."""
+        mock_client = MagicMock()
+        mock_openai_class.return_value = mock_client
+        agent = AegisAgent()
+
+        mock_mod = MagicMock()
+        mock_mod.run_agent_loop = MagicMock(return_value=("Ok", []))
+        with patch.dict(sys.modules, {"agent_loop": mock_mod}):
+            agent.chat("Test")
+
+        call_kwargs = mock_mod.run_agent_loop.call_args[1]
+        self.assertEqual(call_kwargs["client"], mock_client)
+        self.assertEqual(call_kwargs["model"], "gpt-4o-mini")
+        self.assertEqual(call_kwargs["mode"], "chat")
+
+    @patch("agent.CONFIG", {
+        "agent": {
+            "enabled": True,
+            "provider": "openai",
+            "api_key": "sk-test",
+            "model": "gpt-4o-mini"
+        }
+    })
+    @patch("agent.state", _mock_state())
     @patch("openai.OpenAI")
     @patch("agent.logger")
     def test_chat_api_error(self, mock_logger, mock_openai_class):
-        """chat() handles API errors gracefully."""
-        mock_client = MagicMock()
-        mock_openai_class.return_value = mock_client
-        mock_client.chat.completions.create.side_effect = RuntimeError("API Error")
-
+        """chat() handles agent loop errors gracefully."""
         agent = AegisAgent()
-        result = agent.chat("Test")
+
+        mock_mod = MagicMock()
+        mock_mod.run_agent_loop = MagicMock(side_effect=RuntimeError("API Error"))
+        with patch.dict(sys.modules, {"agent_loop": mock_mod}):
+            result = agent.chat("Test")
 
         self.assertIn("error", result.lower())
         mock_logger.error.assert_called()
@@ -426,25 +395,72 @@ class TestAegisAgentChat(unittest.TestCase):
             "model": "gpt-4o-mini"
         }
     })
-    @patch("agent.state", MagicMock())
+    @patch("agent.state", _mock_state())
+    @patch("openai.OpenAI")
+    @patch("agent.logger")
+    def test_chat_logs_tool_usage(self, mock_logger, mock_openai_class):
+        """chat() logs tool names when tools are used."""
+        agent = AegisAgent()
+
+        tool_log = [
+            {"tool": "query_devices", "args": {}, "result_summary": "...", "timestamp": 0},
+            {"tool": "query_alerts", "args": {}, "result_summary": "...", "timestamp": 0},
+        ]
+        with self._mock_agent_loop(("Analysis done", tool_log)):
+            agent.chat("Check devices")
+
+        mock_logger.debug.assert_called()
+        debug_msg = str(mock_logger.debug.call_args)
+        self.assertIn("query_devices", debug_msg)
+        self.assertIn("query_alerts", debug_msg)
+
+    @patch("agent.CONFIG", {"agent": {"enabled": True, "provider": "openai", "api_key": ""}})
+    @patch.dict(os.environ, {}, clear=True)
+    def test_chat_when_unavailable(self):
+        """chat() returns error message when agent unavailable."""
+        agent = AegisAgent()
+        result = agent.chat("Test")
+        self.assertIn("not available", result.lower())
+
+    @patch("agent.CONFIG", {
+        "agent": {
+            "enabled": True,
+            "provider": "openai",
+            "api_key": "sk-test",
+            "model": "gpt-4o-mini"
+        }
+    })
+    @patch("agent.state", _mock_state())
     @patch("openai.OpenAI")
     def test_chat_history_maxlen_respected(self, mock_openai_class):
         """chat() respects the 50-message limit in history."""
-        mock_client = MagicMock()
-        mock_openai_class.return_value = mock_client
-        mock_response = MagicMock()
-        mock_response.choices = [MagicMock()]
-        mock_response.choices[0].message.content = "Response"
-        mock_client.chat.completions.create.return_value = mock_response
-
         agent = AegisAgent()
-        # Send 30 messages (60 total with responses)
-        for i in range(30):
-            agent.chat(f"Message {i}")
+
+        with self._mock_agent_loop(("Response", [])):
+            for i in range(30):
+                agent.chat(f"Message {i}")
 
         history = agent.get_chat_history()
-        # History should not exceed 50 messages
         self.assertLessEqual(len(history), 50)
+
+    @patch("agent.CONFIG", {
+        "agent": {
+            "enabled": True,
+            "provider": "openai",
+            "api_key": "sk-test",
+            "model": "gpt-4o-mini"
+        }
+    })
+    @patch("agent.state", _mock_state())
+    @patch("openai.OpenAI")
+    def test_chat_import_error(self, mock_openai_class):
+        """chat() handles import error for agent_loop gracefully."""
+        agent = AegisAgent()
+
+        with patch.dict(sys.modules, {"agent_loop": None}):
+            result = agent.chat("Test")
+
+        self.assertIn("error", result.lower())
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -452,7 +468,16 @@ class TestAegisAgentChat(unittest.TestCase):
 # ═══════════════════════════════════════════════════════════════════
 
 class TestAegisAgentBackgroundReview(unittest.TestCase):
-    """Test background_review() method."""
+    """Test background_review() — delegates to patrol hypotheses."""
+
+    def _mock_patrol(self, hypotheses, run_patrol_rv=("Nothing notable.", [])):
+        """Helper: patches agent_loop with mock patrol functions."""
+        mock_mod = MagicMock()
+        mock_mod.PATROL_HYPOTHESES = hypotheses
+        mock_mod.HUNT_HYPOTHESIS = {"id": "hunt_target_analysis", "prompt": "mock"}
+        mock_mod.run_patrol_hypothesis = MagicMock(return_value=run_patrol_rv)
+        mock_mod.run_agent_loop = MagicMock(return_value=("Ok", []))
+        return mock_mod
 
     @patch("agent.CONFIG", {"agent": {"enabled": True, "provider": "openai", "api_key": ""}})
     @patch.dict(os.environ, {}, clear=True)
@@ -467,123 +492,94 @@ class TestAegisAgentBackgroundReview(unittest.TestCase):
             "enabled": True,
             "provider": "openai",
             "api_key": "sk-test",
-            "model": "gpt-4o-mini",
-            "max_tokens": 1024
+            "model": "gpt-4o-mini"
         }
     })
-    @patch("agent.state")
+    @patch("agent.state", _mock_state())
     @patch("openai.OpenAI")
-    def test_background_review_empty_context(self, mock_openai_class, mock_state):
-        """background_review() returns empty list when no context available."""
-        mock_client = MagicMock()
-        mock_openai_class.return_value = mock_client
-
-        # Set up mock_state with minimal data
-        mock_state.active_mission = None
-        mock_state.lock = MagicMock()
-        mock_state.lock.__enter__ = MagicMock(return_value=None)
-        mock_state.lock.__exit__ = MagicMock(return_value=None)
-        mock_state.device_history = {}
-        mock_state.rules_engine = None
-
+    def test_background_review_nothing_notable(self, mock_openai_class):
+        """background_review() returns empty when all hypotheses find nothing."""
         agent = AegisAgent()
-        result = agent.background_review()
 
-        # Should return empty when context is empty
-        self.assertEqual(result, [])
+        mock_mod = self._mock_patrol(
+            [{"id": "test", "prompt": "Check {interval}"}],
+            ("Nothing notable.", []),
+        )
+        with patch.dict(sys.modules, {"agent_loop": mock_mod}):
+            findings = agent.background_review()
+
+        self.assertEqual(findings, [])
 
     @patch("agent.CONFIG", {
         "agent": {
             "enabled": True,
             "provider": "openai",
             "api_key": "sk-test",
-            "model": "gpt-4o-mini",
-            "max_tokens": 1024
+            "model": "gpt-4o-mini"
         }
     })
-    @patch("agent.state")
+    @patch("agent.state", _mock_state())
     @patch("openai.OpenAI")
-    def test_background_review_success(self, mock_openai_class, mock_state):
-        """background_review() parses JSON findings from LLM."""
-        mock_client = MagicMock()
-        mock_openai_class.return_value = mock_client
-
-        # Mock state with active mission to provide context
-        mock_state.active_mission = MagicMock()
-        mock_state.active_mission.name = "Test Mission"
-        mock_state.active_mission.description = "Testing"
-        mock_state.lock = MagicMock()
-        mock_state.lock.__enter__ = MagicMock(return_value=None)
-        mock_state.lock.__exit__ = MagicMock(return_value=None)
-        mock_state.device_history = {}
-
-        # Mock API response with findings
-        findings_json = json.dumps([
-            {
-                "summary": "Suspicious device detected",
-                "severity": "HIGH",
-                "devices": ["AA:BB:CC:DD:EE:FF"],
-                "details": "Unusual signal pattern"
-            },
-            {
-                "summary": "Potential evil twin",
-                "severity": "CRITICAL",
-                "devices": ["11:22:33:44:55:66"],
-                "details": "Matching SSID detected"
-            }
-        ])
-        mock_response = MagicMock()
-        mock_response.choices = [MagicMock()]
-        mock_response.choices[0].message.content = findings_json
-        mock_client.chat.completions.create.return_value = mock_response
-
+    def test_background_review_with_finding(self, mock_openai_class):
+        """background_review() returns findings from patrol hypotheses."""
         agent = AegisAgent()
-        findings = agent.background_review()
 
-        self.assertEqual(len(findings), 2)
-        self.assertEqual(findings[0].summary, "Suspicious device detected")
+        mock_mod = self._mock_patrol(
+            [{"id": "test_hyp", "prompt": "Check {interval}"}],
+            ("Device AA:BB:CC:DD:EE:FF has suspicious signal pattern",
+             [{"tool": "query_devices", "args": {}, "result_summary": "...", "timestamp": 0}]),
+        )
+        with patch.dict(sys.modules, {"agent_loop": mock_mod}):
+            findings = agent.background_review()
+
+        self.assertEqual(len(findings), 1)
+        self.assertIn("test_hyp", findings[0].summary)
+        self.assertEqual(findings[0].severity, "MEDIUM")  # "suspicious" keyword
+        self.assertEqual(findings[0].tools_used, ["query_devices"])
+
+    @patch("agent.CONFIG", {
+        "agent": {
+            "enabled": True,
+            "provider": "openai",
+            "api_key": "sk-test",
+            "model": "gpt-4o-mini"
+        }
+    })
+    @patch("agent.state", _mock_state())
+    @patch("openai.OpenAI")
+    def test_background_review_severity_elevation_high(self, mock_openai_class):
+        """background_review() elevates severity to HIGH for critical keywords."""
+        agent = AegisAgent()
+
+        mock_mod = self._mock_patrol(
+            [{"id": "et", "prompt": "Check {interval}"}],
+            ("Detected evil twin AP matching corporate SSID", []),
+        )
+        with patch.dict(sys.modules, {"agent_loop": mock_mod}):
+            findings = agent.background_review()
+
         self.assertEqual(findings[0].severity, "HIGH")
-        self.assertEqual(findings[1].severity, "CRITICAL")
 
     @patch("agent.CONFIG", {
         "agent": {
             "enabled": True,
             "provider": "openai",
             "api_key": "sk-test",
-            "model": "gpt-4o-mini",
-            "max_tokens": 1024,
-            "agent_alert_severity": "MEDIUM"
+            "model": "gpt-4o-mini"
         }
     })
-    @patch("agent.state")
+    @patch("agent.state", _mock_state())
     @patch("openai.OpenAI")
-    def test_background_review_uses_default_severity(self, mock_openai_class, mock_state):
-        """background_review() uses default severity when not provided."""
-        mock_client = MagicMock()
-        mock_openai_class.return_value = mock_client
-
-        mock_state.active_mission = MagicMock()
-        mock_state.active_mission.name = "Test Mission"
-        mock_state.lock = MagicMock()
-        mock_state.lock.__enter__ = MagicMock(return_value=None)
-        mock_state.lock.__exit__ = MagicMock(return_value=None)
-        mock_state.device_history = {}
-
-        # Finding without severity field
-        findings_json = json.dumps([
-            {
-                "summary": "Test finding",
-                "devices": ["AA:BB:CC:DD:EE:FF"],
-                "details": "Details"
-            }
-        ])
-        mock_response = MagicMock()
-        mock_response.choices = [MagicMock()]
-        mock_response.choices[0].message.content = findings_json
-        mock_client.chat.completions.create.return_value = mock_response
-
+    def test_background_review_severity_elevation_medium(self, mock_openai_class):
+        """background_review() elevates severity to MEDIUM for suspicious keywords."""
         agent = AegisAgent()
-        findings = agent.background_review()
+
+        mock_mod = self._mock_patrol(
+            [{"id": "anom", "prompt": "Check {interval}"}],
+            ("Suspicious signal anomaly detected on device", []),
+        )
+        with patch.dict(sys.modules, {"agent_loop": mock_mod}):
+            findings = agent.background_review()
 
         self.assertEqual(findings[0].severity, "MEDIUM")
 
@@ -592,32 +588,21 @@ class TestAegisAgentBackgroundReview(unittest.TestCase):
             "enabled": True,
             "provider": "openai",
             "api_key": "sk-test",
-            "model": "gpt-4o-mini",
-            "max_tokens": 1024
+            "model": "gpt-4o-mini"
         }
     })
-    @patch("agent.state")
+    @patch("agent.state", _mock_state())
     @patch("openai.OpenAI")
-    def test_background_review_empty_findings(self, mock_openai_class, mock_state):
-        """background_review() handles empty findings array from LLM."""
-        mock_client = MagicMock()
-        mock_openai_class.return_value = mock_client
-
-        mock_state.active_mission = MagicMock()
-        mock_state.active_mission.name = "Test Mission"
-        mock_state.lock = MagicMock()
-        mock_state.lock.__enter__ = MagicMock(return_value=None)
-        mock_state.lock.__exit__ = MagicMock(return_value=None)
-        mock_state.device_history = {}
-
-        # Empty findings array
-        mock_response = MagicMock()
-        mock_response.choices = [MagicMock()]
-        mock_response.choices[0].message.content = "[]"
-        mock_client.chat.completions.create.return_value = mock_response
-
+    def test_background_review_skips_empty_answers(self, mock_openai_class):
+        """background_review() skips empty string answers."""
         agent = AegisAgent()
-        findings = agent.background_review()
+
+        mock_mod = self._mock_patrol(
+            [{"id": "empty", "prompt": "Check {interval}"}],
+            ("", []),
+        )
+        with patch.dict(sys.modules, {"agent_loop": mock_mod}):
+            findings = agent.background_review()
 
         self.assertEqual(findings, [])
 
@@ -626,153 +611,94 @@ class TestAegisAgentBackgroundReview(unittest.TestCase):
             "enabled": True,
             "provider": "openai",
             "api_key": "sk-test",
-            "model": "gpt-4o-mini",
-            "max_tokens": 1024
+            "model": "gpt-4o-mini"
         }
     })
-    @patch("agent.state")
+    @patch("agent.state", _mock_state())
+    @patch("openai.OpenAI")
+    def test_background_review_stores_findings(self, mock_openai_class):
+        """background_review() appends findings to internal deque."""
+        agent = AegisAgent()
+
+        mock_mod = self._mock_patrol(
+            [{"id": "rogue", "prompt": "Check {interval}"}],
+            ("New rogue AP detected at high power", []),
+        )
+        with patch.dict(sys.modules, {"agent_loop": mock_mod}):
+            agent.background_review()
+
+        stored = agent.get_findings()
+        self.assertEqual(len(stored), 1)
+        self.assertIn("rogue", stored[0]["summary"])
+
+    @patch("agent.CONFIG", {
+        "agent": {
+            "enabled": True,
+            "provider": "openai",
+            "api_key": "sk-test",
+            "model": "gpt-4o-mini"
+        }
+    })
+    @patch("agent.state", _mock_state())
     @patch("openai.OpenAI")
     @patch("agent.logger")
-    def test_background_review_invalid_json(self, mock_logger, mock_openai_class, mock_state):
-        """background_review() handles invalid JSON gracefully."""
-        mock_client = MagicMock()
-        mock_openai_class.return_value = mock_client
-
-        mock_state.active_mission = MagicMock()
-        mock_state.active_mission.name = "Test Mission"
-        mock_state.lock = MagicMock()
-        mock_state.lock.__enter__ = MagicMock(return_value=None)
-        mock_state.lock.__exit__ = MagicMock(return_value=None)
-        mock_state.device_history = {}
-
-        # Invalid JSON response
-        mock_response = MagicMock()
-        mock_response.choices = [MagicMock()]
-        mock_response.choices[0].message.content = "Not valid JSON"
-        mock_client.chat.completions.create.return_value = mock_response
-
+    def test_background_review_hypothesis_error(self, mock_logger, mock_openai_class):
+        """background_review() continues past hypothesis errors."""
         agent = AegisAgent()
-        findings = agent.background_review()
 
-        self.assertEqual(findings, [])
+        call_count = [0]
+        def side_effect(**kwargs):
+            call_count[0] += 1
+            if call_count[0] == 1:
+                raise RuntimeError("API Error")
+            return ("Second hypothesis found something", [])
 
-    @patch("agent.CONFIG", {
-        "agent": {
-            "enabled": True,
-            "provider": "openai",
-            "api_key": "sk-test",
-            "model": "gpt-4o-mini",
-            "max_tokens": 1024
-        }
-    })
-    @patch("agent.state")
-    @patch("openai.OpenAI")
-    def test_background_review_json_with_markdown(self, mock_openai_class, mock_state):
-        """background_review() strips markdown code blocks from JSON."""
-        mock_client = MagicMock()
-        mock_openai_class.return_value = mock_client
-
-        mock_state.active_mission = MagicMock()
-        mock_state.active_mission.name = "Test Mission"
-        mock_state.lock = MagicMock()
-        mock_state.lock.__enter__ = MagicMock(return_value=None)
-        mock_state.lock.__exit__ = MagicMock(return_value=None)
-        mock_state.device_history = {}
-
-        # JSON wrapped in markdown code blocks
-        findings_json = json.dumps([
-            {
-                "summary": "Test",
-                "severity": "HIGH",
-                "devices": ["AA:BB:CC:DD:EE:FF"],
-                "details": "Test"
-            }
-        ])
-        markdown_response = f"```json\n{findings_json}\n```"
-        mock_response = MagicMock()
-        mock_response.choices = [MagicMock()]
-        mock_response.choices[0].message.content = markdown_response
-        mock_client.chat.completions.create.return_value = mock_response
-
-        agent = AegisAgent()
-        findings = agent.background_review()
+        mock_mod = MagicMock()
+        mock_mod.PATROL_HYPOTHESES = [
+            {"id": "fail", "prompt": "Check {interval}"},
+            {"id": "ok", "prompt": "Check {interval}"},
+        ]
+        mock_mod.run_patrol_hypothesis = MagicMock(side_effect=side_effect)
+        with patch.dict(sys.modules, {"agent_loop": mock_mod}):
+            findings = agent.background_review()
 
         self.assertEqual(len(findings), 1)
-        self.assertEqual(findings[0].summary, "Test")
+        self.assertIn("ok", findings[0].summary)
 
     @patch("agent.CONFIG", {
         "agent": {
             "enabled": True,
             "provider": "openai",
             "api_key": "sk-test",
-            "model": "gpt-4o-mini",
-            "max_tokens": 1024
+            "model": "gpt-4o-mini"
         }
     })
-    @patch("agent.state")
+    @patch("agent.state", _mock_state())
     @patch("openai.OpenAI")
-    @patch("agent.logger")
-    def test_background_review_api_error(self, mock_logger, mock_openai_class, mock_state):
-        """background_review() handles API errors gracefully."""
-        mock_client = MagicMock()
-        mock_openai_class.return_value = mock_client
-        mock_client.chat.completions.create.side_effect = RuntimeError("API Error")
-
-        mock_state.active_mission = MagicMock()
-        mock_state.active_mission.name = "Test Mission"
-        mock_state.lock = MagicMock()
-        mock_state.lock.__enter__ = MagicMock(return_value=None)
-        mock_state.lock.__exit__ = MagicMock(return_value=None)
-        mock_state.device_history = {}
-
+    def test_background_review_multiple_hypotheses(self, mock_openai_class):
+        """background_review() runs all patrol hypotheses."""
         agent = AegisAgent()
-        findings = agent.background_review()
 
-        self.assertEqual(findings, [])
-        mock_logger.error.assert_called()
-
-    @patch("agent.CONFIG", {
-        "agent": {
-            "enabled": True,
-            "provider": "openai",
-            "api_key": "sk-test",
-            "model": "gpt-4o-mini",
-            "max_tokens": 1024
-        }
-    })
-    @patch("agent.state")
-    @patch("openai.OpenAI")
-    def test_background_review_findings_added_to_deque(self, mock_openai_class, mock_state):
-        """background_review() appends findings to internal deque."""
-        mock_client = MagicMock()
-        mock_openai_class.return_value = mock_client
-
-        mock_state.active_mission = MagicMock()
-        mock_state.active_mission.name = "Test Mission"
-        mock_state.lock = MagicMock()
-        mock_state.lock.__enter__ = MagicMock(return_value=None)
-        mock_state.lock.__exit__ = MagicMock(return_value=None)
-        mock_state.device_history = {}
-
-        findings_json = json.dumps([
-            {
-                "summary": "Test finding",
-                "severity": "HIGH",
-                "devices": ["AA:BB:CC:DD:EE:FF"],
-                "details": "Details"
-            }
+        results = iter([
+            ("Nothing notable.", []),
+            ("Suspicious device found", []),
+            ("Critical attack in progress", []),
         ])
-        mock_response = MagicMock()
-        mock_response.choices = [MagicMock()]
-        mock_response.choices[0].message.content = findings_json
-        mock_client.chat.completions.create.return_value = mock_response
 
-        agent = AegisAgent()
-        agent.background_review()
+        mock_mod = MagicMock()
+        mock_mod.PATROL_HYPOTHESES = [
+            {"id": "h1", "prompt": "Check {interval}"},
+            {"id": "h2", "prompt": "Check {interval}"},
+            {"id": "h3", "prompt": "Check {interval}"},
+        ]
+        mock_mod.run_patrol_hypothesis = MagicMock(side_effect=lambda **kw: next(results))
+        with patch.dict(sys.modules, {"agent_loop": mock_mod}):
+            findings = agent.background_review()
 
-        stored_findings = agent.get_findings()
-        self.assertEqual(len(stored_findings), 1)
-        self.assertEqual(stored_findings[0]["summary"], "Test finding")
+        # h1 nothing notable (skipped), h2 suspicious (MEDIUM), h3 attack (HIGH)
+        self.assertEqual(len(findings), 2)
+        self.assertEqual(findings[0].severity, "MEDIUM")
+        self.assertEqual(findings[1].severity, "HIGH")
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -795,7 +721,6 @@ class TestAegisAgentDataAccess(unittest.TestCase):
     def test_get_findings_limit(self, mock_openai_class):
         """get_findings() respects limit parameter."""
         agent = AegisAgent()
-        # Add findings directly
         for i in range(30):
             finding = AgentFinding(
                 summary=f"Finding {i}",
@@ -807,20 +732,20 @@ class TestAegisAgentDataAccess(unittest.TestCase):
 
         findings = agent.get_findings(limit=10)
         self.assertEqual(len(findings), 10)
-        # Should return most recent 10
         self.assertEqual(findings[-1]["summary"], "Finding 29")
 
     @patch("agent.CONFIG", {"agent": {"enabled": True, "provider": "openai", "api_key": "sk-test"}})
     @patch("openai.OpenAI")
     def test_get_findings_structure(self, mock_openai_class):
-        """get_findings() returns correct dict structure."""
+        """get_findings() returns correct dict structure including tools_used."""
         agent = AegisAgent()
         finding = AgentFinding(
             summary="Test",
             severity="CRITICAL",
             devices=["AA:BB:CC:DD:EE:FF"],
             details="Test details",
-            timestamp=1000.0
+            timestamp=1000.0,
+            tools_used=["query_devices", "query_alerts"],
         )
         agent._findings.append(finding)
 
@@ -831,6 +756,7 @@ class TestAegisAgentDataAccess(unittest.TestCase):
         self.assertEqual(findings[0]["devices"], ["AA:BB:CC:DD:EE:FF"])
         self.assertEqual(findings[0]["details"], "Test details")
         self.assertEqual(findings[0]["timestamp"], 1000.0)
+        self.assertEqual(findings[0]["tools_used"], ["query_devices", "query_alerts"])
 
     @patch("agent.CONFIG", {"agent": {"enabled": True, "provider": "openai", "api_key": "sk-test"}})
     @patch("openai.OpenAI")
@@ -894,7 +820,6 @@ class TestAgentReviewer(unittest.TestCase):
     def test_agent_reviewer_disabled(self, mock_state):
         """agent_reviewer() returns immediately when disabled."""
         agent_reviewer()
-        # Should exit without starting thread
         mock_state.agent.available.assert_not_called()
 
     @patch("agent.CONFIG", {"agent": {"enabled": True, "auto_review": False}})
@@ -924,7 +849,6 @@ class TestAgentReviewer(unittest.TestCase):
 
         mock_state.agent = mock_agent
         mock_state.shutdown = MagicMock()
-        # Make shutdown.is_set() return False once, then True to exit loop
         mock_state.shutdown.is_set.side_effect = [False, True]
         mock_state.shutdown.wait = MagicMock()
 
@@ -942,10 +866,9 @@ class TestAgentReviewer(unittest.TestCase):
             details="Critical issue"
         )
 
-        # Simulate the alert loop from agent_reviewer
         emit_count = 0
         for f in [finding]:
-            for bssid in (f.devices or [""]):
+            for bssid in (f.devices or ["N/A"]):
                 emit_count += 1
 
         self.assertEqual(emit_count, 1)
@@ -959,13 +882,11 @@ class TestAgentReviewer(unittest.TestCase):
             details="Coordinated attack"
         )
 
-        # Simulate the alert loop from agent_reviewer
         emit_count = 0
         for f in [finding]:
-            for bssid in (f.devices or [""]):
+            for bssid in (f.devices or ["N/A"]):
                 emit_count += 1
 
-        # Should emit alert twice (once per device)
         self.assertEqual(emit_count, 2)
 
     def test_agent_reviewer_handles_empty_devices_list(self):
@@ -977,13 +898,11 @@ class TestAgentReviewer(unittest.TestCase):
             details="System-wide issue"
         )
 
-        # Simulate the alert loop from agent_reviewer
         bssids_emitted = []
         for f in [finding]:
-            for bssid in (f.devices or [""]):
-                bssids_emitted.append(bssid or "N/A")
+            for bssid in (f.devices or ["N/A"]):
+                bssids_emitted.append(bssid)
 
-        # Should emit with N/A as bssid when devices list is empty
         self.assertEqual(len(bssids_emitted), 1)
         self.assertEqual(bssids_emitted[0], "N/A")
 
@@ -1018,7 +937,6 @@ class TestAgentReviewer(unittest.TestCase):
 
         agent_reviewer()
 
-        # Should not emit any alerts
         mock_state.emit_alert.assert_not_called()
 
     @patch("agent.CONFIG", {
@@ -1063,14 +981,50 @@ class TestAgentReviewer(unittest.TestCase):
 
         mock_state.agent = mock_agent
         mock_state.shutdown = MagicMock()
-        # First check: not shutdown; after wait: shutdown
         mock_state.shutdown.is_set.side_effect = [False, True]
         mock_state.shutdown.wait = MagicMock()
 
         agent_reviewer()
 
-        # Should log stop message
         self.assertTrue(any("stopped" in str(call).lower() for call in mock_logger.info.call_args_list))
+
+    @patch("agent.CONFIG", {
+        "agent": {
+            "enabled": True,
+            "auto_review": True,
+            "review_interval": 0.1,
+            "alert_on_findings": True
+        }
+    })
+    @patch("agent.state")
+    @patch("agent.logger")
+    def test_agent_reviewer_emits_alerts_on_findings(self, mock_logger, mock_state):
+        """agent_reviewer() emits alerts when alert_on_findings is True."""
+        finding = AgentFinding(
+            summary="Rogue AP detected",
+            severity="HIGH",
+            devices=["AA:BB:CC:DD:EE:FF"],
+            details="Rogue AP with matching SSID"
+        )
+
+        mock_agent = MagicMock()
+        mock_agent.available = True
+        mock_agent.background_review.return_value = [finding]
+
+        mock_state.agent = mock_agent
+        mock_state.shutdown = MagicMock()
+        # False (enter while), False (after wait—proceed to review), True (next iteration exits)
+        mock_state.shutdown.is_set.side_effect = [False, False, True]
+        mock_state.shutdown.wait = MagicMock()
+        mock_state.emit_alert = MagicMock()
+
+        agent_reviewer()
+
+        mock_state.emit_alert.assert_called_once()
+        call_kwargs = mock_state.emit_alert.call_args[1]
+        self.assertEqual(call_kwargs["anomaly_type"], "AGENT_FINDING")
+        self.assertEqual(call_kwargs["bssid"], "AA:BB:CC:DD:EE:FF")
+        self.assertEqual(call_kwargs["severity"], "HIGH")
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -1084,16 +1038,8 @@ class TestAegisAgentThreadSafety(unittest.TestCase):
     @patch("openai.OpenAI")
     def test_concurrent_chat_history_access(self, mock_openai_class):
         """Concurrent access to chat history is thread-safe."""
-        mock_client = MagicMock()
-        mock_openai_class.return_value = mock_client
-        mock_response = MagicMock()
-        mock_response.choices = [MagicMock()]
-        mock_response.choices[0].message.content = "Response"
-        mock_client.chat.completions.create.return_value = mock_response
-
         agent = AegisAgent()
 
-        # Add messages from multiple threads
         def add_message(msg_num):
             agent._chat_history.append(ChatMessage("user", f"Message {msg_num}"))
 
@@ -1129,61 +1075,6 @@ class TestAegisAgentThreadSafety(unittest.TestCase):
 
         findings = agent.get_findings(limit=100)
         self.assertEqual(len(findings), 10)
-
-
-# ═══════════════════════════════════════════════════════════════════
-#  Build Context Tests
-# ═══════════════════════════════════════════════════════════════════
-
-class TestBuildContext(unittest.TestCase):
-    """Test _build_context() environment context building."""
-
-    @patch("agent.CONFIG", {"agent": {"enabled": True, "provider": "openai", "api_key": "sk-test"}})
-    @patch("agent.state")
-    @patch("openai.OpenAI")
-    def test_build_context_empty(self, mock_openai_class, mock_state):
-        """_build_context() returns empty string when no data available."""
-        # Set up state with no meaningful data
-        mock_state.active_mission = None
-        mock_state.lock = MagicMock()
-        mock_state.lock.__enter__ = MagicMock(return_value=None)
-        mock_state.lock.__exit__ = MagicMock(return_value=None)
-        mock_state.device_history = {}
-        mock_state.rules_engine = None
-
-        agent = AegisAgent()
-        context = agent._build_context()
-        # Empty context when no mission or devices
-        self.assertEqual(context, "")
-
-    @patch("agent.CONFIG", {
-        "agent": {
-            "enabled": True,
-            "provider": "openai",
-            "api_key": "sk-test",
-            "include_devices": True
-        }
-    })
-    @patch("agent.state")
-    @patch("openai.OpenAI")
-    def test_build_context_with_mission(self, mock_openai_class, mock_state):
-        """_build_context() includes active mission."""
-        mock_mission = MagicMock()
-        mock_mission.name = "Test Mission"
-        mock_mission.description = "Testing environment"
-        mock_state.active_mission = mock_mission
-        mock_state.lock = MagicMock()
-        mock_state.lock.__enter__ = MagicMock(return_value=None)
-        mock_state.lock.__exit__ = MagicMock(return_value=None)
-        mock_state.device_history = {}
-        mock_state.rules_engine = None
-
-        agent = AegisAgent()
-        context = agent._build_context()
-
-        # Should contain ACTIVE MISSION when mission is set
-        self.assertIn("ACTIVE MISSION", context)
-        self.assertIn("Test Mission", context)
 
 
 if __name__ == "__main__":

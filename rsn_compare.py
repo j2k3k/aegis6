@@ -28,7 +28,7 @@ from typing import Dict, List, Optional, Tuple
 from state import state
 from config import CONFIG
 
-logger = logging.getLogger("aegis6.rsn_compare")
+logger = logging.getLogger(__name__)
 
 
 # ════════════════════════════════════════════════════════════════════

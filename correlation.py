@@ -14,7 +14,7 @@ from config import CONFIG
 from state import state
 from models import TransmitEvent, P2PSession, ChainCandidate
 
-logger = logging.getLogger("aegis6.correlation")
+logger = logging.getLogger(__name__)
 
 
 # ══════════════════════════════════════════════════════════════════

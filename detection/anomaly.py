@@ -1,6 +1,6 @@
 import time
 import logging
-from typing import Optional
+from typing import Dict, Optional
 from collections import defaultdict, deque
 from state import state
 from config import CONFIG
@@ -8,7 +8,7 @@ from utils.validation import validate_mac, sanitize_ssid, validate_timestamp
 
 import numpy as np
 
-logger = logging.getLogger("aegis6.detection.anomaly")
+logger = logging.getLogger(__name__)
 
 
 # ── Threat Checks ─────────────────────────────────────────────────
@@ -398,6 +398,39 @@ def check_beacon_timing_anomaly(bssid: str) -> Optional[str]:
                     f"(normal <2ms), periodic peaks at lags {peaks[:5]}"
                 )
     return None
+
+
+def compute_beacon_interval_stats(bssid: str) -> Optional[Dict[str, float]]:
+    """
+    Compute inter-beacon timing distribution for a BSSID.
+
+    Each AP's oscillator produces a unique jitter signature (mean, std, CV)
+    that persists across MAC rotations — usable as a hardware fingerprint.
+
+    Reference: Bratus et al., ACM TOSN — "Client-agnostic wireless fingerprints"
+
+    Returns dict with {mean_ms, std_ms, cv, n_samples} or None if insufficient data.
+    """
+    with state.lock:
+        dev = state.device_history.get(bssid)
+        if not dev or len(dev.times) < 20:
+            return None
+        timestamps = list(dev.times)[-100:]
+
+    intervals = np.diff(timestamps) * 1000  # ms
+    if len(intervals) < 10:
+        return None
+
+    mean_ms = float(np.mean(intervals))
+    std_ms = float(np.std(intervals))
+    cv = std_ms / mean_ms if mean_ms > 0 else 0.0
+
+    return {
+        "mean_ms": round(mean_ms, 3),
+        "std_ms": round(std_ms, 3),
+        "cv": round(cv, 4),
+        "n_samples": len(intervals),
+    }
 
 
 def check_duration_nav_anomaly(pkt) -> Optional[str]:

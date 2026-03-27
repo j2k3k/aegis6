@@ -16,7 +16,7 @@ import logging
 from config import CONFIG
 from state import state
 
-logger = logging.getLogger("aegis6")
+logger = logging.getLogger(__name__)
 
 
 class _JSONFormatter(logging.Formatter):
@@ -608,6 +608,9 @@ def _init_ai_agent():
             from agent import AegisAgent
             state.agent = AegisAgent()
             if state.agent.available:
+                from agent_memory import SituationTracker
+                state.situation_tracker = SituationTracker()
+                state.situation_tracker.ensure_table()
                 logger.info("AI Agent (Aegis Analyst) initialized")
             else:
                 logger.warning("AI Agent enabled but client unavailable — check API key")

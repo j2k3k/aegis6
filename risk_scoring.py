@@ -23,7 +23,7 @@ from collections import defaultdict
 from state import state
 from config import CONFIG
 
-logger = logging.getLogger("aegis6.risk")
+logger = logging.getLogger(__name__)
 
 # ── Scoring Weights ───────────────────────────────────────────────
 # Each factor returns (points, reason_string)

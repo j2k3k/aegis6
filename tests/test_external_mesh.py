@@ -13,10 +13,11 @@ from scapy.layers.dot11 import Dot11, Dot11Beacon, Dot11Elt
 from state import state
 from detection.mesh import (
     detect_easymesh_ie, build_mesh_clusters, eval_external_mesh,
+    eval_suspicious_mesh,
     _EASYMESH_OUI, _EASYMESH_MULTIAP_TYPE, _COMMERCIAL_MESH_VENDORS,
     _get_oui_prefix,
 )
-from rules.eval_mesh import _eval_external_mesh
+from rules.eval_mesh import _eval_external_mesh, _eval_suspicious_mesh
 from models import DeviceState
 
 
@@ -367,3 +368,83 @@ class TestEvalExternalMesh:
         build_mesh_clusters(time.time())
         with state.lock:
             assert "Net1::AA:BB:CC" in state.mesh_clusters
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  Suspicious Mesh Alert Generation
+# ═══════════════════════════════════════════════════════════════════
+
+def _setup_suspicious_cluster():
+    """Helper: create a suspicious cluster (authorized SSID, unauthorized nodes)."""
+    with state.lock:
+        # Authorized AP broadcasting "CorpNet"
+        state.authorized_devices.add("FF:FF:FF:00:00:01")
+        dev = DeviceState(first_seen=time.time(), last_seen=time.time())
+        dev.last_ssid = "CorpNet"
+        state.device_history["FF:FF:FF:00:00:01"] = dev
+
+        # Unauthorized nodes using same SSID
+        state.ssid_bssid_map["CorpNet"].add(("AA:BB:CC:11:22:01", "WPA2"))
+        state.ssid_bssid_map["CorpNet"].add(("AA:BB:CC:11:22:02", "WPA2"))
+
+    build_mesh_clusters(time.time())
+
+
+class TestEvalSuspiciousMesh:
+    def test_alerts_on_suspicious_cluster_member(self):
+        """BSSID in a suspicious cluster should trigger alert."""
+        _setup_suspicious_cluster()
+        result = eval_suspicious_mesh("AA:BB:CC:11:22:01", time.time())
+        assert result is not None
+        assert "Suspicious mesh" in result
+        assert "CorpNet" in result
+
+    def test_no_alert_for_external(self):
+        """External cluster should not trigger suspicious alert."""
+        with state.lock:
+            state.ssid_bssid_map["NeighborWiFi"].add(("F0:72:EA:11:22:01", "WPA2"))
+            state.ssid_bssid_map["NeighborWiFi"].add(("F0:72:EA:11:22:02", "WPA2"))
+
+        build_mesh_clusters(time.time())
+        result = eval_suspicious_mesh("F0:72:EA:11:22:01", time.time())
+        assert result is None
+
+    def test_no_alert_for_authorized_cluster(self):
+        """Authorized cluster should not trigger suspicious alert."""
+        with state.lock:
+            state.ssid_bssid_map["OurNet"].add(("AA:BB:CC:11:22:01", "WPA2"))
+            state.ssid_bssid_map["OurNet"].add(("AA:BB:CC:11:22:02", "WPA2"))
+            state.authorized_devices.add("AA:BB:CC:11:22:01")
+            state.authorized_devices.add("AA:BB:CC:11:22:02")
+
+        build_mesh_clusters(time.time())
+        result = eval_suspicious_mesh("AA:BB:CC:11:22:01", time.time())
+        assert result is None
+
+    def test_rule_evaluator_integration(self):
+        """_eval_suspicious_mesh rule wrapper should work end-to-end."""
+        _setup_suspicious_cluster()
+        dev = DeviceState(first_seen=time.time(), last_seen=time.time())
+        triggered, details = _eval_suspicious_mesh("AA:BB:CC:11:22:01", dev, {})
+        assert triggered is True
+        assert "Suspicious mesh" in details
+
+    def test_rule_evaluator_skips_authorized(self):
+        """Rule evaluator should skip authorized BSSIDs."""
+        with state.lock:
+            state.authorized_devices.add("AA:BB:CC:11:22:01")
+        dev = DeviceState(first_seen=time.time(), last_seen=time.time())
+        triggered, _ = _eval_suspicious_mesh("AA:BB:CC:11:22:01", dev, {})
+        assert triggered is False
+
+    def test_rule_evaluator_skips_no_dev(self):
+        """Rule evaluator should return False when dev is None."""
+        triggered, _ = _eval_suspicious_mesh("AA:BB:CC:11:22:01", None, {})
+        assert triggered is False
+
+    def test_suspicious_includes_node_list(self):
+        """Alert detail should list the cluster BSSIDs."""
+        _setup_suspicious_cluster()
+        result = eval_suspicious_mesh("AA:BB:CC:11:22:01", time.time())
+        assert "AA:BB:CC:11:22:01" in result
+        assert "AA:BB:CC:11:22:02" in result

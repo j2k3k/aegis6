@@ -25,7 +25,7 @@ from typing import Optional
 from config import CONFIG
 from state import state
 
-logger = logging.getLogger("aegis6.pcap_on_alert")
+logger = logging.getLogger(__name__)
 
 # Defaults (overridable via CONFIG)
 DEFAULT_RING_SIZE = 5000          # max packets in ring buffer

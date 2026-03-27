@@ -20,11 +20,11 @@ from collections import defaultdict, deque
 from state import state
 from config import CONFIG
 
-logger = logging.getLogger("aegis6.detection.airsnitch")
+logger = logging.getLogger(__name__)
 
 # ── AirSnitch Attack Detection ────────────────────────────────────
 
-_SEQ_ANOMALY_WINDOW = 120  # seconds — only count anomalies within this window
+_SEQ_ANOMALY_WINDOW = 120  # default; overridden by CONFIG["airsnitch_seq_anomaly_window_sec"]
 
 
 def update_seq_tracker(src_mac: str, seq: int, rssi: int,
@@ -70,11 +70,11 @@ def update_seq_tracker(src_mac: str, seq: int, rssi: int,
         # RSSI jump detection (>15 dBm between consecutive frames)
         if rssi and last_rssi and last_rssi != -100 and rssi != -100:
             rssi_delta = abs(rssi - last_rssi)
-            if rssi_delta > 15:
+            if rssi_delta > CONFIG.get("airsnitch_rssi_jump_threshold_dbm", 15):
                 tracker["rssi_jump_times"].append(timestamp)
 
         # Recompute windowed counts (only events in last N seconds)
-        cutoff = timestamp - _SEQ_ANOMALY_WINDOW
+        cutoff = timestamp - CONFIG.get("airsnitch_seq_anomaly_window_sec", _SEQ_ANOMALY_WINDOW)
         tracker["anomalies"] = sum(
             1 for t in tracker["sn_anomaly_times"] if t > cutoff
         )
@@ -128,7 +128,7 @@ def check_gtk_abuse(bssid: str, addr1: str, addr2: str, addr3: str,
         rssi_history = list(state.ap_rssi_baseline[ap_bssid])
         if len(rssi_history) >= 10:
             avg_rssi = float(np.mean(rssi_history))
-            if abs(rssi - avg_rssi) > 15:
+            if abs(rssi - avg_rssi) > CONFIG.get("airsnitch_rssi_mismatch_threshold_dbm", 15):
                 reasons.append(f"RSSI mismatch: frame={rssi}dBm, AP baseline={avg_rssi:.0f}dBm")
             else:
                 state.ap_rssi_baseline[ap_bssid].append(rssi)
@@ -396,3 +396,35 @@ def check_sn_gap_pattern(bssid: str) -> Optional[str]:
             f"CV={cv:.2f} (regular interval ~{np.mean(intervals):.2f}s)"
         )
     return None
+
+
+def check_sn_monotonicity(bssid: str, window_sec: float = 60.0) -> Tuple[int, int]:
+    """
+    Check SN monotonicity for an AP's broadcast stream.
+
+    A real single-transmitter AP increments SN monotonically (mod 4096).
+    Backward jumps (gap > 2048) indicate two physical transmitters sharing
+    the same BSSID — strong evil twin / rogue mesh evidence.
+
+    Returns (violations, total_transitions) within the time window.
+    Caller decides scoring; typical: violations > 0 with enough samples is suspicious.
+    """
+    with state.lock:
+        history = state.ap_broadcast_baseline.get(bssid)
+        if not history or len(history) < 2:
+            return 0, 0
+        entries = list(history)
+
+    # Filter to recent window
+    cutoff = entries[-1][0] - window_sec
+    recent = [(t, sn) for t, sn in entries if t >= cutoff]
+    if len(recent) < 2:
+        return 0, 0
+
+    violations = 0
+    for i in range(1, len(recent)):
+        gap = (recent[i][1] - recent[i - 1][1]) % 4096
+        if gap > 2048:
+            violations += 1
+
+    return violations, len(recent) - 1

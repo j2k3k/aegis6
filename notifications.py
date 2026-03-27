@@ -11,7 +11,7 @@ import logging
 from queue import Queue, Empty
 from typing import Optional
 
-logger = logging.getLogger("aegis6.notify")
+logger = logging.getLogger(__name__)
 
 
 # ── Lazy imports (avoid blocking startup) ─────────────────────────

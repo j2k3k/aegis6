@@ -32,10 +32,22 @@ from analysis import (
 from countermeasures import execute_countermeasure
 from handlers.shared import airsnitch_throttled, prune_airsnitch_throttle_cache, enqueue_alert_nowait
 
-logger = logging.getLogger("aegis6.handlers.beacon")
+logger = logging.getLogger(__name__)
 
 # Shared with wifi_handler — set via set_ignore_authorized()
 IGNORE_AUTHORIZED = False
+
+# Throttle mesh cluster rebuilds to once per 5s
+_MESH_CLUSTER_INTERVAL = CONFIG.get("mesh_cluster_rebuild_interval", 5.0)
+_mesh_cluster_last_build = 0.0
+
+
+def _maybe_rebuild_mesh_clusters(timestamp: float):
+    """Rebuild mesh clusters at most once per interval."""
+    global _mesh_cluster_last_build
+    if timestamp - _mesh_cluster_last_build >= _MESH_CLUSTER_INTERVAL:
+        build_mesh_clusters(timestamp)
+        _mesh_cluster_last_build = timestamp
 
 
 # ── Beacon Handler ────────────────────────────────────────────────
@@ -275,8 +287,8 @@ def _run_mesh_detections(bssid, pkt, timestamp):
         )
         record_detection_hit(bssid, "easymesh_ie", timestamp)
 
-    # Rebuild mesh clusters (cheap: reads existing state dicts)
-    build_mesh_clusters(timestamp)
+    # Rebuild mesh clusters — throttled to once per 5s (not every beacon)
+    _maybe_rebuild_mesh_clusters(timestamp)
 
     vie_result = check_mesh_vendor_ie(bssid, pkt)
     if vie_result and not airsnitch_throttled("MESH_VENDOR_IE", bssid, timestamp):

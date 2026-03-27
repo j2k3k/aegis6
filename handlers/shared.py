@@ -9,7 +9,7 @@ import threading
 from config import CONFIG
 from state import state
 
-logger = logging.getLogger("aegis6.handlers.shared")
+logger = logging.getLogger(__name__)
 
 # ── AirSnitch alert throttling (shared by beacon.py, pipeline.py, mgmt.py, data.py) ──
 # Prevents alert flooding: one alert per (detector, MAC) per cooldown period.

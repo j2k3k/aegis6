@@ -14,7 +14,7 @@ from models import (
     ChainCandidate, MACFingerprint,
 )
 
-logger = logging.getLogger("aegis6.state")
+logger = logging.getLogger(__name__)
 
 
 class GlobalState:
@@ -169,6 +169,7 @@ class GlobalState:
         # ── Operator / Auth ──────────────────────────────────────
         self.operator_name: str = ""   # Set from UI or auth service
         self.agent = None              # AegisAgent instance (None if disabled)
+        self.situation_tracker = None  # SituationTracker instance (None if agent disabled)
 
     def _init_alert_system(self):
         # ── Recent alerts (in-memory ring for dashboard + risk scoring)

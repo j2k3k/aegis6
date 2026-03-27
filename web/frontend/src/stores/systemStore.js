@@ -11,15 +11,7 @@ export const useSystemStore = create((set) => ({
   systemTrayTab: null,
 
   setConnected: (v) => set({ connected: v }),
-  setStatus: (data) => {
-    // Auto-open setup wizard on first run
-    const state = useSystemStore.getState()
-    if (data && data.setup_complete === false && !state._setupPrompted) {
-      set({ status: data, systemTrayOpen: true, systemTrayTab: 'setup', _setupPrompted: true })
-      return
-    }
-    set({ status: data })
-  },
+  setStatus: (data) => set({ status: data }),
   setServices: (data) => set({ services: data }),
 
   setTheme: (t) => {

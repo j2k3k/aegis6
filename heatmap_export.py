@@ -20,14 +20,14 @@ from typing import List, Dict, Optional
 from config import CONFIG
 from database import db_read
 
-logger = logging.getLogger("aegis6.heatmap_export")
+logger = logging.getLogger(__name__)
 
 
 def _query_signal_data(bssid: str = None, min_signal: int = -100,
                        limit: int = 50000, since: float = None) -> List[dict]:
     """Query signal records with GPS data from the database."""
-    conditions = ["lat != 0", "lon != 0", f"signal_dbm >= {min_signal}"]
-    params = []
+    conditions = ["lat != 0", "lon != 0", "signal_dbm >= ?"]
+    params = [min_signal]
 
     if bssid:
         conditions.append("bssid = ?")
@@ -37,14 +37,15 @@ def _query_signal_data(bssid: str = None, min_signal: int = -100,
         params.append(since)
 
     where = " AND ".join(conditions)
+    params.append(max(1, int(limit)))
     query = (
         f"SELECT timestamp, bssid, ssid, signal_dbm, lat, lon, channel, "
         f"frequency, security, vendor, he_capable "
         f"FROM signals WHERE {where} "
-        f"ORDER BY timestamp DESC LIMIT {limit}"
+        f"ORDER BY timestamp DESC LIMIT ?"
     )
 
-    rows = db_read(query, params if params else None)
+    rows = db_read(query, params)
     results = []
     for r in rows:
         results.append({

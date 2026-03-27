@@ -4,7 +4,7 @@ import struct
 from typing import Optional
 from scapy.layers.dot11 import Dot11Elt
 
-logger = logging.getLogger("aegis6.parsers.ie")
+logger = logging.getLogger(__name__)
 
 
 def get_ssid(pkt) -> str:

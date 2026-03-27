@@ -13,7 +13,7 @@ from config import CONFIG
 from state import state
 from models import MissionProfile
 
-logger = logging.getLogger("aegis6.missions")
+logger = logging.getLogger(__name__)
 
 
 def _missions_dir() -> str:

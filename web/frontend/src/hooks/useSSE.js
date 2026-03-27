@@ -56,8 +56,14 @@ export function useSSE() {
         fetches.map(async ([url, setter]) => {
           try {
             const res = await fetch(url, { credentials: 'same-origin' })
-            if (res.ok) setter(await res.json())
-            else console.warn(`[useSSE] ${url} returned ${res.status}`)
+            if (res.ok) {
+              const json = await res.json()
+              // Paginated endpoints wrap arrays in {data: [...], pagination: {...}}
+              // SSE pushes raw arrays — normalize so stores always get arrays
+              setter(Array.isArray(json) ? json : (json.data ?? json))
+            } else {
+              console.warn(`[useSSE] ${url} returned ${res.status}`)
+            }
           } catch (err) {
             console.warn(`[useSSE] ${url} fetch failed: ${err.message}`)
           }

@@ -43,17 +43,9 @@ from analysis import (
 from countermeasures import execute_countermeasure
 from handlers.shared import airsnitch_throttled, enqueue_alert_nowait
 
-logger = logging.getLogger("aegis6.wifi")
+logger = logging.getLogger(__name__)
 
 
-def _enqueue_alert_nowait(alert: AlertRecord, anomaly_name: str = "UNKNOWN"):
-    """Backward-compat alias — delegates to shared.enqueue_alert_nowait."""
-    enqueue_alert_nowait(alert, anomaly_name)
-
-
-def _airsnitch_throttled(detector: str, mac: str, timestamp: float) -> bool:
-    """Alias to airsnitch_throttled for backward compatibility."""
-    return airsnitch_throttled(detector, mac, timestamp)
 
 
 # ── Data Frame Handler ───────────────────────────────────────────
@@ -219,7 +211,7 @@ def _run_airsnitch_data_detectors(bssid: str, src: str, dst: str, addr3: str, ke
                 anomaly_type="GTK_ABUSE", severity="HIGH",
                 details=gtk_result,
             )
-            _enqueue_alert_nowait(alert, "GTK_ABUSE")
+            enqueue_alert_nowait(alert, "GTK_ABUSE")
 
     # Broadcast Reflection Detection
     if to_ds and not from_ds:
@@ -234,7 +226,7 @@ def _run_airsnitch_data_detectors(bssid: str, src: str, dst: str, addr3: str, ke
                 anomaly_type="BROADCAST_REFLECTION", severity="HIGH",
                 details=bcast_result,
             )
-            _enqueue_alert_nowait(alert, "BROADCAST_REFLECTION")
+            enqueue_alert_nowait(alert, "BROADCAST_REFLECTION")
 
     # Port Stealing Detection
     if to_ds and not from_ds and src:
@@ -248,7 +240,7 @@ def _run_airsnitch_data_detectors(bssid: str, src: str, dst: str, addr3: str, ke
                 anomaly_type="PORT_STEALING", severity="HIGH",
                 details=port_result,
             )
-            _enqueue_alert_nowait(alert, "PORT_STEALING")
+            enqueue_alert_nowait(alert, "PORT_STEALING")
 
     # Gateway Bounce Detection
     if state.known_gateways:
@@ -272,7 +264,7 @@ def _run_airsnitch_data_detectors(bssid: str, src: str, dst: str, addr3: str, ke
                 anomaly_type="GATEWAY_BOUNCE", severity="MEDIUM",
                 details=bounce_result,
             )
-            _enqueue_alert_nowait(alert, "GATEWAY_BOUNCE")
+            enqueue_alert_nowait(alert, "GATEWAY_BOUNCE")
 
     # MAC Spoofing Detection
     if src and src != "ff:ff:ff:ff:ff:ff":
@@ -283,7 +275,7 @@ def _run_airsnitch_data_detectors(bssid: str, src: str, dst: str, addr3: str, ke
                 anomaly_type="MAC_SPOOFING", severity="HIGH",
                 details=spoof_result,
             )
-            _enqueue_alert_nowait(alert, "MAC_SPOOFING")
+            enqueue_alert_nowait(alert, "MAC_SPOOFING")
 
 
 def _run_mesh_data_detection(src: str, dst: str, addr3: str, bssid: str, to_ds: bool,
@@ -454,7 +446,7 @@ def handle_data_frame(pkt):
             anomaly_type=exfil_type, severity="HIGH",
             details=f"Traffic pattern: {exfil_type}, frame_size={frame_size}",
         )
-        _enqueue_alert_nowait(alert, exfil_type)
+        enqueue_alert_nowait(alert, exfil_type)
 
     # Track burst data for rules engine burst_exfil detection
     with state.lock:

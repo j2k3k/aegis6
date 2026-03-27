@@ -2,7 +2,7 @@ import struct
 import logging
 from scapy.layers.dot11 import Dot11Elt
 
-logger = logging.getLogger("aegis6.parsers.rsn")
+logger = logging.getLogger(__name__)
 
 
 # ── 802.11w MFP Detection ────────────────────────────────────────

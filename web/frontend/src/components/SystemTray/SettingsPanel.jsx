@@ -1,11 +1,42 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { apiFetch } from '../../hooks/useApi'
 
 export function SettingsPanel() {
   const [msg, setMsg] = useState('')
   const [reportTitle, setReportTitle] = useState('')
 
+  // Agent state
+  const [agent, setAgent] = useState({ enabled: false, available: false, provider: '', model: '', reason: '' })
+  const [agentLoading, setAgentLoading] = useState(true)
+  const [toggling, setToggling] = useState(false)
+
   const flash = (text) => { setMsg(text); setTimeout(() => setMsg(''), 3000) }
+
+  // Fetch agent status on mount
+  useEffect(() => {
+    apiFetch('/api/agent/status').then(d => {
+      if (d) setAgent(d)
+      setAgentLoading(false)
+    })
+  }, [])
+
+  const toggleAgent = async () => {
+    setToggling(true)
+    const data = await apiFetch('/api/agent/toggle', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: !agent.enabled }),
+    }, { retries: 1 })
+    if (data) {
+      setAgent(data)
+      flash(data.enabled
+        ? (data.available ? 'Aegis Analyst enabled' : `Analyst enabled but unavailable: ${data.reason || 'unknown'}`)
+        : 'Aegis Analyst disabled')
+    } else {
+      flash('Error toggling Analyst')
+    }
+    setToggling(false)
+  }
 
   const toggleCountermeasures = async () => {
     const data = await apiFetch('/api/countermeasures/toggle', { method: 'POST' }, { retries: 1 })
@@ -37,6 +68,40 @@ export function SettingsPanel() {
   return (
     <div className="p-3 text-xs space-y-3">
       {msg && <div className="px-2 py-1 rounded text-[10px]" style={{ background: 'var(--aegis-accent)', color: '#fff' }}>{msg}</div>}
+
+      {/* Aegis Analyst */}
+      <div>
+        <div className="text-[10px] font-bold uppercase mb-1" style={{ color: 'var(--aegis-muted)' }}>Aegis Analyst (AI)</div>
+        {agentLoading ? (
+          <div className="text-[10px]" style={{ color: 'var(--aegis-muted)' }}>Checking...</div>
+        ) : (
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2">
+              <button onClick={toggleAgent} disabled={toggling}
+                      className="px-3 py-1 rounded border text-[10px] font-medium"
+                      style={{
+                        background: 'var(--aegis-bg)',
+                        borderColor: agent.enabled ? 'var(--aegis-success)' : 'var(--aegis-border)',
+                        color: agent.enabled ? 'var(--aegis-success)' : 'var(--aegis-text)',
+                        opacity: toggling ? 0.5 : 1,
+                      }}>
+                {toggling ? '...' : agent.enabled ? 'Enabled' : 'Disabled'}
+              </button>
+              {agent.enabled && (
+                <span className="text-[10px]" style={{ color: agent.available ? 'var(--aegis-success)' : 'var(--aegis-warning)' }}>
+                  {agent.available ? '● Connected' : '● Unavailable'}
+                </span>
+              )}
+            </div>
+            <div className="text-[10px]" style={{ color: 'var(--aegis-muted)' }}>
+              {agent.provider || 'ollama'} / {agent.model || 'llama3.1:8b'}
+              {agent.enabled && !agent.available && agent.reason && (
+                <span style={{ color: 'var(--aegis-warning)' }}> — {agent.reason}</span>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* Countermeasures */}
       <div>

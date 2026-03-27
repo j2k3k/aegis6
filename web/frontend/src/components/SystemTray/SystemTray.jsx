@@ -28,7 +28,6 @@ const TABS = [
   { key: 'chains', label: 'Chains' },
   { key: 'probes', label: 'Probes' },
   { key: 'blecluster', label: 'BLE ID' },
-  { key: 'setup', label: 'Setup' },
   { key: 'debug', label: 'Debug' },
 ]
 
@@ -57,7 +56,6 @@ export function SystemTray() {
       case 'discovery': return <DiscoveryScan />
       case 'btrpa': return <BtrpaControls />
       case 'settings': return <SettingsPanel />
-      case 'setup': return <SetupRedirect />
       case 'xproto': return <CrossProtocolPanel />
       case 'chains': return <AttackChainPanel />
       case 'probes': return <ProbeIntelPanel />
@@ -186,11 +184,3 @@ export function SystemTray() {
   )
 }
 
-function SetupRedirect() {
-  return (
-    <div className="flex flex-col items-center justify-center gap-3 p-8" style={{ color: 'var(--aegis-muted)' }}>
-      <div className="text-sm">The setup wizard has moved to the main toolbar.</div>
-      <div className="text-xs">Click the <span style={{ color: 'var(--aegis-accent)', fontWeight: 600 }}>⊞</span> button in the command bar to launch the unified setup wizard.</div>
-    </div>
-  )
-}

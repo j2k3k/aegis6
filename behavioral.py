@@ -18,7 +18,7 @@ from typing import Dict, List, Optional, Tuple
 
 from config import CONFIG
 
-logger = logging.getLogger("aegis6.behavioral")
+logger = logging.getLogger(__name__)
 
 
 # ═══════════════════════════════════════════════════════════════════

@@ -9,7 +9,7 @@ All routes are organized into domain-specific modules:
 """
 import logging
 
-logger = logging.getLogger("aegis6.routes")
+logger = logging.getLogger(__name__)
 
 
 def register_routes(app):

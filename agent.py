@@ -1,19 +1,24 @@
 """
 Aegis-6 AI Agent ("Aegis Analyst")
-Optional LLM-powered RF security analyst.
+Local-first LLM-powered RF security analyst running on Ollama.
+
+Tool-augmented reasoning loop: the agent queries live state through typed
+tools (query_devices, suggest_whitelist, etc.) instead of getting context dumps.
 
 Follows btrpa pattern: completely optional, graceful degradation.
 Without this: rules engine handles all detection (app works identically).
-With this: adds chat interface + background anomaly review.
+With this: adds chat interface + background patrol review + whitelist suggestions.
 
 Config (aegis6.yaml):
     agent:
       enabled: true
-      provider: "openai"
-      api_key: "sk-..."
-      model: "gpt-4o-mini"
+      provider: "ollama"           # ollama (default), openai, or custom
+      model: "llama3.1:8b"         # any Ollama model
+      base_url: "http://localhost:11434/v1"  # auto-set for ollama
+      auto_review: true            # enable background patrol
+      review_interval: 120         # seconds between patrol cycles
 
-Requires: pip install openai  (only when enabled)
+Requires: pip install openai  (used as Ollama's OpenAI-compatible client)
 """
 
 import os
@@ -28,7 +33,7 @@ from dataclasses import dataclass, field
 from config import CONFIG
 from state import state
 
-logger = logging.getLogger("aegis6.agent")
+logger = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = """You are Aegis Analyst, an expert RF security analyst embedded in the
 Aegis-6 wireless threat detection platform. You have deep knowledge of:
@@ -42,12 +47,13 @@ Aegis-6 wireless threat detection platform. You have deep knowledge of:
 
 You are reviewing live sensor data from Aegis-6. When analyzing:
 - Be specific about WHY something is suspicious (cite signal levels, timing, behavior)
-- Explain RF concepts in accessible terms when the operator asks
 - Suggest concrete next steps (authorize, investigate, adjust thresholds)
 - Distinguish between confirmed threats and anomalies worth watching
 - Reference specific BSSIDs, SSIDs, and signal characteristics
+- When devices look safe, proactively suggest whitelisting to reduce noise
 
-You are a helpful analyst, not an alarmist. Not every anomaly is an attack."""
+You are a helpful analyst, not an alarmist. Not every anomaly is an attack.
+Help the operator separate signal from noise efficiently."""
 
 
 @dataclass
@@ -64,13 +70,14 @@ class AgentFinding:
     devices: List[str]
     details: str
     timestamp: float = 0.0
+    tools_used: List[str] = field(default_factory=list)
 
 
 class AegisAgent:
     """
-    LLM-powered analyst with two modes:
-    1. Interactive chat — operator asks questions about the RF environment
-    2. Background review — periodic anomaly scan, emits findings as alerts
+    Tool-augmented LLM analyst with two modes:
+    1. Interactive chat — operator asks, agent investigates with tools
+    2. Background patrol — hypothesis-driven sweeps for missed threats + noise reduction
     """
 
     def __init__(self):
@@ -78,30 +85,34 @@ class AegisAgent:
         self._findings: deque = deque(maxlen=100)
         self._lock = threading.Lock()
         self._client = None
+        self._model = ""
         self._init_client()
 
     def _init_client(self):
         cfg = CONFIG.get("agent", {})
-        provider = cfg.get("provider", "openai")
+        provider = cfg.get("provider", "ollama")
         api_key = cfg.get("api_key") or os.environ.get("AEGIS_AGENT_API_KEY", "")
         base_url = cfg.get("base_url", "")
-
-        if not api_key and provider not in ("ollama",):
-            logger.warning("Agent: No API key configured")
-            return
+        self._model = cfg.get("model", "llama3.1:8b")
 
         try:
             from openai import OpenAI
 
-            kwargs = {"api_key": api_key}
-            if base_url:
-                kwargs["base_url"] = base_url
-            elif provider == "ollama":
-                kwargs["base_url"] = "http://localhost:11434/v1"
+            kwargs = {}
+
+            if provider == "ollama":
+                kwargs["base_url"] = base_url or "http://localhost:11434/v1"
                 kwargs["api_key"] = "ollama"
+            else:
+                if not api_key:
+                    logger.warning("Agent: No API key configured")
+                    return
+                kwargs["api_key"] = api_key
+                if base_url:
+                    kwargs["base_url"] = base_url
 
             self._client = OpenAI(**kwargs)
-            logger.info(f"Agent: {provider} client ready (model: {cfg.get('model')})")
+            logger.info(f"Agent: {provider} client ready (model: {self._model})")
 
         except ImportError:
             logger.warning("Agent: 'openai' package not installed. pip install openai")
@@ -112,168 +123,199 @@ class AegisAgent:
     def available(self) -> bool:
         return self._client is not None
 
-    def _build_context(self) -> str:
-        """Assemble current environment snapshot for LLM context."""
-        cfg = CONFIG.get("agent", {})
-        parts = []
-
-        # Active mission
-        if state.active_mission:
-            m = state.active_mission
-            parts.append(f"ACTIVE MISSION: {m.name}"
-                         + (f" — {m.description}" if m.description else ""))
-
-        # Live devices
-        if cfg.get("include_devices", True):
-            with state.lock:
-                devices = []
-                count = 0
-                for bssid, dev in state.device_history.items():
-                    if bssid.startswith("deauth_") or count >= cfg.get("max_context_devices", 50):
-                        continue
-                    count += 1
-                    ssid = ""
-                    if hasattr(dev, 'last_ssid') and dev.last_ssid:
-                        ssid = dev.last_ssid
-                    elif dev.ssids_probed:
-                        ssid = next(iter(dev.ssids_probed), '')
-                    sig = list(dev.signal_history)[-1] if dev.signal_history else -100
-                    auth = "✓" if bssid in state.authorized_devices else "✗"
-                    devices.append(
-                        f"  {bssid} | SSID:{ssid or '(hidden)'} | "
-                        f"Vendor:{dev.vendor} | Sig:{sig}dBm | "
-                        f"Sec:{dev.security} | HE:{dev.he_capable} | "
-                        f"MFP:{dev.mfp_capable} | Auth:{auth}"
-                    )
-            if devices:
-                parts.append(f"LIVE DEVICES ({len(devices)}):\n" + "\n".join(devices))
-
-        # Recent alerts
-        if cfg.get("include_alerts", True):
-            from database import db_read
-            rows = db_read(
-                "SELECT timestamp, bssid, anomaly_type, severity, details "
-                "FROM alerts ORDER BY timestamp DESC LIMIT ?",
-                [cfg.get("max_context_alerts", 30)]
-            )
-            if rows:
-                alerts = [f"  [{r[3]}] {r[2]} on {r[1]}: {r[4]}" for r in rows]
-                parts.append(f"RECENT ALERTS ({len(rows)}):\n" + "\n".join(alerts))
-
-        # Active rules with recent hits
-        if cfg.get("include_rules", True) and state.rules_engine:
-            triggered = [
-                f"  {rid}: {r.name} ({r.category.value})"
-                for rid, r in state.rules_engine.rules.items()
-                if r.enabled and r._last_fired
-            ]
-            if triggered:
-                parts.append("ACTIVE RULES WITH HITS:\n" + "\n".join(triggered))
-
-        return "\n\n".join(parts)
-
     def chat(self, user_message: str) -> str:
-        """Interactive chat with environment context."""
+        """Interactive chat — agent investigates with tools and responds."""
         if not self.available:
-            return "Agent not available. Check API key and provider config."
+            return "Agent not available. Is Ollama running? (ollama serve)"
+
+        try:
+            from agent_loop import run_agent_loop
+        except ImportError as e:
+            logger.error(f"Agent loop import failed: {e}")
+            return f"Agent error: {e}"
 
         cfg = CONFIG.get("agent", {})
         system = cfg.get("system_prompt") or SYSTEM_PROMPT
-        context = self._build_context()
 
-        messages = [
-            {"role": "system", "content": f"{system}\n\n--- CURRENT ENVIRONMENT ---\n{context}"},
-        ]
+        # Build chat history for context
         with self._lock:
-            for msg in self._chat_history:
-                messages.append({"role": msg.role, "content": msg.content})
-        messages.append({"role": "user", "content": user_message})
+            history = [
+                {"role": m.role, "content": m.content}
+                for m in self._chat_history
+            ]
 
         try:
-            resp = self._client.chat.completions.create(
-                model=cfg.get("model", "gpt-4o-mini"),
-                messages=messages,
-                temperature=cfg.get("temperature", 0.3),
-                max_tokens=cfg.get("max_tokens", 1024),
+            answer, tool_log = run_agent_loop(
+                client=self._client,
+                model=self._model,
+                system_prompt=system,
+                user_message=user_message,
+                chat_history=history,
+                mode="chat",
             )
-            reply = resp.choices[0].message.content
 
             with self._lock:
                 self._chat_history.append(ChatMessage("user", user_message, time.time()))
-                self._chat_history.append(ChatMessage("assistant", reply, time.time()))
+                self._chat_history.append(ChatMessage("assistant", answer, time.time()))
 
-            return reply
+            if tool_log:
+                tools_str = ", ".join(t["tool"] for t in tool_log)
+                logger.debug(f"Agent chat used tools: {tools_str}")
+
+            return answer
 
         except Exception as e:
             logger.error(f"Agent chat error: {e}")
             return f"Agent error: {e}"
 
     def background_review(self) -> List[AgentFinding]:
-        """Periodic analysis — returns findings that may warrant alerts."""
+        """
+        Patrol mode — run targeted hypothesis checks.
+        Returns findings that may warrant alerts or operator attention.
+        """
         if not self.available:
             return []
 
-        cfg = CONFIG.get("agent", {})
-        context = self._build_context()
-        if not context.strip():
+        try:
+            from agent_loop import run_patrol_hypothesis, PATROL_HYPOTHESES, HUNT_HYPOTHESIS
+        except ImportError as e:
+            logger.error(f"Agent loop import failed: {e}")
             return []
 
-        prompt = (
-            "Review the current environment data. Identify anomalous devices or "
-            "patterns the rule-based system might miss. Focus on:\n"
-            "- Unusual behavior patterns or device attribute combinations\n"
-            "- Suspicious timing correlations\n"
-            "- Devices warranting operator attention\n\n"
-            "Respond ONLY with a JSON array. Each finding:\n"
-            '{"summary": "...", "severity": "LOW|MEDIUM|HIGH|CRITICAL", '
-            '"devices": ["bssid1"], "details": "..."}\n\n'
-            "If nothing notable, respond with: []"
-        )
+        cfg = CONFIG.get("agent", {})
+        system = cfg.get("system_prompt") or SYSTEM_PROMPT
+        findings = []
 
-        try:
-            resp = self._client.chat.completions.create(
-                model=cfg.get("model", "gpt-4o-mini"),
-                messages=[
-                    {"role": "system", "content": f"{SYSTEM_PROMPT}\n\n{context}"},
-                    {"role": "user", "content": prompt},
-                ],
-                temperature=0.2,
-                max_tokens=cfg.get("max_tokens", 1024),
-            )
+        # Build hypothesis list — include hunt analysis when hunt is active
+        hypotheses = list(PATROL_HYPOTHESES)
+        hm = getattr(state, 'hunt_mode', None)
+        if hm and hm.active:
+            hypotheses.insert(0, HUNT_HYPOTHESIS)  # prioritize hunt target
 
-            text = resp.choices[0].message.content.strip()
-            if text.startswith("```"):
-                text = text.split("\n", 1)[-1].rsplit("```", 1)[0]
-
-            findings_raw = json.loads(text)
-            findings = []
-            for f in findings_raw:
-                finding = AgentFinding(
-                    summary=f.get("summary", ""),
-                    severity=f.get("severity", cfg.get("agent_alert_severity", "MEDIUM")),
-                    devices=f.get("devices", []),
-                    details=f.get("details", ""),
-                    timestamp=time.time(),
+        for hypothesis in hypotheses:
+            try:
+                answer, tool_log = run_patrol_hypothesis(
+                    client=self._client,
+                    model=self._model,
+                    system_prompt=system,
+                    hypothesis=hypothesis,
                 )
+
+                # Skip "nothing notable" responses
+                if not answer or "nothing notable" in answer.lower():
+                    continue
+
+                finding = AgentFinding(
+                    summary=f"[{hypothesis['id']}] {answer[:200]}",
+                    severity="LOW",  # patrol findings start low
+                    devices=[],
+                    details=answer,
+                    timestamp=time.time(),
+                    tools_used=[t["tool"] for t in tool_log],
+                )
+
+                # Elevate severity based on content
+                answer_lower = answer.lower()
+                if any(w in answer_lower for w in ("critical", "evil twin", "pineapple", "attack")):
+                    finding.severity = "HIGH"
+                elif any(w in answer_lower for w in ("suspicious", "anomal", "elevated", "unusual")):
+                    finding.severity = "MEDIUM"
+
                 findings.append(finding)
                 with self._lock:
                     self._findings.append(finding)
 
-            return findings
+                # Track as situation for cross-cycle correlation
+                tracker = state.situation_tracker
+                if tracker:
+                    existing = tracker.find_matching(hypothesis['id'], finding.devices)
+                    if existing:
+                        tracker.update(
+                            existing.id, answer[:500],
+                            tools_used=finding.tools_used,
+                            new_severity=finding.severity,
+                            additional_devices=finding.devices,
+                        )
+                    else:
+                        tracker.create(
+                            hypothesis_id=hypothesis['id'],
+                            summary=finding.summary[:200],
+                            severity=finding.severity,
+                            devices=finding.devices,
+                            observation_text=answer[:500],
+                            tools_used=finding.tools_used,
+                        )
 
-        except json.JSONDecodeError:
-            logger.debug("Agent review: nothing notable")
-            return []
+                logger.info(f"Patrol [{hypothesis['id']}]: {finding.severity} finding")
+
+            except Exception as e:
+                logger.debug(f"Patrol hypothesis {hypothesis['id']} error: {e}")
+                continue
+
+        # Auto-resolve stale situations not seen recently
+        tracker = state.situation_tracker
+        if tracker:
+            tracker.auto_resolve_stale(max_age_minutes=60)
+
+        return findings
+
+    def hunt_brief(self) -> str:
+        """
+        On-demand hunt advisor — run agent analysis focused on the active hunt target.
+        Returns tactical intel: target assessment, movement guidance, threat indicators.
+        """
+        if not self.available:
+            return "Agent not available."
+
+        hm = getattr(state, 'hunt_mode', None)
+        if not hm or not hm.active:
+            return "No active hunt."
+
+        try:
+            from agent_loop import run_agent_loop, HUNT_HYPOTHESIS
+        except ImportError as e:
+            return f"Agent error: {e}"
+
+        cfg = CONFIG.get("agent", {})
+        system = cfg.get("system_prompt") or SYSTEM_PROMPT
+
+        # Build a focused hunt context prompt
+        telem = hm.get_telemetry_dict()
+        target = telem.get("target", {})
+        hunt_system = (
+            f"{system}\n\n"
+            f"HUNT MODE ACTIVE — You are advising an operator physically tracking a device.\n"
+            f"Target: {target.get('mac', 'unknown')} | "
+            f"SSID: {target.get('ssid', 'unknown')} | "
+            f"Vendor: {target.get('vendor', 'unknown')}\n"
+            f"Current zone: {telem.get('zone', 'unknown')} | "
+            f"Trend: {telem.get('trend', 'unknown')} | "
+            f"Filtered RSSI: {telem.get('filtered_rssi', -100):.1f} dBm\n"
+            f"Be tactical, concise, and actionable. The operator is moving."
+        )
+
+        try:
+            answer, tool_log = run_agent_loop(
+                client=self._client,
+                model=self._model,
+                system_prompt=hunt_system,
+                user_message=HUNT_HYPOTHESIS["prompt"],
+                mode="hunt",
+            )
+            return answer
         except Exception as e:
-            logger.error(f"Agent review error: {e}")
-            return []
+            logger.error(f"Hunt brief error: {e}")
+            return f"Hunt brief error: {e}"
 
     def get_findings(self, limit: int = 20) -> List[dict]:
         with self._lock:
             return [
-                {"summary": f.summary, "severity": f.severity,
-                 "devices": f.devices, "details": f.details,
-                 "timestamp": f.timestamp}
+                {
+                    "summary": f.summary, "severity": f.severity,
+                    "devices": f.devices, "details": f.details,
+                    "timestamp": f.timestamp,
+                    "tools_used": f.tools_used,
+                }
                 for f in list(self._findings)[-limit:]
             ]
 
@@ -290,7 +332,7 @@ class AegisAgent:
 
 
 def agent_reviewer():
-    """Background thread — periodic anomaly review via LLM."""
+    """Background thread — periodic patrol via tool-augmented LLM."""
     cfg = CONFIG.get("agent", {})
     if not cfg.get("enabled") or not cfg.get("auto_review"):
         return
@@ -299,8 +341,8 @@ def agent_reviewer():
     if not agent or not agent.available:
         return
 
-    logger.info("Agent background reviewer started")
-    interval = cfg.get("review_interval", 60)
+    logger.info("Agent patrol started")
+    interval = cfg.get("review_interval", 120)
 
     while not state.shutdown.is_set():
         state.shutdown.wait(interval)
@@ -309,17 +351,17 @@ def agent_reviewer():
 
         try:
             findings = agent.background_review()
-            if findings and cfg.get("alert_on_findings"):
+            if findings and cfg.get("alert_on_findings", True):
                 for f in findings:
-                    for bssid in (f.devices or [""]):
+                    for bssid in (f.devices or ["N/A"]):
                         state.emit_alert(
                             anomaly_type="AGENT_FINDING",
-                            bssid=bssid or "N/A",
+                            bssid=bssid,
                             severity=f.severity,
-                            details=f"[AI] {f.summary}: {f.details}",
+                            details=f"[AI Patrol] {f.summary}: {f.details[:500]}",
                         )
-                logger.info(f"Agent review: {len(findings)} findings")
+                logger.info(f"Agent patrol: {len(findings)} findings")
         except Exception as e:
-            logger.error(f"Agent reviewer error: {e}")
+            logger.error(f"Agent patrol error: {e}")
 
-    logger.info("Agent background reviewer stopped")
+    logger.info("Agent patrol stopped")

@@ -18,7 +18,7 @@ from config import CONFIG
 from state import state
 from models import BaselineDevice
 
-logger = logging.getLogger("aegis6.baseline")
+logger = logging.getLogger(__name__)
 
 
 def _baselines_dir() -> str:

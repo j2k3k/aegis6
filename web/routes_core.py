@@ -13,7 +13,7 @@ from oui import get_vendor
 from analysis import serialize_device, normalize_oui_prefix
 from risk_scoring import score_all_devices, get_top_risks
 
-logger = logging.getLogger("aegis6.routes.core")
+logger = logging.getLogger(__name__)
 
 
 def _parse_pagination(default_limit=100):

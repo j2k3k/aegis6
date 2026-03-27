@@ -24,7 +24,7 @@ from datetime import datetime
 
 from models import MACFingerprint
 
-logger = logging.getLogger("aegis6.identity")
+logger = logging.getLogger(__name__)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -53,6 +53,7 @@ class DeviceIdentity:
     risk_score: int = 0
     tags: Set[str] = field(default_factory=set)
     notes: str = ""
+    beacon_interval_stats: Optional[dict] = None  # {mean_ms, std_ms, cv, n_samples}
 
     # Internal: last observation timestamp per MAC for cadence calc
     _last_obs_time: float = field(default=0.0, repr=False)
@@ -75,8 +76,8 @@ _AXIS_CONFIDENCE = {
     "wps_uuid": 0.7,  # hardware-bound, strongest de-randomization signal
 }
 
-# Fingerprint similarity threshold for merge
-_FP_SIMILARITY_THRESHOLD = 0.75
+# Fingerprint similarity threshold for merge (overridden by CONFIG)
+_FP_SIMILARITY_THRESHOLD = 0.75  # default; see identity_fp_similarity_threshold
 
 # Clock skew match tolerance (ppm)
 _CLOCK_SKEW_TOLERANCE = 0.5
@@ -467,6 +468,16 @@ class IdentityEngine:
         if wps_uuid and identity.wps_uuid is None:
             identity.wps_uuid = wps_uuid
             self._uuid_to_id[wps_uuid] = identity.identity_id
+
+        # Update beacon interval stats every 50 observations
+        if identity.observation_count % 50 == 0:
+            try:
+                from detection.anomaly import compute_beacon_interval_stats
+                stats = compute_beacon_interval_stats(mac)
+                if stats:
+                    identity.beacon_interval_stats = stats
+            except Exception:
+                pass
 
     def _get_stored_fingerprint(self, identity_id: str) -> Optional[MACFingerprint]:
         """Try to retrieve a stored fingerprint for comparison. Must hold _lock."""

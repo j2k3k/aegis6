@@ -16,7 +16,7 @@ from typing import Dict, List, Optional
 from config import CONFIG, save_config
 from state import state
 
-logger = logging.getLogger("aegis6.hardware")
+logger = logging.getLogger(__name__)
 
 IS_WINDOWS = os.name == "nt"
 

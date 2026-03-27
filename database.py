@@ -12,7 +12,7 @@ from queue import Empty
 from config import CONFIG
 from state import state
 
-logger = logging.getLogger("aegis6.db")
+logger = logging.getLogger(__name__)
 
 # ── Read connection pool (one per thread) ─────────────────────────
 _read_local = threading.local()
@@ -158,6 +158,19 @@ def _create_engine_tables(con):
             score       INTEGER,
             indicators  VARCHAR,
             details     VARCHAR
+        );
+        CREATE TABLE IF NOT EXISTS situations (
+            id              VARCHAR PRIMARY KEY,
+            hypothesis_id   VARCHAR,
+            summary         VARCHAR,
+            severity        VARCHAR,
+            devices         VARCHAR,
+            observations    VARCHAR,
+            created_at      DOUBLE,
+            updated_at      DOUBLE,
+            escalated       BOOLEAN DEFAULT false,
+            resolved        BOOLEAN DEFAULT false,
+            resolve_reason  VARCHAR DEFAULT ''
         );
     """)
 
@@ -687,6 +700,29 @@ def _do_cleanup(con, data=None):
         logger.error(f"Cleanup failed: {e}")
 
 
+def _handle_situation_upsert(con, data):
+    """Insert or update a situation record."""
+    con.execute(
+        """INSERT INTO situations
+           (id, hypothesis_id, summary, severity, devices, observations,
+            created_at, updated_at, escalated, resolved, resolve_reason)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (id) DO UPDATE SET
+               summary = EXCLUDED.summary,
+               severity = EXCLUDED.severity,
+               devices = EXCLUDED.devices,
+               observations = EXCLUDED.observations,
+               updated_at = EXCLUDED.updated_at,
+               escalated = EXCLUDED.escalated,
+               resolved = EXCLUDED.resolved,
+               resolve_reason = EXCLUDED.resolve_reason""",
+        [data["id"], data["hypothesis_id"], data["summary"],
+         data["severity"], data["devices"], data["observations"],
+         data["created_at"], data["updated_at"],
+         data["escalated"], data["resolved"], data["resolve_reason"]]
+    )
+
+
 # ── Action handler dispatch dictionary ────────────────────────────────
 ACTION_HANDLERS = {
     "authorize": _do_authorize,
@@ -707,6 +743,7 @@ ACTION_HANDLERS = {
     "identity_save": _handle_identity_save,
     "identity_delete": _handle_identity_delete,
     "retention_prune": _handle_retention_prune,
+    "situation_upsert": _handle_situation_upsert,
 }
 
 
@@ -774,8 +811,8 @@ def _prune_external(now):
         prune()
     except ImportError:
         pass
-    except Exception as e:
-        logger.warning(f"clock_skew.prune() failed: {e}")
+    except (RuntimeError, ValueError, OSError, KeyError, TypeError) as e:
+        logger.error(f"clock_skew.prune() failed: {e}")
 
     return pruned
 

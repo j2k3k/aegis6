@@ -2,12 +2,12 @@ import time
 import logging
 import numpy as np
 from collections import defaultdict, deque
-from typing import Optional, List, Dict, Set, Tuple
+from typing import Any, Optional, List, Dict, Set, Tuple
 from scapy.layers.dot11 import Dot11Elt
 from config import CONFIG
 from state import state
 
-logger = logging.getLogger("aegis6.detection.mesh")
+logger = logging.getLogger(__name__)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -839,10 +839,11 @@ def build_mesh_clusters(timestamp: float) -> Dict[str, dict]:
     return clusters
 
 
-def eval_external_mesh(bssid: str, timestamp: float) -> Optional[str]:
+def _eval_cluster_by_classification(bssid: str, classification: str,
+                                     label: str) -> Optional[str]:
     """
-    Check if bssid belongs to an external mesh cluster.
-    Called by _eval_external_mesh rule evaluator.
+    Check if bssid belongs to a mesh cluster with the given classification.
+    Shared by external and suspicious mesh rule evaluators.
 
     Returns alert detail string or None.
     """
@@ -850,7 +851,7 @@ def eval_external_mesh(bssid: str, timestamp: float) -> Optional[str]:
         clusters = getattr(state, 'mesh_clusters', {})
 
     for cid, cluster in clusters.items():
-        if cluster["classification"] != "external":
+        if cluster["classification"] != classification:
             continue
         if bssid not in cluster["bssids"]:
             continue
@@ -873,10 +874,74 @@ def eval_external_mesh(bssid: str, timestamp: float) -> Optional[str]:
             hash_note = " [identical beacon fingerprints]"
 
         return (
-            f"External mesh: SSID='{cluster['ssid']}' "
+            f"{label}: SSID='{cluster['ssid']}' "
             f"({', '.join(mesh_type)}, {vendor_str}) — "
             f"{cluster['node_count']} nodes{hash_note}. "
             f"BSSIDs: {bssid_list}{extra}"
         )
 
     return None
+
+
+def eval_external_mesh(bssid: str, timestamp: float) -> Optional[str]:
+    """Check if bssid belongs to an external (neighbor) mesh cluster."""
+    return _eval_cluster_by_classification(bssid, "external", "External mesh")
+
+
+def eval_suspicious_mesh(bssid: str, timestamp: float) -> Optional[str]:
+    """Check if bssid belongs to a suspicious mesh cluster (same SSID as authorized)."""
+    return _eval_cluster_by_classification(bssid, "suspicious", "Suspicious mesh")
+
+
+def check_rssi_spatial_consistency(cluster_id: str) -> Optional[Dict[str, Any]]:
+    """
+    Check RSSI spatial consistency within a mesh cluster.
+
+    Co-located mesh nodes (real neighbor mesh) should have similar RSSI from
+    our monitoring position. Large RSSI variance suggests non-co-located nodes
+    (potential rogue deployment with one node placed closer to the target).
+
+    Returns dict with {mean_rssi, std_rssi, min_rssi, max_rssi, spread,
+    co_located: bool} or None if insufficient data.
+    """
+    with state.lock:
+        cluster = state.mesh_clusters.get(cluster_id)
+        if not cluster:
+            return None
+        bssids = list(cluster.get("bssids", set()))
+
+    if len(bssids) < 2:
+        return None
+
+    # Collect median RSSI per node from ap_rssi_baseline
+    node_rssi = {}
+    with state.lock:
+        for bssid in bssids:
+            baseline = state.ap_rssi_baseline.get(bssid)
+            if baseline and len(baseline) >= 5:
+                vals = sorted(baseline)
+                mid = len(vals) // 2
+                node_rssi[bssid] = vals[mid]  # median
+
+    if len(node_rssi) < 2:
+        return None
+
+    values = list(node_rssi.values())
+    import numpy as np
+    mean_rssi = float(np.mean(values))
+    std_rssi = float(np.std(values))
+    spread = max(values) - min(values)
+
+    # Co-located threshold: real mesh nodes typically within 10dB of each other
+    co_located = spread <= 10
+
+    return {
+        "cluster_id": cluster_id,
+        "node_rssi": node_rssi,
+        "mean_rssi": round(mean_rssi, 1),
+        "std_rssi": round(std_rssi, 1),
+        "min_rssi": min(values),
+        "max_rssi": max(values),
+        "spread": spread,
+        "co_located": co_located,
+    }

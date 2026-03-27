@@ -15,7 +15,7 @@ from typing import Dict, List, Tuple, Optional
 
 from config import CONFIG
 
-logger = logging.getLogger("aegis6.channel_scheduler")
+logger = logging.getLogger(__name__)
 
 
 # ═══════════════════════════════════════════════════════════════════

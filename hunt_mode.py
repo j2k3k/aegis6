@@ -30,7 +30,7 @@ from typing import Optional, Dict, List, Tuple
 from config import CONFIG
 from web.validators import validate_interface, validate_channel
 
-logger = logging.getLogger("aegis6.hunt")
+logger = logging.getLogger(__name__)
 
 
 # ═══════════════════════════════════════════════════════════════════

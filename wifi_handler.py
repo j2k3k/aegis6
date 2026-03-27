@@ -25,7 +25,7 @@ from analysis import (
 )
 from web.validators import validate_interface, validate_channel
 
-logger = logging.getLogger("aegis6.wifi")
+logger = logging.getLogger(__name__)
 
 
 # ═══════════════════════════════════════════════════════════════════

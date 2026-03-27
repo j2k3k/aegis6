@@ -21,7 +21,7 @@ from typing import Optional
 from config import CONFIG
 from state import state
 
-logger = logging.getLogger("aegis6.alert_escalation")
+logger = logging.getLogger(__name__)
 
 DEFAULT_ESCALATION_THRESHOLD = 5    # alerts from same BSSID to trigger
 DEFAULT_ESCALATION_WINDOW = 60      # seconds

@@ -12,7 +12,7 @@ from state import state
 from web.validators import _valid_mac, _clamp_int, _valid_iface, _is_valid_channel
 from web.middleware import require_engine, require_bridge, get_json_body
 
-logger = logging.getLogger("aegis6.routes.engines")
+logger = logging.getLogger(__name__)
 
 
 # ── Autoencoder ────────────────────────────────────────────────────────────
@@ -112,7 +112,7 @@ def api_deauth_top_sources():
     from analysis import get_deauth_statistics
     sources = []
     with state.lock:
-        all_srcs = list(state.deauth_source_tracker.keys())
+        all_srcs = list(getattr(state, 'deauth_source_tracker', {}).keys())
     for src in all_srcs:
         stats = get_deauth_statistics(src)
         if stats["total"] > 0:
@@ -462,6 +462,46 @@ def api_engines_status():
     return jsonify(engines)
 
 
+# ── Mesh Clusters ──────────────────────────────────────────────────────────
+
+
+def api_mesh_clusters():
+    """Return all detected mesh clusters with classification and RSSI spatial data."""
+    from detection.mesh import check_rssi_spatial_consistency
+
+    with state.lock:
+        clusters = getattr(state, 'mesh_clusters', {})
+        cluster_ids = list(clusters.keys())
+        result = []
+        for cid, cluster in clusters.items():
+            result.append({
+                "cluster_id": cid,
+                "ssid": cluster.get("ssid", ""),
+                "oui": cluster.get("oui", ""),
+                "vendor": cluster.get("vendor"),
+                "node_count": cluster.get("node_count", 0),
+                "bssids": list(cluster.get("bssids", set())),
+                "classification": cluster.get("classification", "unknown"),
+                "is_802_11s": cluster.get("is_802_11s", False),
+                "is_easymesh": cluster.get("is_easymesh", False),
+                "unique_hashes": cluster.get("unique_hashes", 0),
+                "last_updated": cluster.get("last_updated", 0),
+            })
+
+    # Enrich with RSSI spatial consistency (outside state.lock)
+    for entry in result:
+        rssi_data = check_rssi_spatial_consistency(entry["cluster_id"])
+        if rssi_data:
+            entry["rssi_spatial"] = {
+                "mean_rssi": rssi_data["mean_rssi"],
+                "std_rssi": rssi_data["std_rssi"],
+                "spread": rssi_data["spread"],
+                "co_located": rssi_data["co_located"],
+            }
+
+    return jsonify(result)
+
+
 # ── Route Registration ──────────────────────────────────────────────────────
 
 
@@ -516,3 +556,4 @@ def register_engine_routes(app):
     app.add_url_rule('/api/alerts/identity/<identity_id>', 'api_alerts_for_identity', api_alerts_for_identity)
     app.add_url_rule('/api/alerts/lifecycle/stats', 'api_lifecycle_stats', api_lifecycle_stats)
     app.add_url_rule('/api/engines/status', 'api_engines_status', api_engines_status)
+    app.add_url_rule('/api/mesh_clusters', 'api_mesh_clusters', api_mesh_clusters)

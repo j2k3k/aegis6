@@ -3,13 +3,12 @@ Aegis-6 Configuration — loads from aegis6.yaml if present, else defaults.
 """
 
 import os
-import re
 import logging
 from copy import deepcopy
 
-_MAC_RE = re.compile(r'^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$')
+from web.validators import _MAC_RE
 
-logger = logging.getLogger("aegis6.config")
+logger = logging.getLogger(__name__)
 
 DEFAULTS = {
     # WiFi - primary
@@ -225,6 +224,28 @@ DEFAULTS = {
     "quarantine_window": 300,
     "quarantine_duration": 600,
 
+    # ── AirSnitch detection ────────────────────────────────────
+    "airsnitch_seq_anomaly_window_sec": 120,
+    "airsnitch_rssi_jump_threshold_dbm": 15,
+    "airsnitch_broadcast_rate_multiplier": 3,
+    "airsnitch_rssi_mismatch_threshold_dbm": 15,
+    "mac_spoof_sn_threshold": 5,
+    "mac_spoof_rssi_threshold": 5,
+    "mac_spoof_min_indicators": 2,
+    "port_steal_burst_threshold": 100,
+
+    # ── Cross-protocol correlation ──────────────────────────
+    "cross_proto_link_threshold": 0.55,
+    "cross_proto_rssi_corr_threshold": 0.4,
+    "cross_proto_cooccurrence_window_sec": 10.0,
+    "cross_proto_prune_inactive_sec": 300,
+    "cross_proto_missing_ble_grace_period_sec": 120,
+
+    # ── Identity engine ─────────────────────────────────────
+    "identity_fp_similarity_threshold": 0.75,
+    "identity_fp_scan_cap": 200,
+    "identity_cadence_max_interval_ms": 60000,
+
     # ── Cross-detection correlation ───────────────────────────
     "cross_detection_window": 60,
     "cross_detection_min_types": 3,
@@ -279,8 +300,22 @@ DEFAULTS = {
     # ── Auth ──────────────────────────────────────────────────
     "auth_provider": "",
 
-    # ── AI Agent (nested dict — empty means disabled) ─────────
-    "agent": {},
+    # ── AI Agent (local-first via Ollama) ─────────────────────
+    "agent": {
+        "enabled": False,
+        "provider": "ollama",
+        "model": "llama3.1:8b",
+        "base_url": "http://localhost:11434/v1",
+        "api_key": "",                 # required for non-ollama providers
+        "system_prompt": "",           # override default SYSTEM_PROMPT (empty = use default)
+        "temperature": 0.1,           # low for deterministic tool-calling in demos
+        "max_tokens": 1024,           # concise threat assessments, not essays
+        "max_iterations": 5,          # 1-2 tool calls typical; cap runaway chains
+        "native_tool_calling": True,
+        "auto_review": False,
+        "review_interval": 300,       # 5 min — avoids surprise runs mid-presentation
+        "alert_on_findings": True,
+    },
 
     # ── Antenna profile ───────────────────────────────────────
     "antenna_profile": "omnidirectional",
@@ -472,3 +507,20 @@ def save_config(cfg: dict) -> bool:
 
 
 CONFIG = load_config()
+
+
+def config_update(key: str, value, persist: bool = False) -> None:
+    """
+    Designated mutation path for CONFIG. Logs all changes for auditability.
+    Use this instead of direct CONFIG[key] = value assignments.
+
+    Args:
+        key: Top-level config key to update.
+        value: New value.
+        persist: If True, also save to aegis6.yaml.
+    """
+    old = CONFIG.get(key, "<unset>")
+    CONFIG[key] = value
+    logger.info(f"Config updated: {key}={value!r} (was {old!r})")
+    if persist:
+        save_config(CONFIG)

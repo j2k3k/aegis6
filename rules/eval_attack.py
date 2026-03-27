@@ -10,7 +10,7 @@ from state import state
 from config import CONFIG
 from models import DeviceState
 
-logger = logging.getLogger("aegis6.rules")
+logger = logging.getLogger(__name__)
 
 
 def _eval_deauth_flood(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:

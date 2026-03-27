@@ -16,7 +16,7 @@ import logging
 from flask import jsonify, request
 from state import state
 
-logger = logging.getLogger("aegis6.middleware")
+logger = logging.getLogger(__name__)
 
 
 # ── Decorators ─────────────────────────────────────────────────────────────

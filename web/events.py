@@ -18,7 +18,7 @@ from oui import get_vendor
 from analysis import estimate_distance_ft, normalize_oui_prefix, serialize_device
 from risk_scoring import get_top_risks
 
-logger = logging.getLogger("aegis6.events")
+logger = logging.getLogger(__name__)
 
 # ── Per-client SSE queues ─────────────────────────────────────────
 _clients: list = []       # List of Queue objects, one per connected client
@@ -56,6 +56,8 @@ INTERVALS = {
     "adversarial": 15.0,
     "rsn_changes": 10.0,
     "deauth_baselines": 30.0,
+    "btrpa_live": 3.0,
+    "rpa_resolutions": 10.0,
 }
 
 
@@ -188,6 +190,8 @@ def _emit_all_events(now: float, last: dict):
         ("adversarial", _emit_adversarial),
         ("rsn_changes", _emit_rsn_changes),
         ("deauth_baselines", _emit_deauth_baselines),
+        ("btrpa_live", _emit_btrpa_live),
+        ("rpa_resolutions", _emit_rpa_resolutions),
     ]
 
     for event_type, emitter_func in emitters:
@@ -295,6 +299,8 @@ def _emit_ble():
                     "identity_address": d.identity_address or None,
                     "last_seen": getattr(d, 'last_seen', 0),
                     "age_sec": round(now - getattr(d, 'last_seen', now), 1),
+                    "btrpa_managed": getattr(d, 'btrpa_managed', False),
+                    "rpa_resolve_count": getattr(d, 'rpa_resolve_count', 0),
                 })
         _broadcast("ble_devices", devs)
     except Exception as e:
@@ -584,13 +590,26 @@ def _emit_probe_intel():
 
 
 def _emit_ble_clusters():
-    """Push BLE identity clustering data."""
+    """Push BLE identity clustering data, enriched with btrpa resolutions."""
     try:
         engine = getattr(state, 'ble_cluster_engine', None)
         if not engine:
             return
         clusters = engine.get_clusters()
         stats = engine.get_statistics()
+
+        # Enrich clusters with btrpa resolution data
+        with state.lock:
+            for cluster in clusters[:30]:
+                members = cluster.get("members", [])
+                for member in members:
+                    mac = member.get("mac", "")
+                    ble_dev = state.ble_devices.get(mac)
+                    if ble_dev:
+                        member["resolved_identity"] = ble_dev.resolved_identity or None
+                        member["distance_m"] = getattr(ble_dev, 'distance_m', 0.0)
+                        member["btrpa_managed"] = getattr(ble_dev, 'btrpa_managed', False)
+
         _broadcast("ble_clusters", {"clusters": clusters[:30], "stats": stats})
     except Exception as e:
         logger.debug(f"BLE clusters emit error: {e}")
@@ -648,3 +667,35 @@ def _emit_deauth_baselines():
         _broadcast("deauth_baselines", engine.get_statistics())
     except Exception as e:
         logger.debug(f"Deauth baselines emit error: {e}")
+
+
+def _emit_btrpa_live():
+    """Push btrpa live scanner devices with distance + GPS + resolution data."""
+    try:
+        bridge = getattr(state, 'btrpa_bridge', None)
+        if not bridge or not bridge.live_scanner.running:
+            return
+        devices = bridge.live_scanner.get_devices()
+        status = bridge.live_scanner.get_status()
+        _broadcast("btrpa_live", {
+            "devices": devices[-100:],
+            "scanner": {
+                "running": status["running"],
+                "devices_ingested": status["devices_ingested"],
+                "uptime": status["uptime"],
+                "gui_url": status["gui_url"],
+            },
+        })
+    except Exception as e:
+        logger.debug(f"btrpa live emit error: {e}")
+
+
+def _emit_rpa_resolutions():
+    """Push recent RPA resolution log entries."""
+    try:
+        with state.lock:
+            entries = list(state.rpa_resolve_log)[-50:]
+        if entries:
+            _broadcast("rpa_resolutions", entries)
+    except Exception as e:
+        logger.debug(f"RPA resolutions emit error: {e}")

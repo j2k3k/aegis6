@@ -7,7 +7,7 @@ import logging
 from config import CONFIG
 from state import state
 
-logger = logging.getLogger("aegis6.oui")
+logger = logging.getLogger(__name__)
 
 
 def load_oui_database():

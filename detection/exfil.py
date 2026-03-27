@@ -17,7 +17,7 @@ from config import CONFIG
 from state import state
 from utils.validation import validate_mac, validate_timestamp
 
-logger = logging.getLogger("aegis6.detection.exfil")
+logger = logging.getLogger(__name__)
 
 
 def check_exfil_pattern(bssid: str, timestamp: float,

@@ -6,7 +6,7 @@ import logging
 from typing import Optional
 from config import CONFIG
 
-logger = logging.getLogger("aegis6.utils.distance")
+logger = logging.getLogger(__name__)
 
 
 def calculate_distance(signal_dbm, freq_mhz: int,

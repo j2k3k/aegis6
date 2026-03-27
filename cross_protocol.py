@@ -25,6 +25,7 @@ from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Set, Tuple
 
+from config import CONFIG
 from utils.validation import validate_mac, validate_rssi, validate_timestamp
 
 logger = logging.getLogger(__name__)
@@ -193,20 +194,19 @@ class CrossProtocolEngine:
     Thread-safe: all public methods acquire ``_lock``.
     """
 
-    # Minimum observations before we attempt correlation
+    # Defaults (overridden by CONFIG at init)
     MIN_RSSI_SAMPLES = 8
-    # Temporal co-occurrence window (seconds)
     COOCCURRENCE_WINDOW = 10.0
-    # Confidence threshold for reporting a link
     LINK_THRESHOLD = 0.55
-    # RSSI correlation threshold (Pearson r)
     RSSI_CORR_THRESHOLD = 0.4
-    # Max RSSI difference for co-located devices (dBm)
     MAX_RSSI_DELTA = 20
-    # Analysis interval (don't re-analyze more often than this)
     ANALYSIS_INTERVAL = 15.0
 
     def __init__(self):
+        # Override class defaults from CONFIG
+        self.LINK_THRESHOLD = CONFIG.get("cross_proto_link_threshold", self.LINK_THRESHOLD)
+        self.RSSI_CORR_THRESHOLD = CONFIG.get("cross_proto_rssi_corr_threshold", self.RSSI_CORR_THRESHOLD)
+        self.COOCCURRENCE_WINDOW = CONFIG.get("cross_proto_cooccurrence_window_sec", self.COOCCURRENCE_WINDOW)
         self._lock = threading.Lock()
         # Tracking windows
         self._wifi: Dict[str, _DeviceWindow] = {}

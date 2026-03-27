@@ -15,7 +15,7 @@ import re
 import logging
 from typing import Optional
 
-logger = logging.getLogger("aegis6.validation")
+logger = logging.getLogger(__name__)
 
 # ── Regex Patterns ──────────────────────────────────────────────────
 
