@@ -13,8 +13,9 @@ import re
 # ── Regex Patterns ────────────────────────────────────────────────
 
 _MAC_RE = re.compile(r'^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$')
+# Single interface regex: alphanumeric/underscore/hyphen, 1-20 chars, optional 'mon' suffix
 _IFACE_RE = re.compile(r'^[a-zA-Z0-9_-]{1,20}(mon)?$')
-_INTERFACE_RE = re.compile(r'^[a-zA-Z0-9_-]+$')
+_INTERFACE_RE = _IFACE_RE  # Consolidated: same pattern used everywhere
 _BASELINE_NAME_RE = re.compile(r'^[a-zA-Z0-9_\\-]{1,64}$')
 
 # ── Validators ────────────────────────────────────────────────────

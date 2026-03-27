@@ -52,32 +52,85 @@ class HandlerE2EBase(unittest.TestCase):
             state.alert_queue.get_nowait()
 
 
+def _beacon_patches(**overrides):
+    """Apply all patches needed to isolate handle_beacon from analysis internals.
+
+    Default return values prevent MagicMock infinite-attribute resolution OOM.
+    Pass keyword overrides to change specific return values, e.g.:
+        _beacon_patches(get_ssid="MyNet", parse_security="WPA2")
+    """
+    defaults = {
+        # _extract_beacon_metadata helpers
+        "get_ssid": "TestNetwork",
+        "get_vendor": "Unknown",
+        "parse_security": "WPA2",
+        "parse_he_capabilities": False,
+        "parse_twt_info": {},
+        "parse_he_operation": {},
+        "parse_he_capabilities_full": {},
+        "parse_radiotap_he": {},
+        "record_tsf": None,
+        "beacon_element_hash": "abc",
+        "parse_rsn_details": {},
+        "calculate_distance": 0.0,
+        # _queue_signal_record / rules
+        "get_gps": {"lat": 0, "lon": 0},
+        "analyze_timing": (0.0, None),
+        # Mesh / rogue AP detection
+        "check_mesh_beacon": None,
+        "check_mesh_vendor_ie": None,
+        "detect_easymesh_ie": None,
+        "build_mesh_clusters": None,
+        "check_vendor_cluster": None,
+        "check_dual_role_device": None,
+        "check_coordinated_heartbeat": [],
+        "check_ie_fingerprint_mesh": None,
+        "check_multi_channel_mesh": None,
+        "check_slow_burn": None,
+        "check_cross_detection": None,
+        "record_detection_hit": None,
+        # Tracking functions (no-ops)
+        "track_bss_color": None,
+        "track_vendor_cluster": None,
+        "track_periodic_frame": None,
+        "track_dual_role": None,
+        "track_new_ap": None,
+        "learn_device": None,
+        # Countermeasures
+        "execute_countermeasure": None,
+    }
+    defaults.update(overrides)
+
+    def decorator(func):
+        import functools
+        @functools.wraps(func)
+        def wrapper(*args, **kwargs):
+            patches = []
+            for name, val in defaults.items():
+                target = f"handlers.beacon.{name}"
+                p = patch(target, return_value=val)
+                patches.append(p)
+            mocks = [p.start() for p in patches]
+            try:
+                return func(*args, **kwargs)
+            finally:
+                for p in patches:
+                    p.stop()
+        return wrapper
+    return decorator
+
+
 @unittest.skipUnless(HAS_SCAPY, "scapy not installed")
 class TestHandleBeaconE2E(HandlerE2EBase):
     """Test that handle_beacon populates state.device_history correctly."""
 
-    @patch("handlers.beacon.get_gps", return_value={"lat": 37.77, "lon": -122.42})
-    @patch("handlers.beacon.analyze_timing", return_value=(0.0, None))
-    @patch("handlers.beacon.check_mesh_vendor_ie", return_value=None)
-    @patch("handlers.beacon.check_mesh_beacon", return_value=None)
-    @patch("handlers.beacon.parse_radiotap_he", return_value={})
-    @patch("handlers.beacon.record_tsf")
-    @patch("handlers.beacon.beacon_element_hash", return_value="abc123")
-    @patch("handlers.beacon.parse_rsn_details", return_value={})
-    @patch("handlers.beacon.parse_he_capabilities_full", return_value={})
-    @patch("handlers.beacon.parse_he_operation", return_value={})
-    @patch("handlers.beacon.parse_twt_info", return_value={})
-    @patch("handlers.beacon.parse_he_capabilities", return_value=True)
-    @patch("handlers.beacon.parse_security", return_value="WPA3")
-    @patch("handlers.beacon.get_ssid", return_value="TestNetwork")
-    @patch("handlers.beacon.get_vendor", return_value="Cisco")
-    @patch("handlers.beacon.track_bss_color")
-    def test_beacon_creates_device_entry(self, mock_bss, mock_vendor, mock_ssid,
-                                          mock_sec, mock_he, mock_twt, mock_heop,
-                                          mock_hefull, mock_rsn, mock_bhash,
-                                          mock_tsf, mock_rthe, mock_mesh,
-                                          mock_esp_ie, mock_timing, mock_gps):
-        from wifi_handler import handle_beacon
+    @_beacon_patches(
+        get_ssid="TestNetwork", get_vendor="Cisco",
+        parse_security="WPA3", parse_he_capabilities=True,
+        get_gps={"lat": 37.77, "lon": -122.42},
+    )
+    def test_beacon_creates_device_entry(self):
+        from handlers.beacon import handle_beacon
 
         pkt = MagicMock()
         pkt.addr3 = "AA:BB:CC:DD:EE:01"
@@ -85,6 +138,7 @@ class TestHandleBeaconE2E(HandlerE2EBase):
         pkt.dBm_AntSignal = -55
         pkt.timestamp = None
         pkt.haslayer = lambda cls: False
+        pkt.__len__ = MagicMock(return_value=200)
 
         handle_beacon(pkt)
 
@@ -96,24 +150,12 @@ class TestHandleBeaconE2E(HandlerE2EBase):
         self.assertEqual(dev.last_ssid, "TestNetwork")
         self.assertEqual(dev.frame_count, 1)
 
-    @patch("handlers.beacon.get_gps", return_value={"lat": 0, "lon": 0})
-    @patch("handlers.beacon.analyze_timing", return_value=(0.0, None))
-    @patch("handlers.beacon.check_mesh_vendor_ie", return_value=None)
-    @patch("handlers.beacon.check_mesh_beacon", return_value=None)
-    @patch("handlers.beacon.parse_radiotap_he", return_value={})
-    @patch("handlers.beacon.record_tsf")
-    @patch("handlers.beacon.beacon_element_hash", return_value="abc")
-    @patch("handlers.beacon.parse_rsn_details", return_value={})
-    @patch("handlers.beacon.parse_he_capabilities_full", return_value={})
-    @patch("handlers.beacon.parse_he_operation", return_value={})
-    @patch("handlers.beacon.parse_twt_info", return_value={})
-    @patch("handlers.beacon.parse_he_capabilities", return_value=False)
-    @patch("handlers.beacon.parse_security", return_value="WPA2")
-    @patch("handlers.beacon.get_ssid", return_value="MyNet")
-    @patch("handlers.beacon.get_vendor", return_value="Intel")
-    @patch("handlers.beacon.track_bss_color")
-    def test_second_beacon_updates_device(self, *mocks):
-        from wifi_handler import handle_beacon
+    @_beacon_patches(
+        get_ssid="MyNet", get_vendor="Intel",
+        parse_security="WPA2", parse_he_capabilities=False,
+    )
+    def test_second_beacon_updates_device(self):
+        from handlers.beacon import handle_beacon
 
         bssid = "AA:BB:CC:DD:EE:02"
         for i in range(3):
@@ -123,30 +165,19 @@ class TestHandleBeaconE2E(HandlerE2EBase):
             pkt.dBm_AntSignal = -60 + i
             pkt.timestamp = None
             pkt.haslayer = lambda cls: False
+            pkt.__len__ = MagicMock(return_value=200)
             handle_beacon(pkt)
 
         dev = state.device_history[bssid]
         self.assertEqual(dev.frame_count, 3)
         self.assertEqual(len(dev.signal_history), 3)
 
-    @patch("handlers.beacon.get_gps", return_value={"lat": 0, "lon": 0})
-    @patch("handlers.beacon.analyze_timing", return_value=(0.0, None))
-    @patch("handlers.beacon.check_mesh_vendor_ie", return_value=None)
-    @patch("handlers.beacon.check_mesh_beacon", return_value=None)
-    @patch("handlers.beacon.parse_radiotap_he", return_value={})
-    @patch("handlers.beacon.record_tsf")
-    @patch("handlers.beacon.beacon_element_hash", return_value="abc")
-    @patch("handlers.beacon.parse_rsn_details", return_value={})
-    @patch("handlers.beacon.parse_he_capabilities_full", return_value={})
-    @patch("handlers.beacon.parse_he_operation", return_value={})
-    @patch("handlers.beacon.parse_twt_info", return_value={})
-    @patch("handlers.beacon.parse_he_capabilities", return_value=False)
-    @patch("handlers.beacon.parse_security", return_value="OPEN")
-    @patch("handlers.beacon.get_ssid", return_value="OpenNet")
-    @patch("handlers.beacon.get_vendor", return_value="")
-    @patch("handlers.beacon.track_bss_color")
-    def test_beacon_populates_ssid_bssid_map(self, *mocks):
-        from wifi_handler import handle_beacon
+    @_beacon_patches(
+        get_ssid="OpenNet", get_vendor="",
+        parse_security="OPEN", parse_he_capabilities=False,
+    )
+    def test_beacon_populates_ssid_bssid_map(self):
+        from handlers.beacon import handle_beacon
 
         pkt = MagicMock()
         pkt.addr3 = "AA:BB:CC:DD:EE:03"
@@ -154,19 +185,20 @@ class TestHandleBeaconE2E(HandlerE2EBase):
         pkt.dBm_AntSignal = -70
         pkt.timestamp = None
         pkt.haslayer = lambda cls: False
+        pkt.__len__ = MagicMock(return_value=200)
         handle_beacon(pkt)
 
         self.assertIn("OpenNet", state.ssid_bssid_map)
 
     def test_beacon_ignores_broadcast_bssid(self):
-        from wifi_handler import handle_beacon
+        from handlers.beacon import handle_beacon
         pkt = MagicMock()
         pkt.addr3 = "ff:ff:ff:ff:ff:ff"
         handle_beacon(pkt)
         self.assertEqual(len(state.device_history), 0)
 
     def test_beacon_ignores_none_bssid(self):
-        from wifi_handler import handle_beacon
+        from handlers.beacon import handle_beacon
         pkt = MagicMock()
         pkt.addr3 = None
         handle_beacon(pkt)
@@ -191,7 +223,7 @@ class TestHandleProbeRequestE2E(HandlerE2EBase):
                                               mock_hefull, mock_fp, mock_cluster,
                                               mock_rand, mock_ie, mock_sn,
                                               mock_wps, mock_gps):
-        from wifi_handler import handle_probe_request
+        from handlers.probe import handle_probe_request
 
         mock_fp_obj = MagicMock()
         mock_fp_obj.supported_rates = [1, 2]
@@ -221,7 +253,7 @@ class TestHandleProbeRequestE2E(HandlerE2EBase):
     @patch("handlers.probe.get_ssid", return_value="SharedSSID")
     @patch("handlers.probe.get_vendor", return_value="")
     def test_probe_populates_shared_ssids(self, *mocks):
-        from wifi_handler import handle_probe_request
+        from handlers.probe import handle_probe_request
 
         mock_fp_obj = MagicMock()
         mock_fp_obj.supported_rates = []
@@ -241,7 +273,7 @@ class TestHandleProbeRequestE2E(HandlerE2EBase):
         self.assertEqual(len(state.shared_probe_ssids["SharedSSID"]), 2)
 
     def test_probe_ignores_none_mac(self):
-        from wifi_handler import handle_probe_request
+        from handlers.probe import handle_probe_request
         pkt = MagicMock()
         pkt.addr2 = None
         handle_probe_request(pkt)
@@ -266,7 +298,7 @@ class TestHandleDataFrameE2E(HandlerE2EBase):
                               mock_gw, mock_bcast, mock_mac, mock_exfil,
                               mock_rand, mock_rthe):
         """ToDS=1 FromDS=0: addr1=BSSID, addr2=client."""
-        from wifi_handler import handle_data_frame
+        from handlers.data import handle_data_frame
 
         pkt = MagicMock()
         pkt.haslayer = lambda cls: cls == Dot11
@@ -303,7 +335,7 @@ class TestHandleDataFrameE2E(HandlerE2EBase):
                                 mock_gw, mock_bcast, mock_mac, mock_exfil,
                                 mock_rand, mock_rthe):
         """FromDS=1 ToDS=0: addr2=BSSID, addr1=client."""
-        from wifi_handler import handle_data_frame
+        from handlers.data import handle_data_frame
 
         pkt = MagicMock()
         pkt.haslayer = lambda cls: cls == Dot11
@@ -326,7 +358,7 @@ class TestHandleDataFrameE2E(HandlerE2EBase):
         mock_seq.assert_called()
 
     def test_data_frame_no_dot11_returns(self):
-        from wifi_handler import handle_data_frame
+        from handlers.data import handle_data_frame
         pkt = MagicMock()
         pkt.haslayer = lambda cls: False
         handle_data_frame(pkt)

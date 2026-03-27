@@ -16,6 +16,27 @@ from risk_scoring import score_all_devices, get_top_risks
 logger = logging.getLogger("aegis6.routes.core")
 
 
+def _parse_pagination(default_limit=100):
+    """Parse and validate limit/offset from query string. Returns (limit, offset)."""
+    limit = request.args.get('limit', default_limit, type=int)
+    offset = request.args.get('offset', 0, type=int)
+    limit = max(1, min(limit, 1000))
+    offset = max(0, offset)
+    return limit, offset
+
+
+def _paginated_response(data, limit, offset, total):
+    """Wrap data list with standard pagination envelope."""
+    return jsonify({
+        "data": data,
+        "pagination": {
+            "limit": limit,
+            "offset": offset,
+            "total": total,
+        }
+    })
+
+
 # ── Health Check ──────────────────────────────────────────────
 
 def api_health():
@@ -106,15 +127,8 @@ def api_devices():
 
 
 def api_signals():
-    # Parse and validate pagination parameters
-    limit = request.args.get('limit', 100, type=int)
-    offset = request.args.get('offset', 0, type=int)
+    limit, offset = _parse_pagination(100)
 
-    # Clamp limit to reasonable bounds (1-1000)
-    limit = max(1, min(limit, 1000))
-    offset = max(0, offset)
-
-    # Get total count
     count_result = db_read("SELECT COUNT(*) FROM signals")
     total = count_result[0][0] if count_result else 0
 
@@ -134,26 +148,12 @@ def api_signals():
         "security": r[15], "device_type": r[16]
     } for r in rows]
 
-    return jsonify({
-        "data": data,
-        "pagination": {
-            "limit": limit,
-            "offset": offset,
-            "total": total
-        }
-    })
+    return _paginated_response(data, limit, offset, total)
 
 
 def api_alerts():
-    # Parse and validate pagination parameters
-    limit = request.args.get('limit', 100, type=int)
-    offset = request.args.get('offset', 0, type=int)
+    limit, offset = _parse_pagination(100)
 
-    # Clamp limit to reasonable bounds (1-1000)
-    limit = max(1, min(limit, 1000))
-    offset = max(0, offset)
-
-    # Get total count
     count_result = db_read("SELECT COUNT(*) FROM alerts")
     total = count_result[0][0] if count_result else 0
 
@@ -168,24 +168,11 @@ def api_alerts():
         "anomaly_type": r[2], "severity": r[3], "details": r[4]
     } for r in rows]
 
-    return jsonify({
-        "data": data,
-        "pagination": {
-            "limit": limit,
-            "offset": offset,
-            "total": total
-        }
-    })
+    return _paginated_response(data, limit, offset, total)
 
 
 def api_probes():
-    # Parse and validate pagination parameters
-    limit = request.args.get('limit', 50, type=int)
-    offset = request.args.get('offset', 0, type=int)
-
-    # Clamp limit to reasonable bounds (1-1000)
-    limit = max(1, min(limit, 1000))
-    offset = max(0, offset)
+    limit, offset = _parse_pagination(50)
 
     with state.lock:
         all_probes = list(state.probe_tracker.items())
@@ -196,14 +183,7 @@ def api_probes():
             for mac, ssids in probes_slice
         ]
 
-    return jsonify({
-        "data": probes,
-        "pagination": {
-            "limit": limit,
-            "offset": offset,
-            "total": total
-        }
-    })
+    return _paginated_response(probes, limit, offset, total)
 
 
 def api_ble_devices():
@@ -232,13 +212,7 @@ def api_gps_status():
 
 
 def api_gps_track():
-    # Parse and validate pagination parameters
-    limit = request.args.get('limit', 100, type=int)
-    offset = request.args.get('offset', 0, type=int)
-
-    # Clamp limit to reasonable bounds (1-1000)
-    limit = max(1, min(limit, 1000))
-    offset = max(0, offset)
+    limit, offset = _parse_pagination(100)
 
     if state.gps_track:
         all_tracks = list(state.gps_track)
@@ -249,17 +223,9 @@ def api_gps_track():
              "speed": tp.speed, "heading": tp.heading, "timestamp": tp.timestamp}
             for tp in tracks_slice
         ]
-        return jsonify({
-            "data": data,
-            "pagination": {
-                "limit": limit,
-                "offset": offset,
-                "total": total
-            }
-        })
+        return _paginated_response(data, limit, offset, total)
 
     try:
-        # Get total count
         count_result = db_read("SELECT COUNT(*) FROM gps_track")
         total = count_result[0][0] if count_result else 0
 
@@ -273,36 +239,15 @@ def api_gps_track():
              "speed": r[4], "heading": r[5], "timestamp": str(r[0])}
             for r in reversed(rows)
         ]
-        return jsonify({
-            "data": data,
-            "pagination": {
-                "limit": limit,
-                "offset": offset,
-                "total": total
-            }
-        })
+        return _paginated_response(data, limit, offset, total)
     except Exception as e:
         logger.error(f"gps_track query failed: {e}")
-        return jsonify({
-            "data": [],
-            "pagination": {
-                "limit": limit,
-                "offset": offset,
-                "total": 0
-            }
-        })
+        return _paginated_response([], limit, offset, 0)
 
 
 def api_p2p_sessions():
-    # Parse and validate pagination parameters
-    limit = request.args.get('limit', 50, type=int)
-    offset = request.args.get('offset', 0, type=int)
+    limit, offset = _parse_pagination(50)
 
-    # Clamp limit to reasonable bounds (1-1000)
-    limit = max(1, min(limit, 1000))
-    offset = max(0, offset)
-
-    # Get total count
     count_result = db_read("SELECT COUNT(*) FROM p2p_sessions")
     total = count_result[0][0] if count_result else 0
 
@@ -316,14 +261,7 @@ def api_p2p_sessions():
         "action_type": r[3], "duration_sec": r[4]
     } for r in rows]
 
-    return jsonify({
-        "data": data,
-        "pagination": {
-            "limit": limit,
-            "offset": offset,
-            "total": total
-        }
-    })
+    return _paginated_response(data, limit, offset, total)
 
 
 # ── Risk Scoring ──────────────────────────────────────────────
@@ -352,15 +290,8 @@ def api_toggle_rule(rule_id):
 
 
 def api_rule_hits():
-    # Parse and validate pagination parameters
-    limit = request.args.get('limit', 100, type=int)
-    offset = request.args.get('offset', 0, type=int)
+    limit, offset = _parse_pagination(100)
 
-    # Clamp limit to reasonable bounds (1-1000)
-    limit = max(1, min(limit, 1000))
-    offset = max(0, offset)
-
-    # Get total count
     count_result = db_read("SELECT COUNT(*) FROM rule_hits")
     total = count_result[0][0] if count_result else 0
 
@@ -374,14 +305,7 @@ def api_rule_hits():
         "bssid": r[3], "severity": r[4], "details": r[5]
     } for r in rows]
 
-    return jsonify({
-        "data": data,
-        "pagination": {
-            "limit": limit,
-            "offset": offset,
-            "total": total
-        }
-    })
+    return _paginated_response(data, limit, offset, total)
 
 
 def api_reset_cooldowns():

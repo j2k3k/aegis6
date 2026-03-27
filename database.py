@@ -774,6 +774,8 @@ def _prune_external(now):
         prune()
     except ImportError:
         pass
+    except Exception as e:
+        logger.warning(f"clock_skew.prune() failed: {e}")
 
     return pruned
 

@@ -3,8 +3,13 @@ Aegis-6 Handlers Shared State
 Consolidates common alert throttling and tracking shared between multiple handlers.
 """
 
+import logging
+import queue
 import threading
 from config import CONFIG
+from state import state
+
+logger = logging.getLogger("aegis6.handlers.shared")
 
 # ── AirSnitch alert throttling (shared by beacon.py, pipeline.py, mgmt.py, data.py) ──
 # Prevents alert flooding: one alert per (detector, MAC) per cooldown period.
@@ -50,3 +55,19 @@ def prune_airsnitch_throttle_cache(now: float = None):
             excess = sorted_entries[:-500]
             for k, _ in excess:
                 del _airsnitch_last_alert[k]
+
+
+def enqueue_alert_nowait(alert, anomaly_name: str = "UNKNOWN"):
+    """Non-blocking alert enqueue. Drops oldest if queue is full.
+
+    Shared across all handler modules to avoid duplicating queue.Full handling.
+    """
+    try:
+        state.alert_queue.put_nowait(alert)
+    except queue.Full:
+        logger.warning(f"Alert queue full ({anomaly_name}), dropping oldest alert")
+        try:
+            state.alert_queue.get_nowait()
+            state.alert_queue.put_nowait(alert)
+        except queue.Empty:
+            logger.warning(f"Could not retry {anomaly_name} alert (queue empty)")

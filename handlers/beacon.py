@@ -7,7 +7,6 @@ import time
 import logging
 import threading
 import queue
-import scapy.all as scapy
 from scapy.layers.dot11 import Dot11, Dot11Beacon, Dot11Elt
 
 from config import CONFIG
@@ -31,7 +30,7 @@ from analysis import (
     detect_easymesh_ie, build_mesh_clusters,
 )
 from countermeasures import execute_countermeasure
-from handlers.shared import airsnitch_throttled, prune_airsnitch_throttle_cache
+from handlers.shared import airsnitch_throttled, prune_airsnitch_throttle_cache, enqueue_alert_nowait
 
 logger = logging.getLogger("aegis6.handlers.beacon")
 
@@ -286,15 +285,7 @@ def _run_mesh_detections(bssid, pkt, timestamp):
             anomaly_type="MESH_BEACON", severity="HIGH",
             details=vie_result,
         )
-        try:
-            state.alert_queue.put_nowait(alert)
-        except queue.Full:
-            logger.warning("Alert queue full (MESH_VENDOR_IE), dropping oldest alert")
-            try:
-                state.alert_queue.get_nowait()
-                state.alert_queue.put_nowait(alert)
-            except queue.Empty:
-                logger.warning("Could not retry MESH_VENDOR_IE alert (queue empty)")
+        enqueue_alert_nowait(alert, "MESH_VENDOR_IE")
 
     vc_result = check_vendor_cluster(bssid, timestamp)
     if vc_result and not airsnitch_throttled("VENDOR_CLUSTER", bssid, timestamp):
@@ -368,15 +359,7 @@ def _queue_mesh_beacon_alert(bssid, pkt, timestamp):
             anomaly_type="MESH_BEACON", severity="HIGH",
             details=mesh_result,
         )
-        try:
-            state.alert_queue.put_nowait(alert)
-        except queue.Full:
-            logger.warning("Alert queue full (MESH_BEACON), dropping oldest alert")
-            try:
-                state.alert_queue.get_nowait()
-                state.alert_queue.put_nowait(alert)
-            except queue.Empty:
-                logger.warning("Could not retry MESH_BEACON alert (queue empty)")
+        enqueue_alert_nowait(alert, "MESH_BEACON")
 
 
 def _record_engines(bssid, meta, timestamp, signal_dbm, channel, pkt, is_new, vendor):

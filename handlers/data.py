@@ -41,22 +41,14 @@ from analysis import (
     record_detection_hit, check_duration_nav_anomaly,
 )
 from countermeasures import execute_countermeasure
-from handlers.shared import airsnitch_throttled
+from handlers.shared import airsnitch_throttled, enqueue_alert_nowait
 
 logger = logging.getLogger("aegis6.wifi")
 
 
 def _enqueue_alert_nowait(alert: AlertRecord, anomaly_name: str = "UNKNOWN"):
-    """Non-blocking alert enqueue. Drops oldest if queue is full."""
-    try:
-        state.alert_queue.put_nowait(alert)
-    except queue.Full:
-        logger.warning(f"Alert queue full ({anomaly_name}), dropping oldest alert")
-        try:
-            state.alert_queue.get_nowait()
-            state.alert_queue.put_nowait(alert)
-        except queue.Empty:
-            logger.warning(f"Could not retry {anomaly_name} alert (queue empty)")
+    """Backward-compat alias — delegates to shared.enqueue_alert_nowait."""
+    enqueue_alert_nowait(alert, anomaly_name)
 
 
 def _airsnitch_throttled(detector: str, mac: str, timestamp: float) -> bool:

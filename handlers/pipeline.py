@@ -6,8 +6,8 @@ Routes packets to handler modules and manages alert throttling.
 import time
 import logging
 import threading
-import scapy.all as scapy
 from scapy.layers.dot11 import Dot11, Dot11Beacon, Dot11ProbeReq, Dot11ProbeResp, Dot11Deauth, Dot11Disas
+from scapy.layers.eap import EAPOL
 
 from config import CONFIG
 from state import state
@@ -72,7 +72,7 @@ def packet_handler(pkt):
                     handle_trigger_frame(pkt)
             elif pkt.type == 2:  # Data
                 handle_data_frame(pkt)
-                if pkt.haslayer(scapy.EAPOL):
+                if pkt.haslayer(EAPOL):
                     handle_eapol(pkt)
         # ── Hunt Mode: feed RSSI for any frame matching target ──────
         if state.hunt_mode and state.hunt_mode.active:

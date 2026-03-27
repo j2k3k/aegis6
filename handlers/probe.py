@@ -80,13 +80,24 @@ def _track_probe_device(client_mac, meta, pkt):
                 prev_macs.add(client_mac)
                 # UUID-E matches across different MACs = same physical device
                 if len(prev_macs) > 1 and randomized:
-                    other = next(m for m in prev_macs if m != client_mac)
-                    logger.info(f"MAC de-randomized: {client_mac} ← {other} (WPS UUID-E)")
-                    state.emit_alert(
-                        "MAC_DERANDOMIZED", client_mac, "MEDIUM",
-                        f"WPS UUID-E links {client_mac} to {other}",
-                        cooldown=120,
-                    )
+                    other = next((m for m in prev_macs if m != client_mac), None)
+                    if other:
+                        logger.info(f"MAC de-randomized: {client_mac} ← {other} (WPS UUID-E)")
+                        state.emit_alert(
+                            "MAC_DERANDOMIZED", client_mac, "MEDIUM",
+                            f"WPS UUID-E links {client_mac} to {other}",
+                            cooldown=120,
+                        )
+                        # Merge identities (consistent with SN continuity path)
+                        if state.identity_engine:
+                            try:
+                                id_a = state.identity_engine.get_identity(other)
+                                id_b = state.identity_engine.get_identity(client_mac)
+                                if id_a and id_b and id_a.identity_id != id_b.identity_id:
+                                    state.identity_engine.merge_identities(
+                                        id_a.identity_id, id_b.identity_id)
+                            except Exception as e:
+                                logger.debug(f"Identity merge after UUID-E link failed: {e}")
     except Exception as e:
         logger.debug(f"WPS UUID extraction failed for {client_mac}: {e}")
 

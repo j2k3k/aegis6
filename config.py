@@ -3,8 +3,11 @@ Aegis-6 Configuration — loads from aegis6.yaml if present, else defaults.
 """
 
 import os
+import re
 import logging
 from copy import deepcopy
+
+_MAC_RE = re.compile(r'^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$')
 
 logger = logging.getLogger("aegis6.config")
 
@@ -362,9 +365,12 @@ def _validate_config(cfg: dict[str, object]) -> dict[str, object]:
             logger.error("Config 'known_gateway_macs' must be a list/tuple of MAC strings — using default")
             cfg["known_gateway_macs"] = DEFAULTS["known_gateway_macs"]
         else:
-            # Convert lists to tuples for immutability
-            if isinstance(gw, list):
-                cfg["known_gateway_macs"] = tuple(gw)
+            # Validate each MAC format and convert to tuple
+            invalid = [m for m in gw if not _MAC_RE.match(m)]
+            if invalid:
+                logger.error(f"Config 'known_gateway_macs' contains invalid MACs: {invalid} — dropping them")
+                gw = [m for m in gw if _MAC_RE.match(m)]
+            cfg["known_gateway_macs"] = tuple(gw)
 
     # btrpa_extra_args must be list/tuple — convert to tuple
     btrpa = cfg.get("btrpa_extra_args")

@@ -119,17 +119,18 @@ class TestCooldownLogic:
         bssid = "aa:bb:cc:dd:ee:ff"
         anomaly_type = "EVIL_TWIN"
         severity = "HIGH"
-        cooldown = 0.1  # 100ms cooldown for testing
+        cooldown = 30.0
 
-        # First alert
-        gs.emit_alert(anomaly_type, bssid, severity, "first", cooldown=cooldown)
+        now = time.time()
+
+        # First alert at t=now
+        with patch('time.time', return_value=now):
+            gs.emit_alert(anomaly_type, bssid, severity, "first", cooldown=cooldown)
         initial_queue_size = gs.alert_queue.qsize()
 
-        # Wait for cooldown to expire
-        time.sleep(cooldown + 0.05)
-
-        # Second alert should succeed
-        gs.emit_alert(anomaly_type, bssid, severity, "second", cooldown=cooldown)
+        # Second alert at t=now+cooldown+1 (past cooldown window)
+        with patch('time.time', return_value=now + cooldown + 1):
+            gs.emit_alert(anomaly_type, bssid, severity, "second", cooldown=cooldown)
         assert gs.alert_queue.qsize() > initial_queue_size
 
     def test_cooldown_key_is_anomaly_type_plus_bssid(self, alert_state):

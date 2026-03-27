@@ -100,7 +100,11 @@ class MockSocket:
 
 
 def _run_gpsd(reports, st=None, cfg=None):
-    """Run _try_gpsd with mock reports, return (state, result)."""
+    """Run _try_gpsd with mock reports, return (state, result).
+
+    Patches time.sleep to prevent real sleeps when the socket drains
+    and _try_gpsd enters its reconnect-backoff path.
+    """
     st = st or _fresh_state()
     cfg = cfg or _make_config()
 
@@ -109,7 +113,8 @@ def _run_gpsd(reports, st=None, cfg=None):
     with patch.object(gps_handler, 'state', st), \
          patch.object(gps_handler, 'CONFIG', cfg), \
          patch.object(gps_handler.socket, 'socket', return_value=mock_sock), \
-         patch.object(gps_handler, 'queue_track'):
+         patch.object(gps_handler, 'queue_track'), \
+         patch.object(gps_handler.time, 'sleep', return_value=None):
         result = gps_handler._try_gpsd()
 
     return st, result
@@ -350,8 +355,9 @@ class TestGpsPollerFallback(unittest.TestCase):
             st.shutdown.set()
             return False
 
+        cfg = _make_config(wifi_geo_enabled=False)
         with patch.object(gps_handler, 'state', st), \
-             patch.object(gps_handler, 'CONFIG', _make_config()), \
+             patch.object(gps_handler, 'CONFIG', cfg), \
              patch.object(gps_handler, '_try_gpsd', fake_gpsd), \
              patch.object(gps_handler, '_try_serial_gps', fake_serial):
             gps_handler.gps_poller()
@@ -362,8 +368,9 @@ class TestGpsPollerFallback(unittest.TestCase):
         st = _fresh_state()
         call_log = []
 
+        cfg = _make_config(wifi_geo_enabled=False)
         with patch.object(gps_handler, 'state', st), \
-             patch.object(gps_handler, 'CONFIG', _make_config()), \
+             patch.object(gps_handler, 'CONFIG', cfg), \
              patch.object(gps_handler, '_try_gpsd', lambda: (call_log.append("gpsd") or True)), \
              patch.object(gps_handler, '_try_serial_gps', lambda: call_log.append("serial")):
             gps_handler.gps_poller()
@@ -380,8 +387,9 @@ class TestGpsPollerFallback(unittest.TestCase):
             st.shutdown.set()
             return False
 
+        cfg = _make_config(wifi_geo_enabled=False)
         with patch.object(gps_handler, 'state', st), \
-             patch.object(gps_handler, 'CONFIG', _make_config()), \
+             patch.object(gps_handler, 'CONFIG', cfg), \
              patch.object(gps_handler, '_try_gpsd', fake_gpsd), \
              patch.object(gps_handler, '_try_serial_gps', fake_serial):
             gps_handler.gps_poller()

@@ -5,8 +5,8 @@ Management frame handlers: deauth, EAPOL, action frames, association, auth, trig
 import logging
 import queue
 import threading
-import scapy.all as scapy
 from scapy.layers.dot11 import Dot11, Dot11Disas
+from scapy.layers.eap import EAPOL
 
 from config import CONFIG
 from state import state
@@ -24,7 +24,7 @@ from analysis import (
     track_trigger_patterns,
 )
 from countermeasures import execute_countermeasure
-from handlers.shared import airsnitch_throttled
+from handlers.shared import airsnitch_throttled, enqueue_alert_nowait
 
 logger = logging.getLogger("aegis6.wifi")
 
@@ -72,16 +72,7 @@ def handle_deauth(pkt):
             severity="CRITICAL",
             details=f">{CONFIG['deauth_threshold']} in {CONFIG['deauth_window']}s",
         )
-        # ── FIX: Use put_nowait to prevent blocking packet handler thread ──
-        try:
-            state.alert_queue.put_nowait(alert)
-        except queue.Full:
-            logger.warning("Alert queue full (DEAUTH_FLOOD), dropping oldest alert")
-            try:
-                state.alert_queue.get_nowait()
-                state.alert_queue.put_nowait(alert)
-            except queue.Empty:
-                logger.warning("Could not retry DEAUTH_FLOOD alert (queue empty)")
+        enqueue_alert_nowait(alert, "DEAUTH_FLOOD")
         execute_countermeasure(bssid, "DEAUTH_FLOOD")
 
     # ── Attack chain: deauth event ───────────────────────────────
@@ -138,7 +129,7 @@ def handle_deauth(pkt):
 # ── EAPOL Handler ────────────────────────────────────────────────
 
 def handle_eapol(pkt):
-    if not pkt.haslayer(scapy.EAPOL):
+    if not pkt.haslayer(EAPOL):
         return
 
     bssid = pkt.addr3 or pkt.addr2
@@ -161,16 +152,7 @@ def handle_eapol(pkt):
             timestamp=timestamp, bssid=bssid, anomaly_type="PMKID_HARVEST",
             severity="HIGH", details=f"{attempts} incomplete EAPOL exchanges",
         )
-        # ── FIX: Use put_nowait to prevent blocking packet handler thread ──
-        try:
-            state.alert_queue.put_nowait(alert)
-        except queue.Full:
-            logger.warning("Alert queue full (PMKID_HARVEST), dropping oldest alert")
-            try:
-                state.alert_queue.get_nowait()
-                state.alert_queue.put_nowait(alert)
-            except queue.Empty:
-                logger.warning("Could not retry PMKID_HARVEST alert (queue empty)")
+        enqueue_alert_nowait(alert, "PMKID_HARVEST")
 
 
     # ── Attack chain: EAPOL event (PMKID sweep detection) ─────
@@ -230,16 +212,7 @@ def handle_action_frame(pkt):
                 anomaly_type="MESH_BEACON", severity="HIGH",
                 details=mesh_action_result,
             )
-            # ── FIX: Use put_nowait to prevent blocking packet handler thread ──
-            try:
-                state.alert_queue.put_nowait(alert)
-            except queue.Full:
-                logger.warning("Alert queue full (MESH_ACTION), dropping oldest alert")
-                try:
-                    state.alert_queue.get_nowait()
-                    state.alert_queue.put_nowait(alert)
-                except queue.Empty:
-                    logger.warning("Could not retry MESH_ACTION alert (queue empty)")
+            enqueue_alert_nowait(alert, "MESH_ACTION")
 
 
     # WiFi Direct / P2P action frames
