@@ -308,7 +308,7 @@ def _emit_ble():
 
 
 def _emit_alerts():
-    """Push recent alerts with vendor names."""
+    """Push recent alerts with vendor names + dedup group counts."""
     try:
         rows = db_read(
             "SELECT timestamp, bssid, anomaly_type, severity, details "
@@ -320,6 +320,24 @@ def _emit_alerts():
             "anomaly_type": r[2], "severity": r[3],
             "details": r[4],
         } for r in rows]
+
+        # Append server-side dedup group summaries so frontend knows about suppressed duplicates
+        try:
+            from alerts.dedup import alert_dedup
+            active_groups = alert_dedup.get_active_groups()
+            if active_groups:
+                # Inject dedup_count into matching alerts
+                group_map = {}
+                for g in active_groups:
+                    key = (g['anomaly_type'], g['bssid'])
+                    group_map[key] = g['count']
+                for a in alerts:
+                    key = (a['anomaly_type'], a['bssid'])
+                    if key in group_map:
+                        a['dedup_count'] = group_map[key]
+        except Exception:
+            pass
+
         _broadcast("alerts", alerts)
     except Exception as e:
         logger.debug(f"Alert emit error: {e}")

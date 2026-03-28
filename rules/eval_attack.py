@@ -258,11 +258,18 @@ def _eval_mac_spoofing(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, s
     return False, ""
 
 
+# Track mesh cluster hashes to suppress re-alerts when membership hasn't changed
+_mesh_cluster_hashes = {}  # bssid -> last_cluster_hash
+
+
 def _eval_mesh_beacon(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
     """
     Detect unauthorized 802.11s mesh networks via beacon IEs
     (Mesh Configuration IE 113, Mesh ID IE 114) and mesh action frames
     (categories 13/14/15).
+
+    Cooldown: fires once on discovery, then only re-alerts when cluster
+    membership changes (hash of mesh members differs from last alert).
     """
     with state.lock:
         # Skip if real-time detector already fired recently
@@ -290,5 +297,19 @@ def _eval_mesh_beacon(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, st
         indicators.append(f"mesh action frames: {', '.join(cats)}")
 
     if indicators:
-        return True, f"Unauthorized mesh network: {'; '.join(indicators)}"
+        # Cluster hash cooldown: only re-alert if cluster membership changed
+        import hashlib
+        cluster_members = set()
+        with state.lock:
+            for ob, mi in state.mesh_beacons.items():
+                if mi:
+                    cluster_members.add(ob)
+            for ob in state.mesh_action_sources:
+                cluster_members.add(ob)
+        cluster_hash = hashlib.md5(",".join(sorted(cluster_members)).encode()).hexdigest()[:12]
+        prev_hash = _mesh_cluster_hashes.get(bssid)
+        if prev_hash == cluster_hash:
+            return False, ""  # Cluster unchanged — suppress
+        _mesh_cluster_hashes[bssid] = cluster_hash
+        return True, f"Unauthorized mesh network: {'; '.join(indicators)} [cluster={len(cluster_members)} nodes]"
     return False, ""

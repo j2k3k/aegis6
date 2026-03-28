@@ -86,6 +86,7 @@ class DeviceState:
     he_capable: bool = False
     mfp_capable: bool = False
     device_type: str = "WIFI"          # "WIFI" or "BLE"
+    beacon_seen: bool = False            # True if we've seen a beacon from this device (confirmed AP)
 
     # ── Channel tracking ─────────────────────────────────────────
     channels_seen: Set[int] = field(default_factory=set)

@@ -139,29 +139,35 @@ function GroupedEventCard({ event }) {
     return <EventCard event={event} />
   }
 
-  // This is a grouped alert — show count badge and expand/collapse
+  // Grouped alert — show count badge with type summary
+  const totalCount = groupCount + 1
   return (
     <div>
       <div className="relative">
         <EventCard event={event} />
-        {/* Group badge overlay */}
+        {/* Group badge overlay — shows total count */}
         <button
           onClick={(e) => { e.stopPropagation(); setExpanded(!expanded) }}
-          className="absolute top-1.5 right-2 px-1.5 py-0.5 rounded text-[9px] font-bold cursor-pointer"
+          className="absolute top-1.5 right-2 flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold cursor-pointer"
           style={{
-            background: 'var(--aegis-bg)',
-            border: '1px solid var(--aegis-border)',
-            color: 'var(--aegis-muted)',
+            background: totalCount > 10 ? 'var(--aegis-danger)' : 'var(--aegis-bg)',
+            border: `1px solid ${totalCount > 10 ? 'var(--aegis-danger)' : 'var(--aegis-border)'}`,
+            color: totalCount > 10 ? '#fff' : 'var(--aegis-muted)',
           }}
-          title={expanded ? 'Collapse duplicates' : `Show ${groupCount} similar alerts`}>
-          ×{groupCount + 1} {expanded ? '▴' : '▾'}
+          title={expanded ? 'Collapse duplicates' : `Show ${totalCount} similar alerts`}>
+          x{totalCount} {expanded ? '▴' : '▾'}
         </button>
       </div>
       {expanded && event._grouped && (
         <div style={{ borderLeft: '3px solid var(--aegis-border)', marginLeft: '8px' }}>
-          {event._grouped.slice(1).map((sub, j) => (
+          {event._grouped.slice(1, 6).map((sub, j) => (
             <EventCard key={`sub-${j}`} event={sub} />
           ))}
+          {event._grouped.length > 6 && (
+            <div className="px-3 py-1 text-[10px]" style={{ color: 'var(--aegis-muted)' }}>
+              +{event._grouped.length - 6} more (oldest omitted)
+            </div>
+          )}
         </div>
       )}
     </div>

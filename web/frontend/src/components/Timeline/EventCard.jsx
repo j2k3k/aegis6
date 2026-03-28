@@ -2,7 +2,7 @@ import { useState, useCallback } from 'react'
 import { useDeviceStore } from '../../stores/deviceStore'
 import { useEventStore } from '../../stores/eventStore'
 import { ContextMenu } from '../ContextMenu'
-import { TYPE_STYLES, formatTime, formatRelativeTime, MacLabel } from './EventCardUtils'
+import { TYPE_STYLES, SEVERITY_COLORS, formatTime, formatRelativeTime, MacLabel } from './EventCardUtils'
 import { NoteContent } from './NoteContent'
 import { getMenuItems } from './EventCardMenus'
 import { updateNote, deleteNote, restoreNote } from '../../hooks/useNoteActions'
@@ -20,7 +20,10 @@ export function EventCard({ event }) {
   const [hovered, setHovered] = useState(false)
   const [expanded, setExpanded] = useState(false)
 
-  const style = TYPE_STYLES[event.eventType] || TYPE_STYLES.alert
+  const isWhitelistPrompt = event.anomaly_type === 'INFRA_WHITELIST_PROMPT'
+  const style = isWhitelistPrompt
+    ? TYPE_STYLES.whitelist_prompt
+    : (TYPE_STYLES[event.eventType] || TYPE_STYLES.alert)
 
   const handleMacClick = (mac) => {
     if (!mac) return
@@ -114,7 +117,7 @@ export function EventCard({ event }) {
               {event.severity && (
                 <span className="px-1 rounded text-[9px]"
                       style={{
-                        background: event.severity === 'CRITICAL' || event.severity >= 4 ? 'var(--aegis-danger)' : 'var(--aegis-warning)',
+                        background: SEVERITY_COLORS[event.severity] || 'var(--aegis-warning)',
                         color: '#fff',
                       }}>
                   {typeof event.severity === 'string' ? event.severity : `SEV ${event.severity}`}
@@ -125,6 +128,22 @@ export function EventCard({ event }) {
             <MacLabel mac={event.bssid} vendor={event.vendor} onClick={handleMacClick} />
             {event.details && (
               <div className="mt-0.5" style={{ color: 'var(--aegis-muted)', wordBreak: 'break-word' }}>{typeof event.details === 'string' ? event.details : JSON.stringify(event.details)}</div>
+            )}
+            {isWhitelistPrompt && (
+              <div className="flex items-center gap-1.5 mt-1">
+                <button
+                  onClick={() => { toggleAuthorize(event.bssid); }}
+                  className="px-2 py-0.5 rounded text-[10px] font-medium"
+                  style={{ background: 'var(--aegis-success)', color: '#fff' }}>
+                  Whitelist as Known
+                </button>
+                <button
+                  onClick={() => { /* dismiss — just collapse */ setExpanded(false); }}
+                  className="px-2 py-0.5 rounded text-[10px] font-medium"
+                  style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)', color: 'var(--aegis-muted)' }}>
+                  Dismiss
+                </button>
+              </div>
             )}
             {expanded && (
               <div className="mt-1.5 px-2 py-1.5 rounded text-[10px]"

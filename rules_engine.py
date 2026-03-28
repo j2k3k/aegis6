@@ -24,6 +24,7 @@ from collections import defaultdict
 from config import CONFIG
 from models import AlertRecord, DeviceState
 from state import state
+from alerts.dedup import alert_dedup
 
 logger = logging.getLogger(__name__)
 
@@ -207,9 +208,9 @@ DEFAULT_RULES: List[Rule] = [
     ),
     Rule(
         id="DISTRIBUTED_BURST", name="Distributed Burst Exfil",
-        description="Coordinated burst traffic across multiple devices",
-        category=RuleCategory.EXFILTRATION, severity=Severity.CRITICAL,
-        cooldown_sec=30, score_points=30,
+        description="Coordinated burst traffic across 4+ devices (tuned for mesh environments)",
+        category=RuleCategory.EXFILTRATION, severity=Severity.HIGH,
+        cooldown_sec=60, score_points=30,
         evaluate=_eval_distributed_burst,
     ),
 
@@ -269,8 +270,8 @@ DEFAULT_RULES: List[Rule] = [
     ),
     Rule(
         id="ROGUE_MESH", name="Rogue WiFi 6 Mesh Network",
-        description="Convergence of indicators suggesting a hidden rogue mesh",
-        category=RuleCategory.CHAIN, severity=Severity.CRITICAL,
+        description="Convergence of indicators suggesting a hidden rogue mesh (dynamic severity)",
+        category=RuleCategory.CHAIN, severity=Severity.HIGH,
         cooldown_sec=120, score_points=50,
         evaluate=_eval_rogue_mesh,
     ),
@@ -531,6 +532,14 @@ class RulesEngine:
                 }
                 triggered.append(result)
 
+                # ── Alert dedup: absorb duplicates within 5-min window ──
+                is_new = alert_dedup.record(
+                    rule.id, bssid, rule.severity.value, details)
+                if not is_new:
+                    # Absorbed into existing group — skip emitting individual alert
+                    logger.debug(f"RULE {rule.id} [{rule.severity.value}] {bssid}: deduped")
+                    continue
+
                 alert = AlertRecord(
                     timestamp=time.time(),
                     bssid=bssid,
@@ -548,7 +557,6 @@ class RulesEngine:
                         state.alert_queue.put_nowait(alert)
                     except queue.Empty:
                         logger.warning(f"Could not retry rule {rule.id} alert (queue empty)")
-
 
                 logger.debug(f"RULE {rule.id} [{rule.severity.value}] {bssid}: {details}")
 

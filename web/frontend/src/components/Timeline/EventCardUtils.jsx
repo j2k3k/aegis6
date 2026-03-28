@@ -4,6 +4,15 @@ export const TYPE_STYLES = {
   ai: { border: 'var(--aegis-purple)', icon: '◆', badge: 'AI' },
   note: { border: 'var(--aegis-success)', icon: '●', badge: 'NOTE' },
   p2p: { border: 'var(--aegis-muted)', icon: '⇌', badge: 'P2P' },
+  whitelist_prompt: { border: 'var(--aegis-accent)', icon: '?', badge: 'INFRA' },
+}
+
+export const SEVERITY_COLORS = {
+  CRITICAL: 'var(--aegis-danger)',
+  HIGH: 'var(--aegis-risk-med-high)',
+  MEDIUM: 'var(--aegis-warning)',
+  LOW: 'var(--aegis-muted)',
+  INFO: 'var(--aegis-accent)',
 }
 
 export function formatTime(ts) {

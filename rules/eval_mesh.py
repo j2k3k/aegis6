@@ -13,6 +13,18 @@ from models import DeviceState
 logger = logging.getLogger(__name__)
 
 
+def _set_rogue_mesh_severity(level: str):
+    """Dynamically set ROGUE_MESH severity based on score decomposition."""
+    try:
+        from rules_engine import Severity
+        if hasattr(state, 'rules_engine') and state.rules_engine:
+            rule = state.rules_engine.rules.get("ROGUE_MESH")
+            if rule:
+                rule.severity = Severity(level)
+    except Exception:
+        pass
+
+
 def _mesh_standard_indicators(bssid: str, dev: DeviceState,
                                is_hidden: bool, he_capable: bool) -> Tuple[int, list]:
     """Score standard 802.11s mesh indicators. Returns (points, evidence)."""
@@ -322,6 +334,17 @@ def _eval_rogue_mesh(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str
         # Flag suspicion for future evaluations (Feature 5)
         from analysis import flag_suspicion
         flag_suspicion(bssid, "rogue_mesh_trigger", score, time.time())
+
+        # Dynamic severity: only CRITICAL when score > 100 AND chain/active relay present
+        has_chain = any("chain" in e.lower() for e in evidence)
+        has_relay = any("relay" in e.lower() or "dual-role" in e.lower() for e in evidence)
+        if score > 100 and (has_chain or has_relay):
+            _set_rogue_mesh_severity("CRITICAL")
+        elif score > 75:
+            _set_rogue_mesh_severity("HIGH")
+        else:
+            _set_rogue_mesh_severity("MEDIUM")
+
         return True, f"Rogue mesh indicators (score={score}): {', '.join(evidence)}"
 
     # Feature 4: Record near-miss for slow-burn detection

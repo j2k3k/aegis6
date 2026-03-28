@@ -655,9 +655,17 @@ def _compute_security_posture(devices):
     distance_data = []    # (bssid, ssid, dist_ft, rssi_avg)
     threat_devices = []
 
+    unclassified_count = 0  # devices with no beacon (clients/data-only)
+
     for bssid, dev in devices.items():
         if not hasattr(dev, 'security'):
             continue
+
+        # Only count beacon-confirmed devices as APs
+        if not getattr(dev, 'beacon_seen', False):
+            unclassified_count += 1
+            continue
+
         total_aps += 1
 
         sec = getattr(dev, 'security', 'OPEN') or 'OPEN'
@@ -749,9 +757,14 @@ def _compute_security_posture(devices):
     if espressif_count > 3:
         warnings.append(f"{espressif_count} Espressif devices — may indicate OT/ICS/IoT equipment or existing WIDS sensors. Verify before classifying as threats")
 
+    # Add context to warnings about unclassified devices
+    if unclassified_count > 0:
+        warnings.append(f"{unclassified_count} device{'s' if unclassified_count != 1 else ''} seen in data frames only (no beacon — likely clients, not APs)")
+
     return {
         "score": max(0, min(100, score)),
         "total_aps": total_aps,
+        "unclassified_devices": unclassified_count,
         "authorized_count": authorized_count,
         "unauthorized_count": total_aps - authorized_count,
         "security_breakdown": sec_counts,

@@ -151,7 +151,13 @@ def _eval_unassociated_data(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bo
 
 
 def _eval_distributed_burst(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
-    """Check if device is part of a distributed burst pattern."""
+    """Check if device is part of a distributed burst pattern.
+
+    Tuned to reduce false positives from Ubiquiti/mesh coordinated transmissions:
+    - Requires 4+ devices (up from 2) to trigger
+    - Same-vendor clusters with known mesh OUIs are exempted
+    - Severity dynamically set based on device count + byte volume
+    """
     if not state.burst_detector:
         return False, ""
 
@@ -159,6 +165,23 @@ def _eval_distributed_burst(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bo
     if result and result.get('triggered'):
         total = result.get('total_bytes', 0)
         devices = result.get('device_count', 0)
+
+        # Require 4+ devices for distributed burst (mesh APs often coordinate in 2-3)
+        min_devices = CONFIG.get("distributed_burst_min_devices", 4)
+        if devices < min_devices:
+            return False, ""
+
+        # Exempt same-vendor clusters (legitimate mesh coordinated TX)
+        burst_bssids = result.get('bssids', [])
+        if burst_bssids and len(burst_bssids) >= 2:
+            ouis = set(b[:8].upper() for b in burst_bssids if len(b) >= 8)
+            if len(ouis) == 1:
+                # All same vendor — check if it's a known mesh/AP vendor
+                from analysis import is_known_mesh_oui
+                single_oui = next(iter(ouis))
+                if is_known_mesh_oui(single_oui):
+                    return False, ""  # Exempt known mesh vendor coordinated TX
+
         return True, f"Distributed burst: {total / 1000:.0f}KB across {devices} devices"
     return False, ""
 

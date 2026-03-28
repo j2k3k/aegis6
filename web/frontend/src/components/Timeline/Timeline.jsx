@@ -4,7 +4,7 @@ import { EventFeed } from './EventFeed'
 import { AgentChat } from './AgentChat'
 import { AnalyticsCharts } from './AnalyticsCharts'
 import { ResizableSection } from '../ResizableSection'
-import { useState, useMemo } from 'react'
+import { useState, useMemo, memo } from 'react'
 
 const FILTER_TABS = [
   { key: 'all', label: 'All' },
@@ -20,6 +20,44 @@ const SEVERITY_CHIPS = [
   { key: 'MEDIUM', label: 'MED', color: 'var(--aegis-warning)' },
   { key: 'LOW', label: 'LOW', color: 'var(--aegis-muted)' },
 ]
+
+// Tiny inline SVG sparkline showing alert rate over last 10 minutes (20 bins of 30s each)
+const AlertRateSparkline = memo(function AlertRateSparkline({ alerts }) {
+  const bins = useMemo(() => {
+    const now = Date.now()
+    const BINS = 20
+    const BIN_MS = 30000 // 30 seconds per bin
+    const counts = new Array(BINS).fill(0)
+    if (!alerts || alerts.length === 0) return counts
+    for (const a of alerts) {
+      try {
+        const t = new Date(a.timestamp).getTime()
+        if (isNaN(t)) continue
+        const age = now - t
+        if (age < 0 || age > BINS * BIN_MS) continue
+        const idx = Math.min(BINS - 1, Math.floor(age / BIN_MS))
+        counts[BINS - 1 - idx]++ // newest on the right
+      } catch { /* skip malformed */ }
+    }
+    return counts
+  }, [alerts])
+
+  const max = Math.max(1, ...bins)
+  const w = 60, h = 16
+  const barW = w / bins.length
+  return (
+    <svg width={w} height={h} style={{ display: 'block' }}>
+      {bins.map((c, i) => {
+        const barH = (c / max) * h
+        return (
+          <rect key={i} x={i * barW} y={h - barH} width={barW - 0.5} height={barH}
+                fill={c > max * 0.8 ? 'var(--aegis-danger)' : 'var(--aegis-accent)'}
+                opacity={0.7} />
+        )
+      })}
+    </svg>
+  )
+})
 
 export function Timeline() {
   const panelCollapsed = useEventStore(s => s.panelCollapsed)
@@ -86,6 +124,7 @@ export function Timeline() {
                 style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)', color: 'var(--aegis-muted)' }}>
             {eventRateLabel}
           </span>
+          <AlertRateSparkline alerts={alerts} />
         </div>
         <div className="flex items-center gap-1.5">
           {/* Auto-scroll toggle */}

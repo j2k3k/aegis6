@@ -16,10 +16,11 @@ logger = logging.getLogger(__name__)
 def _eval_evil_twin(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
     """Detect same SSID from different BSSID with mismatched security.
 
-    Exempt same-OUI BSSIDs — legitimate mesh/multi-AP setups (UniFi, etc.)
-    use the same vendor prefix across all APs broadcasting the same SSID.
-    Only alert when security differs between same-OUI siblings (e.g., one OPEN
-    copy alongside a WPA3 copy = captive portal attack).
+    Same-vendor + same-security + same-SSID APs now emit an INFO-level
+    "INFRA_WHITELIST_PROMPT" event asking the user if they want to whitelist
+    them as known infrastructure, instead of silently skipping.
+
+    True EVIL_TWIN fires when security differs or vendor differs.
     """
     # Authorized infrastructure is trusted — skip
     if bssid in state.authorized_devices:
@@ -40,7 +41,9 @@ def _eval_evil_twin(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]
             continue
         same_oui = known_bssid[:8].upper() == my_oui
         if same_oui and known_sec == security:
-            # Same vendor, same security = legitimate mesh AP — skip
+            # Same vendor, same security — likely legitimate mesh/multi-AP
+            # Instead of silently suppressing, emit a whitelist prompt
+            _emit_whitelist_prompt(bssid, ssid, security, known_bssid, my_oui)
             continue
         if known_sec != security:
             return True, f"SSID '{ssid}' seen on {bssid} ({security}) vs {known_bssid} ({known_sec})"
@@ -48,6 +51,39 @@ def _eval_evil_twin(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]
         if not same_oui:
             return True, f"SSID '{ssid}' on different-vendor BSSIDs: {bssid} vs {known_bssid}"
     return False, ""
+
+
+# Track which BSSIDs we've already prompted for whitelist to avoid spamming
+_whitelist_prompted = set()
+
+
+def _emit_whitelist_prompt(bssid, ssid, security, sibling_bssid, oui):
+    """Emit a one-time INFO alert asking user to whitelist same-vendor APs."""
+    if bssid in _whitelist_prompted:
+        return
+    _whitelist_prompted.add(bssid)
+
+    import queue as _q
+    from models import AlertRecord
+    vendor = ""
+    with state.lock:
+        dev = state.device_history.get(bssid)
+        if dev:
+            vendor = getattr(dev, 'vendor', 'Unknown')
+
+    alert = AlertRecord(
+        timestamp=time.time(),
+        bssid=bssid,
+        anomaly_type="INFRA_WHITELIST_PROMPT",
+        severity="INFO",
+        details=(f"Same-vendor AP detected: {bssid} ({vendor}) broadcasting "
+                 f"'{ssid}' ({security}), matching {sibling_bssid}. "
+                 f"Whitelist as known infrastructure?"),
+    )
+    try:
+        state.alert_queue.put_nowait(alert)
+    except _q.Full:
+        pass
 
 
 def _eval_karma_attack(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:

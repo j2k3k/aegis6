@@ -159,6 +159,7 @@ def _update_device_state(bssid, meta, timestamp, skip_authorized=False):
             dev = state.device_history[bssid]
             # Core tracking fields
             dev.last_seen = timestamp
+            dev.beacon_seen = True
             dev.times.append(timestamp)
             dev.signal_history.append(signal_dbm)
             dev.channels_seen.add(channel)
@@ -186,6 +187,7 @@ def _update_device_state(bssid, meta, timestamp, skip_authorized=False):
             dev = DeviceState(
                 first_seen=timestamp, last_seen=timestamp,
             )
+            dev.beacon_seen = True
             dev.times.append(timestamp)
             dev.signal_history.append(signal_dbm)
             dev.channels_seen.add(channel)

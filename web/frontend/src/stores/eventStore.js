@@ -163,24 +163,31 @@ export const useEventStore = create((set, get) => ({
     const { paused, pausedSnapshot } = get()
     const raw = paused && pausedSnapshot ? pausedSnapshot : get().getTimeline()
 
-    // Group consecutive identical alert types from same BSSID
-    // IMPORTANT: never mutate items — always create fresh objects
+    // Group ALL same (anomaly_type, bssid) alerts — not just consecutive ones
+    // This significantly reduces visual noise when many alerts of the same type fire
+    const alertGroups = new Map() // key → { leader, members }
     const deduped = []
+
     for (let i = 0; i < raw.length; i++) {
       const item = raw[i]
-      if (item.eventType === 'alert' && deduped.length > 0) {
-        const prev = deduped[deduped.length - 1]
-        if (prev.eventType === 'alert' &&
-            prev.anomaly_type === item.anomaly_type &&
-            prev.bssid === item.bssid) {
-          // Replace previous entry with a new grouped object
-          deduped[deduped.length - 1] = {
-            ...prev,
-            _grouped: [...(prev._grouped || [prev]), item],
-            _groupCount: (prev._groupCount || 1) + 1,
+      if (item.eventType === 'alert') {
+        const key = `${item.anomaly_type}::${item.bssid}`
+        if (alertGroups.has(key)) {
+          // Absorb into existing group
+          const group = alertGroups.get(key)
+          group.members.push(item)
+          // Update the leader entry in deduped
+          const idx = group.dedupedIdx
+          deduped[idx] = {
+            ...deduped[idx],
+            _grouped: [...(deduped[idx]._grouped || [deduped[idx]]), item],
+            _groupCount: (deduped[idx]._groupCount || 1) + 1,
           }
           continue
         }
+        // First occurrence — track it
+        const dedupedIdx = deduped.length
+        alertGroups.set(key, { dedupedIdx, members: [item] })
       }
       deduped.push({ ...item })
     }
