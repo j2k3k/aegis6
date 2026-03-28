@@ -12,6 +12,7 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, onSetupWiz
   const systemTrayOpen = useSystemStore(s => s.systemTrayOpen)
   const theme = useSystemStore(s => s.theme)
   const setTheme = useSystemStore(s => s.setTheme)
+  const startReplayPolling = useSystemStore(s => s.startReplayPolling)
   const setSearchQuery = useDeviceStore(s => s.setSearchQuery)
   const searchQuery = useDeviceStore(s => s.searchQuery)
   const deviceCollapsed = useDeviceStore(s => s.panelCollapsed)
@@ -19,7 +20,13 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, onSetupWiz
   const timelineCollapsed = useEventStore(s => s.panelCollapsed)
   const setTimelineCollapsed = useEventStore(s => s.setPanelCollapsed)
 
+  const isPcapMode = status?.ingest_mode === 'pcap'
   const [pcapRecording, setPcapRecording] = useState(false)
+
+  // Start replay polling when entering PCAP mode (setup wizard starts replay)
+  useEffect(() => {
+    if (isPcapMode) startReplayPolling()
+  }, [isPcapMode, startReplayPolling])
   const [searchResults, setSearchResults] = useState([])
   const [showResults, setShowResults] = useState(false)
   const [activeResultIdx, setActiveResultIdx] = useState(-1)
@@ -133,7 +140,7 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, onSetupWiz
           <path d="M19.1 1.9a10.14 10.14 0 0 1 0 14.2"/>
           <path d="M12 11v9"/><path d="M8 20h8"/>
         </svg>
-        <span className="font-bold text-sm tracking-wide" style={{ color: 'var(--aegis-accent)' }}>
+        <span className="font-bold text-sm tracking-wide" style={{ color: 'var(--aegis-accent-text)' }}>
           AEGIS-6 <span style={{ color: 'var(--aegis-text)', opacity: 0.7 }}>KERNELCON</span>
         </span>
       </div>
@@ -141,13 +148,24 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, onSetupWiz
       {/* Compact status indicator */}
       <div className="flex items-center gap-2.5 px-2.5 py-1 rounded border text-[10px] mr-2 shrink-0"
            style={{ borderColor: 'var(--aegis-border)', background: 'var(--aegis-bg)' }}>
-        <StatusDot active={monitorActive} label="MON" />
-        <StatusDot active={bleActive} label="BLE" />
-        <StatusDot active={gpsFix} label="GPS" />
-        <span className="flex items-center gap-1" style={{ color: monitorActive ? 'var(--aegis-text)' : 'var(--aegis-muted)', fontWeight: monitorActive ? 600 : 400 }}>
-          <span style={{ color: 'var(--aegis-accent)', fontFamily: 'monospace' }}>CH</span> {currentChannel}
-        </span>
-        <StatusDot active={connected} label="SSE" />
+        {isPcapMode ? (
+          <>
+            <span className="flex items-center gap-1 font-bold" style={{ color: 'var(--aegis-cyan, var(--aegis-accent-text))' }}>
+              PCAP REPLAY
+            </span>
+            <StatusDot active={connected} label="SSE" />
+          </>
+        ) : (
+          <>
+            <StatusDot active={monitorActive} label="MON" />
+            <StatusDot active={bleActive} label="BLE" />
+            <StatusDot active={gpsFix} label="GPS" />
+            <span className="flex items-center gap-1" style={{ color: monitorActive ? 'var(--aegis-text)' : 'var(--aegis-muted)', fontWeight: monitorActive ? 600 : 400 }}>
+              <span style={{ color: 'var(--aegis-accent)', fontFamily: 'monospace' }}>CH</span> {currentChannel}
+            </span>
+            <StatusDot active={connected} label="SSE" />
+          </>
+        )}
       </div>
 
       {/* Omni-search */}
@@ -202,129 +220,126 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, onSetupWiz
         )}
       </div>
 
-      {/* PCAP toggle */}
-      <button onClick={togglePcap} aria-pressed={pcapRecording}
-              className="px-2 py-1 text-xs rounded border font-medium shrink-0"
-              style={{
-                background: pcapRecording ? 'var(--aegis-danger)' : 'var(--aegis-bg)',
-                borderColor: pcapRecording ? 'var(--aegis-danger)' : 'var(--aegis-border)',
-                color: pcapRecording ? '#fff' : 'var(--aegis-text)',
-              }}>
-        {pcapRecording ? '● REC' : '○ PCAP'}
-      </button>
+      {/* ── Capture group ── */}
+      <div className="flex items-center gap-1 shrink-0">
+        <ToolbarBtn onClick={isPcapMode ? undefined : togglePcap} aria-pressed={pcapRecording}
+                    active={pcapRecording} danger={pcapRecording}
+                    disabled={isPcapMode}
+                    style={isPcapMode ? { opacity: 0.35, cursor: 'not-allowed' } : undefined}
+                    title={isPcapMode ? 'Disabled in PCAP replay mode' : undefined}
+                    icon={<CbIcon d={pcapRecording
+                      ? "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm-1 14H9V8h2v8Zm4 0h-2V8h2v8Z"
+                      : "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16Z"} />}
+                    label={pcapRecording ? 'REC' : 'PCAP'} />
+        <ToolbarBtn onClick={isPcapMode ? undefined : onHunt} accent={!isPcapMode}
+                    disabled={isPcapMode}
+                    style={isPcapMode ? { opacity: 0.35, cursor: 'not-allowed' } : undefined}
+                    title={isPcapMode ? 'Hunt requires live sensors' : undefined}
+                    icon={<CbIcon d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z" />}
+                    label="Hunt" />
+      </div>
 
-      {/* Hunt mode */}
-      <button onClick={onHunt}
-              className="px-2 py-1 text-xs rounded border font-bold shrink-0"
-              style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-accent)', color: 'var(--aegis-accent)' }}
-              title="Hunt Mode (full-screen device tracking)"
-              aria-label="Hunt Mode">
-        ⊕
-      </button>
+      {/* Separator */}
+      <div className="w-px h-5 shrink-0" style={{ background: 'var(--aegis-border)' }} />
 
-      {/* Infrastructure Setup Wizard */}
-      <button onClick={onSetupWizard}
-              className="px-2 py-1 text-xs rounded border shrink-0"
-              style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-muted)' }}
-              title="Infrastructure Setup Wizard"
-              aria-label="Infrastructure Setup Wizard">
-        ⊞
-      </button>
+      {/* ── Config group ── */}
+      <div className="flex items-center gap-1 shrink-0">
+        <ToolbarBtn onClick={onSetupWizard}
+                    icon={<CbIcon d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76Z" />}
+                    label="Setup" />
+        <ToolbarBtn onClick={onPosture}
+                    icon={<CbIcon d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />}
+                    label="Posture" />
+        <ToolbarBtn onClick={onBaseline}
+                    icon={<CbIcon d="M3 3v18h18M7 16l4-8 4 4 4-8" />}
+                    label="Baseline" />
+        <ToolbarBtn onClick={onExport}
+                    icon={<CbIcon d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" />}
+                    label="Export" />
+        <ToolbarBtn onClick={onMission}
+                    icon={<CbIcon d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8ZM14 2v6h6M16 13H8M16 17H8M10 9H8" />}
+                    label="Mission" />
+      </div>
 
-      {/* Security Posture Dashboard */}
-      <button onClick={onPosture}
-              className="px-2 py-1 text-xs rounded border shrink-0"
-              style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-muted)' }}
-              title="Security Posture"
-              aria-label="Security Posture Dashboard">
-        ◉
-      </button>
+      {/* Separator */}
+      <div className="w-px h-5 shrink-0" style={{ background: 'var(--aegis-border)' }} />
 
-      {/* Baseline */}
-      <button onClick={onBaseline}
-              className="px-2 py-1 text-xs rounded border shrink-0"
-              style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-muted)' }}
-              title="Baseline Management"
-              aria-label="Baseline Management">
-        ☰
-      </button>
+      {/* ── Display group ── */}
+      <div className="flex items-center gap-1 shrink-0">
+        <ToolbarBtn onClick={onToggleSound} active={soundEnabled}
+                    style={soundEnabled ? {
+                      background: 'var(--aegis-bg3)',
+                      borderColor: 'var(--aegis-success)',
+                      color: 'var(--aegis-success)',
+                    } : undefined}
+                    icon={soundEnabled
+                      ? <CbIcon d="M11 5 6 9H2v6h4l5 4V5ZM19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07" />
+                      : <CbIcon d="M11 5 6 9H2v6h4l5 4V5ZM23 9l-6 6M17 9l6 6" />}
+                    label={soundEnabled ? 'Sound' : 'Muted'}
+                    aria-label={soundEnabled ? 'Mute sound alerts' : 'Enable sound alerts'}
+                    aria-pressed={soundEnabled} />
+        <ToolbarBtn onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+                    icon={theme === 'dark'
+                      ? <CbIcon d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42M12 6a6 6 0 1 0 0 12 6 6 0 0 0 0-12Z" />
+                      : <CbIcon d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" />}
+                    label={theme === 'dark' ? 'Light' : 'Dark'} />
+        <ToolbarBtn onClick={toggleSystemTray} aria-pressed={systemTrayOpen}
+                    active={systemTrayOpen} accent={systemTrayOpen}
+                    icon={<CbIcon d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2ZM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z" />}
+                    label="System" />
+      </div>
 
-      {/* Export */}
-      <button onClick={onExport}
-              className="px-2 py-1 text-xs rounded border shrink-0"
-              style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-muted)' }}
-              title="Export & Reports"
-              aria-label="Export and Reports">
-        ↥
-      </button>
+      {/* Separator */}
+      <div className="w-px h-5 shrink-0" style={{ background: 'var(--aegis-border)' }} />
 
-      {/* Mission Profiles */}
-      <button onClick={onMission}
-              className="px-2 py-1 text-xs rounded border shrink-0"
-              style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-muted)' }}
-              title="Mission Profiles (save/load configs)"
-              aria-label="Mission Profiles">
-        ▣
-      </button>
-
-      {/* Sound toggle */}
-      <button onClick={onToggleSound}
-              className="px-2 py-1 text-xs rounded border shrink-0"
-              style={{
-                background: soundEnabled ? 'var(--aegis-warning)' : 'var(--aegis-bg)',
-                borderColor: soundEnabled ? 'var(--aegis-warning)' : 'var(--aegis-border)',
-                color: soundEnabled ? '#fff' : 'var(--aegis-muted)',
-              }}
-              title={soundEnabled ? 'Sound alerts ON — click to mute' : 'Sound alerts OFF — click to enable'}
-              aria-label={soundEnabled ? 'Mute sound alerts' : 'Enable sound alerts'}
-              aria-pressed={soundEnabled}>
-        {soundEnabled ? '♪' : '♩'}
-      </button>
-
-      {/* Theme toggle */}
-      <button onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-              className="px-2 py-1 text-xs rounded border shrink-0"
-              style={{
-                background: 'var(--aegis-bg)',
-                borderColor: 'var(--aegis-border)',
-                color: 'var(--aegis-muted)',
-              }}
-              title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-              aria-label="Toggle theme">
-        {theme === 'dark' ? '☀' : '☾'}
-      </button>
-
-      {/* System Tray toggle */}
-      <button onClick={toggleSystemTray} aria-pressed={systemTrayOpen}
-              className="px-2 py-1 text-xs rounded border shrink-0"
-              style={{
-                background: systemTrayOpen ? 'var(--aegis-accent)' : 'var(--aegis-bg)',
-                borderColor: systemTrayOpen ? 'var(--aegis-accent)' : 'var(--aegis-border)',
-                color: systemTrayOpen ? '#fff' : 'var(--aegis-text)',
-              }}
-              title="System Tray (Ctrl+,)"
-              aria-label="System Tray settings">
-        ⚙
-      </button>
-
-      {/* Panel collapse buttons */}
-      <button onClick={() => setDeviceCollapsed(!deviceCollapsed)}
-              className="px-1.5 py-1 text-xs rounded border shrink-0"
-              style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-muted)' }}
-              title="Toggle device panel"
-              aria-label={deviceCollapsed ? 'Expand device panel' : 'Collapse device panel'}
-              aria-expanded={!deviceCollapsed}>
-        {deviceCollapsed ? '▶' : '◀'}
-      </button>
-      <button onClick={() => setTimelineCollapsed(!timelineCollapsed)}
-              className="px-1.5 py-1 text-xs rounded border shrink-0"
-              style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-muted)' }}
-              title="Toggle timeline panel"
-              aria-label={timelineCollapsed ? 'Expand timeline panel' : 'Collapse timeline panel'}
-              aria-expanded={!timelineCollapsed}>
-        {timelineCollapsed ? '◀' : '▶'}
-      </button>
+      {/* ── Panel toggles ── */}
+      <div className="flex items-center gap-0.5 shrink-0">
+        <ToolbarBtn onClick={() => setDeviceCollapsed(!deviceCollapsed)}
+                    aria-expanded={!deviceCollapsed} small
+                    icon={deviceCollapsed
+                      ? <CbIcon d="M13 17l5-5-5-5M6 17l5-5-5-5" size={14} />
+                      : <CbIcon d="M11 17l-5-5 5-5M18 17l-5-5 5-5" size={14} />} />
+        <ToolbarBtn onClick={() => setTimelineCollapsed(!timelineCollapsed)}
+                    aria-expanded={!timelineCollapsed} small
+                    icon={timelineCollapsed
+                      ? <CbIcon d="M11 17l-5-5 5-5M18 17l-5-5 5-5" size={14} />
+                      : <CbIcon d="M13 17l5-5-5-5M6 17l5-5-5-5" size={14} />} />
+      </div>
     </div>
+  )
+}
+
+/** SVG icon helper — wraps a path in a 24x24 viewBox */
+function CbIcon({ d, size = 16 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
+         stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d={d} />
+    </svg>
+  )
+}
+
+/** Toolbar button with icon + optional label */
+function ToolbarBtn({ icon, label, active, accent, danger, small, style: styleProp, ...props }) {
+  const base = {
+    background: active && accent ? 'var(--aegis-accent-bg)' :
+                active && danger ? 'var(--aegis-danger)' :
+                'var(--aegis-bg)',
+    borderColor: active && accent ? 'var(--aegis-accent-bg)' :
+                 active && danger ? 'var(--aegis-danger)' :
+                 accent ? 'var(--aegis-accent-text)' :
+                 'var(--aegis-border)',
+    color: active && (accent || danger) ? '#fff' :
+           accent ? 'var(--aegis-accent-text)' :
+           'var(--aegis-muted)',
+  }
+  return (
+    <button className={`flex items-center gap-1 ${small ? 'px-1.5 py-1' : 'px-2 py-1.5'} text-[11px] rounded border font-medium shrink-0`}
+            style={{ ...base, ...styleProp }}
+            {...props}>
+      {icon}
+      {label && <span className="hidden xl:inline">{label}</span>}
+    </button>
   )
 }
 

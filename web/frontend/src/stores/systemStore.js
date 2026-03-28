@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { apiFetch } from '../hooks/useApi'
 
-export const useSystemStore = create((set) => ({
+export const useSystemStore = create((set, get) => ({
   connected: false,
   status: null,
   services: {},
@@ -10,9 +10,52 @@ export const useSystemStore = create((set) => ({
   systemTrayOpen: false,
   systemTrayTab: null,
 
+  _setupPrompted: false,
+
+  // PCAP replay tracking
+  replayStatus: null,       // { running, finished, packets_replayed, total_packets, ... }
+  replayComplete: false,     // true once a replay finishes (for summary banner)
+  _replayPollTimer: null,
+
   setConnected: (v) => set({ connected: v }),
-  setStatus: (data) => set({ status: data }),
+  setStatus: (data) => set((s) => {
+    const updates = { status: data }
+    // Auto-open setup wizard on first status with setup_complete: false
+    if (data?.setup_complete === false && !s._setupPrompted) {
+      updates._setupPrompted = true
+      updates.systemTrayOpen = true
+      updates.systemTrayTab = 'setup'
+    }
+    return updates
+  }),
   setServices: (data) => set({ services: data }),
+
+  // Replay status polling (called when PCAP replay starts)
+  startReplayPolling: () => {
+    const existing = get()._replayPollTimer
+    if (existing) clearInterval(existing)
+    set({ replayComplete: false, replayStatus: null })
+    const timer = setInterval(async () => {
+      try {
+        const data = await apiFetch('/api/pcap/replay/status', {}, { retries: 0 })
+        if (data) {
+          set({ replayStatus: data })
+          if (data.finished && !data.running) {
+            set({ replayComplete: true })
+            clearInterval(get()._replayPollTimer)
+            set({ _replayPollTimer: null })
+          }
+        }
+      } catch { /* ignore */ }
+    }, 2000)
+    set({ _replayPollTimer: timer })
+  },
+  stopReplayPolling: () => {
+    const timer = get()._replayPollTimer
+    if (timer) clearInterval(timer)
+    set({ _replayPollTimer: null })
+  },
+  dismissReplayComplete: () => set({ replayComplete: false }),
 
   setTheme: (t) => {
     try { localStorage.setItem('aegis-theme', t) } catch { /* private browsing */ }

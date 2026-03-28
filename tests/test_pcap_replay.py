@@ -1,0 +1,604 @@
+"""
+Tests for PCAP replay mode: upload endpoint, replay start/stop/status,
+ingest mode API, path traversal prevention, magic byte validation.
+"""
+
+import io
+import json
+import os
+import struct
+import time
+import unittest
+from unittest.mock import patch, MagicMock
+
+import sys
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from config import CONFIG
+from state import state
+
+try:
+    from flask import Flask
+    from web.routes import register_routes
+    HAS_FLASK = True
+except ImportError:
+    HAS_FLASK = False
+
+
+# ── Helpers ──────────────────────────────────────────────────────
+
+def _pcap_header():
+    """Minimal valid libpcap file header (24 bytes) + one empty packet."""
+    # Global header: magic, version 2.4, timezone 0, sigfigs 0, snaplen 65535, linktype 1 (Ethernet)
+    hdr = struct.pack("<IHHiIII", 0xa1b2c3d4, 2, 4, 0, 0, 65535, 1)
+    # Packet header: ts_sec, ts_usec, incl_len=0, orig_len=0
+    pkt = struct.pack("<IIII", int(time.time()), 0, 0, 0)
+    return hdr + pkt
+
+
+def _not_a_pcap():
+    """Random bytes that aren't a valid PCAP."""
+    return b"NOT_A_PCAP_FILE_AT_ALL_1234567890"
+
+
+@unittest.skipUnless(HAS_FLASK, "flask not installed")
+class PcapAPIBase(unittest.TestCase):
+    def setUp(self):
+        self.app = Flask(__name__)
+        self.app.config["TESTING"] = True
+        self.app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024  # 10MB for tests
+
+        self.db_patchers = [
+            patch("web.routes_core.db_read", return_value=[]),
+            patch("web.routes_system.db_read", return_value=[]),
+            patch("web.routes_ops.db_read", return_value=[]),
+        ]
+        self.mock_dbs = [p.start() for p in self.db_patchers]
+
+        # Use a temp upload dir
+        import tempfile
+        self.upload_dir = tempfile.mkdtemp()
+        self._orig_upload_dir = CONFIG.get("pcap_upload_dir")
+        self._orig_pcap_dir = CONFIG.get("pcap_dir")
+        CONFIG["pcap_upload_dir"] = self.upload_dir
+        CONFIG["pcap_dir"] = os.path.join(self.upload_dir, "captures")
+        os.makedirs(CONFIG["pcap_dir"], exist_ok=True)
+
+        register_routes(self.app)
+        self.client = self.app.test_client()
+
+    def tearDown(self):
+        for p in self.db_patchers:
+            p.stop()
+        CONFIG["pcap_upload_dir"] = self._orig_upload_dir
+        CONFIG["pcap_dir"] = self._orig_pcap_dir
+        # Clean up temp dir
+        import shutil
+        shutil.rmtree(self.upload_dir, ignore_errors=True)
+
+
+# ══════════════════════════════════════════════════════════════════
+#  Upload endpoint tests
+# ══════════════════════════════════════════════════════════════════
+
+@unittest.skipUnless(HAS_FLASK, "flask not installed")
+class TestPcapUpload(PcapAPIBase):
+
+    def test_upload_valid_pcap(self):
+        data = {"file": (io.BytesIO(_pcap_header()), "test_capture.pcap")}
+        resp = self.client.post("/api/pcap/upload", data=data, content_type="multipart/form-data")
+        self.assertEqual(resp.status_code, 200)
+        body = json.loads(resp.data)
+        self.assertEqual(body["status"], "ok")
+        self.assertEqual(body["filename"], "test_capture.pcap")
+        self.assertIn("size_kb", body)
+        # Must NOT contain absolute path
+        self.assertNotIn("path", body)
+
+    def test_upload_no_file(self):
+        resp = self.client.post("/api/pcap/upload", data={}, content_type="multipart/form-data")
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("No file", json.loads(resp.data)["error"])
+
+    def test_upload_wrong_extension(self):
+        data = {"file": (io.BytesIO(b"test"), "malware.exe")}
+        resp = self.client.post("/api/pcap/upload", data=data, content_type="multipart/form-data")
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn(".pcap", json.loads(resp.data)["error"])
+
+    def test_upload_pcapng_extension(self):
+        # pcapng magic: 0x0a0d0d0a
+        pcapng_hdr = struct.pack("<I", 0x0a0d0d0a) + b"\x00" * 20
+        data = {"file": (io.BytesIO(pcapng_hdr), "capture.pcapng")}
+        resp = self.client.post("/api/pcap/upload", data=data, content_type="multipart/form-data")
+        self.assertEqual(resp.status_code, 200)
+
+    def test_upload_cap_extension(self):
+        data = {"file": (io.BytesIO(_pcap_header()), "wireshark.cap")}
+        resp = self.client.post("/api/pcap/upload", data=data, content_type="multipart/form-data")
+        self.assertEqual(resp.status_code, 200)
+
+    def test_upload_sanitizes_path_traversal(self):
+        """Filenames with ../ should be sanitized by secure_filename."""
+        data = {"file": (io.BytesIO(_pcap_header()), "../../etc/passwd.pcap")}
+        resp = self.client.post("/api/pcap/upload", data=data, content_type="multipart/form-data")
+        self.assertEqual(resp.status_code, 200)
+        body = json.loads(resp.data)
+        # secure_filename strips path components
+        self.assertNotIn("..", body["filename"])
+        self.assertNotIn("/", body["filename"])
+
+    def test_upload_sanitizes_dotfile(self):
+        """Leading-dot filenames should be sanitized."""
+        data = {"file": (io.BytesIO(_pcap_header()), ".hidden.pcap")}
+        resp = self.client.post("/api/pcap/upload", data=data, content_type="multipart/form-data")
+        self.assertEqual(resp.status_code, 200)
+        body = json.loads(resp.data)
+        # secure_filename strips leading dots
+        self.assertFalse(body["filename"].startswith("."))
+
+    def test_upload_empty_filename(self):
+        data = {"file": (io.BytesIO(_pcap_header()), "")}
+        resp = self.client.post("/api/pcap/upload", data=data, content_type="multipart/form-data")
+        self.assertEqual(resp.status_code, 400)
+
+
+# ══════════════════════════════════════════════════════════════════
+#  PCAP list and delete endpoint tests
+# ══════════════════════════════════════════════════════════════════
+
+@unittest.skipUnless(HAS_FLASK, "flask not installed")
+class TestPcapListDelete(PcapAPIBase):
+
+    def _upload(self, name="test.pcap"):
+        data = {"file": (io.BytesIO(_pcap_header()), name)}
+        return self.client.post("/api/pcap/upload", data=data, content_type="multipart/form-data")
+
+    def test_list_empty(self):
+        r = self.client.get("/api/pcap/list")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["files"], [])
+
+    def test_list_after_upload(self):
+        self._upload("a.pcap")
+        self._upload("b.pcap")
+        r = self.client.get("/api/pcap/list")
+        files = r.get_json()["files"]
+        names = [f["filename"] for f in files]
+        self.assertIn("a.pcap", names)
+        self.assertIn("b.pcap", names)
+        self.assertEqual(len(files), 2)
+
+    def test_delete_single(self):
+        self._upload("kill_me.pcap")
+        r = self.client.post("/api/pcap/delete",
+            data=json.dumps({"filename": "kill_me.pcap"}),
+            content_type="application/json")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["filename"], "kill_me.pcap")
+        # Verify gone
+        files = self.client.get("/api/pcap/list").get_json()["files"]
+        self.assertEqual(len(files), 0)
+
+    def test_delete_nonexistent(self):
+        r = self.client.post("/api/pcap/delete",
+            data=json.dumps({"filename": "nope.pcap"}),
+            content_type="application/json")
+        self.assertEqual(r.status_code, 404)
+
+    def test_delete_all(self):
+        self._upload("a.pcap")
+        self._upload("b.pcap")
+        r = self.client.post("/api/pcap/delete",
+            data=json.dumps({"all": True}),
+            content_type="application/json")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["deleted"], 2)
+        files = self.client.get("/api/pcap/list").get_json()["files"]
+        self.assertEqual(len(files), 0)
+
+    def test_delete_path_traversal(self):
+        r = self.client.post("/api/pcap/delete",
+            data=json.dumps({"filename": "../../etc/passwd"}),
+            content_type="application/json")
+        # secure_filename strips traversal, resulting file won't exist
+        self.assertIn(r.status_code, [403, 404])
+
+
+# ══════════════════════════════════════════════════════════════════
+#  Replay start/stop/status endpoint tests
+# ══════════════════════════════════════════════════════════════════
+
+@unittest.skipUnless(HAS_FLASK, "flask not installed")
+class TestPcapReplayAPI(PcapAPIBase):
+
+    def _upload_file(self, filename="test.pcap"):
+        """Helper: upload a valid PCAP and return the filename."""
+        data = {"file": (io.BytesIO(_pcap_header()), filename)}
+        resp = self.client.post("/api/pcap/upload", data=data, content_type="multipart/form-data")
+        return json.loads(resp.data)["filename"]
+
+    @patch("pcap_replay.replay_engine")
+    def test_replay_start_with_filename(self, mock_engine):
+        mock_engine.start.return_value = (True, "Replay started")
+        fname = self._upload_file()
+        resp = self.client.post("/api/pcap/replay/start",
+                                data=json.dumps({"filename": fname, "speed": 0}),
+                                content_type="application/json")
+        self.assertEqual(resp.status_code, 200)
+        body = json.loads(resp.data)
+        self.assertEqual(body["status"], "ok")
+        # Verify the engine was called with an absolute path inside upload_dir
+        call_args = mock_engine.start.call_args
+        called_path = call_args[0][0]
+        self.assertTrue(called_path.startswith(self.upload_dir))
+
+    @patch("pcap_replay.replay_engine")
+    def test_replay_start_rejects_path_traversal(self, mock_engine):
+        """A filename like ../../etc/passwd should be sanitized by secure_filename.
+        The traversal is stripped, resulting in 'etc_passwd' which doesn't exist."""
+        mock_engine.start.return_value = (False, "PCAP file not found")
+        resp = self.client.post("/api/pcap/replay/start",
+                                data=json.dumps({"filename": "../../etc/passwd"}),
+                                content_type="application/json")
+        body = json.loads(resp.data)
+        # secure_filename strips traversal → resolves inside upload_dir → engine rejects (file missing)
+        self.assertEqual(resp.status_code, 400)
+        # Verify the resolved path was inside upload_dir (not /etc/passwd)
+        call_args = mock_engine.start.call_args
+        called_path = call_args[0][0]
+        self.assertTrue(called_path.startswith(self.upload_dir))
+        self.assertNotIn("/etc/passwd", called_path)
+
+    def test_replay_start_no_filename(self):
+        resp = self.client.post("/api/pcap/replay/start",
+                                data=json.dumps({}),
+                                content_type="application/json")
+        self.assertEqual(resp.status_code, 400)
+
+    @patch("pcap_replay.replay_engine")
+    def test_replay_stop(self, mock_engine):
+        mock_engine.stop.return_value = (True, "Replay stopped")
+        resp = self.client.post("/api/pcap/replay/stop")
+        self.assertEqual(resp.status_code, 200)
+
+    @patch("pcap_replay.replay_engine")
+    def test_replay_status(self, mock_engine):
+        mock_engine.get_status.return_value = {
+            "running": False, "finished": False, "pcap_path": "",
+            "packets_replayed": 0, "total_packets": 0, "current_pass": 0,
+            "errors": 0, "elapsed_sec": 0, "packets_per_sec": 0,
+        }
+        resp = self.client.get("/api/pcap/replay/status")
+        self.assertEqual(resp.status_code, 200)
+        body = json.loads(resp.data)
+        self.assertIn("running", body)
+        self.assertIn("packets_replayed", body)
+
+
+# ══════════════════════════════════════════════════════════════════
+#  Ingest mode endpoint tests
+# ══════════════════════════════════════════════════════════════════
+
+@unittest.skipUnless(HAS_FLASK, "flask not installed")
+class TestIngestMode(PcapAPIBase):
+
+    def test_set_pcap_mode(self):
+        resp = self.client.post("/api/setup/ingest-mode",
+                                data=json.dumps({"mode": "pcap"}),
+                                content_type="application/json")
+        self.assertEqual(resp.status_code, 200)
+        body = json.loads(resp.data)
+        self.assertEqual(body["ingest_mode"], "pcap")
+        self.assertEqual(CONFIG["ingest_mode"], "pcap")
+
+    def test_set_live_mode(self):
+        resp = self.client.post("/api/setup/ingest-mode",
+                                data=json.dumps({"mode": "live"}),
+                                content_type="application/json")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(CONFIG["ingest_mode"], "live")
+
+    def test_invalid_mode_rejected(self):
+        resp = self.client.post("/api/setup/ingest-mode",
+                                data=json.dumps({"mode": "evil"}),
+                                content_type="application/json")
+        self.assertEqual(resp.status_code, 400)
+
+    def test_empty_mode_rejected(self):
+        resp = self.client.post("/api/setup/ingest-mode",
+                                data=json.dumps({}),
+                                content_type="application/json")
+        self.assertEqual(resp.status_code, 400)
+
+
+# ══════════════════════════════════════════════════════════════════
+#  PcapReplayEngine unit tests
+# ══════════════════════════════════════════════════════════════════
+
+class TestPcapReplayEngine(unittest.TestCase):
+
+    def test_magic_byte_validation_rejects_non_pcap(self):
+        from pcap_replay import PcapReplayEngine
+        engine = PcapReplayEngine()
+
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix=".pcap", delete=False) as f:
+            f.write(_not_a_pcap())
+            f.flush()
+            ok, msg = engine.start(f.name)
+        os.unlink(f.name)
+        self.assertFalse(ok)
+        self.assertIn("valid PCAP", msg)
+
+    def test_magic_byte_validation_accepts_pcap(self):
+        from pcap_replay import PcapReplayEngine
+        engine = PcapReplayEngine()
+
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix=".pcap", delete=False) as f:
+            f.write(_pcap_header())
+            f.flush()
+            # Patch the thread start so we don't actually replay
+            with patch.object(engine, '_replay_loop'):
+                ok, msg = engine.start(f.name)
+        # Clean up
+        engine._stop_event.set()
+        engine.running = False
+        os.unlink(f.name)
+        self.assertTrue(ok)
+
+    def test_start_rejects_missing_file(self):
+        from pcap_replay import PcapReplayEngine
+        engine = PcapReplayEngine()
+        ok, msg = engine.start("/nonexistent/path.pcap")
+        self.assertFalse(ok)
+        self.assertIn("not found", msg)
+
+    def test_stop_when_not_running(self):
+        from pcap_replay import PcapReplayEngine
+        engine = PcapReplayEngine()
+        ok, msg = engine.stop()
+        self.assertFalse(ok)
+        self.assertIn("No replay", msg)
+
+    def test_status_initial_state(self):
+        from pcap_replay import PcapReplayEngine
+        engine = PcapReplayEngine()
+        s = engine.get_status()
+        self.assertFalse(s["running"])
+        self.assertFalse(s["finished"])
+        self.assertEqual(s["packets_replayed"], 0)
+
+    def test_double_start_rejected(self):
+        from pcap_replay import PcapReplayEngine
+        engine = PcapReplayEngine()
+
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix=".pcap", delete=False) as f:
+            f.write(_pcap_header())
+            f.flush()
+            with patch.object(engine, '_replay_loop'):
+                ok1, _ = engine.start(f.name)
+                ok2, msg2 = engine.start(f.name)
+        engine._stop_event.set()
+        engine.running = False
+        os.unlink(f.name)
+        self.assertTrue(ok1)
+        self.assertFalse(ok2)
+        self.assertIn("already", msg2)
+
+
+# ══════════════════════════════════════════════════════════════════
+#  State reset tests
+# ══════════════════════════════════════════════════════════════════
+
+class TestPcapStateReset(unittest.TestCase):
+
+    def test_reset_clears_device_history(self):
+        from pcap_replay import PcapReplayEngine
+        engine = PcapReplayEngine()
+        state.device_history["aa:bb:cc:dd:ee:ff"] = "dummy"
+        engine.reset_state()
+        self.assertEqual(len(state.device_history), 0)
+
+    def test_reset_clears_alerts(self):
+        from pcap_replay import PcapReplayEngine
+        engine = PcapReplayEngine()
+        state.recent_alerts.append("dummy_alert")
+        state._alert_cooldowns["key"] = 12345.0
+        engine.reset_state()
+        self.assertEqual(len(state.recent_alerts), 0)
+        self.assertEqual(len(state._alert_cooldowns), 0)
+
+    def test_reset_preserves_alert_callbacks(self):
+        from pcap_replay import PcapReplayEngine
+        engine = PcapReplayEngine()
+        cb = lambda x: x
+        state._alert_callbacks.append(cb)
+        engine.reset_state()
+        self.assertIn(cb, state._alert_callbacks)
+
+    def test_reset_clears_detection_state(self):
+        from pcap_replay import PcapReplayEngine
+        engine = PcapReplayEngine()
+        state.mac_bssid_map["aa:bb"].add("test_bssid")
+        state.chain_candidates[("a", "b")] = "dummy"
+        engine.reset_state()
+        self.assertEqual(len(state.mac_bssid_map), 0)
+        self.assertEqual(len(state.chain_candidates), 0)
+
+
+# ══════════════════════════════════════════════════════════════════
+#  Replay engine lifecycle tests
+# ══════════════════════════════════════════════════════════════════
+
+class TestPcapReplayLifecycle(unittest.TestCase):
+
+    def test_start_launches_thread(self):
+        from pcap_replay import PcapReplayEngine
+        engine = PcapReplayEngine()
+
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix=".pcap", delete=False) as f:
+            f.write(_pcap_header())
+            f.flush()
+            # Patch _replay_loop so thread runs but does nothing
+            with patch.object(engine, '_replay_loop'):
+                ok, msg = engine.start(f.name)
+                self.assertTrue(ok)
+                self.assertTrue(engine.running)
+                self.assertIsNotNone(engine._thread)
+                self.assertEqual(engine._thread.name, "PcapReplay")
+        engine._stop_event.set()
+        engine.running = False
+        os.unlink(f.name)
+
+    def test_stop_ends_running_replay(self):
+        from pcap_replay import PcapReplayEngine
+        engine = PcapReplayEngine()
+
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix=".pcap", delete=False) as f:
+            f.write(_pcap_header())
+            f.flush()
+
+            # Make _replay_loop block until stop event
+            def fake_loop(*args):
+                engine._stop_event.wait(timeout=5.0)
+                with engine._lock:
+                    engine.running = False
+                    engine.finished = True
+
+            with patch.object(engine, '_replay_loop', side_effect=fake_loop):
+                ok, _ = engine.start(f.name)
+                self.assertTrue(ok)
+                self.assertTrue(engine.running)
+
+                ok_stop, _ = engine.stop()
+                self.assertTrue(ok_stop)
+                self.assertFalse(engine.running)
+        os.unlink(f.name)
+
+    def test_status_reflects_progress(self):
+        from pcap_replay import PcapReplayEngine
+        engine = PcapReplayEngine()
+
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix=".pcap", delete=False) as f:
+            f.write(_pcap_header())
+            f.flush()
+            with patch.object(engine, '_replay_loop'):
+                engine.start(f.name)
+                engine.packets_replayed = 42
+                engine.errors = 3
+                s = engine.get_status()
+                self.assertTrue(s["running"])
+                self.assertEqual(s["packets_replayed"], 42)
+                self.assertEqual(s["errors"], 3)
+        engine._stop_event.set()
+        engine.running = False
+        os.unlink(f.name)
+
+
+# ══════════════════════════════════════════════════════════════════
+#  Dead config removal verification
+# ══════════════════════════════════════════════════════════════════
+
+class TestDeadConfigRemoved(unittest.TestCase):
+
+    def test_pcap_replay_path_not_in_defaults(self):
+        """pcap_replay_path was removed — verify it's gone from DEFAULTS."""
+        from config import DEFAULTS
+        self.assertNotIn("pcap_replay_path", DEFAULTS)
+
+    @unittest.skipUnless(HAS_FLASK, "flask not installed")
+    def test_setup_complete_pcap_mode_no_auto_replay(self):
+        """In PCAP mode, setup/complete should NOT try to start a replay."""
+        app = Flask(__name__)
+        app.config["TESTING"] = True
+        with patch("web.routes_core.db_read", return_value=[]), \
+             patch("web.routes_system.db_read", return_value=[]), \
+             patch("web.routes_ops.db_read", return_value=[]):
+            register_routes(app)
+            client = app.test_client()
+            CONFIG["ingest_mode"] = "pcap"
+            CONFIG["setup_complete"] = False
+            try:
+                resp = client.post("/api/setup/complete")
+                body = json.loads(resp.data)
+                self.assertEqual(body["services"]["mode"], "pcap")
+                self.assertEqual(body["services"]["status"], "ok")
+            finally:
+                CONFIG["ingest_mode"] = "live"
+                CONFIG["setup_complete"] = False
+
+
+# ══════════════════════════════════════════════════════════════════
+#  API feature gating tests (require_live_mode)
+# ══════════════════════════════════════════════════════════════════
+
+@unittest.skipUnless(HAS_FLASK, "flask not installed")
+class TestFeatureGating(unittest.TestCase):
+    """Hardware endpoints return 409 in PCAP replay mode."""
+
+    @classmethod
+    def setUpClass(cls):
+        app = Flask(__name__)
+        app.config["TESTING"] = True
+        with patch("web.routes_core.db_read", return_value=[]), \
+             patch("web.routes_system.db_read", return_value=[]), \
+             patch("web.routes_ops.db_read", return_value=[]):
+            register_routes(app)
+        cls.app = app
+        cls.client = app.test_client()
+
+    def setUp(self):
+        CONFIG["ingest_mode"] = "pcap"
+
+    def tearDown(self):
+        CONFIG["ingest_mode"] = "live"
+
+    def _assert_blocked(self, method, url, json_body=None):
+        fn = getattr(self.client, method)
+        kwargs = {"content_type": "application/json"}
+        if json_body:
+            kwargs["data"] = json.dumps(json_body)
+        resp = fn(url, **kwargs)
+        self.assertEqual(resp.status_code, 409, f"{method.upper()} {url} should be blocked in PCAP mode")
+        body = json.loads(resp.data)
+        self.assertIn("PCAP replay", body["error"])
+
+    def test_monitor_start_blocked(self):
+        self._assert_blocked("post", "/api/system/monitor/start", {"interface": "wlan0"})
+
+    def test_monitor_stop_blocked(self):
+        self._assert_blocked("post", "/api/system/monitor/stop")
+
+    def test_ble_start_blocked(self):
+        self._assert_blocked("post", "/api/system/ble/start", {"interface": "hci0"})
+
+    def test_ble_stop_blocked(self):
+        self._assert_blocked("post", "/api/system/ble/stop")
+
+    def test_pcap_capture_start_blocked(self):
+        self._assert_blocked("post", "/api/pcap/start")
+
+    def test_pcap_capture_stop_blocked(self):
+        self._assert_blocked("post", "/api/pcap/stop")
+
+    def test_countermeasures_blocked(self):
+        self._assert_blocked("post", "/api/countermeasures/toggle")
+
+    def test_allowed_in_live_mode(self):
+        """Verify endpoints are NOT blocked in live mode."""
+        CONFIG["ingest_mode"] = "live"
+        # monitor/start will fail (no hardware) but should NOT return 409
+        resp = self.client.post("/api/system/monitor/start",
+                                content_type="application/json",
+                                data=json.dumps({"interface": "wlan0"}))
+        self.assertNotEqual(resp.status_code, 409)
+
+
+if __name__ == "__main__":
+    unittest.main()

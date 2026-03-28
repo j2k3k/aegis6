@@ -8,6 +8,8 @@
   --aegis-text: #e4e4ec;
   --aegis-muted: #8888a0;
   --aegis-accent: #6366f1;
+  --aegis-accent-text: #818cf8;    /* lighter accent for text on dark bg — 6.2:1 contrast */
+  --aegis-accent-bg: #4f46e5;      /* darker accent for backgrounds with white text — 5.9:1 */
   --aegis-danger: #ef4444;
   --aegis-warning: #f59e0b;
   --aegis-success: #10b981;
@@ -15,12 +17,12 @@
   --aegis-purple: #8b5cf6;
   --aegis-cyan: #06b6d4;
 
-  /* Typographic scale */
-  --aegis-font-xs: 9px;
-  --aegis-font-sm: 10px;
-  --aegis-font-base: 11px;
-  --aegis-font-md: 12px;
-  --aegis-font-lg: 14px;
+  /* Typographic scale (+2px bump for field readability) */
+  --aegis-font-xs: 11px;
+  --aegis-font-sm: 12px;
+  --aegis-font-base: 13px;
+  --aegis-font-md: 14px;
+  --aegis-font-lg: 16px;
 
   /* Risk severity ramp */
   --aegis-risk-low: #10b981;
@@ -38,6 +40,8 @@
   --aegis-border: #d0d0da;
   --aegis-text: #1a1a2e;
   --aegis-muted: #606070;
+  --aegis-accent-text: #4f46e5;
+  --aegis-accent-bg: #4338ca;
   --aegis-risk-low: #059669;
   --aegis-risk-med-low: #65a30d;
   --aegis-risk-med: #d97706;

@@ -79,6 +79,13 @@ export const useEventStore = create((set, get) => ({
   setNotesTagFilter: (t) => set({ notesTagFilter: t }),
   setPanelCollapsed: (v) => set({ panelCollapsed: v }),
 
+  clearAll: () => set({
+    alerts: [], signals: [], channelStats: {}, probes: [], chains: [],
+    notes: [], agentFindings: [], p2pSessions: [],
+    crossProtocol: null, attackChains: null, probeIntel: null, bleClusters: null,
+    huntTelemetry: null, paused: false, pausedSnapshot: null, newEventCount: 0,
+  }),
+
   getTimeline: () => {
     const { alerts, notes, agentFindings, p2pSessions, timelineFilter, selectedMacFilter, severityFilters, notesSearchQuery, notesTagFilter } = get()
 

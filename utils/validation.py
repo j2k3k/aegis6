@@ -95,9 +95,13 @@ def validate_rssi(rssi) -> int:
 
 # ── Timestamp Validation ────────────────────────────────────────────
 
-def validate_timestamp(ts) -> float:
+_ts_warning_counts: dict[str, int] = {}
+_TS_WARN_INTERVAL = 500  # log every Nth invalid timestamp per caller
+
+
+def validate_timestamp(ts, caller: str = "") -> float:
     """
-    Validate epoch timestamp is within reasonable range (2020-2030).
+    Validate epoch timestamp is within reasonable range (2000-2030).
 
     This catches obvious mistakes like:
     - Timestamps in milliseconds (1000x too large)
@@ -118,15 +122,21 @@ def validate_timestamp(ts) -> float:
     except (TypeError, ValueError):
         raise ValueError(f"Timestamp must be numeric, got {type(ts).__name__}: {ts}")
 
-    # Jan 1, 2020 00:00:00 UTC = 1577836800
-    min_ts = 1577836800
+    # Jan 1, 2000 00:00:00 UTC = 946684800  (accepts old PCAPs)
+    min_ts = 946684800
     # Jan 1, 2030 00:00:00 UTC = 1893456000
     max_ts = 1893456000
 
-    if ts_float < min_ts:
-        raise ValueError(f"Timestamp {ts_float} before 2020-01-01 (min: {min_ts})")
-    if ts_float > max_ts:
-        raise ValueError(f"Timestamp {ts_float} after 2030-01-01 (max: {max_ts})")
+    if ts_float < min_ts or ts_float > max_ts:
+        key = caller or "unknown"
+        _ts_warning_counts[key] = _ts_warning_counts.get(key, 0) + 1
+        count = _ts_warning_counts[key]
+        if count == 1:
+            logger.warning(f"Invalid timestamp in {key}: {ts_float} "
+                           f"(outside 2000-2030 range) — further warnings suppressed")
+        elif count % _TS_WARN_INTERVAL == 0:
+            logger.warning(f"Invalid timestamp in {key}: {count} total invalid timestamps so far")
+        raise ValueError(f"Timestamp {ts_float} outside valid range")
 
     return ts_float
 

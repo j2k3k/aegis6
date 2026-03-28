@@ -42,9 +42,9 @@ def check_exfil_pattern(bssid: str, timestamp: float,
         return None
 
     try:
-        timestamp = validate_timestamp(timestamp)
+        timestamp = validate_timestamp(timestamp, caller="check_exfil_pattern")
     except ValueError as e:
-        logger.warning(f"Invalid timestamp in check_exfil_pattern: {e}")
+        logger.debug(f"Invalid timestamp in check_exfil_pattern: {e}")
         return None
 
     try:
@@ -118,7 +118,7 @@ def track_sustained_flow(src: str, dst: str, timestamp: float,
         return
 
     try:
-        timestamp = validate_timestamp(timestamp)
+        timestamp = validate_timestamp(timestamp, caller="track_sustained_flow")
     except ValueError as e:
         logger.debug(f"Invalid timestamp in track_sustained_flow: {e}")
         return
@@ -161,9 +161,9 @@ def check_sustained_flow(src: str, timestamp: float) -> Optional[str]:
         return None
 
     try:
-        timestamp = validate_timestamp(timestamp)
+        timestamp = validate_timestamp(timestamp, caller="check_sustained_flow")
     except ValueError as e:
-        logger.warning(f"Invalid timestamp in check_sustained_flow: {e}")
+        logger.debug(f"Invalid timestamp in check_sustained_flow: {e}")
         return None
 
     flow_window = CONFIG.get("sustained_flow_window", 60)

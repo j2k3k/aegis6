@@ -41,8 +41,8 @@ export function QuickFilters() {
                   onClick={() => handleClick(f.key)}
                   className="px-2 py-0.5 text-[11px] rounded border whitespace-nowrap font-medium"
                   style={{
-                    background: isActive ? 'var(--aegis-accent)' : 'var(--aegis-bg)',
-                    borderColor: isActive ? 'var(--aegis-accent)' : 'var(--aegis-border)',
+                    background: isActive ? 'var(--aegis-accent-bg)' : 'var(--aegis-bg)',
+                    borderColor: isActive ? 'var(--aegis-accent-bg)' : 'var(--aegis-border)',
                     color: isActive ? '#fff' : 'var(--aegis-muted)',
                   }}
                   aria-pressed={isActive}>

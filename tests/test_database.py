@@ -10,6 +10,7 @@ Tests:
 
 import os
 import sys
+import tempfile
 import time
 import uuid
 import threading
@@ -40,8 +41,9 @@ class TestDatabase(unittest.TestCase):
 
     def setUp(self):
         """Set up a temporary test database and reset state."""
-        # Create temp DB file
-        self.temp_db = f"/tmp/test_aegis6_{uuid.uuid4().hex}.db"
+        # Save original db_path and use a temp file
+        self._orig_db_path = CONFIG.get("db_path", "aegis6_recon.db")
+        self.temp_db = os.path.join(tempfile.gettempdir(), f"test_aegis6_{uuid.uuid4().hex}.db")
         CONFIG["db_path"] = self.temp_db
 
         # Reset read connection cache (thread-local)
@@ -64,6 +66,9 @@ class TestDatabase(unittest.TestCase):
 
     def tearDown(self):
         """Clean up test database."""
+        # Restore original db_path
+        CONFIG["db_path"] = self._orig_db_path
+
         # Close and reset read connection cache
         if hasattr(_read_local, 'con'):
             try:
@@ -521,7 +526,8 @@ class TestIntegration(unittest.TestCase):
 
     def setUp(self):
         """Set up test environment."""
-        self.temp_db = f"/tmp/test_aegis6_{uuid.uuid4().hex}.db"
+        self._orig_db_path = CONFIG.get("db_path", "aegis6_recon.db")
+        self.temp_db = os.path.join(tempfile.gettempdir(), f"test_aegis6_{uuid.uuid4().hex}.db")
         CONFIG["db_path"] = self.temp_db
 
         # Reset read connection cache
@@ -549,6 +555,8 @@ class TestIntegration(unittest.TestCase):
 
     def tearDown(self):
         """Clean up."""
+        CONFIG["db_path"] = self._orig_db_path
+
         # Close and reset read connection cache
         if hasattr(_read_local, 'con'):
             try:

@@ -139,9 +139,9 @@ def record_near_miss(bssid: str, score: int, threshold: int,
         return
 
     try:
-        timestamp = validate_timestamp(timestamp)
+        timestamp = validate_timestamp(timestamp, caller="record_near_miss")
     except ValueError as e:
-        logger.warning(f"Invalid timestamp in record_near_miss: {e}")
+        logger.debug(f"Invalid timestamp in record_near_miss: {e}")
         return
 
     if score < threshold * 0.4:
@@ -170,9 +170,9 @@ def check_slow_burn(bssid: str, timestamp: float) -> Optional[str]:
         return None
 
     try:
-        timestamp = validate_timestamp(timestamp)
+        timestamp = validate_timestamp(timestamp, caller="check_slow_burn")
     except ValueError as e:
-        logger.warning(f"Invalid timestamp in check_slow_burn: {e}")
+        logger.debug(f"Invalid timestamp in check_slow_burn: {e}")
         return None
 
     burn_window = CONFIG.get("slow_burn_window", 600)  # 10 min
@@ -223,9 +223,9 @@ def flag_suspicion(mac: str, reason: str, score: int,
         return
 
     try:
-        timestamp = validate_timestamp(timestamp)
+        timestamp = validate_timestamp(timestamp, caller="flag_suspicion")
     except ValueError as e:
-        logger.warning(f"Invalid timestamp in flag_suspicion: {e}")
+        logger.debug(f"Invalid timestamp in flag_suspicion: {e}")
         return
 
     mac_upper = mac.upper()
@@ -286,9 +286,9 @@ def record_detection_hit(mac: str, detection_type: str,
         return
 
     try:
-        timestamp = validate_timestamp(timestamp)
+        timestamp = validate_timestamp(timestamp, caller="record_detection_hit")
     except ValueError as e:
-        logger.warning(f"Invalid timestamp in record_detection_hit: {e}")
+        logger.debug(f"Invalid timestamp in record_detection_hit: {e}")
         return
 
     mac_upper = mac.upper()
@@ -316,9 +316,9 @@ def check_cross_detection(mac: str, timestamp: float) -> Optional[str]:
         return None
 
     try:
-        timestamp = validate_timestamp(timestamp)
+        timestamp = validate_timestamp(timestamp, caller="check_cross_detection")
     except ValueError as e:
-        logger.warning(f"Invalid timestamp in check_cross_detection: {e}")
+        logger.debug(f"Invalid timestamp in check_cross_detection: {e}")
         return None
 
     corr_window = CONFIG.get("cross_detection_window", 300)

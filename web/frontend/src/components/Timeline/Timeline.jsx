@@ -43,13 +43,16 @@ export function Timeline() {
   const [agentOpen, setAgentOpen] = useState(false)
   const [chartsOpen, setChartsOpen] = useState(false)
 
-  // Approximate events/min from alert count
-  const eventsPerMin = useMemo(() => {
-    if (alerts.length < 2) return 0
+  // Approximate events/min from alert count, with fallback to total
+  const eventRateLabel = useMemo(() => {
+    if (alerts.length === 0) return '0'
+    if (alerts.length < 2) return `${alerts.length}`
     const newest = new Date(alerts[0]?.timestamp).getTime()
     const oldest = new Date(alerts[alerts.length - 1]?.timestamp).getTime()
     const spanMin = (newest - oldest) / 60000
-    return spanMin > 0 ? Math.round(alerts.length / spanMin) : 0
+    const rate = spanMin > 0 ? Math.round(alerts.length / spanMin) : 0
+    if (rate > 0) return `~${rate}/min`
+    return `${alerts.length} total`
   }, [alerts])
 
   if (panelCollapsed) {
@@ -74,7 +77,7 @@ export function Timeline() {
           <span className="font-semibold text-sm">Event Log</span>
           <span className="text-[10px] px-1.5 py-0.5 rounded"
                 style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)', color: 'var(--aegis-muted)' }}>
-            ~{eventsPerMin}/min
+            {eventRateLabel}
           </span>
         </div>
         <div className="flex items-center gap-1.5">

@@ -124,6 +124,13 @@ DEFAULTS = {
     # Setup
     "setup_complete": False,
 
+    # Ingest mode: "live" (hardware sensors) or "pcap" (uploaded PCAP replay)
+    "ingest_mode": "live",
+    "pcap_replay_speed": 0,       # 0=max, 1=realtime, 2=2x
+    "pcap_replay_loop": False,
+    "pcap_upload_dir": "uploads",
+    "pcap_max_upload_mb": 500,    # max PCAP upload size in MB
+
     # Webhook
     "alert_webhook": None,
 
@@ -489,13 +496,23 @@ def load_config() -> dict[str, object]:
     return cfg
 
 
+def _sanitize_for_yaml(obj):
+    """Convert tuples to lists recursively so yaml.dump doesn't emit !!python/tuple tags."""
+    if isinstance(obj, dict):
+        return {k: _sanitize_for_yaml(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize_for_yaml(item) for item in obj]
+    return obj
+
+
 def save_config(cfg: dict) -> bool:
     """Save config to aegis6.yaml."""
     yaml_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aegis6.yaml")
     try:
         import yaml
+        clean_cfg = _sanitize_for_yaml(cfg)
         with open(yaml_path, "w") as f:
-            yaml.dump(cfg, f, default_flow_style=False, sort_keys=False)
+            yaml.dump(clean_cfg, f, default_flow_style=False, sort_keys=False)
         logger.info(f"Config saved to {yaml_path}")
         return True
     except ImportError:

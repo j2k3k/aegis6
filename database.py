@@ -724,6 +724,23 @@ def _handle_situation_upsert(con, data):
 
 
 # ── Action handler dispatch dictionary ────────────────────────────────
+def _handle_clear_events(con, data: dict):
+    """Clear all alerts and signals from DuckDB and in-memory state."""
+    tables = data.get("tables", ["alerts", "signals"])
+    for table in tables:
+        if table in ("alerts", "signals", "chain_detections", "rule_hits",
+                     "adversarial_detections", "rsn_changes"):
+            try:
+                con.execute(f"DELETE FROM {table}")
+                logger.info(f"Cleared table: {table}")
+            except Exception as e:
+                logger.debug(f"clear_events: failed to clear {table}: {e}")
+    # Clear in-memory state
+    state.recent_alerts.clear()
+    state._alert_cooldowns.clear()
+    logger.info("Cleared in-memory alerts and cooldowns")
+
+
 ACTION_HANDLERS = {
     "authorize": _do_authorize,
     "unauthorize": _do_unauthorize,
@@ -744,6 +761,7 @@ ACTION_HANDLERS = {
     "identity_delete": _handle_identity_delete,
     "retention_prune": _handle_retention_prune,
     "situation_upsert": _handle_situation_upsert,
+    "clear_events": _handle_clear_events,
 }
 
 

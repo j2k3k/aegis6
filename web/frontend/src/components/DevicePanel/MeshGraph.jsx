@@ -79,6 +79,30 @@ export function MeshGraph() {
     }
   }, [canvasW, canvasH])
 
+  // Auto-fit when nodes first appear or count changes significantly
+  const prevNodeCount = useRef(0)
+  useEffect(() => {
+    if (positioned.length > 0 && (prevNodeCount.current === 0 || Math.abs(positioned.length - prevNodeCount.current) >= 3)) {
+      // Small delay to let layout settle
+      const timer = setTimeout(() => {
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+        positioned.forEach(n => {
+          minX = Math.min(minX, n.x); minY = Math.min(minY, n.y)
+          maxX = Math.max(maxX, n.x); maxY = Math.max(maxY, n.y)
+        })
+        const pad = 80
+        setViewBox({
+          x: minX - pad, y: minY - pad,
+          w: Math.max(200, maxX - minX + pad * 2),
+          h: Math.max(120, maxY - minY + pad * 2),
+        })
+      }, 300)
+      prevNodeCount.current = positioned.length
+      return () => clearTimeout(timer)
+    }
+    prevNodeCount.current = positioned.length
+  }, [positioned])
+
   const vb = viewBox || { x: 0, y: 0, w: canvasW, h: canvasH }
 
   // Full extent for minimap

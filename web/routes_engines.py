@@ -9,7 +9,7 @@ from flask import jsonify, request
 
 from config import CONFIG
 from state import state
-from web.validators import _valid_mac, _clamp_int, _valid_iface, _is_valid_channel
+from web.validators import _valid_mac, _clamp_int, _valid_iface, _is_valid_channel, require_live_mode
 from web.middleware import require_engine, require_bridge, get_json_body
 
 logger = logging.getLogger(__name__)
@@ -268,6 +268,7 @@ def api_geofences_remove(engine, fence_id):
 # ── Hunt Mode ───────────────────────────────────────────────────────────────
 
 
+@require_live_mode
 @require_engine('hunt_mode')
 def api_hunt_start(engine):
     data = request.get_json()
@@ -299,16 +300,19 @@ def api_hunt_start(engine):
     return jsonify(result)
 
 
+@require_live_mode
 @require_engine('hunt_mode')
 def api_hunt_stop(engine):
     return jsonify(engine.stop_hunt())
 
 
+@require_live_mode
 @require_engine('hunt_mode')
 def api_hunt_status(engine):
     return jsonify(engine.get_telemetry_dict())
 
 
+@require_live_mode
 def api_hunt_bearing_start():
     hm = getattr(state, 'hunt_mode', None)
     if not hm or not hm.active:
@@ -317,6 +321,7 @@ def api_hunt_bearing_start():
     return jsonify(hm.start_bearing_scan(data.get('antenna_mode', 'omni')))
 
 
+@require_live_mode
 def api_hunt_bearing_sample():
     hm = getattr(state, 'hunt_mode', None)
     if not hm or not hm.active:
@@ -332,6 +337,7 @@ def api_hunt_bearing_sample():
     return jsonify({})
 
 
+@require_live_mode
 def api_hunt_bearing_stop():
     hm = getattr(state, 'hunt_mode', None)
     if not hm:
@@ -339,6 +345,7 @@ def api_hunt_bearing_stop():
     return jsonify(hm.stop_bearing_scan())
 
 
+@require_live_mode
 @require_engine('hunt_mode', fallback=[])
 def api_hunt_heatmap(engine):
     return jsonify(engine._heatmap.get_trail())

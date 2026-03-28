@@ -47,11 +47,12 @@ class _RateLimiter:
 
 
 def create_app() -> Flask:
+    from config import CONFIG
+
     app = Flask(__name__)
     app.config["JSON_SORT_KEYS"] = False
     app.config["SECRET_KEY"] = os.urandom(24)
-
-    from config import CONFIG
+    app.config["MAX_CONTENT_LENGTH"] = CONFIG.get("pcap_max_upload_mb", 500) * 1024 * 1024
 
     # ── CSRF/Origin protection middleware ────────────────────────────
     @app.before_request

@@ -37,7 +37,7 @@ from hardware_detect import (
 logger = logging.getLogger(__name__)
 
 # ── Input validation (shared) ────────────────────────────────────
-from web.validators import _valid_iface, _clamp_int, _sanitize_error
+from web.validators import _valid_iface, _clamp_int, _sanitize_error, require_live_mode
 
 
 # ──────────────────────────────────────────────────────────────────────────
@@ -48,6 +48,7 @@ def api_system_status():
     return jsonify(get_system_status())
 
 
+@require_live_mode
 def api_monitor_start():
     iface = request.json.get('interface') if request.json else None
     if iface and not _valid_iface(iface):
@@ -56,11 +57,13 @@ def api_monitor_start():
     return jsonify({"status": "ok" if ok else "error", "message": msg}), 200 if ok else 400
 
 
+@require_live_mode
 def api_monitor_stop():
     ok, msg = stop_monitor_mode()
     return jsonify({"status": "ok" if ok else "error", "message": msg}), 200 if ok else 400
 
 
+@require_live_mode
 def api_ble_start():
     iface = request.json.get('interface') if request.json else None
     if iface and not _valid_iface(iface):
@@ -69,6 +72,7 @@ def api_ble_start():
     return jsonify({"status": "ok" if ok else "error", "message": msg}), 200 if ok else 400
 
 
+@require_live_mode
 def api_ble_stop():
     ok, msg = stop_ble()
     return jsonify({"status": "ok" if ok else "error", "message": msg}), 200 if ok else 400
@@ -218,15 +222,25 @@ def api_setup_complete():
     config_update("setup_complete", True)
     saved = save_config(CONFIG)
     svc_result = {}
-    try:
-        from main import start_deferred_services
-        svc_result = start_deferred_services()
-    except Exception as e:
-        logger.error(f"Failed to start deferred services: {e}")
-        svc_result = {"status": "error", "message": _sanitize_error(e)}
+
+    ingest_mode = CONFIG.get("ingest_mode", "live")
+
+    if ingest_mode == "pcap":
+        # PCAP mode: skip hardware services — replay is started via /api/pcap/replay/start
+        svc_result = {"status": "ok", "message": "PCAP mode — upload a file to begin", "mode": "pcap"}
+    else:
+        # Live mode: start hardware services
+        try:
+            from main import start_deferred_services
+            svc_result = start_deferred_services()
+            svc_result["mode"] = "live"
+        except Exception as e:
+            logger.error(f"Failed to start deferred services: {e}")
+            svc_result = {"status": "error", "message": _sanitize_error(e), "mode": "live"}
+
     return jsonify({
         "status": "ok" if saved else "warning",
-        "message": "Setup complete — services starting"
+        "message": "Setup complete — " + ("PCAP replay mode" if ingest_mode == "pcap" else "services starting")
                    + ("" if saved else " (config not persisted to disk)"),
         "services": svc_result,
     })
@@ -675,7 +689,7 @@ def _compute_security_posture(devices):
             vendor_counts[vendor] = vendor_counts.get(vendor, 0) + 1
 
         # Distance from RSSI
-        sigs = list(getattr(dev, 'signal_history', []))
+        sigs = [s for s in getattr(dev, 'signal_history', []) if s is not None]
         if sigs:
             s_sorted = sorted(sigs)
             median_rssi = s_sorted[len(s_sorted) // 2]
@@ -814,6 +828,7 @@ def api_system_diagnostics():
 
 # ── PCAP ──────────────────────────────────────────────────────
 
+@require_live_mode
 def api_pcap_start():
     ok, result = start_pcap_capture()
     if not ok:
@@ -821,6 +836,7 @@ def api_pcap_start():
     return jsonify({"status": "recording", "file": result})
 
 
+@require_live_mode
 def api_pcap_stop():
     ok, result = stop_pcap_capture()
     if not ok:
@@ -876,6 +892,332 @@ def export_pcap():
     return jsonify({"error": "No captures available"}), 404
 
 
+def export_alerts():
+    """Export alerts as CSV or JSON. Supports time-range filtering for post-replay tuning."""
+    fmt = request.args.get('format', 'csv').lower()
+    limit = _clamp_int(request.args.get('limit', 100000), 1, 500000, 100000)
+
+    # Optional time range filter (unix timestamps)
+    after = request.args.get('after')    # e.g. replay start_time
+    before = request.args.get('before')  # e.g. replay finish_time
+
+    cols = ["timestamp", "bssid", "anomaly_type", "severity", "details"]
+    where_clauses = []
+    params = []
+    if after:
+        where_clauses.append("timestamp >= ?")
+        params.append(float(after))
+    if before:
+        where_clauses.append("timestamp <= ?")
+        params.append(float(before))
+
+    where_sql = f" WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+    query = f"SELECT {','.join(cols)} FROM alerts{where_sql} ORDER BY timestamp DESC LIMIT ?"
+    params.append(limit)
+
+    try:
+        rows = db_read(query, params)
+        if not rows:
+            return jsonify({"error": "No alerts found"}), 404
+    except Exception as e:
+        logger.error(f"Export alerts query failed: {e}")
+        return jsonify({"error": "Database query failed"}), 500
+
+    if fmt == 'json':
+        data = [dict(zip(cols, r)) for r in rows]
+        # Convert timestamps to ISO strings
+        for d in data:
+            try:
+                d["timestamp"] = datetime.fromtimestamp(float(str(d["timestamp"]).replace(" ", "T").split(".")[0] if isinstance(d["timestamp"], str) else d["timestamp"])).isoformat() if d["timestamp"] else None
+            except Exception:
+                d["timestamp"] = str(d["timestamp"])
+        return jsonify({"count": len(data), "alerts": data})
+
+    # CSV download
+    capture_dir = os.path.abspath(CONFIG["pcap_dir"])
+    os.makedirs(capture_dir, exist_ok=True)
+    filename = f"alerts_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
+    filepath = os.path.join(capture_dir, filename)
+    with open(filepath, 'w', newline='') as f:
+        w = csv.writer(f)
+        w.writerow(cols)
+        w.writerows(rows)
+    return send_file(filepath, as_attachment=True)
+
+
+def api_clear_events():
+    """Clear all alerts, signals, and in-memory event state. Used when resetting PCAP replay."""
+    from database import get_read_connection
+    # Clear DB tables synchronously (read connections are read-write on Windows)
+    try:
+        con = get_read_connection()
+        for table in ("alerts", "signals", "chain_detections", "rule_hits",
+                      "adversarial_detections", "rsn_changes"):
+            try:
+                con.execute(f"DELETE FROM {table}")
+            except Exception:
+                pass  # table may not exist
+        logger.info("Cleared event tables from DB")
+    except Exception as e:
+        logger.warning(f"DB clear failed (will retry via queue): {e}")
+        # Fallback to async queue
+        state.write_queue.put(("clear_events", {
+            "tables": ["alerts", "signals", "chain_detections", "rule_hits",
+                        "adversarial_detections", "rsn_changes"]
+        }))
+    # Clear in-memory state immediately
+    with state.lock:
+        state.device_history.clear()
+        state.ble_devices.clear()
+        state.probe_tracker.clear()
+        state.deauth_tracker.clear()
+    state.recent_alerts.clear()
+    state._alert_cooldowns.clear()
+    # Drain the alert queue so pending alerts don't get re-inserted
+    while not state.alert_queue.empty():
+        try:
+            state.alert_queue.get_nowait()
+        except Exception:
+            break
+    logger.info("Cleared in-memory event state")
+    return jsonify({"status": "ok"})
+
+
+# ── PCAP Replay (ingest_mode=pcap) ──────────────────────────
+
+def _sniff_pcap_traffic_type(path: str, max_packets: int = 200) -> dict:
+    """Scan first N packets of a PCAP to classify traffic type.
+
+    Returns dict with:
+      has_wifi: bool   — True if any 802.11 (Dot11) frames found
+      has_ethernet: bool — True if Ethernet/IP frames found
+      packets_sampled: int
+      wifi_frames: int
+      warning: str | None — human-readable warning if no WiFi frames
+    """
+    try:
+        from scapy.all import PcapReader, Dot11
+    except ImportError:
+        return {"has_wifi": None, "has_ethernet": None, "warning": None, "packets_sampled": 0, "wifi_frames": 0}
+
+    wifi_count = 0
+    eth_count = 0
+    sampled = 0
+    try:
+        reader = PcapReader(path)
+        for pkt in reader:
+            sampled += 1
+            if pkt.haslayer(Dot11):
+                wifi_count += 1
+            else:
+                eth_count += 1
+            if sampled >= max_packets:
+                break
+        reader.close()
+    except Exception as e:
+        logger.warning(f"PCAP sniff failed for {path}: {e}")
+        return {"has_wifi": None, "has_ethernet": None, "warning": None, "packets_sampled": 0, "wifi_frames": 0}
+
+    has_wifi = wifi_count > 0
+    has_eth = eth_count > 0
+    warning = None
+    if sampled > 0 and not has_wifi:
+        warning = f"No 802.11 WiFi frames detected in first {sampled} packets. This appears to be Ethernet/IP traffic — Aegis won't generate devices or alerts from it."
+
+    return {
+        "has_wifi": has_wifi,
+        "has_ethernet": has_eth,
+        "packets_sampled": sampled,
+        "wifi_frames": wifi_count,
+        "warning": warning,
+    }
+
+
+def api_pcap_upload():
+    """Accept a PCAP file upload for replay mode."""
+    from werkzeug.utils import secure_filename
+
+    if 'file' not in request.files:
+        return jsonify({"error": "No file in request"}), 400
+    f = request.files['file']
+    if not f.filename:
+        return jsonify({"error": "Empty filename"}), 400
+
+    # Sanitize filename first (werkzeug handles unicode, path separators, dot-files)
+    safe_name = secure_filename(f.filename)
+    if not safe_name:
+        return jsonify({"error": "Invalid filename"}), 400
+
+    # Validate extension on the sanitized name
+    name_lower = safe_name.lower()
+    if not any(name_lower.endswith(ext) for ext in ('.pcap', '.pcapng', '.cap')):
+        return jsonify({"error": "File must be .pcap, .pcapng, or .cap"}), 400
+
+    upload_dir = os.path.abspath(CONFIG.get("pcap_upload_dir", "uploads"))
+    os.makedirs(upload_dir, exist_ok=True)
+
+    # Avoid overwriting existing files
+    dest = os.path.join(upload_dir, safe_name)
+    if os.path.exists(dest):
+        base, ext = os.path.splitext(safe_name)
+        safe_name = f"{base}_{int(time.time())}{ext}"
+        dest = os.path.join(upload_dir, safe_name)
+
+    f.save(dest)
+
+    size_kb = round(os.path.getsize(dest) / 1024, 1)
+    logger.info(f"PCAP uploaded: {safe_name} ({size_kb} KB)")
+
+    # Sniff first N packets to detect traffic type (WiFi vs Ethernet-only)
+    traffic_info = _sniff_pcap_traffic_type(dest)
+
+    # Return only the filename — never expose absolute server paths
+    return jsonify({
+        "status": "ok",
+        "filename": safe_name,
+        "size_kb": size_kb,
+        **traffic_info,
+    })
+
+
+def api_pcap_list():
+    """List uploaded PCAP files in the upload directory."""
+    upload_dir = os.path.abspath(CONFIG.get("pcap_upload_dir", "uploads"))
+    if not os.path.isdir(upload_dir):
+        return jsonify({"files": []})
+    VALID_EXT = ('.pcap', '.pcapng', '.cap')
+    files = []
+    for name in sorted(os.listdir(upload_dir)):
+        if not name.lower().endswith(VALID_EXT):
+            continue
+        path = os.path.join(upload_dir, name)
+        if not os.path.isfile(path):
+            continue
+        traffic_info = _sniff_pcap_traffic_type(path)
+        files.append({
+            "filename": name,
+            "size_kb": round(os.path.getsize(path) / 1024, 1),
+            **traffic_info,
+        })
+    return jsonify({"files": files})
+
+
+def api_pcap_delete():
+    """Delete one or all uploaded PCAP files."""
+    from werkzeug.utils import secure_filename
+    data = request.get_json(silent=True) or {}
+    upload_dir = os.path.abspath(CONFIG.get("pcap_upload_dir", "uploads"))
+
+    # Delete all
+    if data.get("all"):
+        if not os.path.isdir(upload_dir):
+            return jsonify({"status": "ok", "deleted": 0})
+        VALID_EXT = ('.pcap', '.pcapng', '.cap')
+        count = 0
+        for name in os.listdir(upload_dir):
+            if name.lower().endswith(VALID_EXT):
+                path = os.path.join(upload_dir, name)
+                if os.path.isfile(path):
+                    os.remove(path)
+                    count += 1
+        logger.info(f"Deleted all uploaded PCAPs ({count} files)")
+        return jsonify({"status": "ok", "deleted": count})
+
+    # Delete single file
+    filename = data.get("filename", "")
+    if not filename:
+        return jsonify({"error": "No filename specified"}), 400
+    safe = secure_filename(filename)
+    if not safe:
+        return jsonify({"error": "Invalid filename"}), 400
+    path = os.path.join(upload_dir, safe)
+    real = os.path.normcase(os.path.realpath(path))
+    upload_norm = os.path.normcase(upload_dir + os.sep)
+    if not real.startswith(upload_norm):
+        return jsonify({"error": "File not in upload directory"}), 403
+    if not os.path.isfile(path):
+        return jsonify({"error": "File not found"}), 404
+    os.remove(path)
+    logger.info(f"Deleted uploaded PCAP: {safe}")
+    return jsonify({"status": "ok", "filename": safe})
+
+
+def _resolve_pcap_path(filename: str):
+    """Resolve and security-check a PCAP filename. Returns (path, error_response)."""
+    from werkzeug.utils import secure_filename as _sf
+    upload_dir = os.path.abspath(CONFIG.get("pcap_upload_dir", "uploads"))
+    pcap_dir = os.path.abspath(CONFIG.get("pcap_dir", "captures"))
+
+    safe = _sf(filename)
+    if not safe:
+        return None, (jsonify({"error": "Invalid filename"}), 400)
+    resolved = os.path.join(upload_dir, safe)
+    real = os.path.normcase(os.path.realpath(resolved))
+    upload_norm = os.path.normcase(upload_dir + os.sep)
+    pcap_norm = os.path.normcase(pcap_dir + os.sep)
+    if not (real.startswith(upload_norm) or real.startswith(pcap_norm)):
+        logger.warning(f"PCAP path containment failed: {real}")
+        return None, (jsonify({"error": "PCAP must be in uploads or captures directory"}), 403)
+    return real, None
+
+
+def api_pcap_replay_start():
+    """Start replaying an uploaded PCAP file (single or queue of files)."""
+    from pcap_replay import replay_engine
+
+    data = request.get_json(silent=True) or {}
+
+    # Support both single filename and list of filenames
+    filenames = data.get("filenames") or []
+    if not filenames:
+        # Backwards compat: single filename field
+        single = data.get("filename", "")
+        if single:
+            filenames = [single]
+    if not filenames:
+        return jsonify({"error": "No PCAP filename(s) specified"}), 400
+
+    # Resolve all paths
+    resolved_paths = []
+    for fn in filenames:
+        path, err = _resolve_pcap_path(fn)
+        if err:
+            return err
+        if not os.path.isfile(path):
+            return jsonify({"error": f"File not found: {fn}"}), 404
+        resolved_paths.append(path)
+
+    speed = float(data.get("speed", CONFIG.get("pcap_replay_speed", 0)))
+    loop = bool(data.get("loop", CONFIG.get("pcap_replay_loop", False)))
+
+    ok, msg = replay_engine.start_queue(resolved_paths, speed=speed, loop=loop)
+    return jsonify({"status": "ok" if ok else "error", "message": msg}), 200 if ok else 400
+
+
+def api_pcap_replay_stop():
+    """Stop the current PCAP replay."""
+    from pcap_replay import replay_engine
+    ok, msg = replay_engine.stop()
+    return jsonify({"status": "ok" if ok else "error", "message": msg}), 200 if ok else 400
+
+
+def api_pcap_replay_status():
+    """Get current replay progress."""
+    from pcap_replay import replay_engine
+    return jsonify(replay_engine.get_status())
+
+
+def api_ingest_mode_set():
+    """Set the ingest mode (live or pcap). Called by setup wizard."""
+    from config import config_update
+    data = request.get_json(silent=True) or {}
+    mode = data.get("mode", "")
+    if mode not in ("live", "pcap"):
+        return jsonify({"error": "mode must be 'live' or 'pcap'"}), 400
+    config_update("ingest_mode", mode)
+    return jsonify({"status": "ok", "ingest_mode": mode})
+
+
 def register_system_routes(app):
     """Wiring function: register all system route handlers with the Flask app."""
     app.add_url_rule('/api/system/status', 'api_system_status', api_system_status)
@@ -901,6 +1243,14 @@ def register_system_routes(app):
     app.add_url_rule('/api/hardware/auto_setup', 'api_auto_setup', api_auto_setup, methods=['POST'])
     app.add_url_rule('/api/setup/detect', 'api_setup_detect', api_setup_detect)
     app.add_url_rule('/api/setup/complete', 'api_setup_complete', api_setup_complete, methods=['POST'])
+    # PCAP Replay
+    app.add_url_rule('/api/pcap/upload', 'api_pcap_upload', api_pcap_upload, methods=['POST'])
+    app.add_url_rule('/api/pcap/list', 'api_pcap_list', api_pcap_list)
+    app.add_url_rule('/api/pcap/delete', 'api_pcap_delete', api_pcap_delete, methods=['POST'])
+    app.add_url_rule('/api/pcap/replay/start', 'api_pcap_replay_start', api_pcap_replay_start, methods=['POST'])
+    app.add_url_rule('/api/pcap/replay/stop', 'api_pcap_replay_stop', api_pcap_replay_stop, methods=['POST'])
+    app.add_url_rule('/api/pcap/replay/status', 'api_pcap_replay_status', api_pcap_replay_status)
+    app.add_url_rule('/api/setup/ingest-mode', 'api_ingest_mode_set', api_ingest_mode_set, methods=['POST'])
     # Infrastructure Setup Wizard
     app.add_url_rule('/api/infrastructure/learn/start', 'api_infra_learn_start', api_infra_learn_start, methods=['POST'])
     app.add_url_rule('/api/infrastructure/learn/stop', 'api_infra_learn_stop', api_infra_learn_stop, methods=['POST'])
@@ -922,6 +1272,8 @@ def register_system_routes(app):
     app.add_url_rule('/api/pcap/start', 'api_pcap_start', api_pcap_start, methods=['POST'])
     app.add_url_rule('/api/pcap/stop', 'api_pcap_stop', api_pcap_stop, methods=['POST'])
     app.add_url_rule('/api/export/csv', 'export_csv_route', export_csv_route)
+    app.add_url_rule('/api/export/alerts', 'export_alerts', export_alerts)
+    app.add_url_rule('/api/events/clear', 'api_clear_events', api_clear_events, methods=['POST'])
     app.add_url_rule('/api/export/pcap', 'export_pcap', export_pcap)
 
 

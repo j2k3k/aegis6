@@ -72,7 +72,9 @@ def clock_skew_loop():
         if state.shutdown.is_set():
             break
         try:
-            _analyze_all()
+            from pcap_replay import should_engines_run
+            if should_engines_run():
+                _analyze_all()
         except Exception as e:
             logger.error(f"[ClockSkew] Analysis error: {e}")
 

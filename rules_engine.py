@@ -178,6 +178,24 @@ DEFAULT_RULES: List[Rule] = [
         cooldown_sec=60, score_points=25,
         evaluate=_eval_pmkid_harvest,
     ),
+    Rule(
+        id="KRACK_ATTACK", name="KRACK Key Reinstallation Attack",
+        description="EAPOL msg3 retransmission detected — CVE-2017-13077 key reinstallation",
+        category=RuleCategory.ATTACK, severity=Severity.CRITICAL,
+        cooldown_sec=60, score_points=40,
+    ),
+    Rule(
+        id="KR00K_ATTACK", name="Kr00k Encryption Bypass",
+        description="Repeated disassoc reason-7 targeting client — CVE-2019-15126 zeroed TK exploit",
+        category=RuleCategory.ATTACK, severity=Severity.CRITICAL,
+        cooldown_sec=60, score_points=35,
+    ),
+    Rule(
+        id="REASSOC_FLOOD", name="Reassociation Flood",
+        description="High rate of 802.11 reassociation requests indicating DoS or forced roaming",
+        category=RuleCategory.ATTACK, severity=Severity.HIGH,
+        cooldown_sec=30, score_points=20,
+    ),
 
     # Exfiltration detection
     Rule(
@@ -576,9 +594,11 @@ class RulesEngine:
         logger.info(f"Rules evaluation loop started (interval={interval}s)")
         while not state.shutdown.is_set():
             try:
-                triggered = self.evaluate_all_devices()
-                if triggered:
-                    logger.debug(f"Periodic scan: {len(triggered)} rules triggered")
+                from pcap_replay import should_engines_run
+                if should_engines_run():
+                    triggered = self.evaluate_all_devices()
+                    if triggered:
+                        logger.debug(f"Periodic scan: {len(triggered)} rules triggered")
             except Exception as e:
                 logger.error(f"Rules evaluation error: {e}")
             state.shutdown.wait(interval)

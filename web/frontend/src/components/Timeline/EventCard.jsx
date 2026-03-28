@@ -18,6 +18,7 @@ export function EventCard({ event }) {
   const [editText, setEditText] = useState('')
   const [deleted, setDeleted] = useState(false)
   const [hovered, setHovered] = useState(false)
+  const [expanded, setExpanded] = useState(false)
 
   const style = TYPE_STYLES[event.eventType] || TYPE_STYLES.alert
 
@@ -108,7 +109,7 @@ export function EventCard({ event }) {
 
         {event.eventType === 'alert' && (
           <>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 cursor-pointer" onClick={() => setExpanded(!expanded)}>
               <span className="font-medium" style={{ color: 'var(--aegis-danger)' }}>{event.anomaly_type}</span>
               {event.severity && (
                 <span className="px-1 rounded text-[9px]"
@@ -119,10 +120,41 @@ export function EventCard({ event }) {
                   {typeof event.severity === 'string' ? event.severity : `SEV ${event.severity}`}
                 </span>
               )}
+              <span className="text-[9px]" style={{ color: 'var(--aegis-muted)' }}>{expanded ? '▴' : '▾'}</span>
             </div>
             <MacLabel mac={event.bssid} vendor={event.vendor} onClick={handleMacClick} />
             {event.details && (
               <div className="mt-0.5" style={{ color: 'var(--aegis-muted)', wordBreak: 'break-word' }}>{typeof event.details === 'string' ? event.details : JSON.stringify(event.details)}</div>
+            )}
+            {expanded && (
+              <div className="mt-1.5 px-2 py-1.5 rounded text-[10px]"
+                   style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)' }}>
+                <div className="flex flex-col gap-1">
+                  {event.rule_id && (
+                    <div><span style={{ color: 'var(--aegis-muted)' }}>Rule:</span> <span className="font-mono">{event.rule_id}</span></div>
+                  )}
+                  {event.description && (
+                    <div><span style={{ color: 'var(--aegis-muted)' }}>Description:</span> {event.description}</div>
+                  )}
+                  {event.recommended_action && (
+                    <div><span style={{ color: 'var(--aegis-muted)' }}>Action:</span> {event.recommended_action}</div>
+                  )}
+                  <div><span style={{ color: 'var(--aegis-muted)' }}>MAC:</span> <span className="font-mono">{event.bssid}</span></div>
+                  {event.channel && (
+                    <div><span style={{ color: 'var(--aegis-muted)' }}>Channel:</span> {event.channel}</div>
+                  )}
+                  {event.signal_dbm && (
+                    <div><span style={{ color: 'var(--aegis-muted)' }}>Signal:</span> {event.signal_dbm} dBm</div>
+                  )}
+                  <div><span style={{ color: 'var(--aegis-muted)' }}>Time:</span> {(() => {
+                    const ts = event.timestamp
+                    if (!ts) return 'N/A'
+                    // Handle both epoch seconds (number) and ISO strings
+                    const d = typeof ts === 'number' ? new Date(ts > 1e12 ? ts : ts * 1000) : new Date(ts)
+                    return isNaN(d.getTime()) ? String(ts) : d.toLocaleString()
+                  })()}</div>
+                </div>
+              </div>
             )}
           </>
         )}

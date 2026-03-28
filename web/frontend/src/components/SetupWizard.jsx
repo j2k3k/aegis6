@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { showToast } from './ActionToast'
 import { apiFetch } from '../hooks/useApi'
+import { useEventStore } from '../stores/eventStore'
 import * as PS from './panelStyles'
 
 /**
@@ -19,10 +20,18 @@ import * as PS from './panelStyles'
  * NOTHING is auto-authorized. User must explicitly approve each group.
  */
 
-const STEPS = ['Hardware', 'OUI', 'Profile', 'Channels', 'Scan', 'Review', 'Done']
+const STEPS_LIVE = ['Hardware', 'OUI', 'Profile', 'Channels', 'Scan', 'Review', 'Done']
+const STEPS_PCAP = ['Mode', 'OUI', 'Profile', 'Upload', 'Done']
 const PHASE = { HARDWARE: 0, OUI: 1, ENVIRONMENT: 2, CHANNELS: 3, SCAN_INTRO: 4, SCANNING: 5, REVIEW: 6, DONE: 7 }
 // Map phases to step indicator index (SCAN_INTRO and SCANNING both map to "Scan")
 const phaseToStep = (p) => p <= 2 ? p : p === 3 ? 3 : p <= 5 ? 4 : p === 6 ? 5 : 6
+const phaseToStepPcap = (p) => {
+  if (p === 0) return 0  // Mode
+  if (p === 1) return 1  // OUI
+  if (p === 2) return 2  // Profile
+  if (p === 3) return 3  // Upload (reuses CHANNELS slot)
+  return 4               // Done
+}
 
 // ── Environment presets (must match backend _ENVIRONMENT_PRESETS keys) ──
 const ENV_PROFILES = [
@@ -48,6 +57,18 @@ const S = {
 
 export function SetupWizard({ onClose, onComplete }) {
   const [phase, setPhase] = useState(PHASE.HARDWARE)
+
+  // ── Ingest mode ──
+  const [ingestMode, setIngestMode] = useState('live')  // 'live' | 'pcap'
+  const isPcap = ingestMode === 'pcap'
+
+  // ── PCAP upload state (for pcap mode) ──
+  const [pcapFile, setPcapFile] = useState(null)
+  const [pcapUploading, setPcapUploading] = useState(false)
+  const [pcapFiles, setPcapFiles] = useState([])          // [{ filename, size_kb, has_wifi, warning, ... }]
+  const [pcapSelected, setPcapSelected] = useState(new Set())  // set of filenames to replay
+  const [pcapReplaySpeed, setPcapReplaySpeed] = useState(0)
+  const [pcapListLoading, setPcapListLoading] = useState(false)
 
   // ── Hardware state ──
   const [hwDetected, setHwDetected] = useState(null)
@@ -80,13 +101,135 @@ export function SetupWizard({ onClose, onComplete }) {
   const [postureSummary, setPostureSummary] = useState(null)
   const pollRef = useRef(null)
 
+  // ── Replay status (polled in DONE phase for pcap mode) ──
+  const [replayStatus, setReplayStatus] = useState(null)
+  const replayPollRef = useRef(null)
+
   // ── Save as mission state ──
   const [missionName, setMissionName] = useState('')
   const [missionSaving, setMissionSaving] = useState(false)
   const [missionSaved, setMissionSaved] = useState(false)
 
+  // ── Ingest mode ──
+  const selectIngestMode = async (mode) => {
+    setIngestMode(mode)
+    await apiFetch('/api/setup/ingest-mode', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode }),
+    })
+  }
+
+  const loadPcapList = async () => {
+    setPcapListLoading(true)
+    const data = await apiFetch('/api/pcap/list')
+    if (data?.files) {
+      setPcapFiles(data.files)
+      // Auto-select all WiFi-capable files if nothing selected
+      if (pcapSelected.size === 0 && data.files.length > 0) {
+        const wifiFiles = data.files.filter(f => f.has_wifi !== false)
+        setPcapSelected(new Set(wifiFiles.length > 0 ? wifiFiles.map(f => f.filename) : [data.files[0].filename]))
+      }
+    }
+    setPcapListLoading(false)
+  }
+
+  const uploadPcap = async () => {
+    if (!pcapFile) return
+    setPcapUploading(true)
+    const formData = new FormData()
+    formData.append('file', pcapFile)
+    const data = await apiFetch('/api/pcap/upload', { method: 'POST', body: formData }, { retries: 1 })
+    if (data?.status === 'ok') {
+      const fileEntry = {
+        filename: data.filename, size_kb: data.size_kb,
+        has_wifi: data.has_wifi, has_ethernet: data.has_ethernet,
+        warning: data.warning, packets_sampled: data.packets_sampled,
+        wifi_frames: data.wifi_frames,
+      }
+      setPcapFiles(prev => [...prev, fileEntry])
+      // Auto-select if it has WiFi frames
+      if (data.has_wifi !== false) {
+        setPcapSelected(prev => new Set([...prev, data.filename]))
+      }
+      setPcapFile(null)
+      if (data.warning) {
+        showToast(data.warning, 'warning')
+      } else {
+        showToast(`Uploaded ${data.filename} (${data.size_kb} KB)`)
+      }
+    } else {
+      showToast(data?.error || 'Upload failed', 'error')
+    }
+    setPcapUploading(false)
+  }
+
+  const deletePcap = async (filename) => {
+    const data = await apiFetch('/api/pcap/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename }),
+    })
+    if (data?.status === 'ok') {
+      setPcapFiles(prev => prev.filter(f => f.filename !== filename))
+      setPcapSelected(prev => { const next = new Set(prev); next.delete(filename); return next })
+      showToast(`Deleted ${filename}`)
+    } else {
+      showToast(data?.error || 'Delete failed', 'error')
+    }
+  }
+
+  const deleteAllPcaps = async () => {
+    const data = await apiFetch('/api/pcap/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ all: true }),
+    })
+    if (data?.status === 'ok') {
+      setPcapFiles([])
+      setPcapSelected(new Set())
+      // Clear events from backend DB and frontend store
+      await apiFetch('/api/events/clear', { method: 'POST' })
+      useEventStore.getState().clearAll()
+      showToast(`Cleared ${data.deleted} file${data.deleted !== 1 ? 's' : ''}`)
+    }
+  }
+
+  const finishPcapSetup = async () => {
+    if (pcapSelected.size === 0) return
+    const selectedFiles = pcapFiles.filter(f => pcapSelected.has(f.filename)).map(f => f.filename)
+    if (selectedFiles.length === 0) return
+    // Clear previous events before starting a new replay
+    await apiFetch('/api/events/clear', { method: 'POST' })
+    useEventStore.getState().clearAll()
+    // Set replay config
+    const modeRes = await apiFetch('/api/setup/ingest-mode', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'pcap' }),
+    })
+    if (!modeRes || modeRes.error) {
+      showToast(modeRes?.error || 'Failed to set ingest mode', 'error')
+      return
+    }
+    // Start replay (queue of selected files)
+    const replayRes = await apiFetch('/api/pcap/replay/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filenames: selectedFiles, speed: pcapReplaySpeed, loop: false }),
+    })
+    if (!replayRes || replayRes.status === 'error' || replayRes.error) {
+      showToast(replayRes?.message || replayRes?.error || 'Failed to start replay', 'error')
+      return
+    }
+    // Complete setup
+    await apiFetch('/api/setup/complete', { method: 'POST' })
+    setPhase(PHASE.DONE)
+    onComplete?.()
+  }
+
   // ── Auto-detect hardware on mount ──
-  useEffect(() => { detectHardware() }, [])
+  useEffect(() => { if (ingestMode === 'live') detectHardware() }, [])
 
   const detectHardware = async () => {
     setHwLoading(true)
@@ -155,7 +298,20 @@ export function SetupWizard({ onClose, onComplete }) {
     setChannelLoading(false)
   }
 
-  useEffect(() => { if (phase === PHASE.CHANNELS) loadChannels() }, [phase])
+  useEffect(() => { if (phase === PHASE.CHANNELS && !isPcap) loadChannels() }, [phase])
+  useEffect(() => { if (phase === PHASE.CHANNELS && isPcap) loadPcapList() }, [phase])
+
+  // Poll replay status in DONE phase for pcap mode
+  useEffect(() => {
+    if (phase !== PHASE.DONE || !isPcap) return
+    const poll = async () => {
+      const s = await apiFetch('/api/pcap/replay/status')
+      if (s) setReplayStatus(s)
+    }
+    poll()
+    replayPollRef.current = setInterval(poll, 2000)
+    return () => clearInterval(replayPollRef.current)
+  }, [phase, isPcap])
 
   // ── Infrastructure scan polling ──
   useEffect(() => {
@@ -295,7 +451,8 @@ export function SetupWizard({ onClose, onComplete }) {
 
   const pct = duration > 0 ? Math.min(100, (progress.elapsed / duration) * 100) : 0
   const stableCount = groups.reduce((a, g) => a + g.devices.length, 0)
-  const stepIdx = phaseToStep(phase)
+  const STEPS = isPcap ? STEPS_PCAP : STEPS_LIVE
+  const stepIdx = isPcap ? phaseToStepPcap(phase) : phaseToStep(phase)
 
   const wifiCount = Array.isArray(hwDetected?.wifi) ? hwDetected.wifi.length : 0
   const bleCount = Array.isArray(hwDetected?.ble) ? hwDetected.ble.length : 0
@@ -350,39 +507,87 @@ export function SetupWizard({ onClose, onComplete }) {
         {/* ── Content area ── */}
         <div style={{ flex: 1, overflow: 'auto', padding: 24 }}>
 
-          {/* ═══ HARDWARE ═══ */}
+          {/* ═══ HARDWARE / MODE SELECT ═══ */}
           {phase === PHASE.HARDWARE && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              {/* Mode selector — always shown first */}
               <div style={{ textAlign: 'center', padding: '4px 0' }}>
                 <h2 style={{ fontSize: 16, fontWeight: 700, color: 'var(--aegis-text)', margin: '0 0 6px' }}>
-                  Hardware Detection
+                  {isPcap ? 'PCAP Replay Mode' : 'Hardware Detection'}
                 </h2>
                 <p style={{ fontSize: 12, color: 'var(--aegis-muted)', lineHeight: 1.5 }}>
-                  Scanning for WiFi adapters, BLE interfaces, and GPS receivers.
+                  Choose how Aegis-6 will ingest wireless traffic.
                 </p>
               </div>
-              {hwLoading && !hwDetected && (
-                <div style={{ textAlign: 'center', padding: '20px 0', color: 'var(--aegis-muted)', fontSize: 12 }}>
-                  Detecting hardware...
-                </div>
+
+              {/* Mode cards */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                {[
+                  { mode: 'live', title: 'Live Sensors', desc: 'Use onboard WiFi, BLE, and GPS hardware for real-time monitoring.',
+                    icon: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2m-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9' },
+                  { mode: 'pcap', title: 'PCAP Replay', desc: 'Upload a capture file and replay it through the detection pipeline.',
+                    icon: 'M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6m-1 9V3.5L18.5 9H13m-4 4l2.5 3L14 13l3 4H7' },
+                ].map(opt => (
+                  <button key={opt.mode} onClick={() => selectIngestMode(opt.mode)} style={{
+                    ...PS.card, padding: '16px 14px', textAlign: 'center', cursor: 'pointer',
+                    border: `2px solid ${ingestMode === opt.mode ? 'var(--aegis-accent-bg)' : 'var(--aegis-border)'}`,
+                    background: ingestMode === opt.mode ? 'color-mix(in srgb, var(--aegis-accent-bg) 8%, var(--aegis-bg2))' : 'var(--aegis-bg2)',
+                    transition: 'all 0.15s',
+                  }}>
+                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" style={{ margin: '0 auto 8px' }}>
+                      <path d={opt.icon} fill={ingestMode === opt.mode ? 'var(--aegis-accent-text)' : 'var(--aegis-muted)'} />
+                    </svg>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: ingestMode === opt.mode ? 'var(--aegis-text)' : 'var(--aegis-muted)', marginBottom: 4 }}>
+                      {opt.title}
+                    </div>
+                    <div style={{ fontSize: 10, color: 'var(--aegis-muted)', lineHeight: 1.5 }}>{opt.desc}</div>
+                  </button>
+                ))}
+              </div>
+
+              {/* Live mode: hardware detection */}
+              {!isPcap && (
+                <>
+                  {hwLoading && !hwDetected && (
+                    <div style={{ textAlign: 'center', padding: '20px 0', color: 'var(--aegis-muted)', fontSize: 12 }}>
+                      Detecting hardware...
+                    </div>
+                  )}
+                  {hwDetected && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <HwRow label="WiFi Adapters" count={wifiCount}
+                             detail={hwDetected.wifi?.map(w => w.interface || w.name).join(', ')} ok={wifiCount > 0} />
+                      <HwRow label="BLE Interfaces" count={bleCount}
+                             detail={hwDetected.ble?.map(b => b.interface || b.name).join(', ')} ok={bleCount > 0} />
+                      <HwRow label="GPS Receiver" count={gpsFound ? 1 : 0}
+                             detail={gpsFound ? (hwDetected.gps.device || 'Detected') : 'Not found'} ok={gpsFound} />
+                    </div>
+                  )}
+                  {hwMsg && (
+                    <div style={{
+                      padding: '8px 14px', borderRadius: 6, fontSize: 11,
+                      background: hwConfigured ? 'color-mix(in srgb, var(--aegis-success) 10%, transparent)' : 'var(--aegis-bg)',
+                      color: hwConfigured ? 'var(--aegis-success)' : 'var(--aegis-text)',
+                      border: `1px solid ${hwConfigured ? 'var(--aegis-success)' : 'var(--aegis-border)'}`,
+                    }}>{hwMsg}</div>
+                  )}
+                </>
               )}
-              {hwDetected && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <HwRow label="WiFi Adapters" count={wifiCount}
-                         detail={hwDetected.wifi?.map(w => w.interface || w.name).join(', ')} ok={wifiCount > 0} />
-                  <HwRow label="BLE Interfaces" count={bleCount}
-                         detail={hwDetected.ble?.map(b => b.interface || b.name).join(', ')} ok={bleCount > 0} />
-                  <HwRow label="GPS Receiver" count={gpsFound ? 1 : 0}
-                         detail={gpsFound ? (hwDetected.gps.device || 'Detected') : 'Not found'} ok={gpsFound} />
-                </div>
-              )}
-              {hwMsg && (
+
+              {/* PCAP mode: info */}
+              {isPcap && (
                 <div style={{
-                  padding: '8px 14px', borderRadius: 6, fontSize: 11,
-                  background: hwConfigured ? 'color-mix(in srgb, var(--aegis-success) 10%, transparent)' : 'var(--aegis-bg)',
-                  color: hwConfigured ? 'var(--aegis-success)' : 'var(--aegis-text)',
-                  border: `1px solid ${hwConfigured ? 'var(--aegis-success)' : 'var(--aegis-border)'}`,
-                }}>{hwMsg}</div>
+                  display: 'flex', gap: 12, padding: '12px 16px', borderRadius: 8,
+                  border: '1px solid color-mix(in srgb, var(--aegis-accent) 30%, transparent)',
+                  background: 'color-mix(in srgb, var(--aegis-accent) 6%, transparent)',
+                }}>
+                  <div style={{ fontSize: 11, color: 'var(--aegis-muted)', lineHeight: 1.6 }}>
+                    <strong style={{ color: 'var(--aegis-text)' }}>No hardware required.</strong>{' '}
+                    Upload a .pcap/.pcapng file and Aegis-6 will run every packet through the full detection
+                    pipeline — risk scoring, anomaly detection, attack recognition, and correlation.
+                    Features requiring live hardware (Hunt, GPS, BLE, channel hopping) will be disabled.
+                  </div>
+                </div>
               )}
             </div>
           )}
@@ -487,8 +692,165 @@ export function SetupWizard({ onClose, onComplete }) {
             </div>
           )}
 
+          {/* ═══ PCAP UPLOAD (replaces channels/scan in pcap mode) ═══ */}
+          {phase === PHASE.CHANNELS && isPcap && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div style={{ textAlign: 'center', padding: '4px 0' }}>
+                <h2 style={{ fontSize: 16, fontWeight: 700, color: 'var(--aegis-text)', margin: '0 0 6px' }}>PCAP Files</h2>
+                <p style={{ fontSize: 12, color: 'var(--aegis-muted)', lineHeight: 1.5 }}>
+                  Upload one or more .pcap/.pcapng/.cap files, then select which to replay.
+                </p>
+              </div>
+
+              {/* Existing files list */}
+              {pcapFiles.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0 2px' }}>
+                    <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--aegis-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                      {pcapFiles.length} file{pcapFiles.length !== 1 ? 's' : ''} uploaded
+                      {pcapSelected.size > 0 && ` · ${pcapSelected.size} selected`}
+                    </span>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                      <button onClick={() => {
+                        if (pcapSelected.size === pcapFiles.length) setPcapSelected(new Set())
+                        else setPcapSelected(new Set(pcapFiles.map(f => f.filename)))
+                      }} style={{
+                        background: 'none', border: 'none', fontSize: 10, color: 'var(--aegis-accent)',
+                        cursor: 'pointer', padding: '2px 6px',
+                      }}>{pcapSelected.size === pcapFiles.length ? 'Deselect All' : 'Select All'}</button>
+                      <button onClick={deleteAllPcaps} style={{
+                        background: 'none', border: 'none', fontSize: 10, color: 'var(--aegis-danger)',
+                        cursor: 'pointer', padding: '2px 6px',
+                      }}>Clear All</button>
+                    </div>
+                  </div>
+                  {pcapFiles.map(f => {
+                    const isSelected = pcapSelected.has(f.filename)
+                    const noWifi = f.has_wifi === false
+                    return (
+                      <div key={f.filename} onClick={() => setPcapSelected(prev => {
+                        const next = new Set(prev)
+                        if (next.has(f.filename)) next.delete(f.filename)
+                        else next.add(f.filename)
+                        return next
+                      })} style={{
+                        ...PS.card, padding: '8px 12px',
+                        display: 'flex', alignItems: 'center', gap: 8,
+                        cursor: 'pointer', transition: 'all 0.15s',
+                        border: `2px solid ${noWifi ? 'color-mix(in srgb, var(--aegis-warning) 40%, var(--aegis-border))' : isSelected ? 'var(--aegis-accent-bg)' : 'var(--aegis-border)'}`,
+                        background: isSelected ? 'color-mix(in srgb, var(--aegis-accent-bg) 8%, var(--aegis-bg2))' : 'var(--aegis-bg2)',
+                      }}>
+                        {/* Checkbox */}
+                        <div style={{
+                          width: 14, height: 14, borderRadius: 3, flexShrink: 0,
+                          border: `2px solid ${isSelected ? 'var(--aegis-accent)' : 'var(--aegis-border)'}`,
+                          background: isSelected ? 'var(--aegis-accent)' : 'transparent',
+                          display: 'flex', alignItems: 'center', justifyContent: 'center',
+                          fontSize: 10, color: '#fff', fontWeight: 700,
+                        }}>
+                          {isSelected && '✓'}
+                        </div>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--aegis-text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {f.filename}
+                            </span>
+                            {noWifi && (
+                              <span style={{
+                                fontSize: 9, fontWeight: 700, padding: '1px 5px', borderRadius: 3,
+                                background: 'color-mix(in srgb, var(--aegis-warning) 20%, transparent)',
+                                color: 'var(--aegis-warning)', whiteSpace: 'nowrap',
+                              }}>NO WIFI</span>
+                            )}
+                            {f.has_wifi && (
+                              <span style={{
+                                fontSize: 9, fontWeight: 700, padding: '1px 5px', borderRadius: 3,
+                                background: 'color-mix(in srgb, var(--aegis-success) 15%, transparent)',
+                                color: 'var(--aegis-success)', whiteSpace: 'nowrap',
+                              }}>802.11</span>
+                            )}
+                          </div>
+                          <div style={{ fontSize: 10, color: 'var(--aegis-muted)' }}>
+                            {f.size_kb >= 1024 ? `${(f.size_kb / 1024).toFixed(1)} MB` : `${f.size_kb} KB`}
+                            {f.wifi_frames > 0 && ` · ${f.wifi_frames} WiFi frames sampled`}
+                          </div>
+                          {noWifi && f.warning && (
+                            <div style={{ fontSize: 9, color: 'var(--aegis-warning)', marginTop: 2, lineHeight: 1.3 }}>
+                              {f.warning}
+                            </div>
+                          )}
+                        </div>
+                        <button onClick={e => { e.stopPropagation(); deletePcap(f.filename) }} style={{
+                          background: 'none', border: 'none', cursor: 'pointer', padding: '4px 6px',
+                          fontSize: 12, color: 'var(--aegis-muted)', lineHeight: 1,
+                        }} title="Delete file">✕</button>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+
+              {/* File picker — always available for adding more */}
+              <div style={{
+                ...PS.card, padding: pcapFiles.length > 0 ? '16px 16px' : '24px 16px', textAlign: 'center',
+                border: '2px dashed var(--aegis-border)',
+                cursor: 'pointer',
+              }}
+                   onClick={() => document.getElementById('pcap-file-input')?.click()}
+              >
+                <input
+                  id="pcap-file-input"
+                  type="file"
+                  accept=".pcap,.pcapng,.cap"
+                  style={{ display: 'none' }}
+                  onChange={e => { const f = e.target.files?.[0]; if (f) setPcapFile(f) }}
+                />
+                {!pcapFile ? (
+                  <>
+                    <svg width={pcapFiles.length > 0 ? 20 : 32} height={pcapFiles.length > 0 ? 20 : 32} viewBox="0 0 24 24" fill="none" stroke="var(--aegis-muted)"
+                         strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ margin: '0 auto 6px' }}>
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" />
+                    </svg>
+                    <div style={{ fontSize: 11, color: 'var(--aegis-muted)' }}>
+                      {pcapFiles.length > 0 ? 'Add another capture file' : 'Click to select a capture file'}
+                    </div>
+                  </>
+                ) : (
+                  <div style={{ fontSize: 12, color: 'var(--aegis-text)', fontWeight: 600 }}>
+                    {pcapFile.name} ({(pcapFile.size / 1024 / 1024).toFixed(1)} MB)
+                  </div>
+                )}
+              </div>
+
+              {/* Upload button */}
+              {pcapFile && (
+                <button onClick={uploadPcap} disabled={pcapUploading} style={{
+                  ...PS.btnPrimary, width: '100%', padding: '10px 0',
+                  opacity: pcapUploading ? 0.6 : 1,
+                }}>
+                  {pcapUploading ? 'Uploading...' : 'Upload'}
+                </button>
+              )}
+
+              {/* Replay speed */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px', ...PS.card }}>
+                <span style={{ fontSize: 11, color: 'var(--aegis-muted)', whiteSpace: 'nowrap' }}>Replay speed</span>
+                <div style={{ display: 'flex', gap: 6, flex: 1 }}>
+                  {[{ v: 0, label: 'Max' }, { v: 1, label: '1x' }, { v: 2, label: '2x' }, { v: 0.5, label: '0.5x' }].map(opt => (
+                    <button key={opt.v} onClick={() => setPcapReplaySpeed(opt.v)} style={{
+                      flex: 1, padding: '6px 0', borderRadius: 6, fontSize: 11, fontWeight: 600,
+                      cursor: 'pointer', transition: 'all 0.15s', border: 'none',
+                      background: pcapReplaySpeed === opt.v ? 'var(--aegis-accent)' : 'var(--aegis-bg)',
+                      color: pcapReplaySpeed === opt.v ? '#fff' : 'var(--aegis-muted)',
+                    }}>{opt.label}</button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* ═══ CHANNELS ═══ */}
-          {phase === PHASE.CHANNELS && (
+          {phase === PHASE.CHANNELS && !isPcap && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
               <div style={{ textAlign: 'center', padding: '4px 0' }}>
                 <h2 style={{ fontSize: 16, fontWeight: 700, color: 'var(--aegis-text)', margin: '0 0 6px' }}>Channel Activity</h2>
@@ -871,58 +1233,124 @@ export function SetupWizard({ onClose, onComplete }) {
               }}>✓</div>
               <div style={{ textAlign: 'center' }}>
                 <h3 style={{ fontSize: 16, fontWeight: 700, color: 'var(--aegis-text)', margin: '0 0 6px' }}>
-                  Setup Complete
+                  {isPcap ? 'Replay Started' : 'Setup Complete'}
                 </h3>
                 <p style={{ fontSize: 12, color: 'var(--aegis-muted)', lineHeight: 1.5, margin: 0, maxWidth: 400 }}>
-                  Hardware configured{ouiStatus?.found ? `, ${ouiStatus.loaded?.toLocaleString()} vendors loaded` : ''}
-                  {envApplied ? `, ${envProfile.replace(/_/g, ' ')} profile active` : ''}
-                  {selected.size > 0 ? `, and ${selected.size} device${selected.size !== 1 ? 's' : ''} authorized` : ''}.
-                  Aegis-6 is ready to monitor.
+                  {isPcap ? (
+                    replayStatus?.finished
+                      ? `Replay complete — ${replayStatus.packets_replayed?.toLocaleString()} packets across ${replayStatus.queue_total || 1} file${(replayStatus.queue_total || 1) !== 1 ? 's' : ''} in ${replayStatus.elapsed_sec}s.`
+                      : replayStatus?.running
+                        ? `Processing ${replayStatus.pcap_path}${replayStatus.queue_total > 1 ? ` (${replayStatus.queue_index + 1}/${replayStatus.queue_total})` : ''}... ${replayStatus.packets_replayed?.toLocaleString()} packets (${replayStatus.packets_per_sec}/s)`
+                        : 'Starting replay...'
+                  ) : (
+                    <>
+                      Hardware configured{ouiStatus?.found ? `, ${ouiStatus.loaded?.toLocaleString()} vendors loaded` : ''}
+                      {envApplied ? `, ${envProfile.replace(/_/g, ' ')} profile active` : ''}
+                      {selected.size > 0 ? `, and ${selected.size} device${selected.size !== 1 ? 's' : ''} authorized` : ''}.
+                      Aegis-6 is ready to monitor.
+                    </>
+                  )}
                 </p>
               </div>
+
+              {/* PCAP replay progress + export */}
+              {isPcap && replayStatus && (
+                <div style={{ ...PS.card, padding: '14px 18px', width: '100%', maxWidth: 400 }}>
+                  {/* Progress bar */}
+                  {replayStatus.running && (
+                    <div style={{ marginBottom: 12 }}>
+                      <div style={{
+                        height: 4, borderRadius: 2, background: 'var(--aegis-bg)',
+                        overflow: 'hidden',
+                      }}>
+                        <div style={{
+                          height: '100%', borderRadius: 2, background: 'var(--aegis-accent)',
+                          animation: 'pulse 1.5s infinite',
+                          width: '60%',
+                        }} />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Stats row */}
+                  <div style={{ display: 'flex', gap: 16, justifyContent: 'center', marginBottom: replayStatus.finished ? 12 : 0 }}>
+                    {[
+                      { label: 'Packets', val: replayStatus.packets_replayed?.toLocaleString() },
+                      { label: 'Errors', val: replayStatus.errors },
+                      { label: 'Speed', val: `${replayStatus.packets_per_sec}/s` },
+                      { label: 'Time', val: `${replayStatus.elapsed_sec}s` },
+                    ].map(s => (
+                      <div key={s.label} style={{ textAlign: 'center' }}>
+                        <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--aegis-text)' }}>{s.val}</div>
+                        <div style={{ fontSize: 9, color: 'var(--aegis-muted)', textTransform: 'uppercase' }}>{s.label}</div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Export buttons — only after finished */}
+                  {replayStatus.finished && (
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <a
+                        href={`/api/export/alerts?format=csv${replayStatus.start_time ? `&after=${replayStatus.start_time}` : ''}`}
+                        download
+                        style={{ ...PS.btnGhost, flex: 1, textAlign: 'center', textDecoration: 'none', padding: '8px 0', fontSize: 11, color: 'var(--aegis-accent)', borderColor: 'var(--aegis-accent)' }}
+                      >Export Alerts CSV</a>
+                      <a
+                        href={`/api/export/csv${replayStatus.start_time ? `?after=${replayStatus.start_time}` : ''}`}
+                        download
+                        style={{ ...PS.btnGhost, flex: 1, textAlign: 'center', textDecoration: 'none', padding: '8px 0', fontSize: 11, color: 'var(--aegis-accent)', borderColor: 'var(--aegis-accent)' }}
+                      >Export Signals CSV</a>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Save as mission */}
-              <div style={{ ...PS.card, padding: '14px 18px', width: '100%', maxWidth: 400 }}>
-                <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--aegis-text)', marginBottom: 8 }}>
-                  Save as Mission Profile
+              {!isPcap && (
+                <div style={{ ...PS.card, padding: '14px 18px', width: '100%', maxWidth: 400 }}>
+                  <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--aegis-text)', marginBottom: 8 }}>
+                    Save as Mission Profile
+                  </div>
+                  <p style={{ fontSize: 10, color: 'var(--aegis-muted)', lineHeight: 1.4, margin: '0 0 10px' }}>
+                    Save this configuration so you can reload it at this location later.
+                  </p>
+                  {missionSaved ? (
+                    <div style={{ fontSize: 11, color: 'var(--aegis-success)', fontWeight: 600, textAlign: 'center', padding: 8 }}>
+                      Mission "{missionName}" saved
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input
+                        type="text"
+                        value={missionName}
+                        onChange={e => setMissionName(e.target.value)}
+                        placeholder="e.g. Office-Floor3"
+                        style={{
+                          flex: 1, padding: '6px 10px', fontSize: 11,
+                          background: 'var(--aegis-bg2)', color: 'var(--aegis-text)',
+                          border: '1px solid var(--aegis-border)', borderRadius: 6,
+                          outline: 'none',
+                        }}
+                        onKeyDown={e => { if (e.key === 'Enter' && missionName.trim()) saveMission() }}
+                      />
+                      <button
+                        onClick={saveMission}
+                        disabled={missionSaving || !missionName.trim()}
+                        style={{
+                          ...PS.btnGhost, padding: '6px 14px', fontSize: 11,
+                          opacity: missionSaving || !missionName.trim() ? 0.5 : 1,
+                          color: 'var(--aegis-accent)', borderColor: 'var(--aegis-accent)',
+                        }}
+                      >{missionSaving ? 'Saving...' : 'Save'}</button>
+                    </div>
+                  )}
                 </div>
-                <p style={{ fontSize: 10, color: 'var(--aegis-muted)', lineHeight: 1.4, margin: '0 0 10px' }}>
-                  Save this configuration so you can reload it at this location later.
-                </p>
-                {missionSaved ? (
-                  <div style={{ fontSize: 11, color: 'var(--aegis-success)', fontWeight: 600, textAlign: 'center', padding: 8 }}>
-                    Mission "{missionName}" saved
-                  </div>
-                ) : (
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <input
-                      type="text"
-                      value={missionName}
-                      onChange={e => setMissionName(e.target.value)}
-                      placeholder="e.g. Office-Floor3"
-                      style={{
-                        flex: 1, padding: '6px 10px', fontSize: 11,
-                        background: 'var(--aegis-bg2)', color: 'var(--aegis-text)',
-                        border: '1px solid var(--aegis-border)', borderRadius: 6,
-                        outline: 'none',
-                      }}
-                      onKeyDown={e => { if (e.key === 'Enter' && missionName.trim()) saveMission() }}
-                    />
-                    <button
-                      onClick={saveMission}
-                      disabled={missionSaving || !missionName.trim()}
-                      style={{
-                        ...PS.btnGhost, padding: '6px 14px', fontSize: 11,
-                        opacity: missionSaving || !missionName.trim() ? 0.5 : 1,
-                        color: 'var(--aegis-accent)', borderColor: 'var(--aegis-accent)',
-                      }}
-                    >{missionSaving ? 'Saving...' : 'Save'}</button>
-                  </div>
-                )}
-              </div>
+              )}
 
               <div style={{ ...PS.card, padding: '10px 16px', width: '100%', maxWidth: 400, textAlign: 'center', fontSize: 10, color: 'var(--aegis-muted)', lineHeight: 1.5 }}>
-                You can re-run this wizard or adjust settings anytime from the toolbar.
+                {isPcap
+                  ? 'Close this wizard to view the dashboard. You can upload and replay more PCAPs from Settings.'
+                  : 'You can re-run this wizard or adjust settings anytime from the toolbar.'}
               </div>
             </div>
           )}
@@ -938,16 +1366,16 @@ export function SetupWizard({ onClose, onComplete }) {
             <>
               <button onClick={skipSetup} style={PS.btnGhost}>Skip for Now</button>
               <div style={{ display: 'flex', gap: 8 }}>
-                {hwDetected && !hwConfigured && (
+                {!isPcap && hwDetected && !hwConfigured && (
                   <button onClick={autoConfigureHw} disabled={hwLoading} style={{
                     ...PS.btnGhost, color: 'var(--aegis-text)', opacity: hwLoading ? 0.6 : 1,
                   }}>{hwLoading ? 'Configuring...' : 'Auto-Configure'}</button>
                 )}
-                {!hwDetected && !hwLoading && (
+                {!isPcap && !hwDetected && !hwLoading && (
                   <button onClick={detectHardware} style={PS.btnPrimary}>Retry Detection</button>
                 )}
                 <button onClick={() => setPhase(PHASE.OUI)} style={PS.btnPrimary}>
-                  {hwConfigured ? 'Next' : 'Skip to OUI'}
+                  {isPcap ? 'Next' : hwConfigured ? 'Next' : 'Skip to OUI'}
                 </button>
               </div>
             </>
@@ -968,12 +1396,29 @@ export function SetupWizard({ onClose, onComplete }) {
                     opacity: envApplying ? 0.6 : 1,
                   }}>{envApplying ? 'Applying...' : 'Apply Profile'}</button>
                 )}
-                <button onClick={() => { if (!envApplied) applyEnvironment().then(() => setPhase(PHASE.CHANNELS)); else setPhase(PHASE.CHANNELS) }}
-                        style={PS.btnPrimary}>Next</button>
+                {isPcap ? (
+                  <button onClick={() => { if (!envApplied) applyEnvironment().then(() => setPhase(PHASE.CHANNELS)); else setPhase(PHASE.CHANNELS) }}
+                          style={PS.btnPrimary}>Next — Upload PCAP</button>
+                ) : (
+                  <button onClick={() => { if (!envApplied) applyEnvironment().then(() => setPhase(PHASE.CHANNELS)); else setPhase(PHASE.CHANNELS) }}
+                          style={PS.btnPrimary}>Next</button>
+                )}
               </div>
             </>
           )}
-          {phase === PHASE.CHANNELS && (
+          {phase === PHASE.CHANNELS && isPcap && (
+            <>
+              <button onClick={() => setPhase(PHASE.ENVIRONMENT)} style={PS.btnGhost}>Back</button>
+              <button onClick={finishPcapSetup} disabled={pcapSelected.size === 0} style={{
+                ...PS.btnPrimary,
+                opacity: pcapSelected.size > 0 ? 1 : 0.5,
+                cursor: pcapSelected.size > 0 ? 'pointer' : 'not-allowed',
+              }}>
+                {pcapSelected.size <= 1 ? 'Start Replay & Finish' : `Replay ${pcapSelected.size} Files & Finish`}
+              </button>
+            </>
+          )}
+          {phase === PHASE.CHANNELS && !isPcap && (
             <>
               <button onClick={() => setPhase(PHASE.ENVIRONMENT)} style={PS.btnGhost}>Back</button>
               <div style={{ display: 'flex', gap: 8 }}>

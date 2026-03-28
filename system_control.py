@@ -172,6 +172,7 @@ def get_system_status():
 
         # ── Config info ──
         "setup_complete": CONFIG.get("setup_complete", False),
+        "ingest_mode": CONFIG.get("ingest_mode", "live"),
         "wifi_interface": CONFIG.get("wifi_interface", ""),
         "wifi_interface_6g": CONFIG.get("wifi_interface_6g", ""),
 

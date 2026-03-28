@@ -8,6 +8,7 @@ import {
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useDeviceStore } from '../../stores/deviceStore'
 import { useEventStore } from '../../stores/eventStore'
+import { useSystemStore } from '../../stores/systemStore'
 import { ContextMenu } from '../ContextMenu'
 import { ROW_HEIGHT, formatAge, riskColor, SignalBars } from './DeviceTableUtils'
 import { getContextMenuItems } from './DeviceTableContextMenu'
@@ -27,6 +28,8 @@ export function DeviceTable() {
   const toggleAuthorize = useDeviceStore(s => s.toggleAuthorize)
   const toggleMuteSsid = useDeviceStore(s => s.toggleMuteSsid)
   const setSelectedMacFilter = useEventStore(s => s.setSelectedMacFilter)
+  const connected = useSystemStore(s => s.connected)
+  const status = useSystemStore(s => s.status)
 
   const [ctxMenu, setCtxMenu] = useState(null) // { x, y, device }
   const [focusedIdx, setFocusedIdx] = useState(-1)   // keyboard focus
@@ -241,26 +244,8 @@ export function DeviceTable() {
         <tbody style={{ height: `${virtualizer.getTotalSize()}px`, position: 'relative' }}>
           {rows.length === 0 ? (
             <tr>
-              <td colSpan={columns.length} className="px-4 py-12 text-center">
-                <div className="flex flex-col items-center gap-2">
-                  <div className="text-2xl" style={{ opacity: 0.2 }}>◇</div>
-                  <div className="text-xs font-medium" style={{ color: 'var(--aegis-muted)' }}>
-                    No devices detected
-                  </div>
-                  <div className="text-[10px]" style={{ color: 'var(--aegis-border)' }}>
-                    Waiting for WiFi and BLE data...
-                  </div>
-                  <div className="w-full mt-3 space-y-2 px-4">
-                    {[1, 2, 3].map(i => (
-                      <div key={i} className="flex gap-3 items-center" style={{ opacity: 0.4 - i * 0.1 }}>
-                        <div className="skeleton" style={{ width: 32, height: 16 }} />
-                        <div className="skeleton" style={{ width: 120, height: 12 }} />
-                        <div className="skeleton flex-1" style={{ height: 12 }} />
-                        <div className="skeleton" style={{ width: 40, height: 12 }} />
-                      </div>
-                    ))}
-                  </div>
-                </div>
+              <td colSpan={columns.length} className="px-4 py-10 text-center">
+                <EmptyState connected={connected} status={status} />
               </td>
             </tr>
           ) : (
@@ -311,5 +296,89 @@ export function DeviceTable() {
         />
       )}
     </div>
+  )
+}
+
+/** Three-phase empty state: connecting → listening → error */
+function EmptyState({ connected, status }) {
+  const monitorActive = status?.monitor_mode ?? false
+  const bleActive = status?.ble_active ?? false
+  const gpsFix = status?.gps?.fix ?? false
+  const currentChannel = status?.channel ?? null
+
+  if (!connected) {
+    // Phase 1: Not connected to backend
+    return (
+      <div className="flex flex-col items-center gap-3">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--aegis-warning)"
+             strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ animation: 'pulse 1.5s infinite' }}>
+          <path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48l2.83-2.83"/>
+        </svg>
+        <div className="text-xs font-medium" style={{ color: 'var(--aegis-warning)' }}>
+          Connecting to Aegis-6...
+        </div>
+        <div className="text-[11px]" style={{ color: 'var(--aegis-muted)' }}>
+          Establishing event stream
+        </div>
+      </div>
+    )
+  }
+
+  if (!monitorActive) {
+    // Phase 3: Connected but monitor mode not active — likely a config issue
+    return (
+      <div className="flex flex-col items-center gap-3">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--aegis-danger)"
+             strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
+        </svg>
+        <div className="text-xs font-medium" style={{ color: 'var(--aegis-danger)' }}>
+          Monitor mode not active
+        </div>
+        <div className="text-[11px]" style={{ color: 'var(--aegis-muted)' }}>
+          Check wireless adapter and run setup wizard
+        </div>
+      </div>
+    )
+  }
+
+  const isPcap = status?.ingest_mode === 'pcap'
+
+  // Phase 2: Connected, monitor active (or pcap mode), waiting for traffic
+  return (
+    <div className="flex flex-col items-center gap-3">
+      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--aegis-accent-text)"
+           strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ animation: 'pulse 2s infinite' }}>
+        <path d="M4.9 16.1C1 12.2 1 5.8 4.9 1.9"/>
+        <path d="M7.8 4.7a6.14 6.14 0 0 0-.8 7.5"/>
+        <circle cx="12" cy="9" r="2"/>
+        <path d="M16.2 4.7a6.14 6.14 0 0 1 .8 7.5"/>
+        <path d="M19.1 1.9a10.14 10.14 0 0 1 0 14.2"/>
+      </svg>
+      <div className="text-xs font-medium" style={{ color: 'var(--aegis-accent-text)' }}>
+        {isPcap ? 'PCAP Replay Mode' : `Listening${currentChannel ? ` on channel ${currentChannel}` : ''}...`}
+      </div>
+      {!isPcap && (
+        <div className="flex items-center gap-3 mt-1">
+          <StatusCheck active={monitorActive} label="MON" />
+          <StatusCheck active={bleActive} label="BLE" />
+          <StatusCheck active={gpsFix} label="GPS" />
+          <StatusCheck active={connected} label="SSE" />
+        </div>
+      )}
+      <div className="text-[11px] mt-1" style={{ color: 'var(--aegis-muted)' }}>
+        {isPcap ? 'Devices will appear as packets are replayed' : 'Devices will appear as beacons are captured'}
+      </div>
+    </div>
+  )
+}
+
+function StatusCheck({ active, label }) {
+  return (
+    <span className="flex items-center gap-1 text-[11px]"
+          style={{ color: active ? 'var(--aegis-success)' : 'var(--aegis-muted)' }}>
+      <span style={{ fontFamily: 'monospace' }}>{active ? '✓' : '–'}</span>
+      <span style={{ fontWeight: active ? 600 : 400 }}>{label}</span>
+    </span>
   )
 }

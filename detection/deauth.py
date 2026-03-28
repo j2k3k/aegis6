@@ -27,9 +27,9 @@ def check_deauth_flood(bssid: str, timestamp: float) -> bool:
         return False
 
     try:
-        timestamp = validate_timestamp(timestamp)
+        timestamp = validate_timestamp(timestamp, caller="check_deauth_flood")
     except ValueError as e:
-        logger.warning(f"Invalid timestamp in check_deauth_flood: {e}")
+        logger.debug(f"Invalid timestamp in check_deauth_flood: {e}")
         return False
 
     key = f"deauth_{bssid}"

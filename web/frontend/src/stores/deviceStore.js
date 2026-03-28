@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { apiFetch } from '../hooks/useApi'
+import { useSystemStore } from './systemStore'
 
 let _selectAbort = null
 
@@ -32,6 +33,13 @@ export const useDeviceStore = create((set, get) => ({
   setHistorySort: (field, desc) => set({ historySortField: field, historySortDesc: desc }),
 
   setDevices: (data) => {
+    // In PCAP mode, if backend sends empty array after replay finishes,
+    // keep the last known snapshot so the table isn't blank
+    if (data.length === 0 && get().wifiDevices.length > 0) {
+      const status = useSystemStore.getState().status
+      if (status?.ingest_mode === 'pcap') return // keep existing devices
+    }
+
     // Also merge into history
     const history = { ...get().deviceHistory }
     const authorizedBssids = new Set(get().authorizedBssids)

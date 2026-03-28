@@ -4,8 +4,9 @@ Management frame handlers: deauth, EAPOL, action frames, association, auth, trig
 
 import logging
 import queue
+import struct
 import threading
-from scapy.layers.dot11 import Dot11, Dot11Disas
+from scapy.layers.dot11 import Dot11, Dot11Deauth, Dot11Disas
 from scapy.layers.eap import EAPOL
 
 from config import CONFIG
@@ -113,6 +114,30 @@ def handle_deauth(pkt):
         except Exception as e:
             logger.debug(f"Attack chain disassoc error: {e}")
 
+    # ── Kr00k detection: track disassoc with reason code 7 ────────
+    # CVE-2019-15126: after disassoc with reason 7 ("Class 3 frame received
+    # from nonassociated STA"), vulnerable chips transmit remaining buffered
+    # frames encrypted with an all-zero TK.
+    if pkt.haslayer(Dot11Disas):
+        reason = getattr(pkt[Dot11Disas], 'reason', 0)
+        if reason == 7:
+            victim = target_mac or ""
+            with state.lock:
+                state.kr00k_disassoc_tracker[victim.upper()].append(
+                    (timestamp, reason, bssid))
+            # Check for repeated reason-7 disassocs targeting same client
+            with state.lock:
+                recent = [t for t, _, _ in state.kr00k_disassoc_tracker.get(victim.upper(), [])
+                          if timestamp - t < 30]
+            if len(recent) >= 3:
+                alert = AlertRecord(
+                    timestamp=timestamp, bssid=bssid, anomaly_type="KR00K_ATTACK",
+                    severity="CRITICAL",
+                    details=f"Repeated reason-7 disassoc targeting {victim} "
+                            f"({len(recent)} in 30s) — possible Kr00k exploitation",
+                )
+                enqueue_alert_nowait(alert, "KR00K_ATTACK")
+
     gps = get_gps()
     from models import SignalRecord
     record = SignalRecord(
@@ -128,6 +153,55 @@ def handle_deauth(pkt):
 
 # ── EAPOL Handler ────────────────────────────────────────────────
 
+def _parse_eapol_key_info(pkt):
+    """Parse EAPOL-Key descriptor to identify 4-way handshake message number.
+
+    Returns (msg_num, replay_counter) or (0, 0) if not a key frame.
+
+    Key Info bits (big-endian uint16 at EAPOL payload offset 1):
+      bit 3 (0x0008) = Install
+      bit 6 (0x0040) = ACK
+      bit 8 (0x0100) = MIC
+
+    Message identification:
+      msg1: ACK=1, MIC=0  (AP → STA, supplies ANonce)
+      msg2: ACK=0, MIC=1, Install=0  (STA → AP, supplies SNonce)
+      msg3: ACK=1, MIC=1, Install=1  (AP → STA, key install — KRACK target)
+      msg4: ACK=0, MIC=1, Install=0  (STA → AP, confirms install)
+    """
+    eapol = pkt[EAPOL]
+    if eapol.type != 3:  # Not EAPOL-Key
+        return 0, 0
+    # Raw payload after EAPOL header (version, type, len)
+    raw = bytes(eapol.payload) if eapol.payload else b""
+    if len(raw) < 9:  # Need at least key_descriptor(1) + key_info(2) + key_len(2) + replay(8)
+        return 0, 0
+    # key_descriptor at offset 0, key_info at offset 1-2 (big-endian)
+    key_info = struct.unpack("!H", raw[1:3])[0]
+    # replay counter at offset 5-12
+    replay_counter = struct.unpack("!Q", raw[5:13])[0] if len(raw) >= 13 else 0
+
+    ack = bool(key_info & 0x0080)      # bit 7
+    mic = bool(key_info & 0x0100)      # bit 8
+    install = bool(key_info & 0x0040)  # bit 6
+
+    if ack and not mic:
+        return 1, replay_counter
+    elif not ack and mic and not install:
+        # msg2 or msg4 — differentiate by whether nonce is zeroed
+        # Nonce at offset 13-45 (32 bytes)
+        nonce = raw[13:45] if len(raw) >= 45 else b""
+        if nonce == b"\x00" * 32:
+            return 4, replay_counter
+        return 2, replay_counter
+    elif ack and mic and install:
+        return 3, replay_counter
+    elif ack and mic and not install:
+        # Some implementations: msg3 without install bit (group key)
+        return 3, replay_counter
+    return 0, replay_counter
+
+
 def handle_eapol(pkt):
     if not pkt.haslayer(EAPOL):
         return
@@ -138,6 +212,9 @@ def handle_eapol(pkt):
 
     timestamp = float(pkt.time)
     client_mac = (pkt.addr2 or pkt.addr1 or "").upper()
+
+    # ── Parse EAPOL-Key message type ───────────────────────────────
+    msg_num, replay_counter = _parse_eapol_key_info(pkt)
 
     with state.lock:
         state.pmkid_attempts[bssid] += 1
@@ -154,17 +231,47 @@ def handle_eapol(pkt):
         )
         enqueue_alert_nowait(alert, "PMKID_HARVEST")
 
+    # ── KRACK detection: msg3 retransmission with same replay counter ──
+    # CVE-2017-13077: AP retransmits msg3 → client reinstalls PTK with
+    # same nonce, enabling decryption/replay. Detect repeated msg3 frames
+    # with same replay counter to the same client within a short window.
+    if msg_num == 3 and client_mac:
+        key = (bssid.upper(), client_mac)
+        with state.lock:
+            tracker = state.eapol_handshake_tracker[key]
+            tracker.append((msg_num, timestamp, replay_counter))
+            # Count msg3 frames with same replay counter in last 30s
+            recent_msg3 = [(t, rc) for mn, t, rc in tracker
+                           if mn == 3 and timestamp - t < 30]
+        # Group by replay counter
+        from collections import Counter
+        rc_counts = Counter(rc for _, rc in recent_msg3)
+        max_repeats = max(rc_counts.values()) if rc_counts else 0
+        if max_repeats >= 2:
+            alert = AlertRecord(
+                timestamp=timestamp, bssid=bssid, anomaly_type="KRACK_ATTACK",
+                severity="CRITICAL",
+                details=f"EAPOL msg3 retransmitted {max_repeats}x to {client_mac} "
+                        f"(replay_counter={replay_counter:#x}) — key reinstallation attack",
+            )
+            enqueue_alert_nowait(alert, "KRACK_ATTACK")
+    elif msg_num > 0 and client_mac:
+        # Track other handshake messages for correlation
+        key = (bssid.upper(), client_mac)
+        with state.lock:
+            state.eapol_handshake_tracker[key].append(
+                (msg_num, timestamp, replay_counter))
 
     # ── Attack chain: EAPOL event (PMKID sweep detection) ─────
     if state.attack_chain_engine:
         try:
             from attack_chains import ChainEvent, EventType
             # Single EAPOL msg1 with no completion = PMKID harvesting indicator
-            client_mac = pkt.addr2 or pkt.addr1
+            chain_mac = pkt.addr2 or pkt.addr1
             evt = ChainEvent(
                 event_type=EventType.EAPOL_1_ONLY, timestamp=timestamp,
-                mac=client_mac or bssid, bssid=bssid,
-                details=f"EAPOL attempt on {bssid}")
+                mac=chain_mac or bssid, bssid=bssid,
+                details=f"EAPOL msg{msg_num or '?'} on {bssid}")
             results = state.attack_chain_engine.push_event(evt)
             for r in results:
                 state.emit_alert(
@@ -273,6 +380,28 @@ def handle_association(pkt):
             cluster_mac(mac_to_fp, fp)
     except Exception as e:
         logger.error(f"Failed to extract fingerprint for association frame ({client_mac}): {e}")
+
+    # ── Reassociation flood detection ──────────────────────────────
+    # Subtype 2 = reassociation request. High volume of reassoc requests
+    # to a single AP can indicate a DoS attack or forced roaming exploit.
+    if subtype == 2 and ap_bssid:
+        reassoc_threshold = CONFIG.get("reassoc_flood_threshold", 20)
+        reassoc_window = CONFIG.get("reassoc_flood_window", 10)
+        with state.lock:
+            tracker = state.reassoc_tracker[ap_bssid.upper()]
+            tracker.append(timestamp)
+            # Count reassocs in window
+            cutoff = timestamp - reassoc_window
+            recent = sum(1 for t in tracker if t > cutoff)
+        if recent >= reassoc_threshold:
+            alert = AlertRecord(
+                timestamp=timestamp, bssid=ap_bssid,
+                anomaly_type="REASSOC_FLOOD",
+                severity="HIGH",
+                details=f"{recent} reassociation requests in {reassoc_window}s "
+                        f"from {client_mac}",
+            )
+            enqueue_alert_nowait(alert, "REASSOC_FLOOD")
 
     # ── Identity Engine: observe both client and AP ───────────────
     if state.identity_engine:

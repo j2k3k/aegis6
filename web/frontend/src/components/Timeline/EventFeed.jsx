@@ -35,6 +35,22 @@ export function EventFeed() {
     [getDeduplicatedTimeline, alerts, notes, agentFindings, p2pSessions, timelineFilter, selectedMacFilter, severityFilters, paused, pausedSnapshot, notesSearchQuery, notesTagFilter]
   )
 
+  // Group items by time block (HH:MM) for sticky headers
+  // NOTE: must be above the early return to keep hook count stable (React #310)
+  const groupedByTime = useMemo(() => {
+    const groups = []
+    let currentBlock = null
+    for (const item of items) {
+      const block = formatTimeBlock(item.timestamp || item.sortTime)
+      if (block !== currentBlock) {
+        groups.push({ type: 'header', time: block })
+        currentBlock = block
+      }
+      groups.push({ type: 'event', item })
+    }
+    return groups
+  }, [items])
+
   // Auto-scroll to top when new events arrive (events are newest-first)
   useEffect(() => {
     if (autoScroll && !paused && scrollRef.current && wasAtTopRef.current) {
@@ -52,41 +68,38 @@ export function EventFeed() {
     return (
       <div ref={scrollRef} className="flex items-center justify-center h-full">
         <div className="text-center px-4">
-          <div className="text-2xl mb-2" style={{ opacity: 0.2 }}>
-            {paused ? '‖' : '≡'}
-          </div>
-          <div className="text-xs font-medium" style={{ color: 'var(--aegis-muted)' }}>
-            {paused ? 'Feed paused' : 'No events yet'}
-          </div>
-          <div className="text-[10px] mt-1" style={{ color: 'var(--aegis-border)' }}>
-            {paused ? 'Click Resume to see new events' : 'Alerts, notes, and detections will appear here'}
-          </div>
-          {!paused && (
-            <div className="mt-3 space-y-2 w-48 mx-auto">
-              {[1, 2, 3].map(i => (
-                <div key={i} className="skeleton" style={{ height: 12, opacity: 0.4 - i * 0.1 }} />
-              ))}
-            </div>
+          {paused ? (
+            <>
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--aegis-muted)"
+                   strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mx-auto mb-2">
+                <rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>
+              </svg>
+              <div className="text-xs font-medium" style={{ color: 'var(--aegis-muted)' }}>
+                Feed paused
+              </div>
+              <div className="text-[11px] mt-1" style={{ color: 'var(--aegis-muted)' }}>
+                Click Resume to see new events
+              </div>
+            </>
+          ) : (
+            <>
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--aegis-accent-text)"
+                   strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mx-auto mb-2"
+                   style={{ animation: 'pulse 2s infinite' }}>
+                <path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83M2 12h4"/>
+              </svg>
+              <div className="text-xs font-medium" style={{ color: 'var(--aegis-muted)' }}>
+                Waiting for events
+              </div>
+              <div className="text-[11px] mt-1" style={{ color: 'var(--aegis-muted)' }}>
+                Alerts and detections will appear here as devices are analyzed
+              </div>
+            </>
           )}
         </div>
       </div>
     )
   }
-
-  // Group items by time block (HH:MM) for sticky headers
-  const groupedByTime = useMemo(() => {
-    const groups = []
-    let currentBlock = null
-    for (const item of items) {
-      const block = formatTimeBlock(item.timestamp || item.sortTime)
-      if (block !== currentBlock) {
-        groups.push({ type: 'header', time: block })
-        currentBlock = block
-      }
-      groups.push({ type: 'event', item })
-    }
-    return groups
-  }, [items])
 
   return (
     <div ref={scrollRef} className="h-full overflow-auto" onScroll={handleScroll}>

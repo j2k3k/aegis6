@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from models import DeviceState
 from risk_scoring import (
     _score_newness, _score_baseline, _score_security, _score_alerts,
     _score_signal_anomaly, _score_ssid_count, _score_chain_involvement,
@@ -35,22 +36,40 @@ from risk_scoring import (
 # ── Helpers ──────────────────────────────────────────────────────
 
 def _make_dev(**kwargs):
-    """Create a mock DeviceState with sensible defaults."""
-    dev = MagicMock()
+    """Create a mock DeviceState with sensible defaults.
+
+    Uses spec=DeviceState so any typo (e.g. dev.signalz) raises
+    AttributeError instead of silently returning a truthy MagicMock.
+    """
+    dev = MagicMock(spec=DeviceState)
     now = time.time()
     dev.first_seen = kwargs.get("first_seen", now - 3600)
     dev.last_seen = kwargs.get("last_seen", now)
     dev.signal_history = deque(kwargs.get("signal_history", [-60] * 20), maxlen=200)
-    dev.signals = dev.signal_history  # risk_scoring uses dev.signals
+    dev.signals = dev.signal_history  # backward-compat alias used by risk_scoring
     dev.ssids_probed = kwargs.get("ssids_probed", set())
-    dev.ssids = kwargs.get("ssids", set())
+    dev.ssids = kwargs.get("ssids", set())  # backward-compat alias
     dev.channels_seen = deque(kwargs.get("channels_seen", [6]), maxlen=50)
+    dev.channels = dev.channels_seen  # backward-compat alias
     dev.vendor = kwargs.get("vendor", "TestVendor")
     dev.security = kwargs.get("security", "WPA2")
     dev.he_capable = kwargs.get("he_capable", False)
     dev.mfp_capable = kwargs.get("mfp_capable", True)
     dev.last_anomaly = kwargs.get("last_anomaly", "")
     dev.last_ssid = kwargs.get("last_ssid", "TestSSID")
+    dev.frame_count = kwargs.get("frame_count", 0)
+    dev.times = deque(kwargs.get("times", []), maxlen=200)
+    dev.device_type = kwargs.get("device_type", "WIFI")
+    dev.anomaly_score = kwargs.get("anomaly_score", 0.0)
+    dev.data_bytes = deque(kwargs.get("data_bytes", []), maxlen=500)
+    dev.burst_frames = deque(kwargs.get("burst_frames", []), maxlen=200)
+    dev.burst_bytes = kwargs.get("burst_bytes", 0)
+    dev.burst_log = deque(kwargs.get("burst_log", []), maxlen=200)
+    dev.channel_history = kwargs.get("channel_history", [])
+    dev.wds_peers = kwargs.get("wds_peers", set())
+    dev.twt_info = kwargs.get("twt_info", {})
+    dev.bss_color = kwargs.get("bss_color", 0)
+    dev.he_fingerprint = kwargs.get("he_fingerprint", {})
     return dev
 
 

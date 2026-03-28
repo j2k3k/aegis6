@@ -242,9 +242,9 @@ class CrossProtocolEngine:
             return
 
         try:
-            timestamp = validate_timestamp(timestamp)
+            timestamp = validate_timestamp(timestamp, caller="record_wifi")
         except ValueError as e:
-            logger.warning(f"Invalid timestamp in record_wifi: {e}")
+            logger.debug(f"Invalid timestamp in record_wifi: {e}")
             return
 
         try:
@@ -284,9 +284,9 @@ class CrossProtocolEngine:
             return
 
         try:
-            timestamp = validate_timestamp(timestamp)
+            timestamp = validate_timestamp(timestamp, caller="record_ble")
         except ValueError as e:
-            logger.warning(f"Invalid timestamp in record_ble: {e}")
+            logger.debug(f"Invalid timestamp in record_ble: {e}")
             return
 
         try:

@@ -7,8 +7,10 @@ Consolidated validators and regex patterns for:
 - Channel number validation
 - Baseline name validation
 - Integer clamping utility
+- Live-mode gating decorator
 """
 import re
+from functools import wraps
 
 # ── Regex Patterns ────────────────────────────────────────────────
 
@@ -85,6 +87,22 @@ def _safe_int(val, default=0) -> int:
 def _sanitize_error(e: Exception) -> str:
     """Return generic error message; never expose internals."""
     return "Internal server error"
+
+
+def require_live_mode(fn):
+    """Decorator that rejects requests when running in PCAP replay mode.
+    Returns 409 Conflict with explanation."""
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        from config import CONFIG
+        if CONFIG.get("ingest_mode") == "pcap":
+            from flask import jsonify
+            return jsonify({
+                "error": "Not available in PCAP replay mode",
+                "hint": "This feature requires live hardware sensors",
+            }), 409
+        return fn(*args, **kwargs)
+    return wrapper
 
 
 # ── Command Injection Protection ──────────────────────────────────────

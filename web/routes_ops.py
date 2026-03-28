@@ -1,6 +1,8 @@
 """
-Aegis-6 Operations Routes — notes, auth, agent, reports, actions, baselines,
+Aegis-6 Operations Routes — notes, auth, reports, actions, baselines,
 missions, btrpa, IRK, airsnitch, device detail, discovery, mesh, device names.
+
+Agent routes are in routes_agent.py.
 """
 import os
 import time
@@ -15,7 +17,7 @@ from state import state
 from database import db_read
 from oui import get_vendor
 from risk_scoring import score_all_devices
-from web.validators import _valid_mac, _valid_baseline_name, _clamp_int, _safe_int
+from web.validators import _valid_mac, _valid_baseline_name, _clamp_int, _safe_int, require_live_mode
 from web.middleware import require_engine, require_bridge, get_json_body
 
 logger = logging.getLogger(__name__)
@@ -94,229 +96,6 @@ def api_set_operator():
     name = data.get('name', '').strip()
     state.operator_name = name
     return jsonify({"operator": name})
-
-
-# ── AI Agent ──────────────────────────────────────────────────
-
-def agent_status():
-    cfg = CONFIG.get("agent", {})
-    agent = getattr(state, 'agent', None)
-    if not agent:
-        return jsonify({
-            "enabled": cfg.get("enabled", False), "available": False,
-            "provider": cfg.get("provider", "ollama"),
-            "model": cfg.get("model", "llama3.1:8b"),
-            "reason": state.service_status.get("Agent", {}).get("reason", "Not configured"),
-        })
-    return jsonify({
-        "enabled": True, "available": agent.available,
-        "provider": cfg.get("provider"), "model": cfg.get("model"),
-        "auto_review": cfg.get("auto_review", False),
-    })
-
-
-@require_engine('agent')
-def agent_chat(agent):
-    if not agent.available:
-        return jsonify({"error": "Agent not available"}), 503
-    message = (request.json or {}).get('message', '').strip()
-    if not message:
-        return jsonify({"error": "message required"}), 400
-    reply = agent.chat(message)
-    return jsonify({"reply": reply, "timestamp": time.time()})
-
-
-@require_engine('agent', fallback=[])
-def agent_findings(agent):
-    limit = request.args.get('limit', 20, type=int)
-    return jsonify(agent.get_findings(limit))
-
-
-@require_engine('agent', fallback=[])
-def agent_history(agent):
-    return jsonify(agent.get_chat_history())
-
-
-def agent_toggle():
-    """Enable or disable the AI agent at runtime. Persists to config."""
-    data = request.get_json(silent=True) or {}
-    enable = data.get("enabled")
-    if enable is None:
-        # Toggle current state
-        enable = not CONFIG.get("agent", {}).get("enabled", False)
-
-    cfg = CONFIG.setdefault("agent", {})
-    cfg["enabled"] = bool(enable)
-
-    from config import save_config
-    save_config(CONFIG)
-
-    if enable:
-        # Hot-start the agent
-        try:
-            from agent import AegisAgent
-            state.agent = AegisAgent()
-            if state.agent.available:
-                try:
-                    from agent_memory import SituationTracker
-                    state.situation_tracker = SituationTracker()
-                    state.situation_tracker.ensure_table()
-                except Exception:
-                    pass
-                state.service_status["Agent"] = {"status": "up"}
-                return jsonify({"enabled": True, "available": True,
-                                "provider": cfg.get("provider"), "model": cfg.get("model")})
-            else:
-                state.service_status["Agent"] = {"status": "down", "reason": "Client init failed"}
-                return jsonify({"enabled": True, "available": False,
-                                "reason": "Client init failed — check Ollama is running"})
-        except ImportError:
-            state.agent = None
-            state.service_status["Agent"] = {"status": "unavailable", "reason": "pip install openai"}
-            return jsonify({"enabled": True, "available": False, "reason": "pip install openai"})
-        except Exception as e:
-            state.agent = None
-            state.service_status["Agent"] = {"status": "down", "reason": str(e)}
-            return jsonify({"enabled": True, "available": False, "reason": str(e)})
-    else:
-        # Shut down the agent
-        state.agent = None
-        state.service_status["Agent"] = {"status": "unavailable", "reason": "Disabled by operator"}
-        return jsonify({"enabled": False, "available": False})
-
-
-def agent_clear():
-    agent = getattr(state, 'agent', None)
-    if agent:
-        agent.clear_history()
-    return jsonify({})
-
-
-@require_engine('agent')
-def agent_chat_stream(agent):
-    """SSE streaming chat — yields events as agent reasons.
-
-    Mirrors the keepalive and connection-limit patterns from web/events.py:
-    - Per-IP connection tracking (max 3 concurrent agent streams per IP)
-    - Timeout wrapper to prevent infinite hangs
-    - Keepalive comment after stream completes (proxy/browser compat)
-    """
-    import json as _json
-    from flask import Response
-
-    if not agent.available:
-        return jsonify({"error": "Agent not available"}), 503
-
-    message = (request.json or {}).get('message', '').strip()
-    if not message:
-        return jsonify({"error": "message required"}), 400
-
-    # Connection limit — max 3 concurrent agent chat streams per IP
-    client_ip = request.remote_addr
-    _agent_stream_counts = getattr(agent_chat_stream, '_ip_counts', {})
-    agent_chat_stream._ip_counts = _agent_stream_counts
-    current = _agent_stream_counts.get(client_ip, 0)
-    if current >= 3:
-        return jsonify({"error": "Too many concurrent agent streams"}), 429
-    _agent_stream_counts[client_ip] = current + 1
-
-    cfg = CONFIG.get("agent", {})
-    from agent import SYSTEM_PROMPT
-    system = cfg.get("system_prompt") or SYSTEM_PROMPT
-
-    with agent._lock:
-        history = [
-            {"role": m.role, "content": m.content}
-            for m in agent._chat_history
-        ]
-
-    final_answer_ref = [None]
-
-    def generate():
-        try:
-            from agent_stream import stream_chat
-
-            for event_str in stream_chat(
-                client=agent._client,
-                model=agent._model,
-                system_prompt=system,
-                user_message=message,
-                chat_history=history,
-                on_done=lambda answer: final_answer_ref.__setitem__(0, answer),
-            ):
-                yield event_str
-
-            answer_text = final_answer_ref[0] or ""
-            if answer_text:
-                from agent import ChatMessage
-                with agent._lock:
-                    agent._chat_history.append(
-                        ChatMessage("user", message, time.time()))
-                    agent._chat_history.append(
-                        ChatMessage("assistant", answer_text, time.time()))
-
-            # Final keepalive — ensures proxies flush the last event
-            yield ": keepalive\n\n"
-
-        except GeneratorExit:
-            pass  # client disconnected
-        except Exception as e:
-            logger.error(f"Agent stream error: {e}")
-            yield f"event: error\ndata: {_json.dumps({'error': str(e)})}\n\n"
-        finally:
-            # Decrement per-IP counter
-            counts = getattr(agent_chat_stream, '_ip_counts', {})
-            if client_ip in counts:
-                counts[client_ip] -= 1
-                if counts[client_ip] <= 0:
-                    del counts[client_ip]
-
-    return Response(generate(), mimetype='text/event-stream',
-                    headers={'Cache-Control': 'no-cache',
-                             'X-Accel-Buffering': 'no'})
-
-
-# ── Hunt Advisor ──────────────────────────────────────────────
-
-@require_engine('agent')
-def agent_hunt_brief(agent):
-    """On-demand tactical brief for the active hunt target."""
-    if not agent.available:
-        return jsonify({"error": "Agent not available"}), 503
-
-    hm = getattr(state, 'hunt_mode', None)
-    if not hm or not hm.active:
-        return jsonify({"error": "No active hunt"}), 400
-
-    brief = agent.hunt_brief()
-    return jsonify({"brief": brief, "timestamp": time.time()})
-
-
-# ── Situations ────────────────────────────────────────────────
-
-@require_engine('situation_tracker', fallback={"situations": []})
-def api_situations_list(tracker):
-    """Get open situations sorted by severity."""
-    include_resolved = request.args.get('include_resolved', '').lower() == 'true'
-    limit = _clamp_int(request.args.get('limit', 50), 1, 200, 50)
-    return jsonify({"situations": tracker.get_all(include_resolved=include_resolved, limit=limit)})
-
-
-@require_engine('situation_tracker', fallback={"situations": []})
-def api_situations_escalated(tracker):
-    """Get escalated situations requiring operator attention."""
-    return jsonify({"situations": tracker.get_escalated()})
-
-
-@require_engine('situation_tracker')
-def api_situation_resolve(tracker, sit_id):
-    """Manually resolve a situation."""
-    data = get_json_body()
-    reason = data.get('reason', 'operator_resolved')
-    result = tracker.resolve(sit_id, reason=reason)
-    if not result:
-        return jsonify({"error": "Situation not found"}), 404
-    return jsonify({"resolved": True, "id": sit_id})
 
 
 # ── Reports ───────────────────────────────────────────────────
@@ -402,6 +181,7 @@ def cleanup():
     return jsonify({})
 
 
+@require_live_mode
 def toggle_countermeasures():
     with state.lock:
         state.countermeasures_active = not state.countermeasures_active
@@ -937,23 +717,6 @@ def register_ops_routes(app):
     # Auth / Operator
     app.add_url_rule('/api/auth/whoami', 'api_whoami', api_whoami)
     app.add_url_rule('/api/auth/set_operator', 'api_set_operator', api_set_operator, methods=['POST'])
-
-    # AI Agent
-    app.add_url_rule('/api/agent/status', 'agent_status', agent_status)
-    app.add_url_rule('/api/agent/toggle', 'agent_toggle', agent_toggle, methods=['POST'])
-    app.add_url_rule('/api/agent/chat', 'agent_chat', agent_chat, methods=['POST'])
-    app.add_url_rule('/api/agent/chat/stream', 'agent_chat_stream', agent_chat_stream, methods=['POST'])
-    app.add_url_rule('/api/agent/findings', 'agent_findings', agent_findings)
-    app.add_url_rule('/api/agent/history', 'agent_history', agent_history)
-    app.add_url_rule('/api/agent/clear', 'agent_clear', agent_clear, methods=['POST'])
-
-    # Hunt Advisor
-    app.add_url_rule('/api/agent/hunt/brief', 'agent_hunt_brief', agent_hunt_brief, methods=['POST'])
-
-    # Situations
-    app.add_url_rule('/api/agent/situations', 'api_situations_list', api_situations_list)
-    app.add_url_rule('/api/agent/situations/escalated', 'api_situations_escalated', api_situations_escalated)
-    app.add_url_rule('/api/agent/situations/<sit_id>/resolve', 'api_situation_resolve', api_situation_resolve, methods=['POST'])
 
     # Reports
     app.add_url_rule('/api/reports/generate', 'api_generate_report', api_generate_report, methods=['POST'])

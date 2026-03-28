@@ -104,7 +104,7 @@ export function NoteCompose() {
           </button>
         </div>
       </div>
-      <div className="text-[9px] mt-1" style={{ color: 'var(--aegis-border)' }}>
+      <div className="text-[11px] mt-1" style={{ color: 'var(--aegis-muted)' }}>
         Ctrl+Enter to save · Esc to cancel
       </div>
     </div>

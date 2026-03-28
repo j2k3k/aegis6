@@ -445,11 +445,14 @@ class TestEmitAlert:
         """Verify alerts emit after cooldown expires."""
         from state import GlobalState
         gs = GlobalState()
-        gs.start_time = time.time() - 100
+        now = time.time()
+        gs.start_time = now - 100
 
-        gs.emit_alert("TEST_ANOMALY", "aa:bb:cc:dd:ee:ff", "HIGH", "first", cooldown=0.01)
-        time.sleep(0.02)  # Wait for cooldown to expire
-        gs.emit_alert("TEST_ANOMALY", "aa:bb:cc:dd:ee:ff", "HIGH", "second", cooldown=0.01)
+        cooldown = 30.0
+        with patch('time.time', return_value=now):
+            gs.emit_alert("TEST_ANOMALY", "aa:bb:cc:dd:ee:ff", "HIGH", "first", cooldown=cooldown)
+        with patch('time.time', return_value=now + cooldown + 1):
+            gs.emit_alert("TEST_ANOMALY", "aa:bb:cc:dd:ee:ff", "HIGH", "second", cooldown=cooldown)
 
         # Second should be emitted after cooldown
         assert len(gs.recent_alerts) == 2

@@ -149,6 +149,7 @@ export default function App() {
           Connection lost — reconnecting...
         </div>
       )}
+      <ReplayCompleteBanner />
       <div className="flex flex-1 overflow-hidden" id="main-panels" role="main" aria-live="polite">
         <div style={{ width: leftWidth, transition: deviceCollapsed || timelineCollapsed ? 'width 0.2s' : 'none' }}
              className="overflow-hidden flex flex-col">
@@ -222,6 +223,53 @@ export default function App() {
           </Suspense>
         </ErrorBoundary>
       )}
+    </div>
+  )
+}
+
+/** Replay completion summary banner */
+function ReplayCompleteBanner() {
+  const replayComplete = useSystemStore(s => s.replayComplete)
+  const replayStatus = useSystemStore(s => s.replayStatus)
+  const dismiss = useSystemStore(s => s.dismissReplayComplete)
+  const alerts = useEventStore(s => s.alerts)
+  const wifiDevices = useDeviceStore(s => s.wifiDevices)
+
+  if (!replayComplete || !replayStatus) return null
+
+  return (
+    <div className="flex items-center justify-between gap-3 px-4 py-2 text-xs"
+         style={{ background: 'var(--aegis-bg3)', borderBottom: '1px solid var(--aegis-border)' }}>
+      <div className="flex items-center gap-3">
+        <span className="font-bold" style={{ color: 'var(--aegis-success)' }}>✓ Replay Complete</span>
+        {replayStatus.queue_total > 1 && (
+          <span style={{ color: 'var(--aegis-muted)' }}>{replayStatus.queue_total} files</span>
+        )}
+        <span style={{ color: 'var(--aegis-muted)' }}>
+          {replayStatus.packets_replayed?.toLocaleString()} packets
+        </span>
+        <span style={{ color: 'var(--aegis-muted)' }}>·</span>
+        <span style={{ color: 'var(--aegis-muted)' }}>
+          {wifiDevices.length} devices
+        </span>
+        <span style={{ color: 'var(--aegis-muted)' }}>·</span>
+        <span style={{ color: alerts.length > 0 ? 'var(--aegis-warning)' : 'var(--aegis-muted)' }}>
+          {alerts.length} alerts
+        </span>
+        {replayStatus.elapsed_sec > 0 && (
+          <>
+            <span style={{ color: 'var(--aegis-muted)' }}>·</span>
+            <span style={{ color: 'var(--aegis-muted)' }}>
+              {replayStatus.elapsed_sec}s @ {replayStatus.packets_per_sec} pkt/s
+            </span>
+          </>
+        )}
+      </div>
+      <button onClick={dismiss}
+              className="px-2 py-0.5 rounded text-[10px] font-medium"
+              style={{ color: 'var(--aegis-muted)', border: '1px solid var(--aegis-border)' }}>
+        ✕
+      </button>
     </div>
   )
 }

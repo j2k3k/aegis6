@@ -547,41 +547,12 @@ def _report_scenario_results(name):
 
 def init_sim_environment():
     """Initialize state + engines without requiring hardware."""
-    # Database (in-memory or file)
-    try:
-        from database import init_db
-        init_db()
-    except Exception as e:
-        logger.warning(f"DB init skipped: {e}")
+    from engine_init import init_replay_environment
+    init_replay_environment()
 
-    # OUI database
-    try:
-        from oui import load_oui_database
-        load_oui_database()
-    except Exception:
-        pass
-
-    # Correlation engine
-    try:
-        from correlation import CorrelationEngine, DistributedBurstDetector
-        state.correlation_engine = CorrelationEngine()
-        state.burst_detector = DistributedBurstDetector()
-    except Exception as e:
-        logger.warning(f"Correlation engine unavailable: {e}")
-
-    # Rules engine
-    try:
-        from rules_engine import RulesEngine
-        state.rules_engine = RulesEngine()
-        logger.info(f"Rules engine loaded: {len(state.rules_engine.rules)} rules")
-    except Exception as e:
-        logger.warning(f"Rules engine unavailable: {e}")
-
-    # Mock GPS
+    # Mock GPS (sim-specific, not needed in production replay)
     set_mock_gps()
 
-    # Mark monitor mode as "active" so handlers don't skip
-    state.monitor_mode_active = True
     state.setup_complete = True
     CONFIG["setup_complete"] = True
 

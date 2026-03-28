@@ -797,6 +797,9 @@ def _build_engine_threads():
                 if state.shutdown.is_set():
                     break
                 try:
+                    from pcap_replay import should_engines_run
+                    if not should_engines_run():
+                        continue
                     new_links = state.cross_protocol_engine.analyze()
                     for link in new_links:
                         logger.debug(f"[CrossProtocol] New link: {link.wifi_mac} ↔ {link.ble_mac} (conf={link.confidence:.2f})")
@@ -815,6 +818,9 @@ def _build_engine_threads():
                 if state.shutdown.is_set():
                     break
                 try:
+                    from pcap_replay import should_engines_run
+                    if not should_engines_run():
+                        continue
                     findings = state.probe_intel_engine.analyze()
                     for f in findings:
                         ftype = f.get("type", "")
@@ -834,6 +840,9 @@ def _build_engine_threads():
                 if state.shutdown.is_set():
                     break
                 try:
+                    from pcap_replay import should_engines_run
+                    if not should_engines_run():
+                        continue
                     events = state.ble_cluster_engine.analyze()
                     for evt in events:
                         if evt.get("type") == "BLE_MAC_ROTATION":
@@ -850,6 +859,9 @@ def _build_engine_threads():
                 if state.shutdown.is_set():
                     break
                 try:
+                    from pcap_replay import should_engines_run
+                    if not should_engines_run():
+                        continue
                     if state.learning_mode:
                         state.autoencoder_engine.collect_sample()
                     else:
@@ -868,6 +880,9 @@ def _build_engine_threads():
                 if state.shutdown.is_set():
                     break
                 try:
+                    from pcap_replay import should_engines_run
+                    if not should_engines_run():
+                        continue
                     detections = state.adversarial_detector.analyze()
                     for d in detections:
                         logger.warning(f"[Adversarial] Detection: {d['mac']} score={d['score']}")
@@ -884,6 +899,9 @@ def _build_engine_threads():
                 if state.shutdown.is_set():
                     break
                 try:
+                    from pcap_replay import should_engines_run
+                    if not should_engines_run():
+                        continue
                     state.deauth_baseline.compute_baselines()
                     with state.lock:
                         sources = list(state.deauth_source_tracker.keys())
