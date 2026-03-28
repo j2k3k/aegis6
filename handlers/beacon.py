@@ -160,11 +160,11 @@ def _update_device_state(bssid, meta, timestamp, skip_authorized=False):
             # Core tracking fields
             dev.last_seen = timestamp
             dev.times.append(timestamp)
-            dev.signals.append(signal_dbm)
-            dev.channels.add(channel)
+            dev.signal_history.append(signal_dbm)
+            dev.channels_seen.add(channel)
             dev.frame_count += 1
             if ssid and ssid != "<HIDDEN>":
-                dev.ssids.add(ssid)
+                dev.ssids_probed.add(ssid)
             # Metadata (may change over time, e.g. security downgrade)
             dev.security = security
             if not dev.vendor:
@@ -187,11 +187,11 @@ def _update_device_state(bssid, meta, timestamp, skip_authorized=False):
                 first_seen=timestamp, last_seen=timestamp,
             )
             dev.times.append(timestamp)
-            dev.signals.append(signal_dbm)
-            dev.channels.add(channel)
+            dev.signal_history.append(signal_dbm)
+            dev.channels_seen.add(channel)
             dev.frame_count = 1
             if ssid and ssid != "<HIDDEN>":
-                dev.ssids.add(ssid)
+                dev.ssids_probed.add(ssid)
             dev.security = security
             dev.vendor = get_vendor(bssid)
             dev.he_capable = he_capable

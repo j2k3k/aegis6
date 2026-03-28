@@ -580,7 +580,7 @@ def api_infra_channel_survey():
 
     for bssid, dev in devices.items():
         channels = list(getattr(dev, 'channels', set()) or set())
-        ssid = getattr(dev, 'ssid', '') or ''
+        ssid = getattr(dev, 'last_ssid', '') or ''
         for ch in channels:
             if ch not in channel_data:
                 channel_data[ch] = {"count": 0, "ssids": set()}
@@ -668,7 +668,7 @@ def _compute_security_posture(devices):
         if getattr(dev, 'he_capable', False):
             he_count += 1
 
-        ssid = getattr(dev, 'ssid', '') or ''
+        ssid = getattr(dev, 'last_ssid', '') or ''
         vendor = getattr(dev, 'vendor', '') or ''
 
         if sec == 'OPEN':
@@ -679,7 +679,7 @@ def _compute_security_posture(devices):
             hidden_ssid_aps.append({"bssid": bssid, "vendor": vendor})
 
         # Channel + band
-        channels = list(getattr(dev, 'channels', set()) or set())
+        channels = list(getattr(dev, 'channels_seen', set()) or set())
         for ch in channels:
             channel_usage[ch] = channel_usage.get(ch, 0) + 1
             band_counts[_channel_to_band(ch)] += 1

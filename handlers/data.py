@@ -175,15 +175,14 @@ def _track_data_device(src: str, timestamp: float, signal_dbm: int):
             dev = state.device_history[src]
             dev.last_seen = timestamp
             dev.frame_count += 1
-            dev.signals.append(signal_dbm)
-            if hasattr(dev, 'times'):
-                dev.times.append(timestamp)
+            dev.signal_history.append(signal_dbm)
+            dev.times.append(timestamp)
         else:
             dev = DeviceState(
                 first_seen=timestamp, last_seen=timestamp,
             )
             dev.times.append(timestamp)
-            dev.signals.append(signal_dbm)
+            dev.signal_history.append(signal_dbm)
             dev.frame_count = 1
             dev.vendor = get_vendor(src)
             dev.device_type = "WIFI"
