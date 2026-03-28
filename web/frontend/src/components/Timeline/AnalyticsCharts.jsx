@@ -29,7 +29,7 @@ export const AnalyticsCharts = memo(function AnalyticsCharts() {
     if (signalTimeframe !== Infinity) {
       filtered = signals.filter(s => {
         const t = new Date(s.timestamp).getTime() / 1000
-        return now - t < signalTimeframe
+        return !isNaN(t) && now - t < signalTimeframe
       })
     }
     return filtered.slice(0, 100).reverse().map(s => ({
@@ -79,7 +79,7 @@ export const AnalyticsCharts = memo(function AnalyticsCharts() {
     if (alertTimeframe !== Infinity) {
       filtered = alerts.filter(a => {
         const t = new Date(a.timestamp).getTime() / 1000
-        return now - t < alertTimeframe
+        return !isNaN(t) && now - t < alertTimeframe
       })
     }
     // Group by anomaly_type with counts

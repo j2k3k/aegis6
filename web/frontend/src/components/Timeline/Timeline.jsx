@@ -45,14 +45,21 @@ export function Timeline() {
 
   // Approximate events/min from alert count, with fallback to total
   const eventRateLabel = useMemo(() => {
-    if (alerts.length === 0) return '0'
-    if (alerts.length < 2) return `${alerts.length}`
-    const newest = new Date(alerts[0]?.timestamp).getTime()
-    const oldest = new Date(alerts[alerts.length - 1]?.timestamp).getTime()
-    const spanMin = (newest - oldest) / 60000
-    const rate = spanMin > 0 ? Math.round(alerts.length / spanMin) : 0
-    if (rate > 0) return `~${rate}/min`
-    return `${alerts.length} total`
+    try {
+      if (!alerts || alerts.length === 0) return '0'
+      if (alerts.length < 2) return `${alerts.length}`
+      const newest = new Date(alerts[0]?.timestamp)
+      const oldest = new Date(alerts[alerts.length - 1]?.timestamp)
+      const newestMs = newest.getTime()
+      const oldestMs = oldest.getTime()
+      if (isNaN(newestMs) || isNaN(oldestMs)) return `${alerts.length} total`
+      const spanMin = (newestMs - oldestMs) / 60000
+      const rate = spanMin > 0 ? Math.round(alerts.length / spanMin) : 0
+      if (rate > 0) return `~${rate}/min`
+      return `${alerts.length} total`
+    } catch {
+      return `${alerts?.length || 0} total`
+    }
   }, [alerts])
 
   if (panelCollapsed) {
