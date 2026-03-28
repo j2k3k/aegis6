@@ -128,6 +128,76 @@ def _eval_ble_wifi_correlation(bssid: str, dev: DeviceState, ctx: dict) -> Tuple
                   f"near active {threat['type']} on {threat['bssid']}")
 
 
+def _eval_findmy_tracker(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """
+    Detect Apple Find My / OpenHaystack / DIY AirTag trackers.
+
+    These devices broadcast BLE advertisements with Apple's company ID (0x004C)
+    and the Offline Finding (OF) payload type 0x12, length 0x19.
+    The 28-byte P-224 public key is split between the BLE address and the
+    advertisement payload. Genuine AirTags and OpenHaystack clones (ESP32,
+    nRF52, etc.) both use this exact format.
+
+    Detection heuristics:
+    1. Apple OF payload signature (0x12 0x19) in manufacturer data
+    2. Randomized MAC (upper bits set — key material in address)
+    3. No device name (genuine AirTags may have a name, clones often don't)
+    4. Rapid key rotation (stealth clones cycle keys to evade tracking)
+    """
+    if ctx.get("device_type", "WIFI") != "BLE":
+        return False, ""
+
+    with state.lock:
+        ble_dev = state.ble_devices.get(bssid)
+    if not ble_dev:
+        return False, ""
+
+    if not ble_dev.findmy_detected:
+        return False, ""
+
+    # Classify as likely genuine AirTag vs DIY/OpenHaystack clone
+    indicators = []
+    is_clone = False
+
+    # Check 1: Randomized MAC with upper 2 bits set (key in address)
+    try:
+        first_byte = int(bssid.split(":")[0], 16)
+        if first_byte & 0xC0 == 0xC0:
+            indicators.append("random MAC (key-derived)")
+    except (ValueError, IndexError):
+        pass
+
+    # Check 2: No name suggests clone (AirTags announce as "AirTag")
+    name = ble_dev.name or ""
+    if not name or name in ("Unknown", ""):
+        indicators.append("no device name")
+        is_clone = True
+    elif "airtag" in name.lower():
+        indicators.append(f"name='{name}'")
+
+    # Check 3: Very low scan count with randomized MAC suggests key rotation
+    if ble_dev.scan_count <= 2 and ble_dev.is_rpa:
+        indicators.append("ephemeral (key rotating)")
+        is_clone = True
+
+    # Check 4: Non-Apple vendor OUI (ESP32, nRF52 clones have Espressif/Nordic OUI)
+    vendor = ble_dev.vendor or ""
+    clone_vendors = ("espressif", "nordic", "randomized", "unknown")
+    if any(v in vendor.lower() for v in clone_vendors):
+        indicators.append(f"vendor={vendor}")
+        is_clone = True
+
+    device_type = "OpenHaystack/DIY clone" if is_clone else "Apple Find My accessory"
+    indicator_str = ", ".join(indicators) if indicators else "OF payload detected"
+
+    distance_str = ""
+    if ble_dev.distance_m and ble_dev.distance_m > 0:
+        distance_str = f", ~{ble_dev.distance_m:.1f}m away"
+
+    return True, (f"[{device_type}] Apple Offline Finding BLE tracker detected: "
+                  f"{bssid} ({indicator_str}{distance_str})")
+
+
 def _eval_behavioral(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
     """Evaluate behavioral signatures for the device's identity."""
     if not state.behavioral_engine or not state.identity_engine:

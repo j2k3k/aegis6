@@ -124,7 +124,8 @@ from rules.eval_tools import (  # noqa: E402
 )
 from rules.eval_ble import (  # noqa: E402
     _eval_ble_rpa_resolved, _eval_ble_rssi_anomaly,
-    _eval_ble_mac_randomization, _eval_behavioral,
+    _eval_ble_mac_randomization, _eval_findmy_tracker,
+    _eval_behavioral,
     _eval_ble_proximity_alert, _eval_ble_wifi_correlation,
 )
 
@@ -425,6 +426,13 @@ DEFAULT_RULES: List[Rule] = [
         category=RuleCategory.BLE, severity=Severity.CRITICAL,
         cooldown_sec=120, score_points=45,
         evaluate=_eval_ble_wifi_correlation,
+    ),
+    Rule(
+        id="FINDMY_TRACKER", name="Apple Find My / OpenHaystack Tracker",
+        description="BLE device broadcasting Apple Offline Finding payload — AirTag, OpenHaystack clone, or DIY tracker",
+        category=RuleCategory.BLE, severity=Severity.HIGH,
+        cooldown_sec=300, score_points=25,
+        evaluate=_eval_findmy_tracker,
     ),
 
     # Behavioral signatures

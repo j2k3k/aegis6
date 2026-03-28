@@ -182,11 +182,22 @@ def _try_bleak_scanner():
                                 identity_address=identity_addr,
                             )
 
-                    queue_ble(state.ble_devices[mac], gps["lat"], gps["lon"])
-
-                    # ── Cross-protocol: record BLE observation ──────
+                    # ── Store manufacturer data for rule evaluation ──
                     services = [str(s) for s in (adv.service_uuids or [])]
                     mfr_data = dict(adv.manufacturer_data) if adv.manufacturer_data else None
+                    with state.lock:
+                        ble_dev = state.ble_devices.get(mac)
+                        if ble_dev:
+                            ble_dev.services = services
+                            if mfr_data:
+                                ble_dev.mfr_data = mfr_data
+                                # Detect Apple Find My / OpenHaystack signature
+                                apple_data = mfr_data.get(0x004C) or mfr_data.get(76)
+                                if apple_data and len(apple_data) >= 2:
+                                    if apple_data[0] == 0x12 and apple_data[1] == 0x19:
+                                        ble_dev.findmy_detected = True
+
+                    queue_ble(state.ble_devices[mac], gps["lat"], gps["lon"])
                     if state.cross_protocol_engine:
                         try:
                             state.cross_protocol_engine.record_ble(

@@ -65,6 +65,7 @@ from .eval_ble import (
     _eval_ble_rpa_resolved,
     _eval_ble_rssi_anomaly,
     _eval_ble_mac_randomization,
+    _eval_findmy_tracker,
     _eval_behavioral,
 )
 
@@ -126,5 +127,6 @@ __all__ = [
     "_eval_ble_rpa_resolved",
     "_eval_ble_rssi_anomaly",
     "_eval_ble_mac_randomization",
+    "_eval_findmy_tracker",
     "_eval_behavioral",
 ]
