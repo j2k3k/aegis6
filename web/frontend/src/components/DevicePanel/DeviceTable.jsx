@@ -70,12 +70,17 @@ export function DeviceTable() {
       size: 50,
       cell: ({ getValue }) => {
         const score = getValue()
+        if (score === 0) {
+          return <span className="text-[10px]" style={{ color: 'var(--aegis-muted)' }}>—</span>
+        }
+        const bg = riskColor(score)
         return (
           <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold text-center"
                 style={{
-                  background: riskColor(score),
+                  background: bg,
                   color: '#fff',
                   minWidth: '28px',
+                  boxShadow: score >= 70 ? `0 0 6px ${bg}` : 'none',
                   animation: score >= 80 ? 'pulse 1.5s infinite' : 'none',
                 }}>
             {score}
@@ -85,15 +90,25 @@ export function DeviceTable() {
     },
     {
       accessorKey: 'bssid',
-      header: 'MAC',
+      header: 'Device',
       size: 160,
-      cell: ({ getValue }) => (
-        <span className="font-mono text-[11px] cursor-pointer hover:underline whitespace-nowrap"
-              onClick={(e) => handleCopyMac(e, getValue())}
-              title="Click to copy">
-          {getValue()}
-        </span>
-      ),
+      cell: ({ row }) => {
+        const d = row.original
+        const vendor = d.vendor && d.vendor !== 'Unknown' ? d.vendor : null
+        return (
+          <div className="flex flex-col leading-tight">
+            {vendor && (
+              <span className="text-[10px] truncate" style={{ color: 'var(--aegis-text)' }}>{vendor}</span>
+            )}
+            <span className="font-mono text-[10px] cursor-pointer hover:underline whitespace-nowrap"
+                  onClick={(e) => handleCopyMac(e, d.bssid)}
+                  title="Click to copy"
+                  style={{ color: 'var(--aegis-muted)' }}>
+              {d.bssid}
+            </span>
+          </div>
+        )
+      },
     },
     {
       accessorKey: 'ssid',
@@ -104,10 +119,14 @@ export function DeviceTable() {
         const isHidden = !d.ssid || d.ssid === '<hidden>'
         return (
           <div className="flex items-center gap-1 truncate">
-            <span className="truncate"
-                  style={isHidden ? { color: 'var(--aegis-muted)', fontStyle: 'italic' } : {}}>
-              {isHidden ? '<hidden>' : d.ssid}
-            </span>
+            {isHidden ? (
+              <span className="px-1 py-0 rounded text-[9px] font-medium"
+                    style={{ background: 'var(--aegis-bg)', border: '1px dashed var(--aegis-border)', color: 'var(--aegis-muted)' }}>
+                HIDDEN
+              </span>
+            ) : (
+              <span className="truncate">{d.ssid}</span>
+            )}
             {d.he_capable && (
               <span className="px-1 rounded text-[8px] font-bold shrink-0"
                     style={{ background: 'var(--aegis-cyan)', color: '#fff' }}>6</span>
@@ -160,17 +179,28 @@ export function DeviceTable() {
     {
       accessorKey: 'anomaly_type',
       header: 'Status',
-      size: 80,
-      cell: ({ getValue }) => {
-        const v = getValue()
+      size: 100,
+      cell: ({ row }) => {
+        const v = row.original.anomaly_type
+        const sev = row.original.severity
         const isStable = !v || v === 'STABLE'
+        if (isStable) {
+          return (
+            <span className="text-[10px]" style={{ color: 'var(--aegis-muted)' }}>
+              STABLE
+            </span>
+          )
+        }
+        const sevColor = sev === 'CRITICAL' ? 'var(--aegis-risk-critical)'
+          : sev === 'HIGH' ? 'var(--aegis-risk-high)'
+          : sev === 'MEDIUM' ? 'var(--aegis-warning)'
+          : sev === 'LOW' ? 'var(--aegis-muted)'
+          : 'var(--aegis-danger)'
         return (
-          <span className="px-1.5 py-0.5 rounded text-[10px] font-medium"
-                style={isStable
-                  ? { color: 'var(--aegis-muted)' }
-                  : { background: 'var(--aegis-danger)', color: '#fff' }
-                }>
-            {isStable ? 'STABLE' : v}
+          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold truncate"
+                style={{ background: sevColor, color: '#fff', maxWidth: '90px', display: 'inline-block' }}
+                title={`${v} (${sev || 'N/A'})`}>
+            {v}
           </span>
         )
       },

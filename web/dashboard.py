@@ -19,7 +19,9 @@ def register_dashboard(app):
     def dashboard():
         if not os.path.isdir(build_dir):
             abort(503, description="UI not built. Run: cd web/frontend && npm run build")
-        return send_from_directory(build_dir, "index.html")
+        resp = send_from_directory(build_dir, "index.html")
+        resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+        return resp
 
     @app.route("/assets/<path:filename>")
     def dashboard_assets(filename):

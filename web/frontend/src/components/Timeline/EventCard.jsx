@@ -113,7 +113,7 @@ export function EventCard({ event }) {
         {event.eventType === 'alert' && (
           <>
             <div className="flex items-center gap-1.5 cursor-pointer" onClick={() => setExpanded(!expanded)}>
-              <span className="font-medium" style={{ color: 'var(--aegis-danger)' }}>{event.anomaly_type}</span>
+              <span className="font-medium" style={{ color: SEVERITY_COLORS[event.severity] || 'var(--aegis-danger)' }}>{event.anomaly_type}</span>
               {event.severity && (
                 <span className="px-1 rounded text-[9px]"
                       style={{
@@ -123,11 +123,31 @@ export function EventCard({ event }) {
                   {typeof event.severity === 'string' ? event.severity : `SEV ${event.severity}`}
                 </span>
               )}
+              {event.dedup_count > 1 && (
+                <span className="px-1 rounded text-[9px] font-mono"
+                      style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)', color: 'var(--aegis-muted)' }}>
+                  {event.dedup_count}x suppressed
+                </span>
+              )}
               <span className="text-[9px]" style={{ color: 'var(--aegis-muted)' }}>{expanded ? '▴' : '▾'}</span>
             </div>
             <MacLabel mac={event.bssid} vendor={event.vendor} onClick={handleMacClick} />
+            {event.ssid && (
+              <div className="flex items-center gap-1 mt-0.5">
+                <span className="text-[9px]" style={{ color: 'var(--aegis-muted)' }}>SSID:</span>
+                <span className="text-[11px] font-medium" style={{ color: 'var(--aegis-accent-text)' }}>"{event.ssid}"</span>
+              </div>
+            )}
             {event.details && (
-              <div className="mt-0.5" style={{ color: 'var(--aegis-muted)', wordBreak: 'break-word' }}>{typeof event.details === 'string' ? event.details : JSON.stringify(event.details)}</div>
+              <div className="mt-0.5" style={{ color: 'var(--aegis-muted)', wordBreak: 'break-word' }}>
+                {(() => {
+                  const text = typeof event.details === 'string' ? event.details : JSON.stringify(event.details)
+                  if (!expanded && text.length > 120) {
+                    return text.slice(0, 120) + '…'
+                  }
+                  return text
+                })()}
+              </div>
             )}
             {isWhitelistPrompt && (
               <div className="flex items-center gap-1.5 mt-1">

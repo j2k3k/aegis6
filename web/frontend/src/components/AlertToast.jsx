@@ -56,10 +56,13 @@ export function AlertToast() {
              onClick={() => handleClick(t)}
              className="flex items-center gap-2 px-3 py-2 rounded shadow-lg cursor-pointer text-xs font-medium"
              style={{
-               background: t.severity === 'CRITICAL' ? 'var(--aegis-danger)' : 'var(--aegis-risk-med-high)',
+               background: t.severity === 'CRITICAL' ? 'var(--aegis-risk-critical)'
+                 : t.severity === 'HIGH' ? 'var(--aegis-risk-high)'
+                 : 'var(--aegis-risk-med-high)',
                color: '#fff',
                minWidth: '240px',
                animation: 'slideIn 0.2s ease-out',
+               boxShadow: t.severity === 'CRITICAL' ? '0 0 12px var(--aegis-danger)' : '0 4px 12px rgba(0,0,0,0.4)',
              }}>
           <span className="font-bold">{t.anomaly_type}</span>
           <span className="opacity-80 font-mono text-[10px]">{t.bssid?.slice(-8)}</span>

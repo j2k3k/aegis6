@@ -1,4 +1,4 @@
-export const ROW_HEIGHT = 32 // px per row
+export const ROW_HEIGHT = 36 // px per row (accommodates vendor+MAC two-line display)
 
 export function formatAge(sec) {
   if (sec == null) return '-'
