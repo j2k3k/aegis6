@@ -95,9 +95,10 @@ export function PostureDashboard({ onClose }) {
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 8 }}>
                   <StatCard label="Confirmed APs" value={data.total_aps} />
                   <StatCard label="Authorized" value={data.authorized_count} color="var(--aegis-success)" />
-                  <StatCard label="Unauthorized" value={data.unauthorized_count} color={data.unauthorized_count > 0 ? 'var(--aegis-warning)' : undefined} />
+                  <StatCard label="Unauthorized" value={data.unauthorized_count} color={data.unauthorized_count > 0 ? 'var(--aegis-danger)' : undefined} />
                   <StatCard label="Unclassified" value={data.unclassified_devices || 0} color="var(--aegis-muted)" />
-                  <StatCard label="MFP Enabled" value={data.mfp_count} color="var(--aegis-cyan)" />
+                  <StatCard label="MFP Enabled" value={data.mfp_count}
+                    color={data.mfp_count === 0 && data.total_aps > 0 ? 'var(--aegis-warning)' : 'var(--aegis-cyan)'} />
                 </div>
               </div>
 

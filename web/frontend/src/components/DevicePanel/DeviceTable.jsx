@@ -95,17 +95,25 @@ export function DeviceTable() {
       cell: ({ row }) => {
         const d = row.original
         const vendor = d.vendor && d.vendor !== 'Unknown' ? d.vendor : null
+        const isAP = d.beacon_seen
+        const isBLE = d.type === 'ble'
         return (
-          <div className="flex flex-col leading-tight">
-            {vendor && (
-              <span className="text-[10px] truncate" style={{ color: 'var(--aegis-text)' }}>{vendor}</span>
-            )}
-            <span className="font-mono text-[10px] cursor-pointer hover:underline whitespace-nowrap"
-                  onClick={(e) => handleCopyMac(e, d.bssid)}
-                  title="Click to copy"
-                  style={{ color: 'var(--aegis-muted)' }}>
-              {d.bssid}
+          <div className="flex items-start gap-1">
+            <span className="text-[9px] mt-0.5 shrink-0" title={isAP ? 'Confirmed AP (beacon seen)' : isBLE ? 'BLE Device' : 'Client / Unknown'}
+                  style={{ color: isAP ? 'var(--aegis-cyan)' : isBLE ? 'var(--aegis-purple)' : 'var(--aegis-muted)' }}>
+              {isAP ? '📡' : isBLE ? '🔵' : '💻'}
             </span>
+            <div className="flex flex-col leading-tight min-w-0">
+              {vendor && (
+                <span className="text-[10px] truncate" style={{ color: 'var(--aegis-text)' }}>{vendor}</span>
+              )}
+              <span className="font-mono text-[10px] cursor-pointer hover:underline whitespace-nowrap"
+                    onClick={(e) => handleCopyMac(e, d.bssid)}
+                    title="Click to copy"
+                    style={{ color: 'var(--aegis-muted)' }}>
+                {d.bssid}
+              </span>
+            </div>
           </div>
         )
       },

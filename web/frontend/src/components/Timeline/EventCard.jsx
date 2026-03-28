@@ -132,12 +132,21 @@ export function EventCard({ event }) {
               <span className="text-[9px]" style={{ color: 'var(--aegis-muted)' }}>{expanded ? '▴' : '▾'}</span>
             </div>
             <MacLabel mac={event.bssid} vendor={event.vendor} onClick={handleMacClick} />
-            {event.ssid && (
-              <div className="flex items-center gap-1 mt-0.5">
-                <span className="text-[9px]" style={{ color: 'var(--aegis-muted)' }}>SSID:</span>
-                <span className="text-[11px] font-medium" style={{ color: 'var(--aegis-accent-text)' }}>"{event.ssid}"</span>
-              </div>
-            )}
+            {(() => {
+              // Extract SSID from event.ssid or parse from details for EVIL_TWIN alerts
+              const ssid = event.ssid || (
+                event.anomaly_type === 'EVIL_TWIN' && typeof event.details === 'string'
+                  ? (event.details.match(/SSID\s+'([^']+)'/)?.[1] || null)
+                  : null
+              )
+              if (!ssid) return null
+              return (
+                <div className="flex items-center gap-1 mt-0.5">
+                  <span className="text-[9px]" style={{ color: 'var(--aegis-muted)' }}>SSID:</span>
+                  <span className="text-[11px] font-medium" style={{ color: 'var(--aegis-accent-text)' }}>"{ssid}"</span>
+                </div>
+              )
+            })()}
             {event.details && (
               <div className="mt-0.5" style={{ color: 'var(--aegis-muted)', wordBreak: 'break-word' }}>
                 {(() => {
