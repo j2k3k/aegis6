@@ -660,7 +660,8 @@ def _do_authorize(con, data: dict):
                    added_at = EXCLUDED.added_at""",
             [bssid, data.get("vendor", ""), data.get("ssid", "")]
         )
-        state.authorized_devices.add(bssid)
+        with state.lock:
+            state.authorized_devices.add(bssid)
         logger.info(f"Authorized device: {bssid}")
     except Exception as e:
         logger.error(f"Authorize failed for {bssid}: {e}")
@@ -671,7 +672,8 @@ def _do_unauthorize(con, data: dict):
     bssid = data["bssid"]
     try:
         con.execute("DELETE FROM authorized_devices WHERE bssid = ?", [bssid])
-        state.authorized_devices.discard(bssid)
+        with state.lock:
+            state.authorized_devices.discard(bssid)
         logger.debug(f"Unauthorized device: {bssid}")
     except Exception as e:
         logger.error(f"Unauthorize failed for {bssid}: {e}")

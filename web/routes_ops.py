@@ -22,6 +22,17 @@ from web.middleware import require_engine, require_bridge, get_json_body
 
 logger = logging.getLogger(__name__)
 
+# ── Magic Number Constants ────────────────────────────────────────
+RECENT_ACTIVITY_WINDOW_10S = 10
+RECENT_ACTIVITY_WINDOW_60S = 60
+SIGNAL_HISTORY_DISPLAY_LIMIT = 50
+BEACON_HISTORY_DISPLAY_LIMIT = 100
+SOFTWARE_AP_JITTER_THRESHOLD = 2.0
+FLIPPER_ZERO_OUI_PREFIXES = (
+    'ACDD6F', 'DC5475', '240AC4', '3CE90E', 'BCDDC2',
+    '7CDFA1', 'A4CF12', 'ECFABC', 'C8F09E', 'CC50E3'
+)
+
 
 # ── Mission Notes (CRUD) ──────────────────────────────────────
 
@@ -151,9 +162,11 @@ def authorize_device():
             "bssid": bssid, "vendor": get_vendor(bssid),
             "ssid": request.json.get('ssid', ''),
         }))
-        state.authorized_devices.add(bssid)
+        with state.lock:
+            state.authorized_devices.add(bssid)
     else:
-        state.authorized_devices.discard(bssid)
+        with state.lock:
+            state.authorized_devices.discard(bssid)
         state.write_queue.put(("unauthorize", {"bssid": bssid}))
     return jsonify({"bssid": bssid, "authorized": authorized})
 
@@ -487,8 +500,8 @@ def api_airsnitch_broadcast():
     with state.lock:
         rates = {}
         for bssid, history in state.ap_broadcast_rate.items():
-            recent_10s = sum(1 for t in history if now - t < 10)
-            recent_60s = sum(1 for t in history if now - t < 60)
+            recent_10s = sum(1 for t in history if now - t < RECENT_ACTIVITY_WINDOW_10S)
+            recent_60s = sum(1 for t in history if now - t < RECENT_ACTIVITY_WINDOW_60S)
             if recent_60s > 0:
                 rates[bssid] = {"frames_10s": recent_10s, "frames_60s": recent_60s}
     return jsonify(rates)
@@ -562,10 +575,10 @@ def _build_device_detail(mac, device_data):
             result["baseline_match"] = None
 
         if device_data:
-            result["signal_history"] = list(device_data.signal_history)[-50:]
+            result["signal_history"] = list(device_data.signal_history)[-SIGNAL_HISTORY_DISPLAY_LIMIT:]
             result["channels_seen"] = list(device_data.channels_seen)
             result["ssids_probed"] = list(device_data.ssids_probed)[:20]
-            beacon_times = list(getattr(device_data, 'beacon_timestamps', []))[-100:]
+            beacon_times = list(getattr(device_data, 'beacon_timestamps', []))[-BEACON_HISTORY_DISPLAY_LIMIT:]
             if len(beacon_times) >= 3:
                 intervals = [beacon_times[i+1] - beacon_times[i]
                              for i in range(len(beacon_times)-1)]
@@ -576,7 +589,7 @@ def _build_device_detail(mac, device_data):
                     "std_dev_ms": round(std_int, 2),
                     "sample_count": len(intervals),
                     "intervals_ms": [round(iv * 1000, 2) for iv in intervals[-30:]],
-                    "is_software_ap": std_int > 2.0,
+                    "is_software_ap": std_int > SOFTWARE_AP_JITTER_THRESHOLD,
                 }
             else:
                 result["beacon_jitter"] = None
@@ -589,8 +602,7 @@ def _build_device_detail(mac, device_data):
                 result["bandit"] = {"type": "pwnagotchi", "confidence": 0.9}
             elif oui6 in ('00C0CA', '1CBFCE'):
                 result["bandit"] = {"type": "wifi_pineapple", "confidence": 0.9}
-            elif oui6 in ('ACDD6F', 'DC5475', '240AC4', '3CE90E', 'BCDDC2',
-                           '7CDFA1', 'A4CF12', 'ECFABC', 'C8F09E', 'CC50E3'):
+            elif oui6 in FLIPPER_ZERO_OUI_PREFIXES:
                 result["bandit"] = {"type": "flipper_zero", "confidence": 0.5}
         else:
             result["signal_history"] = []

@@ -75,8 +75,9 @@ def _broadcast(event: str, data):
         for q in _clients:
             try:
                 q.put_nowait(msg)
-            except Exception:
+            except Exception as e:
                 # Queue is dead (client disconnected, queue full, or error)
+                logger.debug(f"SSE queue put failed: {e}", exc_info=True)
                 dead.append(q)
         # Remove dead queues immediately, don't wait for timeout
         for q in dead:
@@ -335,8 +336,8 @@ def _emit_alerts():
                     key = (a['anomaly_type'], a['bssid'])
                     if key in group_map:
                         a['dedup_count'] = group_map[key]
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"Alert dedup calculation failed: {e}", exc_info=True)
 
         _broadcast("alerts", alerts)
     except Exception as e:

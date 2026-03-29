@@ -722,7 +722,8 @@ class TestBtrpaBridgeStatus(unittest.TestCase):
         self.assertEqual(status["irk_count"], 1)
 
     def test_is_primary_false_by_default(self):
-        self.assertFalse(self.bridge.is_primary)
+        with patch('btrpa_bridge.CONFIG', {"btrpa_scan_primary": False}):
+            self.assertFalse(self.bridge.is_primary)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -968,7 +969,8 @@ class TestBtrpaLiveScannerLifecycle(unittest.TestCase):
         mock_proc.pid = 12345
         self.scanner._proc = mock_proc
         self.scanner._running = True
-        with patch('os.killpg'), patch('os.getpgid', return_value=12345):
+        # os.killpg/os.getpgid are Unix-only; use create=True so patch works on Windows
+        with patch('os.killpg', create=True), patch('os.getpgid', return_value=12345, create=True):
             self.scanner.stop()
         self.assertFalse(self.scanner._running)
 
@@ -979,7 +981,8 @@ class TestBtrpaLiveScannerLifecycle(unittest.TestCase):
         mock_proc.wait.side_effect = subprocess.TimeoutExpired(cmd="btrpa", timeout=5)
         self.scanner._proc = mock_proc
         self.scanner._running = True
-        with patch('os.killpg'), patch('os.getpgid', return_value=12345):
+        # os.killpg/os.getpgid are Unix-only; use create=True so patch works on Windows
+        with patch('os.killpg', create=True), patch('os.getpgid', return_value=12345, create=True):
             self.scanner.stop()
         mock_proc.kill.assert_called_once()
 

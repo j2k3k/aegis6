@@ -15,12 +15,15 @@ from risk_scoring import score_all_devices, get_top_risks
 
 logger = logging.getLogger(__name__)
 
+# ── Magic Number Constants ────────────────────────────────────────
+MAX_PAGINATION_LIMIT = 1000
+
 
 def _parse_pagination(default_limit=100):
     """Parse and validate limit/offset from query string. Returns (limit, offset)."""
     limit = request.args.get('limit', default_limit, type=int)
     offset = request.args.get('offset', 0, type=int)
-    limit = max(1, min(limit, 1000))
+    limit = max(1, min(limit, MAX_PAGINATION_LIMIT))
     offset = max(0, offset)
     return limit, offset
 

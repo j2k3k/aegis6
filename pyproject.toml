@@ -32,38 +32,22 @@ hardware = [
 agent = ["openai>=1.0,<2.0"]
 # Audio alerting (hunt mode proximity tones)
 audio = ["simpleaudio>=1.0"]
-# Data export (optional DataFrame support in database.py)
-export = ["pandas>=2.0,<3.0"]
 # Testing
 test = ["pytest>=7.0"]
 # Full development install
 dev = [
     "aegis6[hardware]",
     "aegis6[agent]",
-    "aegis6[export]",
     "aegis6[test]",
 ]
 
 [project.scripts]
 aegis6 = "main:main"
 
-[tool.setuptools]
-py-modules = [
-    "main", "state", "config", "models", "analysis", "database",
-    "correlation", "risk_scoring", "countermeasures", "hunt_mode",
-    "rules_engine", "oui", "btrpa_bridge", "notifications",
-    "adversarial_detect", "agent", "alert_dedup", "alert_escalation",
-    "alert_lifecycle", "alerts_human", "attack_chains",
-    "auto_quarantine", "autoencoder", "baseline", "behavioral",
-    "ble_cluster", "ble_handler", "channel_scheduler",
-    "cross_protocol", "gps_handler", "hardware_detect", "heatmap_export",
-    "identity", "missions", "oui_updater", "pcap_on_alert",
-    "probe_intel", "reports", "rsn_compare",
-    "system_control", "wifi_handler", "zone_engine",
-]
-
 [tool.setuptools.packages.find]
-include = ["web*", "tests*"]
+where = ["."]
+include = ["*"]
+exclude = ["tests*", "venv*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -14,7 +14,7 @@ import os
 import time
 import pytest
 from unittest.mock import MagicMock, patch
-from collections import deque
+from collections import deque, defaultdict
 from dataclasses import dataclass
 
 
@@ -29,6 +29,78 @@ def sys_path_setup():
     if parent_dir not in sys.path:
         sys.path.insert(0, parent_dir)
     yield
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  Test-level: Reset global state between tests
+# ═══════════════════════════════════════════════════════════════════
+
+@pytest.fixture(autouse=True)
+def reset_state():
+    """
+    Autouse fixture that resets commonly mutated global state fields
+    after each test to ensure test isolation.
+
+    Resets these mutable state fields with thread safety:
+      - device_history (dict)
+      - ble_devices (dict)
+      - authorized_devices (set)
+      - muted_ouis (set)
+      - muted_ssids (set)
+      - recent_alerts (deque)
+      - _alert_cooldowns (dict)
+      - detected_chains (deque)
+      - reported_chains (set)
+      - p2p_sessions (dict)
+      - p2p_graph (defaultdict)
+
+    Uses hasattr() to gracefully handle missing attributes on test
+    fixtures that use mocked state objects.
+    """
+    # Yield to run test first
+    yield
+
+    # After test: reset state under lock for thread safety
+    try:
+        from state import state
+    except ImportError:
+        # State not imported, skip reset
+        return
+
+    with state.lock:
+        # Device tracking
+        if hasattr(state, 'device_history'):
+            state.device_history.clear()
+        if hasattr(state, 'ble_devices'):
+            state.ble_devices.clear()
+
+        # Authorization / muting
+        if hasattr(state, 'authorized_devices'):
+            state.authorized_devices.clear()
+        if hasattr(state, 'muted_ouis'):
+            state.muted_ouis.clear()
+        if hasattr(state, 'muted_ssids'):
+            state.muted_ssids.clear()
+
+        # Chains (detection)
+        if hasattr(state, 'detected_chains'):
+            state.detected_chains.clear()
+        if hasattr(state, 'reported_chains'):
+            state.reported_chains.clear()
+
+        # P2P / correlation
+        if hasattr(state, 'p2p_sessions'):
+            state.p2p_sessions.clear()
+        if hasattr(state, 'p2p_graph'):
+            state.p2p_graph.clear()
+
+    # Alert cooldowns use alert_lock (different lock)
+    if hasattr(state, 'alert_lock'):
+        with state.alert_lock:
+            if hasattr(state, '_alert_cooldowns'):
+                state._alert_cooldowns.clear()
+            if hasattr(state, 'recent_alerts'):
+                state.recent_alerts.clear()
 
 
 # ═══════════════════════════════════════════════════════════════════

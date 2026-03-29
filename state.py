@@ -33,6 +33,13 @@ class GlobalState:
 
     def __init__(self):
         # ── Synchronization primitives (stay on self) ─────────
+        # Lock ordering (always acquire in this order to avoid deadlock):
+        #   1. state.lock          — main lock for device_history, authorized_devices,
+        #                            muted_ouis/ssids, detection state, p2p chains
+        #   2. state.alert_lock    — alert emission cooldowns and dedup
+        #   3. state.service_lock  — service_status dict (in state_domains._OperatorConfig)
+        #   4. state.gps_cache_lock — GPS cache (in state_domains._SensorHardware)
+        # Never acquire a lower-numbered lock while holding a higher-numbered one.
         self.lock = threading.Lock()
         self.alert_lock = threading.Lock()
         self.shutdown = threading.Event()

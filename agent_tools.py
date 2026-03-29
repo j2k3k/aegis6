@@ -702,7 +702,8 @@ def _exec_authorize_device(params: dict) -> dict:
     if hasattr(dev, 'last_ssid') and dev.last_ssid:
         ssid = dev.last_ssid
 
-    state.authorized_devices.add(bssid)
+    with state.lock:
+        state.authorized_devices.add(bssid)
     state.write_queue.put(("authorize", {
         "bssid": bssid,
         "vendor": get_vendor(bssid),

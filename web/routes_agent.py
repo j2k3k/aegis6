@@ -76,8 +76,8 @@ def agent_toggle():
                     from agent_memory import SituationTracker
                     state.situation_tracker = SituationTracker()
                     state.situation_tracker.ensure_table()
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning(f"Failed to initialize SituationTracker: {e}", exc_info=True)
                 state.service_status["Agent"] = {"status": "up"}
                 return jsonify({"enabled": True, "available": True,
                                 "provider": cfg.get("provider"), "model": cfg.get("model")})

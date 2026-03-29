@@ -62,9 +62,9 @@ DEFAULTS = {
 
     # Chain detection
     "correlation_window": 60,
-    "correlation_threshold": 0.85,  # was 0.7 — too many false chains at lower values
+    "correlation_threshold": 0.85,
     "distributed_burst_window": 5.0,
-    "distributed_burst_threshold": 500000,  # 500KB — was 150KB, too sensitive for mesh networks
+    "distributed_burst_threshold": 500000,  # bytes
     "p2p_session_timeout": 300,
 
     # Alert rate limiting
@@ -145,9 +145,9 @@ DEFAULTS = {
     "mesh_viz_enabled": True,
 
     # Mesh detection
-    "rogue_mesh_score_threshold": 100, # minimum score to trigger ROGUE_MESH (was 50 — too sensitive for mesh homes)
+    "rogue_mesh_score_threshold": 100, # minimum score to trigger ROGUE_MESH
     "shared_probe_min_devices": 3,     # min devices probing same SSID to alert
-    "unassociated_data_min_age": 120,  # seconds before flagging unassociated device (was 60)
+    "unassociated_data_min_age": 120,  # seconds before flagging unassociated device
     "startup_grace_period": 90,        # suppress non-CRITICAL alerts for N seconds after start
 
     # AirSnitch attack detection thresholds
@@ -167,7 +167,7 @@ DEFAULTS = {
     "clock_skew_interval": 15,              # seconds between background analysis cycles
 
     # Phase 3: Covert channel detection
-    "covert_beacon_jitter_threshold": 500.0,  # ms std dev for beacon timing anomaly (was 10 — channel hopping causes 100-4000ms jitter normally)
+    "covert_beacon_jitter_threshold": 500.0,  # ms std dev for beacon timing anomaly
     "covert_sn_gap_min_pattern": 5,          # min structured SN gaps for alert
 
     # Phase 4: PSC channel list (6 GHz Preferred Scanning Channels)
@@ -236,10 +236,7 @@ DEFAULTS = {
     "airsnitch_rssi_jump_threshold_dbm": 15,
     "airsnitch_broadcast_rate_multiplier": 3,
     "airsnitch_rssi_mismatch_threshold_dbm": 15,
-    "mac_spoof_sn_threshold": 5,
-    "mac_spoof_rssi_threshold": 5,
     "mac_spoof_min_indicators": 2,
-    "port_steal_burst_threshold": 100,
 
     # ── Cross-protocol correlation ──────────────────────────
     "cross_proto_link_threshold": 0.55,

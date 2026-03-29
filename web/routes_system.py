@@ -115,7 +115,8 @@ def api_oui_reload():
     try:
         load_oui_database()
         return jsonify({"status": "ok", "message": f"Loaded {len(state.oui_db)} vendors"})
-    except Exception:
+    except Exception as e:
+        logger.error(f"OUI reload failed: {e}", exc_info=True)
         return jsonify({"status": "error", "message": "Internal server error"}), 500
 
 
@@ -141,16 +142,19 @@ def api_oui_mute():
     prefix = normalize_oui_prefix(data.get('prefix', ''))
     if len(prefix) < 6:
         return jsonify({"error": "OUI prefix must be 6 hex chars"}), 400
-    if not hasattr(state, 'muted_ouis'):
-        state.muted_ouis = set()
-    state.muted_ouis.add(prefix)
-    return jsonify({"status": "muted", "prefix": prefix, "count": len(state.muted_ouis)})
+    with state.lock:
+        if not hasattr(state, 'muted_ouis'):
+            state.muted_ouis = set()
+        state.muted_ouis.add(prefix)
+        count = len(state.muted_ouis)
+    return jsonify({"status": "muted", "prefix": prefix, "count": count})
 
 
 def api_oui_unmute():
     data = request.get_json(silent=True) or {}
     prefix = normalize_oui_prefix(data.get('prefix', ''))
-    getattr(state, 'muted_ouis', set()).discard(prefix)
+    with state.lock:
+        getattr(state, 'muted_ouis', set()).discard(prefix)
     return jsonify({"status": "unmuted", "prefix": prefix})
 
 
@@ -216,23 +220,25 @@ def api_ssid_mute():
     ssid = data.get('ssid', '').strip()
     if not ssid:
         return jsonify({"error": "ssid required"}), 400
-    state.muted_ssids.add(ssid)
     authorized_count = 0
     with state.lock:
+        state.muted_ssids.add(ssid)
         bssid_set = state.ssid_bssid_map.get(ssid, set())
         for bssid, _sec in bssid_set:
             if bssid not in state.authorized_devices:
                 state.authorized_devices.add(bssid)
                 authorized_count += 1
+        muted_count = len(state.muted_ssids)
     return jsonify({"status": "muted", "ssid": ssid,
-                    "muted_count": len(state.muted_ssids),
+                    "muted_count": muted_count,
                     "authorized_bssids": authorized_count})
 
 
 def api_ssid_unmute():
     data = request.get_json(silent=True) or {}
     ssid = data.get('ssid', '').strip()
-    state.muted_ssids.discard(ssid)
+    with state.lock:
+        state.muted_ssids.discard(ssid)
     return jsonify({"status": "unmuted", "ssid": ssid})
 
 
@@ -993,7 +999,8 @@ def export_alerts():
         for d in data:
             try:
                 d["timestamp"] = datetime.fromtimestamp(float(str(d["timestamp"]).replace(" ", "T").split(".")[0] if isinstance(d["timestamp"], str) else d["timestamp"])).isoformat() if d["timestamp"] else None
-            except Exception:
+            except Exception as e:
+                logger.debug(f"Timestamp conversion failed: {e}", exc_info=True)
                 d["timestamp"] = str(d["timestamp"])
         return jsonify({"count": len(data), "alerts": data})
 
@@ -1019,8 +1026,8 @@ def api_clear_events():
                       "adversarial_detections", "rsn_changes"):
             try:
                 con.execute(f"DELETE FROM {table}")
-            except Exception:
-                pass  # table may not exist
+            except Exception as e:
+                logger.debug(f"Could not clear table {table}: {e}", exc_info=True)  # table may not exist
         logger.info("Cleared event tables from DB")
     except Exception as e:
         logger.warning(f"DB clear failed (will retry via queue): {e}")
@@ -1041,7 +1048,8 @@ def api_clear_events():
     while not state.alert_queue.empty():
         try:
             state.alert_queue.get_nowait()
-        except Exception:
+        except Exception as e:
+            logger.debug(f"Alert queue drain failed: {e}", exc_info=True)
             break
     logger.info("Cleared in-memory event state")
     return jsonify({"status": "ok"})
@@ -1442,8 +1450,8 @@ def _diag_wifi_2g5g(_sp, now):
             if "Soft blocked: yes" in r.stdout or "Hard blocked: yes" in r.stdout:
                 wifi_diag["rfkill_blocked"] = True
                 wifi_diag["status"] = "blocked"
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"rfkill check failed: {e}", exc_info=True)
     elif wifi_iface:
         wifi_diag["status"] = "error"
         wifi_diag["error"] = f"Invalid interface name: {wifi_iface[:20]}"
@@ -1521,7 +1529,8 @@ def _diag_gps(_sp, now):
     try:
         r = _sp.run(["pgrep", "-x", "gpsd"], capture_output=True, timeout=2)
         gps_diag["gpsd_running"] = r.returncode == 0
-    except Exception:
+    except Exception as e:
+        logger.debug(f"gpsd process check failed: {e}", exc_info=True)
         gps_diag["gpsd_running"] = None
     return gps_diag
 
@@ -1561,8 +1570,8 @@ def _diag_subsystems():
             rs = state.rules_engine.get_rules_status()
             subsystems["rules_engine"]["rules_loaded"] = rs.get("total_rules", 0)
             subsystems["rules_engine"]["trigger_counts"] = rs.get("trigger_counts", {})
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"Rules engine status fetch failed: {e}", exc_info=True)
 
     return subsystems
 

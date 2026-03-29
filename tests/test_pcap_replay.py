@@ -220,7 +220,7 @@ class TestPcapReplayAPI(PcapAPIBase):
 
     @patch("pcap_replay.replay_engine")
     def test_replay_start_with_filename(self, mock_engine):
-        mock_engine.start.return_value = (True, "Replay started")
+        mock_engine.start_queue.return_value = (True, "Replay started")
         fname = self._upload_file()
         resp = self.client.post("/api/pcap/replay/start",
                                 data=json.dumps({"filename": fname, "speed": 0}),
@@ -228,27 +228,24 @@ class TestPcapReplayAPI(PcapAPIBase):
         self.assertEqual(resp.status_code, 200)
         body = json.loads(resp.data)
         self.assertEqual(body["status"], "ok")
-        # Verify the engine was called with an absolute path inside upload_dir
-        call_args = mock_engine.start.call_args
-        called_path = call_args[0][0]
-        self.assertTrue(called_path.startswith(self.upload_dir))
+        # Verify the engine was called with paths inside upload_dir
+        call_args = mock_engine.start_queue.call_args
+        called_paths = call_args[0][0]  # start_queue receives a list
+        self.assertTrue(all(p.startswith(self.upload_dir) for p in called_paths))
 
     @patch("pcap_replay.replay_engine")
     def test_replay_start_rejects_path_traversal(self, mock_engine):
         """A filename like ../../etc/passwd should be sanitized by secure_filename.
-        The traversal is stripped, resulting in 'etc_passwd' which doesn't exist."""
-        mock_engine.start.return_value = (False, "PCAP file not found")
+        The traversal is stripped, resulting in 'etc_passwd' which doesn't exist.
+        The route returns 404 before start_queue is ever called."""
         resp = self.client.post("/api/pcap/replay/start",
                                 data=json.dumps({"filename": "../../etc/passwd"}),
                                 content_type="application/json")
         body = json.loads(resp.data)
-        # secure_filename strips traversal → resolves inside upload_dir → engine rejects (file missing)
-        self.assertEqual(resp.status_code, 400)
-        # Verify the resolved path was inside upload_dir (not /etc/passwd)
-        call_args = mock_engine.start.call_args
-        called_path = call_args[0][0]
-        self.assertTrue(called_path.startswith(self.upload_dir))
-        self.assertNotIn("/etc/passwd", called_path)
+        # secure_filename strips traversal → resolves inside upload_dir → file not found → 404
+        self.assertIn(resp.status_code, [400, 404])
+        # start_queue should never be called for a missing file
+        mock_engine.start_queue.assert_not_called()
 
     def test_replay_start_no_filename(self):
         resp = self.client.post("/api/pcap/replay/start",
@@ -340,7 +337,7 @@ class TestPcapReplayEngine(unittest.TestCase):
             f.write(_pcap_header())
             f.flush()
             # Patch the thread start so we don't actually replay
-            with patch.object(engine, '_replay_loop'):
+            with patch.object(engine, '_replay_queue_loop'):
                 ok, msg = engine.start(f.name)
         # Clean up
         engine._stop_event.set()
@@ -378,7 +375,7 @@ class TestPcapReplayEngine(unittest.TestCase):
         with tempfile.NamedTemporaryFile(suffix=".pcap", delete=False) as f:
             f.write(_pcap_header())
             f.flush()
-            with patch.object(engine, '_replay_loop'):
+            with patch.object(engine, '_replay_queue_loop'):
                 ok1, _ = engine.start(f.name)
                 ok2, msg2 = engine.start(f.name)
         engine._stop_event.set()
@@ -443,8 +440,8 @@ class TestPcapReplayLifecycle(unittest.TestCase):
         with tempfile.NamedTemporaryFile(suffix=".pcap", delete=False) as f:
             f.write(_pcap_header())
             f.flush()
-            # Patch _replay_loop so thread runs but does nothing
-            with patch.object(engine, '_replay_loop'):
+            # Patch _replay_queue_loop so thread runs but does nothing
+            with patch.object(engine, '_replay_queue_loop'):
                 ok, msg = engine.start(f.name)
                 self.assertTrue(ok)
                 self.assertTrue(engine.running)
@@ -463,14 +460,14 @@ class TestPcapReplayLifecycle(unittest.TestCase):
             f.write(_pcap_header())
             f.flush()
 
-            # Make _replay_loop block until stop event
+            # Make _replay_queue_loop block until stop event
             def fake_loop(*args):
                 engine._stop_event.wait(timeout=5.0)
                 with engine._lock:
                     engine.running = False
                     engine.finished = True
 
-            with patch.object(engine, '_replay_loop', side_effect=fake_loop):
+            with patch.object(engine, '_replay_queue_loop', side_effect=fake_loop):
                 ok, _ = engine.start(f.name)
                 self.assertTrue(ok)
                 self.assertTrue(engine.running)
@@ -488,7 +485,7 @@ class TestPcapReplayLifecycle(unittest.TestCase):
         with tempfile.NamedTemporaryFile(suffix=".pcap", delete=False) as f:
             f.write(_pcap_header())
             f.flush()
-            with patch.object(engine, '_replay_loop'):
+            with patch.object(engine, '_replay_queue_loop'):
                 engine.start(f.name)
                 engine.packets_replayed = 42
                 engine.errors = 3

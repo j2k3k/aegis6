@@ -323,13 +323,7 @@ def api_multi_track_devices():
     return jsonify(get_multi_track_devices())
 
 
-# ── Direction Finding / Antenna Profiles (Sprint 3) ────────────────────────
-
-
-def api_antenna_profiles():
-    """List available antenna profiles."""
-    from antenna_profile import get_antenna_profiles
-    return jsonify(get_antenna_profiles())
+# ── Direction Finding / Bearing (Sprint 3) ─────────────────────────────────
 
 
 def api_device_bearing(mac):
@@ -874,7 +868,6 @@ def register_engine_routes(app):
     app.add_url_rule('/api/channels/expected', 'api_channel_expected', api_channel_expected, methods=['GET', 'POST'])
 
     # Direction finding (Sprint 3)
-    app.add_url_rule('/api/antenna/profiles', 'api_antenna_profiles', api_antenna_profiles)
     app.add_url_rule('/api/bearing/<mac>', 'api_device_bearing', api_device_bearing)
     app.add_url_rule('/api/bearing/devices', 'api_bearing_devices', api_bearing_devices)
 

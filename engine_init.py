@@ -6,6 +6,7 @@ Used by main.py (full startup), pcap_replay.py, and tests/sim.py.
 """
 
 import logging
+import os
 import threading
 
 from config import CONFIG
@@ -14,8 +15,12 @@ from state import state
 logger = logging.getLogger("aegis6.engine_init")
 
 
+# ══════════════════════════════════════════════════════════════════
+#  Database & OUI
+# ══════════════════════════════════════════════════════════════════
+
 def init_database():
-    """Initialize the SQLite database."""
+    """Initialize the DuckDB database."""
     from database import init_db
     init_db()
 
@@ -27,6 +32,327 @@ def init_oui():
         load_oui_database()
 
 
+def init_database_and_oui():
+    """Initialize database, OUI, required directories, and hardware status."""
+    try:
+        init_database()
+        state.set_service_status("Database", {"status": "running", "reason": ""})
+    except Exception as e:
+        logger.error(f"Database init failed: {e}")
+        state.set_service_status("Database", {"status": "down", "reason": str(e)})
+
+    try:
+        init_oui()
+    except Exception as e:
+        logger.warning(f"OUI database load failed (vendor names unavailable): {e}")
+
+    for d in [CONFIG.get("pcap_dir", "captures"),
+              CONFIG.get("missions_dir", "missions"),
+              CONFIG.get("reports_dir", "reports"),
+              CONFIG.get("baseline_dir", "baselines")]:
+        os.makedirs(d, exist_ok=True)
+
+    try:
+        from hardware_detect import get_hardware_status
+        hw = get_hardware_status()
+        n_wifi = len(hw.get("wifi_adapters", []))
+        n_ble = len(hw.get("ble_interfaces", []))
+        logger.info(
+            f"Hardware: {n_wifi} WiFi adapter(s), {n_ble} BLE, "
+            f"GPS: {'yes' if hw.get('gps', {}).get('found') else 'no'}, "
+            f"Antenna: {hw.get('antenna', {}).get('name', '?')}"
+        )
+    except Exception as e:
+        logger.warning(f"Hardware detection failed (using defaults): {e}")
+        state.set_service_status("Hardware", {"status": "degraded", "reason": str(e)})
+
+
+# ══════════════════════════════════════════════════════════════════
+#  Generic engine initializer
+# ══════════════════════════════════════════════════════════════════
+
+def _init_engine(import_path, class_name, state_attr, service_name, post_init=None):
+    """Generic single-class engine initializer.
+
+    Args:
+        import_path: Module path (e.g., 'correlation')
+        class_name: Class to instantiate (e.g., 'CorrelationEngine')
+        state_attr: State attribute to set (e.g., 'correlation_engine')
+        service_name: Service name for status reporting (e.g., 'Correlation')
+        post_init: Optional callable(instance) for custom post-init logic
+    """
+    try:
+        mod = __import__(import_path, fromlist=[class_name])
+        cls = getattr(mod, class_name)
+        instance = cls()
+        setattr(state, state_attr, instance)
+        if post_init:
+            post_init(instance)
+        logger.info(f"{service_name} initialized")
+        state.set_service_status(service_name, {"status": "running", "reason": ""})
+    except ImportError:
+        logger.warning(f"{service_name} not available (missing module)")
+        setattr(state, state_attr, None)
+        state.set_service_status(service_name, {"status": "unavailable", "reason": "Module not found"})
+    except Exception as e:
+        logger.warning(f"{service_name} unavailable: {e}")
+        setattr(state, state_attr, None)
+        state.set_service_status(service_name, {"status": "down", "reason": str(e)})
+
+
+# ══════════════════════════════════════════════════════════════════
+#  Table-driven engine manifest
+# ══════════════════════════════════════════════════════════════════
+
+# (module, class_name, state_attr, service_name, post_init)
+SIMPLE_ENGINES = [
+    ("correlation", "CorrelationEngine", "correlation_engine", "Correlation", None),
+    ("behavioral", "BehavioralEngine", "behavioral_engine", "BehavioralEngine", None),
+    ("alert_lifecycle", "AlertLifecycleManager", "alert_lifecycle", "AlertLifecycle", None),
+    ("hunt_mode", "HuntModeEngine", "hunt_mode", "HuntMode", None),
+    ("cross_protocol", "CrossProtocolEngine", "cross_protocol_engine", "CrossProtocol", None),
+    ("probe_intel", "ProbeIntelEngine", "probe_intel_engine", "ProbeIntel", None),
+    ("ble_cluster", "BLEClusterEngine", "ble_cluster_engine", "BLECluster", None),
+    ("adversarial_detect", "AdversarialDetector", "adversarial_detector", "AdversarialDetect", None),
+]
+
+
+def _init_simple_engines():
+    """Initialize table-driven engines (correlation, behavioral, etc.)."""
+    for import_path, class_name, state_attr, service_name, post_init in SIMPLE_ENGINES:
+        _init_engine(import_path, class_name, state_attr, service_name, post_init)
+
+
+def _init_multi_class_engines():
+    """Initialize multi-class engines (burst, attack chains, autoencoder, rsn/deauth)."""
+    try:
+        from correlation import DistributedBurstDetector
+        state.burst_detector = DistributedBurstDetector()
+        logger.info("Burst detector initialized")
+    except Exception as e:
+        logger.warning(f"Burst detector unavailable: {e}")
+        state.burst_detector = None
+
+    try:
+        from attack_chains import AttackChainEngine
+        state.attack_chain_engine = AttackChainEngine()
+        logger.info(f"Attack chain engine: {len(state.attack_chain_engine.templates)} templates")
+        state.set_service_status("AttackChains", {"status": "running", "reason": ""})
+    except Exception as e:
+        logger.warning(f"Attack chain engine unavailable: {e}")
+        state.attack_chain_engine = None
+        state.set_service_status("AttackChains", {"status": "down", "reason": str(e)})
+
+    try:
+        from autoencoder import AutoencoderEngine
+        state.autoencoder_engine = AutoencoderEngine()
+        logger.info("Autoencoder anomaly detection engine initialized")
+        state.set_service_status("Autoencoder", {"status": "idle", "reason": "Waiting for baseline data"})
+    except Exception as e:
+        logger.warning(f"Autoencoder engine unavailable: {e}")
+        state.autoencoder_engine = None
+        state.set_service_status("Autoencoder", {"status": "down", "reason": str(e)})
+
+    try:
+        from rsn_compare import RSNCompareEngine, DeauthBaseline
+        state.rsn_compare_engine = RSNCompareEngine()
+        state.deauth_baseline = DeauthBaseline()
+        logger.info("RSN comparison + deauth baseline engines initialized")
+        state.set_service_status("RSNCompare", {"status": "running", "reason": ""})
+    except Exception as e:
+        logger.warning(f"RSN/deauth engines unavailable: {e}")
+        state.rsn_compare_engine = None
+        state.deauth_baseline = None
+        state.set_service_status("RSNCompare", {"status": "down", "reason": str(e)})
+
+
+def _init_btrpa_bridge():
+    """Initialize btrpa-scan bridge for BLE RPA resolution."""
+    try:
+        from btrpa_bridge import BtrpaBridge
+        bridge = BtrpaBridge()
+        state.btrpa_bridge = bridge
+        irk_count = len(bridge.irks)
+        if irk_count:
+            logger.info(f"btrpa-scan bridge: {irk_count} IRKs loaded")
+        else:
+            logger.info("btrpa-scan bridge ready (no IRKs yet)")
+        state.set_service_status("btrpa-scan", {"status": "running", "reason": f"{irk_count} IRKs loaded"})
+        if not bridge.live_scanner._find_script():
+            logger.info("btrpa-scan not installed — IRK management works, live scanner/GUI unavailable. "
+                       "Install for enhanced BLE: git clone https://github.com/HackingDave/btrpa-scan.git")
+            state.set_service_status("btrpa-scan", {
+                "status": "unavailable",
+                "reason": "Not installed. Provides BLE radar/map, RPA resolution, and proximity alerts.",
+                "install_hint": "git clone https://github.com/HackingDave/btrpa-scan.git && "
+                               "pip install -r btrpa-scan/requirements.txt",
+                "install_url": "https://github.com/HackingDave/btrpa-scan",
+            })
+    except ImportError:
+        logger.warning("btrpa_bridge module not found — RPA features disabled")
+        state.btrpa_bridge = None
+        state.set_service_status("btrpa-scan", {"status": "unavailable", "reason": "btrpa_bridge.py missing from project"})
+    except Exception as e:
+        logger.error(f"btrpa-scan bridge init error: {e}")
+        state.btrpa_bridge = None
+        state.set_service_status("btrpa-scan", {"status": "down", "reason": str(e)})
+
+
+def _init_identity_engine():
+    """Initialize device identity engine with persistence."""
+    try:
+        from identity import IdentityEngine, IdentityStore
+        state.identity_engine = IdentityEngine()
+        store = IdentityStore()
+        persisted = store.load_all()
+        if persisted:
+            state.identity_engine.load_from_store(persisted)
+            logger.info(f"Identity engine: {len(persisted)} identities restored")
+        else:
+            logger.info("Identity engine initialized (no persisted identities)")
+        state.set_service_status("IdentityEngine", {"status": "running", "reason": ""})
+    except Exception as e:
+        logger.warning(f"Identity engine unavailable: {e}")
+        state.identity_engine = None
+        state.set_service_status("IdentityEngine", {"status": "down", "reason": str(e)})
+
+
+def _init_channel_scheduler():
+    """Initialize channel scheduler (MAB-based)."""
+    if CONFIG.get("mab_enabled", True):
+        try:
+            from channel_scheduler import ChannelScheduler
+            from analysis import CHANNELS_2G, CHANNELS_5GHZ, CHANNELS_6GHZ
+            all_channels = CHANNELS_2G + CHANNELS_5GHZ + CHANNELS_6GHZ
+            state.channel_scheduler = ChannelScheduler(
+                channels=all_channels,
+                exploration_weight=CONFIG.get("mab_exploration_weight", 2.0),
+            )
+            logger.info(f"Channel scheduler (UCB1): {len(all_channels)} channels, "
+                       f"exploration_weight={CONFIG.get('mab_exploration_weight', 2.0)}")
+            state.set_service_status("ChannelScheduler", {"status": "running", "reason": ""})
+        except Exception as e:
+            logger.warning(f"Channel scheduler unavailable: {e}")
+            state.channel_scheduler = None
+            state.set_service_status("ChannelScheduler", {"status": "down", "reason": str(e)})
+
+
+def _init_channel_analyzer():
+    """Initialize channel state analyzer."""
+    try:
+        from channel_analysis import ChannelAnalyzer
+        state.channel_analyzer = ChannelAnalyzer()
+        state.channel_analyzer.learn_expected_from_baseline()
+        logger.info("Channel analyzer initialized")
+        state.set_service_status("ChannelAnalyzer", {"status": "running", "reason": ""})
+    except Exception as e:
+        logger.warning(f"Channel analyzer unavailable: {e}")
+        state.channel_analyzer = None
+        state.set_service_status("ChannelAnalyzer", {"status": "down", "reason": str(e)})
+
+    try:
+        from monitored_networks import load_networks
+        load_networks()
+    except Exception as e:
+        logger.warning(f"Monitored networks load failed: {e}")
+
+
+def _init_zone_engine():
+    """Initialize zone estimation engine."""
+    try:
+        from zone_engine import ZoneEngine, Geofence, Zone
+        state.zone_engine = ZoneEngine()
+        if CONFIG.get("zone_suppress_distant", True):
+            state.zone_engine.add_geofence(Geofence(
+                fence_id="auto-distant-suppress",
+                name="Distant Device Suppression",
+                zone=Zone.DISTANT,
+                policy="suppress",
+            ))
+        logger.info("Zone estimation engine initialized")
+        state.set_service_status("ZoneEngine", {"status": "running", "reason": ""})
+    except Exception as e:
+        logger.warning(f"Zone engine unavailable: {e}")
+        state.zone_engine = None
+        state.set_service_status("ZoneEngine", {"status": "down", "reason": str(e)})
+
+
+def _init_rules_engine():
+    """Initialize rules engine."""
+    try:
+        from rules_engine import RulesEngine
+        state.rules_engine = RulesEngine()
+        logger.info(f"Rules engine: {len(state.rules_engine.rules)} rules loaded")
+    except Exception as e:
+        logger.warning(f"Rules engine unavailable: {e}")
+        state.set_service_status("RulesEngine", {"status": "down", "reason": str(e)})
+
+
+def _init_ai_agent():
+    """Initialize AI Agent if enabled."""
+    try:
+        agent_cfg = CONFIG.get("agent", {})
+        if agent_cfg.get("enabled"):
+            from agent import AegisAgent
+            state.agent = AegisAgent()
+            if state.agent.available:
+                from agent_memory import SituationTracker
+                state.situation_tracker = SituationTracker()
+                state.situation_tracker.ensure_table()
+                logger.info("AI Agent (Aegis Analyst) initialized")
+            else:
+                logger.warning("AI Agent enabled but client unavailable — check API key")
+                state.set_service_status("Agent", {"status": "down", "reason": "Client init failed. Check api_key and provider."})
+        else:
+            state.set_service_status("Agent", {"status": "unavailable", "reason": "AI Agent disabled. Set agent.enabled: true in aegis6.yaml"})
+    except ImportError:
+        logger.info("AI Agent not available (pip install openai)")
+        state.agent = None
+        state.set_service_status("Agent", {"status": "unavailable", "reason": "pip install openai"})
+    except Exception as e:
+        logger.error(f"Agent init error: {e}")
+        state.agent = None
+        state.set_service_status("Agent", {"status": "down", "reason": str(e)})
+
+
+# ══════════════════════════════════════════════════════════════════
+#  Public orchestrators
+# ══════════════════════════════════════════════════════════════════
+
+def init_all_engines():
+    """Initialize all analysis engines (main startup orchestrator)."""
+    _init_simple_engines()
+    _init_multi_class_engines()
+    _init_btrpa_bridge()
+    _init_identity_engine()
+    _init_channel_scheduler()
+    _init_channel_analyzer()
+    _init_zone_engine()
+    _init_rules_engine()
+
+    try:
+        from database import load_all_engine_state
+        load_all_engine_state()
+    except Exception as e:
+        logger.debug(f"Engine state restore: {e}")
+
+    gw_macs = CONFIG.get("known_gateway_macs", [])
+    if gw_macs:
+        state.known_gateways = set(m.lower() for m in gw_macs)
+        logger.info(f"Loaded {len(state.known_gateways)} known gateway MACs")
+
+    _init_ai_agent()
+
+    try:
+        from notifications import dispatch_alert
+        state._alert_callbacks.append(
+            lambda atype, bssid, sev, details: dispatch_alert(atype, bssid, sev, details, CONFIG)
+        )
+        logger.info("Notification callbacks registered")
+    except Exception as e:
+        logger.warning(f"Notification system unavailable: {e}")
+
+
 def init_core_engines():
     """Initialize the minimum set of analysis engines needed for packet
     processing (correlation, burst detection, rules engine).
@@ -34,7 +360,6 @@ def init_core_engines():
     Safe to call multiple times — skips engines already initialized.
     Does NOT start background threads (caller decides).
     """
-    # Correlation engine
     if not getattr(state, "correlation_engine", None):
         try:
             from correlation import CorrelationEngine, DistributedBurstDetector
@@ -43,7 +368,6 @@ def init_core_engines():
         except Exception as e:
             logger.warning(f"Correlation engine unavailable: {e}")
 
-    # Rules engine
     if not getattr(state, "rules_engine", None):
         try:
             from rules_engine import RulesEngine

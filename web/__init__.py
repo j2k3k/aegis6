@@ -12,6 +12,26 @@ from flask import Flask, request as flask_request, jsonify
 logger = logging.getLogger(__name__)
 
 
+# ── Error handling helper ──────────────────────────────────────
+def _error_response(msg, status_code=500, exc=None):
+    """
+    Helper function for consistent error handling across routes.
+
+    Args:
+        msg: Error message to return to client
+        status_code: HTTP status code (default 500)
+        exc: Exception object (if provided, logs with traceback)
+
+    Returns:
+        (jsonify response, status_code) tuple
+    """
+    if exc is not None:
+        logger.error(msg, exc_info=True)
+    else:
+        logger.error(msg)
+    return jsonify({"error": msg}), status_code
+
+
 # ── Simple per-IP token bucket rate limiter ────────────────────────
 class _RateLimiter:
     """Token bucket rate limiter. Thread-safe."""
