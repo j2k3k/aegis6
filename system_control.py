@@ -143,6 +143,18 @@ def get_system_status():
         alert_count = len(getattr(state, "recent_alerts", []))
         channel = getattr(state, "current_channel", "-")
         gps = state.gps_cache.copy() if hasattr(state, "gps_cache") else {}
+        # Add computed 'fix' and 'fix_type' fields for frontend indicator
+        try:
+            gps_mode = int(gps.get("mode", 0))
+        except (TypeError, ValueError):
+            gps_mode = 0
+        gps["fix"] = gps_mode >= 1  # 1=WiFi, 2=2D sat, 3=3D sat
+        gps["fix_type"] = (
+            "3D" if gps_mode == 3 else
+            "2D" if gps_mode == 2 else
+            "WiFi" if gps_mode == 1 else
+            "none"
+        )
 
     rules_triggered = 0
     if state.rules_engine:

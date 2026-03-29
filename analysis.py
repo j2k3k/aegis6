@@ -400,7 +400,10 @@ def _la_bit_variant(mac: str) -> str:
     parts = mac.upper().replace("-", ":").split(":")
     if len(parts) != 6:
         return ""
-    byte0 = int(parts[0], 16)
+    try:
+        byte0 = int(parts[0], 16)
+    except ValueError:
+        return ""
     byte0 ^= 0x02  # toggle LA bit
     parts[0] = f"{byte0:02X}"
     return ":".join(parts)

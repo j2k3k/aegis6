@@ -416,11 +416,13 @@ class DistributedBurstDetector:
                 key=lambda x: x[1], reverse=True,
             )[:4]
 
-            # Mesh-aware exemption: if all active devices are authorized
-            # infrastructure, this is normal mesh traffic distribution
+            # Mesh-aware exemption: if the majority of burst traffic volume
+            # comes from authorized infrastructure, this is normal mesh traffic.
+            # Client devices add noise but aren't the source of concern.
             from analysis import is_authorized_or_mesh_sibling
-            active_bssids = [b for b, v in self._device_bytes.items() if v > 0]
-            if all(is_authorized_or_mesh_sibling(b) for b in active_bssids):
+            auth_bytes = sum(v for b, v in self._device_bytes.items()
+                             if v > 0 and is_authorized_or_mesh_sibling(b))
+            if self._total_bytes > 0 and auth_bytes / self._total_bytes > 0.5:
                 return
 
             label = " + ".join(b for b, _ in top)

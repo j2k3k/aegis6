@@ -133,6 +133,7 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, onSetupWiz
   const monitorActive = status?.monitor_mode ?? false
   const bleActive = status?.ble_active ?? false
   const gpsFix = status?.gps?.fix ?? false
+  const gpsFixType = status?.gps?.fix_type ?? 'none'
   const currentChannel = status?.channel ?? '-'
 
   return (
@@ -168,7 +169,8 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, onSetupWiz
           <>
             <StatusDot active={monitorActive} label="MON" />
             <StatusDot active={bleActive} label="BLE" />
-            <StatusDot active={gpsFix} label="GPS" />
+            <StatusDot active={gpsFix} warn={gpsFixType === 'WiFi'} label="GPS"
+              title={gpsFix ? `GPS: ${gpsFixType} fix` + (gpsFixType === 'WiFi' ? ' (approximate)' : '') : 'GPS: no fix'} />
             <span className="flex items-center gap-1" style={{ color: monitorActive ? 'var(--aegis-text)' : 'var(--aegis-muted)', fontWeight: monitorActive ? 600 : 400 }}>
               <span style={{ color: 'var(--aegis-accent)', fontFamily: 'monospace' }}>CH</span> {currentChannel}
             </span>
@@ -387,11 +389,16 @@ function ToolbarBtn({ icon, label, active, accent, danger, small, style: stylePr
   )
 }
 
-function StatusDot({ active, label, danger }) {
-  const color = danger && active ? 'var(--aegis-danger)' : active ? 'var(--aegis-success)' : 'var(--aegis-border)'
+function StatusDot({ active, label, danger, warn, title }) {
+  const color = danger && active
+    ? 'var(--aegis-danger)'
+    : warn && active
+      ? 'var(--aegis-warning, #f59e0b)'
+      : active ? 'var(--aegis-success)' : 'var(--aegis-border)'
   return (
     <span className="flex items-center gap-1" role="status"
           aria-label={`${label} ${active ? 'active' : 'inactive'}`}
+          title={title || `${label} ${active ? 'active' : 'inactive'}`}
           style={{ color: active ? 'var(--aegis-text)' : 'var(--aegis-muted)' }}>
       <span aria-hidden="true" style={{
         width: 10, height: 10, borderRadius: '50%', display: 'inline-block',

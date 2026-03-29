@@ -292,6 +292,14 @@ def _run_mesh_detections(bssid, pkt, timestamp):
     # Rebuild mesh clusters — throttled to once per 5s (not every beacon)
     _maybe_rebuild_mesh_clusters(timestamp)
 
+    # Skip all ROGUE_MESH detection for authorized devices and their
+    # mesh siblings (LA-bit variants, sequential MACs). This prevents
+    # vendor cluster, dual-role, heartbeat, fingerprint, multi-channel,
+    # slow-burn, and cross-detection alerts from firing on known infrastructure.
+    from analysis import is_authorized_or_mesh_sibling
+    if is_authorized_or_mesh_sibling(bssid):
+        return
+
     vie_result = check_mesh_vendor_ie(bssid, pkt)
     if vie_result and not airsnitch_throttled("MESH_VENDOR_IE", bssid, timestamp):
         alert = AlertRecord(
