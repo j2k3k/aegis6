@@ -84,8 +84,11 @@ export function HuntOverlay({ onClose, initialMac }) {
     return () => window.removeEventListener('keydown', handler)
   }, [onClose])
 
+  const isValidMac = (mac) => /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/.test(mac.trim())
+
   const startHunt = async () => {
     if (!targetMac.trim()) return showToast('Enter a target MAC', 'warning')
+    if (!isValidMac(targetMac)) return showToast('Invalid MAC format — use aa:bb:cc:dd:ee:ff', 'warning')
     const data = await apiFetch('/api/hunt/start', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -199,7 +202,11 @@ export function HuntOverlay({ onClose, initialMac }) {
                 <input type="text" value={targetMac} onChange={e => setTargetMac(e.target.value)}
                        placeholder="aa:bb:cc:dd:ee:ff"
                        className="w-full px-3 py-2 rounded border text-sm font-mono outline-none"
-                       style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-text)' }} />
+                       style={{
+                         background: 'var(--aegis-bg)',
+                         borderColor: targetMac.trim() && !isValidMac(targetMac) ? 'var(--aegis-danger)' : 'var(--aegis-border)',
+                         color: 'var(--aegis-text)',
+                       }} />
               </div>
 
               <div className="flex gap-3">

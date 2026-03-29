@@ -107,8 +107,12 @@ export function ExportPanel({ onClose }) {
                         style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-text)' }} />
               <div className="flex gap-2">
                 <button onClick={generateReport} disabled={generating}
-                        className="px-4 py-2 rounded text-xs font-bold"
-                        style={{ background: 'var(--aegis-accent)', color: '#fff', opacity: generating ? 0.5 : 1 }}>
+                        className="px-4 py-2 rounded text-xs font-bold flex items-center gap-2"
+                        style={{ background: 'var(--aegis-accent)', color: '#fff', opacity: generating ? 0.7 : 1 }}>
+                  {generating && (
+                    <span className="inline-block w-3 h-3 border-2 border-white/30 border-t-white rounded-full"
+                          style={{ animation: 'spin 0.8s linear infinite' }} />
+                  )}
                   {generating ? 'Generating...' : 'Generate HTML Report'}
                 </button>
                 {reports.length > 0 && (

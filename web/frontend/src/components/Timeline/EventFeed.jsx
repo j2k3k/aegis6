@@ -89,10 +89,18 @@ export function EventFeed() {
                 <path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83M2 12h4"/>
               </svg>
               <div className="text-xs font-medium" style={{ color: 'var(--aegis-muted)' }}>
-                Waiting for events
+                {timelineFilter === 'ai' ? 'No AI analyses yet'
+                  : timelineFilter === 'notes' ? 'No notes added yet'
+                  : timelineFilter === 'p2p' ? 'No P2P sessions detected'
+                  : timelineFilter === 'alerts' ? 'No alerts triggered'
+                  : 'Waiting for events'}
               </div>
               <div className="text-[11px] mt-1" style={{ color: 'var(--aegis-muted)' }}>
-                Alerts and detections will appear here as devices are analyzed
+                {timelineFilter === 'ai' ? 'Enable Aegis Analyst to generate AI-powered findings'
+                  : timelineFilter === 'notes' ? 'Use "+ Add note" to annotate observations'
+                  : timelineFilter === 'p2p' ? 'Peer-to-peer sessions will appear when detected'
+                  : timelineFilter === 'alerts' ? 'Alerts will appear when rule triggers fire'
+                  : 'Alerts and detections will appear here as devices are analyzed'}
               </div>
             </>
           )}

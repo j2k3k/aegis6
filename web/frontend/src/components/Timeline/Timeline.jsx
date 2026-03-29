@@ -177,28 +177,35 @@ export function Timeline() {
           </button>
         ))}
 
-        {/* Severity filter chips — only show when alerts tab or all */}
-        {(timelineFilter === 'all' || timelineFilter === 'alerts') && (
-          <>
-            <span className="text-[9px] ml-1" style={{ color: 'var(--aegis-border)' }}>│</span>
-            {SEVERITY_CHIPS.map(s => {
-              const isActive = severityFilters.has(s.key)
-              return (
-                <button key={s.key}
-                        onClick={() => toggleSeverityFilter(s.key)}
-                        className="px-1.5 py-0.5 text-[9px] rounded border font-bold"
-                        style={{
-                          background: isActive ? s.color : 'var(--aegis-bg)',
-                          borderColor: isActive ? s.color : 'var(--aegis-border)',
-                          color: isActive ? '#fff' : 'var(--aegis-muted)',
-                        }}
-                        aria-pressed={isActive}>
-                  {s.label}
-                </button>
-              )
-            })}
-          </>
-        )}
+        {/* Severity filter chips — visible on all tabs, disabled on non-alert tabs */}
+        {(() => {
+          const sevEnabled = timelineFilter === 'all' || timelineFilter === 'alerts'
+          return (
+            <>
+              <span className="text-[9px] ml-1" style={{ color: 'var(--aegis-border)' }}>│</span>
+              {SEVERITY_CHIPS.map(s => {
+                const isActive = sevEnabled && severityFilters.has(s.key)
+                return (
+                  <button key={s.key}
+                          onClick={() => sevEnabled && toggleSeverityFilter(s.key)}
+                          className="px-1.5 py-0.5 text-[9px] rounded border font-bold"
+                          style={{
+                            background: isActive ? s.color : 'var(--aegis-bg)',
+                            borderColor: isActive ? s.color : 'var(--aegis-border)',
+                            color: isActive ? '#fff' : 'var(--aegis-muted)',
+                            opacity: sevEnabled ? 1 : 0.35,
+                            cursor: sevEnabled ? 'pointer' : 'default',
+                          }}
+                          aria-pressed={isActive}
+                          aria-disabled={!sevEnabled}
+                          title={sevEnabled ? '' : 'Severity filters apply to All and Alerts views'}>
+                    {s.label}
+                  </button>
+                )
+              })}
+            </>
+          )
+        })()}
 
         {/* Cross-filter indicator */}
         {selectedMacFilter && (

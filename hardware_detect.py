@@ -461,6 +461,13 @@ def detect_ble_interfaces() -> List[Dict]:
                     current["status_color"] = "green"
         if current:
             interfaces.append(current)
+        # De-duplicate: keep the first (richest) entry per interface name
+        seen = {}
+        for iface in interfaces:
+            name = iface["name"]
+            if name not in seen or (not seen[name].get("mac") and iface.get("mac")):
+                seen[name] = iface
+        interfaces = list(seen.values())
 
     except FileNotFoundError:
         pass

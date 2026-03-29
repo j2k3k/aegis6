@@ -145,21 +145,29 @@ export function DeviceHistoryTable() {
       accessorKey: 'first_seen',
       header: 'First Seen',
       size: 90,
-      cell: ({ getValue }) => (
-        <span className="text-[11px]" style={{ color: 'var(--aegis-muted)' }}>
-          {formatTimestamp(getValue())}
-        </span>
-      ),
+      cell: ({ getValue }) => {
+        const v = getValue()
+        return (
+          <span className="text-[11px]" style={{ color: 'var(--aegis-muted)' }}
+                title={v ? new Date(v * 1000).toLocaleString() : ''}>
+            {formatTimestamp(v)}
+          </span>
+        )
+      },
     },
     {
       accessorKey: 'last_seen',
       header: 'Last Seen',
       size: 90,
-      cell: ({ getValue }) => (
-        <span className="text-[11px]" style={{ color: 'var(--aegis-muted)' }}>
-          {formatTimestamp(getValue())}
-        </span>
-      ),
+      cell: ({ getValue }) => {
+        const v = getValue()
+        return (
+          <span className="text-[11px]" style={{ color: 'var(--aegis-muted)' }}
+                title={v ? new Date(v * 1000).toLocaleString() : ''}>
+            {formatTimestamp(v)}
+          </span>
+        )
+      },
     },
     {
       accessorKey: 'signal_dbm',

@@ -216,9 +216,9 @@ def api_baselines_list():
 def api_baselines_capture():
     from baseline import capture_baseline
     data = get_json_body()
-    name = data.get('name', f'baseline-{int(time.time())}')
+    name = data.get('name') or f'baseline-{int(time.time())}'
     if not _valid_baseline_name(name):
-        return jsonify({"error": "Invalid baseline name"}), 400
+        return jsonify({"error": "Invalid baseline name. Use only letters, numbers, dashes, and underscores (no spaces)."}), 400
     ok = capture_baseline(name)
     if not ok:
         return jsonify({"error": "Failed to capture baseline"}), 500

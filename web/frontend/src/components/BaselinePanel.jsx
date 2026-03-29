@@ -20,15 +20,23 @@ export function BaselinePanel({ onClose }) {
 
   const capture = async () => {
     const name = newName.trim() || `baseline-${new Date().toISOString().slice(0, 16).replace('T', '-')}`
-    const data = await apiFetch('/api/baselines/capture', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name }),
-    }, { retries: 1 })
-    if (data) {
-      showToast(`Baseline "${name}" captured`)
-      setNewName('')
-      fetchBaselines()
-    } else { showToast('Capture failed', 'error') }
+    try {
+      const res = await fetch('/api/baselines/capture', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ name }),
+      })
+      if (res.ok) {
+        showToast(`Baseline "${name}" captured`)
+        setNewName('')
+        fetchBaselines()
+      } else {
+        const body = await res.json().catch(() => ({}))
+        showToast(body.error || 'Capture failed', 'error')
+      }
+    } catch {
+      showToast('Capture failed — network error', 'error')
+    }
   }
 
   const activate = async (name) => {
@@ -82,16 +90,21 @@ export function BaselinePanel({ onClose }) {
 
         <div className="p-4 space-y-4">
           {/* Capture new */}
-          <div className="flex gap-2">
-            <input type="text" value={newName} onChange={e => setNewName(e.target.value)}
-                   placeholder="Baseline name (optional)"
-                   className="flex-1 px-3 py-1.5 rounded border text-xs outline-none"
-                   style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-text)' }}
-                   onKeyDown={e => { if (e.key === 'Enter') capture() }} />
-            <button onClick={capture} className="px-4 py-1.5 rounded text-xs font-bold"
-                    style={{ background: 'var(--aegis-accent)', color: '#fff' }}>
-              Capture Now
-            </button>
+          <div>
+            <div className="flex gap-2">
+              <input type="text" value={newName} onChange={e => setNewName(e.target.value)}
+                     placeholder="Baseline name (optional)"
+                     className="flex-1 px-3 py-1.5 rounded border text-xs outline-none"
+                     style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-text)' }}
+                     onKeyDown={e => { if (e.key === 'Enter') capture() }} />
+              <button onClick={capture} className="px-4 py-1.5 rounded text-xs font-bold"
+                      style={{ background: 'var(--aegis-accent)', color: '#fff' }}>
+                Capture Now
+              </button>
+            </div>
+            <div className="mt-1 text-[10px]" style={{ color: 'var(--aegis-muted)' }}>
+              Letters, numbers, dashes, and underscores only. Leave blank for auto-generated name.
+            </div>
           </div>
 
           {/* Active baseline status */}

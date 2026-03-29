@@ -326,7 +326,7 @@ export function MeshGraph() {
   // ── Render ────────────────────────────────────────────────────
 
   return (
-    <div ref={wrapperRef} className="w-full h-full relative" style={{ background: 'var(--aegis-bg)' }}>
+    <div ref={wrapperRef} className="w-full h-full relative" style={{ background: 'var(--aegis-bg2)' }}>
       <MeshToolbar
         canvasW={canvasW} canvasH={canvasH} setViewBox={setViewBox}
         showLegend={showLegend} setShowLegend={setShowLegend}
