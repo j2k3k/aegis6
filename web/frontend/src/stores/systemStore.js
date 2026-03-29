@@ -7,6 +7,7 @@ export const useSystemStore = create((set, get) => ({
   services: {},
   theme: (() => { try { return localStorage.getItem('aegis-theme') || 'dark' } catch { return 'dark' } })(),
   operator: (() => { try { return localStorage.getItem('aegis-operator') || '' } catch { return '' } })(),
+  signalDisplay: (() => { try { return localStorage.getItem('aegis-signal-display') || 'bars' } catch { return 'bars' } })(), // 'bars' | 'dbm'
   systemTrayOpen: false,
   systemTrayTab: null,
 
@@ -78,4 +79,14 @@ export const useSystemStore = create((set, get) => ({
   },
 
   toggleSystemTray: () => set((s) => ({ systemTrayOpen: !s.systemTrayOpen })),
+
+  setSignalDisplay: (mode) => {
+    try { localStorage.setItem('aegis-signal-display', mode) } catch { /* private browsing */ }
+    set({ signalDisplay: mode })
+  },
+  toggleSignalDisplay: () => {
+    const next = get().signalDisplay === 'bars' ? 'dbm' : 'bars'
+    try { localStorage.setItem('aegis-signal-display', next) } catch { /* private browsing */ }
+    set({ signalDisplay: next })
+  },
 }))

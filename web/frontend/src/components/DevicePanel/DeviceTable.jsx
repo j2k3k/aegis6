@@ -31,6 +31,8 @@ export function DeviceTable() {
   const crossProtocol = useEventStore(s => s.crossProtocol)
   const connected = useSystemStore(s => s.connected)
   const status = useSystemStore(s => s.status)
+  const signalDisplay = useSystemStore(s => s.signalDisplay)
+  const toggleSignalDisplay = useSystemStore(s => s.toggleSignalDisplay)
 
   // Build a set of MACs that have cross-protocol links for badge display
   const xProtoMacs = useMemo(() => {
@@ -180,14 +182,26 @@ export function DeviceTable() {
     },
     {
       accessorKey: 'signal_dbm',
-      header: 'Signal',
-      size: 50,
-      cell: ({ getValue }) => (
-        <div className="flex items-center gap-1">
-          <SignalBars dbm={getValue()} />
-          <span className="text-[10px]" style={{ color: 'var(--aegis-muted)' }}>{getValue()}</span>
-        </div>
+      header: () => (
+        <span className="cursor-pointer select-none" onClick={(e) => { e.stopPropagation(); toggleSignalDisplay() }}
+              title={`Click to switch to ${signalDisplay === 'bars' ? 'dBm' : 'bars'} view`}>
+          Signal {signalDisplay === 'bars' ? '📶' : 'dBm'}
+        </span>
       ),
+      size: 55,
+      enableSorting: true,
+      cell: ({ getValue }) => {
+        const dbm = getValue()
+        if (signalDisplay === 'dbm') {
+          return (
+            <div className="flex items-center gap-1">
+              <SignalBars dbm={dbm} />
+              <span className="text-[10px] font-mono" style={{ color: 'var(--aegis-muted)' }}>{dbm}</span>
+            </div>
+          )
+        }
+        return <SignalBars dbm={dbm} />
+      },
     },
     {
       accessorKey: 'channel',
@@ -238,7 +252,7 @@ export function DeviceTable() {
         )
       },
     },
-  ], [handleCopyMac])
+  ], [handleCopyMac, signalDisplay, toggleSignalDisplay, xProtoMacs])
 
   const table = useReactTable({
     data,
