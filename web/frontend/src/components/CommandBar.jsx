@@ -5,7 +5,7 @@ import { useDeviceStore } from '../stores/deviceStore'
 import { useEventStore } from '../stores/eventStore'
 import { apiFetch } from '../hooks/useApi'
 
-export function CommandBar({ onHunt, onBaseline, onExport, onMission, onSetupWizard, onPosture, soundEnabled, onToggleSound }) {
+export function CommandBar({ onHunt, onBaseline, onExport, onMission, onSetupWizard, onPosture, onOuiStats, onChannelState, onMonitoredNets, onDisconnectStats, onAssetInventory, soundEnabled, onToggleSound }) {
   const connected = useSystemStore(s => s.connected)
   const status = useSystemStore(s => s.status)
   const toggleSystemTray = useSystemStore(s => s.toggleSystemTray)
@@ -279,6 +279,21 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, onSetupWiz
         <ToolbarBtn onClick={onPosture}
                     icon={<CbIcon d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />}
                     label="Posture" />
+        <ToolbarBtn onClick={onChannelState}
+                    icon={<CbIcon d="M2 20h.01M7 20v-4M12 20v-8M17 20V8M22 4v16" />}
+                    label="Channels" />
+        <ToolbarBtn onClick={onMonitoredNets}
+                    icon={<CbIcon d="M5 12.55a11 11 0 0 1 14.08 0M1.42 9a16 16 0 0 1 21.16 0M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01" />}
+                    label="Networks" />
+        <ToolbarBtn onClick={onDisconnectStats}
+                    icon={<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M1 1l22 22"/><path d="M16.72 11.06A10.94 10.94 0 0119 12.55"/><path d="M5 12.55a10.94 10.94 0 015.17-2.39"/><path d="M10.71 5.05A16 16 0 0122.56 9"/><path d="M1.42 9a15.91 15.91 0 014.7-2.88"/><path d="M8.53 16.11a6 6 0 016.95 0"/><circle cx="12" cy="20" r="1"/></svg>}
+                    label="Deauth" />
+        <ToolbarBtn onClick={onOuiStats}
+                    icon={<CbIcon d="M9 5H2v7l6.29 6.29c.94.94 2.48.94 3.42 0l3.58-3.58c.94-.94.94-2.48 0-3.42L9 5ZM6 9.01V9" />}
+                    label="OUI" />
+        <ToolbarBtn onClick={onAssetInventory}
+                    icon={<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>}
+                    label="Assets" />
         <ToolbarBtn onClick={onBaseline}
                     icon={<CbIcon d="M3 3v18h18M7 16l4-8 4 4 4-8" />}
                     label="Baseline" />

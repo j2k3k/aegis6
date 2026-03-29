@@ -549,6 +549,30 @@ def _score_pmkid_sweep(bssid: str) -> Tuple[int, str]:
     return 0, ""
 
 
+def _score_vendor_risk(bssid: str, dev=None) -> Tuple[int, str]:
+    """Score based on OUI vendor classification and risk baseline."""
+    from oui import classify_device
+    vendor = getattr(dev, 'vendor', 'Unknown') if dev else 'Unknown'
+    cls_info = classify_device(bssid, vendor, dev)
+    risk = cls_info.get("vendor_risk", 0)
+    if risk <= 0:
+        # Check custom tag for trust reduction
+        tag = cls_info.get("oui_tag", {}).get("tag")
+        if tag == "trusted":
+            return -5, "Trusted vendor (operator-tagged)"
+        return 0, ""
+    dc = cls_info.get("device_class", "unknown")
+    label = cls_info.get("device_class_label", "Unknown")
+    tag = cls_info.get("oui_tag", {}).get("tag")
+    if tag == "banned":
+        return risk, f"Banned OUI (operator-tagged) — {label}"
+    if tag == "suspicious":
+        return risk, f"Suspicious OUI (operator-tagged) — {label}"
+    if dc == "attack-tool":
+        return risk, f"Attack tool vendor — elevated baseline risk"
+    return risk, f"Vendor risk baseline ({label})"
+
+
 SCORE_FUNCTIONS = [
     _score_newness,
     _score_baseline,
@@ -559,6 +583,7 @@ SCORE_FUNCTIONS = [
     _score_bandit_device,
     _score_adversarial,
     _score_rsn_changes,
+    _score_vendor_risk,
 ]
 
 SCORE_FUNCTIONS_NO_DEV = [

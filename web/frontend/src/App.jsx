@@ -20,6 +20,11 @@ const ExportPanel = lazy(() => import('./components/ExportPanel').then(m => ({ d
 const MissionPanel = lazy(() => import('./components/MissionPanel').then(m => ({ default: m.MissionPanel })))
 const SetupWizard = lazy(() => import('./components/SetupWizard').then(m => ({ default: m.SetupWizard })))
 const PostureDashboard = lazy(() => import('./components/PostureDashboard').then(m => ({ default: m.PostureDashboard })))
+const OuiStatsPanel = lazy(() => import('./components/OuiStatsPanel').then(m => ({ default: m.OuiStatsPanel })))
+const ChannelStatePanel = lazy(() => import('./components/ChannelStatePanel').then(m => ({ default: m.ChannelStatePanel })))
+const MonitoredNetworksPanel = lazy(() => import('./components/MonitoredNetworksPanel').then(m => ({ default: m.MonitoredNetworksPanel })))
+const DisconnectStatsPanel = lazy(() => import('./components/DisconnectStatsPanel'))
+const AssetInventoryPanel = lazy(() => import('./components/AssetInventoryPanel'))
 const SystemTray = lazy(() => import('./components/SystemTray/SystemTray').then(m => ({ default: m.SystemTray })))
 
 export default function App() {
@@ -38,6 +43,11 @@ export default function App() {
   const [missionOpen, setMissionOpen] = useState(false)
   const [setupWizardOpen, setSetupWizardOpen] = useState(false)
   const [postureOpen, setPostureOpen] = useState(false)
+  const [ouiStatsOpen, setOuiStatsOpen] = useState(false)
+  const [channelStateOpen, setChannelStateOpen] = useState(false)
+  const [monitoredNetsOpen, setMonitoredNetsOpen] = useState(false)
+  const [disconnectStatsOpen, setDisconnectStatsOpen] = useState(false)
+  const [assetInventoryOpen, setAssetInventoryOpen] = useState(false)
   const [soundEnabled, setSoundEnabled] = useState(() => {
     try { return localStorage.getItem('aegis-sound') !== 'false' } catch { return true }
   })
@@ -96,7 +106,7 @@ export default function App() {
       // Escape → close overlays first (they have their own handlers), then clear selection
       if (e.key === 'Escape') {
         // If any overlay is open, let the overlay's own Escape handler close it — don't also clear state
-        if (huntOpen || baselineOpen || exportOpen || missionOpen || setupWizardOpen || postureOpen) return
+        if (huntOpen || baselineOpen || exportOpen || missionOpen || setupWizardOpen || postureOpen || ouiStatsOpen || channelStateOpen || monitoredNetsOpen || disconnectStatsOpen || assetInventoryOpen) return
         useDeviceStore.getState().selectDevice(null)
         useDeviceStore.getState().setSearchQuery('')
         useEventStore.getState().setSelectedMacFilter(null)
@@ -122,7 +132,7 @@ export default function App() {
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [huntOpen, baselineOpen, exportOpen, missionOpen, setupWizardOpen, postureOpen])
+  }, [huntOpen, baselineOpen, exportOpen, missionOpen, setupWizardOpen, postureOpen, ouiStatsOpen, channelStateOpen, monitoredNetsOpen])
 
   const leftWidth = deviceCollapsed ? '48px' : timelineCollapsed ? 'calc(100% - 48px)' : `${splitPercent}%`
   const rightWidth = timelineCollapsed ? '48px' : deviceCollapsed ? 'calc(100% - 48px)' : `${100 - splitPercent}%`
@@ -134,6 +144,11 @@ export default function App() {
           onHunt={() => setHuntOpen(true)}
           onSetupWizard={() => setSetupWizardOpen(true)}
           onPosture={() => setPostureOpen(true)}
+          onOuiStats={() => setOuiStatsOpen(true)}
+          onChannelState={() => setChannelStateOpen(true)}
+          onMonitoredNets={() => setMonitoredNetsOpen(true)}
+          onDisconnectStats={() => setDisconnectStatsOpen(true)}
+          onAssetInventory={() => setAssetInventoryOpen(true)}
           onBaseline={() => setBaselineOpen(true)}
           onExport={() => setExportOpen(true)}
           onMission={() => setMissionOpen(true)}
@@ -220,6 +235,41 @@ export default function App() {
         <ErrorBoundary name="PostureDashboard">
           <Suspense fallback={null}>
             <PostureDashboard onClose={() => setPostureOpen(false)} />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+      {ouiStatsOpen && (
+        <ErrorBoundary name="OuiStatsPanel">
+          <Suspense fallback={null}>
+            <OuiStatsPanel onClose={() => setOuiStatsOpen(false)} />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+      {channelStateOpen && (
+        <ErrorBoundary name="ChannelStatePanel">
+          <Suspense fallback={null}>
+            <ChannelStatePanel onClose={() => setChannelStateOpen(false)} />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+      {monitoredNetsOpen && (
+        <ErrorBoundary name="MonitoredNetworksPanel">
+          <Suspense fallback={null}>
+            <MonitoredNetworksPanel onClose={() => setMonitoredNetsOpen(false)} />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+      {disconnectStatsOpen && (
+        <ErrorBoundary name="DisconnectStatsPanel">
+          <Suspense fallback={null}>
+            <DisconnectStatsPanel onClose={() => setDisconnectStatsOpen(false)} />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+      {assetInventoryOpen && (
+        <ErrorBoundary name="AssetInventoryPanel">
+          <Suspense fallback={null}>
+            <AssetInventoryPanel onClose={() => setAssetInventoryOpen(false)} />
           </Suspense>
         </ErrorBoundary>
       )}

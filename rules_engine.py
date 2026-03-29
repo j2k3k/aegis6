@@ -110,9 +110,10 @@ from rules.eval_attack import (  # noqa: E402
 )
 from rules.eval_anomaly import (  # noqa: E402
     _eval_signal_anomaly, _eval_burst_exfil, _eval_rapid_channel_hop,
-    _eval_unauthorized_device, _eval_open_network, _eval_wep_network,
-    _eval_unassociated_data, _eval_distributed_burst,
+    _eval_unexpected_channel, _eval_unauthorized_device, _eval_open_network,
+    _eval_wep_network, _eval_unassociated_data, _eval_distributed_burst,
     _eval_covert_channel, _eval_trigger_anomaly, _eval_mac_derand_cluster,
+    _eval_multi_signal_track,
 )
 from rules.eval_mesh import (  # noqa: E402
     _eval_rogue_mesh, _eval_chain_correlation, _eval_p2p_activity,
@@ -127,6 +128,16 @@ from rules.eval_ble import (  # noqa: E402
     _eval_ble_mac_randomization, _eval_findmy_tracker,
     _eval_behavioral,
     _eval_ble_proximity_alert, _eval_ble_wifi_correlation,
+)
+from rules.eval_network import (  # noqa: E402
+    _eval_unexpected_bssid, _eval_crypto_change,
+    _eval_network_channel_violation,
+)
+from rules.eval_disconnect import (  # noqa: E402
+    _eval_disconnect_anomaly, _eval_unusual_reason_code,
+)
+from rules.eval_asset import (  # noqa: E402
+    _eval_new_oui_prefix,
 )
 
 
@@ -230,6 +241,69 @@ DEFAULT_RULES: List[Rule] = [
         cooldown_sec=60, score_points=15,
         evaluate=_eval_rapid_channel_hop,
     ),
+    Rule(
+        id="UNEXPECTED_CHANNEL", name="Unexpected Channel",
+        description="SSID observed on a channel not in its baseline",
+        category=RuleCategory.ANOMALY, severity=Severity.HIGH,
+        cooldown_sec=120, score_points=20,
+        evaluate=_eval_unexpected_channel,
+    ),
+    Rule(
+        id="MULTI_SIGNAL_TRACK", name="Multiple Signal Tracks",
+        description="BSSID has 2+ distinct RSSI clusters — possible evil twin or co-channel spoofing",
+        category=RuleCategory.ANOMALY, severity=Severity.HIGH,
+        cooldown_sec=180, score_points=25,
+        evaluate=_eval_multi_signal_track,
+    ),
+
+    # Monitored network rules (Sprint 5)
+    Rule(
+        id="UNEXPECTED_BSSID", name="Unexpected BSSID on Monitored Network",
+        description="BSSID advertises a monitored SSID but is not in the expected list",
+        category=RuleCategory.ANOMALY, severity=Severity.HIGH,
+        cooldown_sec=300, score_points=30,
+        evaluate=_eval_unexpected_bssid,
+    ),
+    Rule(
+        id="CRYPTO_CHANGE", name="Crypto Change on Monitored Network",
+        description="Monitored network encryption type changed from expected",
+        category=RuleCategory.ANOMALY, severity=Severity.CRITICAL,
+        cooldown_sec=120, score_points=35,
+        evaluate=_eval_crypto_change,
+    ),
+    Rule(
+        id="NETWORK_CHANNEL_VIOLATION", name="Monitored Network Channel Violation",
+        description="Monitored SSID observed on a channel not in its expected list",
+        category=RuleCategory.ANOMALY, severity=Severity.MEDIUM,
+        cooldown_sec=120, score_points=15,
+        evaluate=_eval_network_channel_violation,
+    ),
+
+    # ── Disconnect Anomaly Rules (Sprint 6) ──────────────────────
+    Rule(
+        id="DISCONNECT_ANOMALY", name="Disconnect Rate Anomaly",
+        description="Deauth/disassoc rate exceeds 3-sigma above per-BSSID baseline (adaptive, not fixed threshold)",
+        category=RuleCategory.ATTACK, severity=Severity.HIGH,
+        cooldown_sec=60, score_points=30,
+        evaluate=_eval_disconnect_anomaly,
+    ),
+    Rule(
+        id="UNUSUAL_REASON_CODE", name="Suspicious Disconnect Reason Codes",
+        description="High ratio of class 2/3 reason codes (6/7) — commonly injected by deauth attack tools",
+        category=RuleCategory.ATTACK, severity=Severity.HIGH,
+        cooldown_sec=120, score_points=25,
+        evaluate=_eval_unusual_reason_code,
+    ),
+
+    # ── Asset Classification Rules (Sprint 8) ────────────────────
+    Rule(
+        id="NEW_OUI_PREFIX", name="New Vendor OUI Detected",
+        description="Previously unseen OUI prefix appeared — new device vendor in environment",
+        category=RuleCategory.ANOMALY, severity=Severity.LOW,
+        cooldown_sec=600, score_points=5,
+        evaluate=_eval_new_oui_prefix,
+    ),
+
     Rule(
         id="UNAUTHORIZED", name="Unauthorized Device",
         description="New device not in authorized list",

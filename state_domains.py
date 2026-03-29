@@ -90,6 +90,7 @@ class _EngineRegistry:
         "rsn_compare_engine", "deauth_baseline",
         "correlation_engine", "burst_detector",
         "btrpa_bridge",
+        "channel_analyzer",
     )
 
     def __init__(self):
@@ -119,6 +120,9 @@ class _EngineRegistry:
         # BLE RPA bridge
         self.btrpa_bridge = None
 
+        # Channel state analyzer (Sprint 2)
+        self.channel_analyzer = None
+
 
 class _SensorHardware:
     """Physical sensor, GPS, and hardware state."""
@@ -131,6 +135,7 @@ class _SensorHardware:
         "pcap_writer", "pcap_active", "pcap_file", "pcap_start_time",
         "hw_status", "service_status", "service_lock",
         "setup_complete",
+        "sensor_positions",
     )
 
     def __init__(self):
@@ -166,6 +171,10 @@ class _SensorHardware:
         self.service_status: Dict[str, Dict] = {}
         self.service_lock = threading.Lock()
         self.setup_complete: bool = False
+
+        # Multi-adapter sensor positions (Sprint 9)
+        # adapter_id -> {lat, lon, alt, label, updated_at}
+        self.sensor_positions: Dict[str, Dict] = {}
 
 
 class _AlertState:

@@ -154,6 +154,57 @@ def api_oui_unmute():
     return jsonify({"status": "unmuted", "prefix": prefix})
 
 
+# ── OUI Classification (Sprint 1) ────────────────────────────
+
+def api_oui_stats():
+    """Return OUI/vendor statistics: distribution, class breakdown, tags, new vendors."""
+    from oui import get_oui_stats
+    return jsonify(get_oui_stats())
+
+
+def api_oui_classify(mac):
+    """Classify a single device by MAC address."""
+    from oui import classify_device, get_vendor
+    vendor = get_vendor(mac)
+    dev = state.get_device(mac)
+    cls_info = classify_device(mac, vendor, dev)
+    cls_info["vendor"] = vendor
+    cls_info["mac"] = mac
+    return jsonify(cls_info)
+
+
+def api_oui_tags():
+    """Return all custom OUI tags."""
+    from oui import get_all_oui_tags
+    return jsonify(get_all_oui_tags())
+
+
+def api_oui_tag_set():
+    """Set a custom tag on an OUI prefix."""
+    from oui import set_oui_tag
+    data = request.get_json(silent=True) or {}
+    prefix = normalize_oui_prefix(data.get('prefix', ''))
+    tag = data.get('tag', '').strip()
+    note = data.get('note', '').strip()
+    if not prefix:
+        return jsonify({"error": "prefix required"}), 400
+    if tag not in ("trusted", "suspicious", "banned"):
+        return jsonify({"error": "tag must be trusted, suspicious, or banned"}), 400
+    set_oui_tag(prefix, tag, note)
+    return jsonify({"status": "tagged", "prefix": prefix, "tag": tag})
+
+
+def api_oui_tag_remove():
+    """Remove a custom tag from an OUI prefix."""
+    from oui import remove_oui_tag
+    data = request.get_json(silent=True) or {}
+    prefix = normalize_oui_prefix(data.get('prefix', ''))
+    if not prefix:
+        return jsonify({"error": "prefix required"}), 400
+    remove_oui_tag(prefix)
+    return jsonify({"status": "removed", "prefix": prefix})
+
+
 # ── SSID Muting ───────────────────────────────────────────────
 
 def api_ssid_muted():
@@ -1231,6 +1282,61 @@ def api_ingest_mode_set():
     return jsonify({"status": "ok", "ingest_mode": mode})
 
 
+# ── Monitored Networks (Sprint 5) ─────────────────────────────────────────
+
+
+def api_monitored_networks():
+    """List all monitored networks."""
+    from monitored_networks import get_all_networks
+    return jsonify(get_all_networks())
+
+
+def api_monitored_network_add():
+    """Add or update a monitored network definition."""
+    from monitored_networks import add_network
+    data = request.get_json(silent=True) or {}
+    result = add_network(data)
+    if "error" in result:
+        return jsonify(result), 400
+    return jsonify(result)
+
+
+def api_monitored_network_remove():
+    """Remove a monitored network."""
+    from monitored_networks import remove_network
+    data = request.get_json(silent=True) or {}
+    ssid = data.get("ssid", "")
+    if not ssid:
+        return jsonify({"error": "ssid required"}), 400
+    remove_network(ssid)
+    return jsonify({"status": "removed", "ssid": ssid})
+
+
+def api_monitored_network_update():
+    """Partial update to a monitored network."""
+    from monitored_networks import update_network
+    data = request.get_json(silent=True) or {}
+    ssid = data.pop("ssid", "")
+    if not ssid:
+        return jsonify({"error": "ssid required"}), 400
+    result = update_network(ssid, data)
+    if not result:
+        return jsonify({"error": "Network not found"}), 404
+    return jsonify(result)
+
+
+def api_monitored_network_discover():
+    """Auto-discover networks from current scan state."""
+    from monitored_networks import discover_networks
+    return jsonify(discover_networks())
+
+
+def api_monitored_network_status():
+    """Get compliance status of all monitored networks."""
+    from monitored_networks import get_network_status
+    return jsonify(get_network_status())
+
+
 def register_system_routes(app):
     """Wiring function: register all system route handlers with the Flask app."""
     app.add_url_rule('/api/system/status', 'api_system_status', api_system_status)
@@ -1288,6 +1394,20 @@ def register_system_routes(app):
     app.add_url_rule('/api/export/alerts', 'export_alerts', export_alerts)
     app.add_url_rule('/api/events/clear', 'api_clear_events', api_clear_events, methods=['POST'])
     app.add_url_rule('/api/export/pcap', 'export_pcap', export_pcap)
+    # OUI Classification (Sprint 1)
+    app.add_url_rule('/api/oui/stats', 'api_oui_stats', api_oui_stats)
+    app.add_url_rule('/api/oui/classify/<mac>', 'api_oui_classify', api_oui_classify)
+    app.add_url_rule('/api/oui/tags', 'api_oui_tags', api_oui_tags, methods=['GET'])
+    app.add_url_rule('/api/oui/tag', 'api_oui_tag_set', api_oui_tag_set, methods=['POST'])
+    app.add_url_rule('/api/oui/tag/remove', 'api_oui_tag_remove', api_oui_tag_remove, methods=['POST'])
+
+    # Monitored Networks (Sprint 5)
+    app.add_url_rule('/api/networks/monitored', 'api_monitored_networks', api_monitored_networks)
+    app.add_url_rule('/api/networks/monitored/add', 'api_monitored_network_add', api_monitored_network_add, methods=['POST'])
+    app.add_url_rule('/api/networks/monitored/remove', 'api_monitored_network_remove', api_monitored_network_remove, methods=['POST'])
+    app.add_url_rule('/api/networks/monitored/update', 'api_monitored_network_update', api_monitored_network_update, methods=['POST'])
+    app.add_url_rule('/api/networks/monitored/discover', 'api_monitored_network_discover', api_monitored_network_discover)
+    app.add_url_rule('/api/networks/monitored/status', 'api_monitored_network_status', api_monitored_network_status)
 
 
 def _diag_wifi_2g5g(_sp, now):

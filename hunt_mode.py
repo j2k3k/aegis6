@@ -28,6 +28,16 @@ from dataclasses import dataclass, field
 from typing import Optional, Dict, List, Tuple
 
 from config import CONFIG
+
+# Lazy singleton to avoid circular import; resolved once on first call
+_state_ref = None
+
+def _get_gps_cache() -> dict:
+    global _state_ref
+    if _state_ref is None:
+        from state import state
+        _state_ref = state
+    return _state_ref.gps_cache
 from web.validators import validate_interface, validate_channel
 
 logger = logging.getLogger(__name__)
@@ -302,6 +312,15 @@ class HuntModeEngine:
         # Previous channel (to restore after hunt)
         self._prev_channel: int = 0
 
+        # Sprint 9 Phase C: Bearing lock state
+        self._bearing_lock_active: bool = False
+        self._locked_bearing_deg: float = 0.0
+        self._locked_bearing_confidence: float = 0.0
+        self._bearing_lock_rssi_at_lock: float = -100.0
+        self._bearing_lock_timestamp: float = 0.0
+        self._bearing_guidance: str = ""  # "hold", "sweep_left", "sweep_right"
+        self._rssi_at_bearing: deque = deque(maxlen=30)  # RSSI track since lock
+
     # ── Start / Stop ──────────────────────────────────────────────
 
     def start_hunt(self, target: HuntTarget, enable_audio: bool = True) -> dict:
@@ -446,9 +465,8 @@ class HuntModeEngine:
 
             # GPS heatmap: record position + RSSI
             try:
-                from state import state as _st
-                gps = _st.gps_cache
-                if gps.get("lat") and gps.get("lon"):
+                gps = _get_gps_cache()
+                if gps and gps.get("lat") and gps.get("lon"):
                     self._heatmap.record(gps["lat"], gps["lon"], filtered, timestamp)
             except Exception as e:
                 logger.error(f"Failed to record GPS heatmap position: {e}")
@@ -456,6 +474,9 @@ class HuntModeEngine:
             # Audio update
             self._audio.update_interval(filtered)
             self._audio.tick()
+
+            # Sprint 9: Update bearing lock guidance
+            self._update_bearing_guidance()
 
     def check_lost(self):
         """Call periodically to detect signal loss."""
@@ -523,6 +544,99 @@ class HuntModeEngine:
         """Stop bearing scan and compute estimated bearing."""
         return self._bearing.stop_scan()
 
+    # ── Bearing Lock (Sprint 9 Phase C) ──────────────────────────
+
+    def start_bearing_lock(self) -> dict:
+        """
+        Lock onto the bearing from the last scan result.
+
+        After locking, the engine tracks whether RSSI is improving (you're
+        walking the right way) or degrading (turn around). Provides
+        warmer/colder guidance relative to the locked bearing.
+        """
+        with self._lock:
+            last_scan = self._bearing.to_dict()
+            bearing = last_scan.get("bearing_deg")
+            if bearing is None:
+                return {"error": "No bearing scan completed. Run a 360° scan first."}
+
+            self._bearing_lock_active = True
+            self._locked_bearing_deg = bearing
+            self._locked_bearing_confidence = last_scan.get("confidence", 0.5)
+            self._bearing_lock_rssi_at_lock = self._filtered_rssi
+            self._bearing_lock_timestamp = time.time()
+            self._rssi_at_bearing.clear()
+            self._bearing_guidance = "hold"
+
+            return {
+                "status": "locked",
+                "bearing_deg": bearing,
+                "confidence": self._locked_bearing_confidence,
+                "initial_rssi": round(self._filtered_rssi, 1),
+            }
+
+    def stop_bearing_lock(self) -> dict:
+        """Release bearing lock."""
+        with self._lock:
+            was_active = self._bearing_lock_active
+            self._bearing_lock_active = False
+            self._bearing_guidance = ""
+            self._rssi_at_bearing.clear()
+            return {"status": "released", "was_locked": was_active}
+
+    def _update_bearing_guidance(self):
+        """
+        Update bearing guidance based on RSSI trend since lock.
+
+        Called during feed_rssi() when bearing lock is active.
+        Compares current RSSI to the RSSI at time of lock + recent trend.
+        """
+        if not self._bearing_lock_active:
+            return
+
+        self._rssi_at_bearing.append(self._filtered_rssi)
+
+        delta_from_lock = self._filtered_rssi - self._bearing_lock_rssi_at_lock
+
+        if self._rssi_velocity > self._hysteresis:
+            # Getting stronger — we're heading the right way
+            self._bearing_guidance = "hold"
+        elif self._rssi_velocity < -self._hysteresis:
+            # Getting weaker — we should turn back toward bearing
+            if delta_from_lock < -3:
+                self._bearing_guidance = "reverse"
+            else:
+                self._bearing_guidance = "sweep"
+        else:
+            # Stable — keep going
+            if delta_from_lock > 3:
+                self._bearing_guidance = "closing"
+            elif delta_from_lock < -5:
+                self._bearing_guidance = "reverse"
+            else:
+                self._bearing_guidance = "hold"
+
+    def get_bearing_lock_state(self) -> dict:
+        """Return bearing lock telemetry for the UI."""
+        with self._lock:
+            if not self._bearing_lock_active:
+                return {"active": False}
+
+            delta = self._filtered_rssi - self._bearing_lock_rssi_at_lock
+            elapsed = time.time() - self._bearing_lock_timestamp
+
+            return {
+                "active": True,
+                "bearing_deg": self._locked_bearing_deg,
+                "confidence": round(self._locked_bearing_confidence, 2),
+                "initial_rssi": round(self._bearing_lock_rssi_at_lock, 1),
+                "current_rssi": round(self._filtered_rssi, 1),
+                "delta_rssi": round(delta, 1),
+                "guidance": self._bearing_guidance,
+                "elapsed_sec": round(elapsed, 1),
+                "rssi_velocity": round(self._rssi_velocity, 3),
+            }
+
     def get_telemetry_dict(self) -> dict:
         t = self.get_telemetry()
         return {
@@ -541,7 +655,8 @@ class HuntModeEngine:
             "audio_interval_ms": t.audio_interval_ms,
             "antenna_mode": self._antenna_mode,
             "bearing": self._bearing.to_dict(),
-            "heatmap_trail": self._heatmap.get_trail()[-100:],  # last 100 points
+            "bearing_lock": self.get_bearing_lock_state(),
+            "heatmap_trail": self._heatmap.get_trail(recent=100),
             "antenna_guidance": ANTENNA_GUIDANCE.get(self._antenna_mode, ANTENNA_GUIDANCE["omni"]),
         }
 
@@ -579,7 +694,7 @@ class BearingScan:
         self.samples: List[Tuple[float, float]] = []  # (angle_deg, rssi)
         self.estimated_bearing: Optional[float] = None
         self.bearing_confidence: float = 0.0
-        self.scan_history: List[dict] = []  # past scan results
+        self.scan_history: deque = deque(maxlen=10)  # past scan results
         self._lock = threading.Lock()
 
     def start_scan(self, antenna_mode: str = "omni"):
@@ -605,11 +720,13 @@ class BearingScan:
         """
         with self._lock:
             self.scanning = False
-            if len(self.samples) < 8:
+            samples = self.samples
+            self.samples = []  # Prevent double-processing
+            if len(samples) < 8:
                 return {"error": "Not enough samples (need 8+ readings around 360°)"}
 
-            angles = [s[0] for s in self.samples]
-            rssis = [s[1] for s in self.samples]
+            angles = [s[0] for s in samples]
+            rssis = [s[1] for s in samples]
 
             if self.antenna_mode == AntennaMode.DIRECTIONAL:
                 # Peak RSSI = target direction
@@ -632,17 +749,15 @@ class BearingScan:
                 "bearing_deg": round(self.estimated_bearing, 1),
                 "confidence": round(self.bearing_confidence, 2),
                 "method": self.antenna_mode.value,
-                "samples": len(self.samples),
+                "samples": len(samples),
                 "peak_rssi": round(max(rssis), 1),
                 "min_rssi": round(min(rssis), 1),
                 "compass_data": [
                     {"angle": round(a, 1), "rssi": round(r, 1)}
-                    for a, r in self.samples
+                    for a, r in samples
                 ],
             }
             self.scan_history.append(result)
-            # Keep last 10 scans
-            self.scan_history = self.scan_history[-10:]
             return result
 
     def to_dict(self) -> dict:
@@ -653,7 +768,7 @@ class BearingScan:
                 "sample_count": len(self.samples),
                 "estimated_bearing": self.estimated_bearing,
                 "bearing_confidence": round(self.bearing_confidence, 2) if self.bearing_confidence else 0,
-                "scan_history": self.scan_history[-3:],
+                "scan_history": list(self.scan_history)[-3:],
             }
 
 
@@ -683,8 +798,10 @@ class HeatmapTrail:
                 "timestamp": timestamp or time.time(),
             })
 
-    def get_trail(self) -> List[dict]:
+    def get_trail(self, recent: int = 0) -> List[dict]:
         with self._lock:
+            if recent and len(self.points) > recent:
+                return list(self.points)[-recent:]
             return list(self.points)
 
     def clear(self):

@@ -298,7 +298,8 @@ class IdentityEngine:
 
     def set_authorization(self, identity_id: str, status: str):
         """Set authorization status for an identity."""
-        valid = ("authorized", "unknown", "threat", "watch")
+        valid = ("authorized", "unknown", "threat", "watch",
+                 "pending-review", "rogue", "retired")
         if status not in valid:
             raise ValueError(f"Invalid status: {status}. Must be one of {valid}")
         with self._lock:
@@ -319,6 +320,39 @@ class IdentityEngine:
             ident = self._identities.get(identity_id)
             if ident:
                 ident.tags.discard(tag)
+
+    def set_notes(self, identity_id: str, notes: str):
+        """Set operator notes for an identity."""
+        with self._lock:
+            ident = self._identities.get(identity_id)
+            if ident:
+                ident.notes = notes[:2000]  # cap at 2K chars
+
+    def get_asset_inventory(self) -> List[dict]:
+        """Export all identities as asset inventory records."""
+        now = time.time()
+        with self._lock:
+            return [
+                {
+                    "identity_id": i.identity_id,
+                    "primary_mac": i.primary_mac,
+                    "known_macs": sorted(i.known_macs),
+                    "vendor": i.vendor,
+                    "device_type": i.device_type,
+                    "authorization": i.authorization,
+                    "confidence": round(i.confidence, 2),
+                    "first_seen": i.first_seen,
+                    "last_seen": i.last_seen,
+                    "age_hours": round((now - i.first_seen) / 3600, 1) if i.first_seen else 0,
+                    "idle_minutes": round((now - i.last_seen) / 60, 1) if i.last_seen else 0,
+                    "observation_count": i.observation_count,
+                    "risk_score": i.risk_score,
+                    "tags": sorted(i.tags),
+                    "notes": i.notes,
+                    "alert_count": len(i.alert_history),
+                }
+                for i in self._identities.values()
+            ]
 
     def prune(self, max_age: float = 86400):
         """Remove identities not seen in max_age seconds (default 24h)."""

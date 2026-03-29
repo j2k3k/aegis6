@@ -49,11 +49,19 @@ def handle_deauth(pkt):
         with state.lock:
             state.deauth_source_tracker[src_mac].append((timestamp, target_mac or ""))
 
+    # ── Extract reason code ──────────────────────────────────────
+    reason_code = 0
+    if pkt.haslayer(Dot11Deauth):
+        reason_code = getattr(pkt[Dot11Deauth], 'reason', 0)
+    elif pkt.haslayer(Dot11Disas):
+        reason_code = getattr(pkt[Dot11Disas], 'reason', 0)
+
     # ── Feed statistical deauth baseline engine ───────────────────
     if state.deauth_baseline and src_mac:
         try:
             state.deauth_baseline.record_deauth(
-                src_mac, target_mac or "", is_broadcast, timestamp)
+                src_mac, target_mac or "", is_broadcast, timestamp,
+                reason_code=reason_code)
         except Exception as e:
             logger.debug(f"Deauth baseline error: {e}")
 

@@ -60,7 +60,12 @@ export const AnalyticsCharts = memo(function AnalyticsCharts() {
   // Channel utilization chart data
   const channelData = useMemo(() => {
     if (!channelStats || typeof channelStats !== 'object') return []
-    return Object.entries(channelStats)
+    // Sprint 2: SSE now sends { mab: {...}, channels: [...], ... }
+    // Fall back to flat format for backwards compat
+    const mab = channelStats.mab || channelStats
+    if (!mab || typeof mab !== 'object') return []
+    return Object.entries(mab)
+      .filter(([k]) => !['channels', 'band_summary', 'unexpected_channels', 'dfs_events', 'congestion_heatmap', 'total_channels_active'].includes(k))
       .map(([ch, stats]) => ({
         channel: `Ch ${ch}`,
         channelNum: parseInt(ch),
@@ -69,6 +74,7 @@ export const AnalyticsCharts = memo(function AnalyticsCharts() {
         pulls: stats.total_pulls || 0,
         reward: stats.avg_reward || 0,
       }))
+      .filter(d => !isNaN(d.channelNum))
       .sort((a, b) => a.channelNum - b.channelNum)
   }, [channelStats])
 

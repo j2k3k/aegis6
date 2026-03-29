@@ -128,6 +128,17 @@ export function HuntOverlay({ onClose, initialMac }) {
     if (!data) showToast('Failed to stop bearing sweep', 'error')
   }
 
+  const startBearingLock = async () => {
+    const data = await apiFetch('/api/hunt/bearing/lock/start', { method: 'POST' }, { retries: 1 })
+    if (data?.error) showToast(data.error, 'error')
+    else if (!data) showToast('Failed to lock bearing', 'error')
+  }
+
+  const stopBearingLock = async () => {
+    const data = await apiFetch('/api/hunt/bearing/lock/stop', { method: 'POST' }, { retries: 1 })
+    if (!data) showToast('Failed to release bearing lock', 'error')
+  }
+
   const getBrief = async () => {
     setBriefLoading(true)
     const data = await apiFetch('/api/agent/hunt/brief', { method: 'POST' }, { retries: 1, timeout: 30000 })
@@ -142,6 +153,8 @@ export function HuntOverlay({ onClose, initialMac }) {
   const bearing = telemetry?.bearing || {}
   const bearingDeg = bearing.estimated_bearing
   const compassData = bearing.scan_history?.slice(-1)[0]?.compass_data || []
+  const bearingLock = telemetry?.bearing_lock || {}
+  const lockActive = bearingLock.active === true
 
   return (
     <div style={{
@@ -281,12 +294,23 @@ export function HuntOverlay({ onClose, initialMac }) {
                     <marker id="hunt-arrow" markerWidth="10" markerHeight="7" refX="10" refY="3.5" orient="auto">
                       <polygon points="0 0, 10 3.5, 0 7" fill="var(--aegis-accent)" />
                     </marker>
+                    <marker id="lock-arrow" markerWidth="10" markerHeight="7" refX="10" refY="3.5" orient="auto">
+                      <polygon points="0 0, 10 3.5, 0 7" fill="var(--aegis-success)" />
+                    </marker>
                   </defs>
                   <line x1="150" y1="150"
                         x2={150 + 120 * Math.sin(bearingDeg * Math.PI / 180)}
                         y2={150 - 120 * Math.cos(bearingDeg * Math.PI / 180)}
                         stroke="var(--aegis-accent)" strokeWidth="2.5" markerEnd="url(#hunt-arrow)" />
                 </>
+              )}
+              {/* Locked bearing arrow (green, dashed) */}
+              {lockActive && bearingLock.bearing_deg != null && (
+                <line x1="150" y1="150"
+                      x2={150 + 130 * Math.sin(bearingLock.bearing_deg * Math.PI / 180)}
+                      y2={150 - 130 * Math.cos(bearingLock.bearing_deg * Math.PI / 180)}
+                      stroke="var(--aegis-success)" strokeWidth="2" strokeDasharray="6,3"
+                      markerEnd="url(#lock-arrow)" opacity="0.8" />
               )}
 
               {/* Center */}
@@ -405,6 +429,101 @@ export function HuntOverlay({ onClose, initialMac }) {
                 </div>
               )}
             </div>
+
+            {/* Bearing Lock */}
+            {(bearingDeg != null || lockActive) && (
+              <div className="rounded p-3" style={{ background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)' }}>
+                <div className="text-[10px] font-medium mb-2" style={{ color: 'var(--aegis-muted)' }}>BEARING LOCK</div>
+                {lockActive ? (
+                  <div className="space-y-2">
+                    {/* Locked bearing compass mini */}
+                    <div className="flex items-center gap-3">
+                      <svg viewBox="0 0 60 60" width="60" height="60">
+                        <circle cx="30" cy="30" r="28" fill="none" stroke="var(--aegis-border)" strokeWidth="1" />
+                        {[0, 90, 180, 270].map(d => (
+                          <text key={d}
+                                x={30 + 22 * Math.sin(d * Math.PI / 180)}
+                                y={30 - 22 * Math.cos(d * Math.PI / 180) + 3}
+                                textAnchor="middle" fill="var(--aegis-muted)" fontSize="7">
+                            {['N','E','S','W'][d / 90]}
+                          </text>
+                        ))}
+                        <line x1="30" y1="30"
+                              x2={30 + 20 * Math.sin((bearingLock.bearing_deg || 0) * Math.PI / 180)}
+                              y2={30 - 20 * Math.cos((bearingLock.bearing_deg || 0) * Math.PI / 180)}
+                              stroke="var(--aegis-accent)" strokeWidth="2.5" strokeLinecap="round" />
+                        <circle cx="30" cy="30" r="3" fill="var(--aegis-accent)" />
+                      </svg>
+                      <div>
+                        <div className="text-sm font-bold font-mono" style={{ color: 'var(--aegis-accent)' }}>
+                          {Math.round(bearingLock.bearing_deg || 0)}°
+                        </div>
+                        <div className="text-[10px]" style={{ color: 'var(--aegis-muted)' }}>
+                          {Math.round((bearingLock.confidence || 0) * 100)}% conf
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Guidance */}
+                    <div className="rounded px-2 py-1.5" style={{
+                      background: bearingLock.guidance === 'hold' || bearingLock.guidance === 'closing'
+                        ? 'rgba(34,197,94,0.15)'
+                        : bearingLock.guidance === 'sweep'
+                          ? 'rgba(245,158,11,0.15)'
+                          : 'rgba(239,68,68,0.15)',
+                    }}>
+                      <div className="text-xs font-bold" style={{
+                        color: bearingLock.guidance === 'hold' || bearingLock.guidance === 'closing'
+                          ? 'var(--aegis-success)'
+                          : bearingLock.guidance === 'sweep'
+                            ? 'var(--aegis-warning)'
+                            : 'var(--aegis-danger)',
+                      }}>
+                        {bearingLock.guidance === 'hold' && 'HOLD COURSE — signal stable/improving'}
+                        {bearingLock.guidance === 'closing' && 'CLOSING IN — signal strengthening'}
+                        {bearingLock.guidance === 'sweep' && 'SWEEP — signal weakening, adjust heading'}
+                        {bearingLock.guidance === 'reverse' && 'REVERSE — signal dropping, wrong direction'}
+                        {!bearingLock.guidance && 'Acquiring...'}
+                      </div>
+                    </div>
+
+                    {/* Delta RSSI */}
+                    <div className="flex gap-3 text-[10px]">
+                      <div>
+                        <div style={{ color: 'var(--aegis-muted)' }}>Lock RSSI</div>
+                        <div className="font-mono font-medium" style={{ color: 'var(--aegis-text)' }}>
+                          {bearingLock.initial_rssi} dBm
+                        </div>
+                      </div>
+                      <div>
+                        <div style={{ color: 'var(--aegis-muted)' }}>Current</div>
+                        <div className="font-mono font-medium" style={{ color: 'var(--aegis-text)' }}>
+                          {bearingLock.current_rssi} dBm
+                        </div>
+                      </div>
+                      <div>
+                        <div style={{ color: 'var(--aegis-muted)' }}>Delta</div>
+                        <div className="font-mono font-medium" style={{
+                          color: (bearingLock.delta_rssi || 0) >= 0 ? 'var(--aegis-success)' : 'var(--aegis-danger)',
+                        }}>
+                          {(bearingLock.delta_rssi || 0) >= 0 ? '+' : ''}{bearingLock.delta_rssi || 0} dB
+                        </div>
+                      </div>
+                    </div>
+
+                    <button onClick={stopBearingLock} className="w-full px-3 py-1 rounded text-xs font-medium"
+                            style={{ background: 'var(--aegis-danger)', color: '#fff' }}>
+                      Release Lock
+                    </button>
+                  </div>
+                ) : (
+                  <button onClick={startBearingLock} className="px-3 py-1 rounded text-xs font-medium"
+                          style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-accent)', color: 'var(--aegis-accent)' }}>
+                    Lock Bearing ({Math.round(bearingDeg)}°)
+                  </button>
+                )}
+              </div>
+            )}
 
             {/* AI Advisor */}
             <div className="rounded p-3" style={{ background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)' }}>

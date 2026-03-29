@@ -57,6 +57,34 @@ export function SignalBars({ dbm }) {
   )
 }
 
+/** SVG device class icon — 12x12 crisp inline icons */
+export function DeviceClassIcon({ cls, color = 'currentColor', size = 12 }) {
+  const props = { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: color, strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' }
+  switch (cls) {
+    case 'ap':
+      // Radio tower / antenna
+      return <svg {...props}><path d="M4.9 16.1C1 12.2 1 5.8 4.9 1.9"/><path d="M7.8 4.7a6.14 6.14 0 0 0-.8 7.5"/><circle cx="12" cy="9" r="2"/><path d="M16.2 4.7a6.14 6.14 0 0 1 .8 7.5"/><path d="M19.1 1.9a10.14 10.14 0 0 1 0 14.2"/><path d="M12 11v9"/><path d="M8 20h8"/></svg>
+    case 'client':
+      // Laptop
+      return <svg {...props}><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><path d="M2 17h20M6 21h12"/></svg>
+    case 'mobile':
+      // Smartphone
+      return <svg {...props}><rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><path d="M12 18h.01"/></svg>
+    case 'iot':
+      // Chip / circuit
+      return <svg {...props}><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3"/></svg>
+    case 'infrastructure':
+      // Server
+      return <svg {...props}><rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/><path d="M6 6h.01M6 18h.01"/></svg>
+    case 'attack-tool':
+      // Warning triangle
+      return <svg {...props}><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><path d="M12 9v4M12 17h.01"/></svg>
+    default:
+      // Question / unknown
+      return <svg {...props}><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>
+  }
+}
+
 /** Risk trend arrow: compares current score to previous snapshot */
 export function RiskTrend({ current, previous }) {
   if (previous == null || current === 0) return null

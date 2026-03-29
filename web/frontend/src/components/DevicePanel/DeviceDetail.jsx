@@ -11,6 +11,8 @@ import {
   RiskBreakdown, Indicator, ActionButton,
 } from './DetailWidgets'
 import { muteOui, setDeviceName, copyMac } from '../../hooks/useDeviceActions'
+import { BearingDisplay } from './BearingDisplay'
+import { SignalTrackHistogram } from './SignalTrackHistogram'
 
 export function DeviceDetail() {
   const selectedBssid = useDeviceStore(s => s.selectedBssid)
@@ -97,9 +99,25 @@ export function DeviceDetail() {
         </div>
       </div>
 
+      {/* Direction Finding (Sprint 3) */}
+      {detail.bearing_deg != null && (
+        <BearingDisplay
+          bearing_deg={detail.bearing_deg}
+          bearing_confidence={detail.bearing_confidence}
+          bearing_method={detail.bearing_method}
+          bearing_timestamp={detail.bearing_timestamp}
+          signal_dbm={detail.signal_dbm}
+        />
+      )}
+
       {/* Charts */}
       <SignalSparkline signalHistory={detail.signal_history} />
       <JitterSparkline jitter={detail.beacon_jitter} />
+
+      {/* Signal Track Analysis (Sprint 4) */}
+      {detail.signal_tracks && (
+        <SignalTrackHistogram signalTracks={detail.signal_tracks} />
+      )}
 
       {/* Indicator grid */}
       <div className="grid grid-cols-4 gap-2 mb-3">

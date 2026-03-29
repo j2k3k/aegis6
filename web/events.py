@@ -540,13 +540,25 @@ def _emit_live_alerts():
 
 
 def _emit_channel_stats():
-    """Push per-channel MAB statistics."""
+    """Push per-channel MAB statistics + full channel analysis state."""
     try:
+        data = {}
+        # MAB stats (original)
         sched = getattr(state, 'channel_scheduler', None)
-        if not sched:
-            return
-        data = sched.get_stats()
-        _broadcast("channel_stats", data)
+        if sched:
+            data["mab"] = sched.get_stats()
+        # Full channel analysis (Sprint 2)
+        analyzer = getattr(state, 'channel_analyzer', None)
+        if analyzer:
+            analysis = analyzer.compute_state()
+            data["channels"] = analysis.get("channels", [])
+            data["band_summary"] = analysis.get("band_summary", {})
+            data["unexpected_channels"] = analysis.get("unexpected_channels", [])
+            data["dfs_events"] = analysis.get("dfs_events", [])
+            data["congestion_heatmap"] = analysis.get("congestion_heatmap", {})
+            data["total_channels_active"] = analysis.get("total_channels_active", 0)
+        if data:
+            _broadcast("channel_stats", data)
     except Exception as e:
         logger.debug(f"Channel stats emit error: {e}")
 

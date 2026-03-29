@@ -587,6 +587,27 @@ def _init_channel_scheduler():
             state.service_status["ChannelScheduler"] = {"status": "down", "reason": str(e)}
 
 
+def _init_channel_analyzer():
+    """Initialize channel state analyzer (Sprint 2)."""
+    try:
+        from channel_analysis import ChannelAnalyzer
+        state.channel_analyzer = ChannelAnalyzer()
+        state.channel_analyzer.learn_expected_from_baseline()
+        logger.info("Channel analyzer initialized")
+        state.service_status["ChannelAnalyzer"] = {"status": "running", "reason": ""}
+    except Exception as e:
+        logger.warning(f"Channel analyzer unavailable: {e}")
+        state.channel_analyzer = None
+        state.service_status["ChannelAnalyzer"] = {"status": "down", "reason": str(e)}
+
+    # Load monitored networks (Sprint 5)
+    try:
+        from monitored_networks import load_networks
+        load_networks()
+    except Exception as e:
+        logger.warning(f"Monitored networks load failed: {e}")
+
+
 def _init_zone_engine():
     """Initialize zone estimation engine."""
     try:
@@ -652,6 +673,7 @@ def _init_engines():
     _init_btrpa_bridge()
     _init_identity_engine()
     _init_channel_scheduler()
+    _init_channel_analyzer()
     _init_zone_engine()
     _init_rules_engine()
 
@@ -925,6 +947,7 @@ def _build_engine_threads():
                         sources = list(state.deauth_source_tracker.keys())
                     for src in sources[:50]:
                         state.deauth_baseline.check_anomaly(src)
+                        state.deauth_baseline.check_reason_code_anomaly(src)
                 except Exception as e:
                     logger.debug(f"Deauth baseline error: {e}")
         thread_defs.append(("DeauthBaseline", _deauth_baseline_loop))

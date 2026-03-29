@@ -5,7 +5,7 @@ hunt mode, identity, alert lifecycle.
 """
 import time
 import logging
-from flask import jsonify, request
+from flask import jsonify, request, make_response
 
 from config import CONFIG
 from state import state
@@ -122,6 +122,40 @@ def api_deauth_top_sources():
     return jsonify(sources[:n])
 
 
+def api_disconnect_stats():
+    """Combined disconnect analytics: baselines, reason codes, top sources."""
+    engine = getattr(state, 'deauth_baseline', None)
+    data = {
+        "baselines": {},
+        "reason_codes": {"per_source": {}, "global_distribution": {}, "suspicious_codes": [6, 7], "code_names": {}},
+        "top_sources": [],
+        "tracked_sources": 0,
+    }
+    if engine:
+        stats = engine.get_statistics()
+        if stats:
+            data["baselines"] = stats.get("baselines", {})
+            data["reason_codes"] = stats.get("reason_codes", data["reason_codes"])
+            data["tracked_sources"] = stats.get("tracked_sources", 0)
+
+    # Top sources by recent rate
+    from analysis import get_deauth_statistics
+    with state.lock:
+        all_srcs = list(getattr(state, 'deauth_source_tracker', {}).keys())
+    sources = []
+    for src in all_srcs[:100]:
+        s = get_deauth_statistics(src)
+        if s["total"] > 0:
+            s["mac"] = src
+            baseline = data["baselines"].get(src.upper(), {})
+            s["baseline_mean"] = baseline.get("mean", 0)
+            s["baseline_std"] = baseline.get("std", 0)
+            sources.append(s)
+    sources.sort(key=lambda x: x["rate_1m"], reverse=True)
+    data["top_sources"] = sources[:20]
+    return jsonify(data)
+
+
 # ── Cross-Protocol ─────────────────────────────────────────────────────────
 
 
@@ -224,6 +258,114 @@ def api_channel_reset(engine):
 def api_channel_priority(engine):
     n = _clamp_int(request.args.get('n', 10), 1, 100, 10)
     return jsonify(engine.get_priority_channels(n))
+
+
+def api_channel_state():
+    """Full channel state analysis — utilization, congestion, DFS, unexpected channels."""
+    analyzer = getattr(state, 'channel_analyzer', None)
+    if not analyzer:
+        # Create on-demand if not initialized
+        from channel_analysis import ChannelAnalyzer
+        analyzer = ChannelAnalyzer()
+        state.channel_analyzer = analyzer
+        analyzer.learn_expected_from_baseline()
+    return jsonify(analyzer.compute_state())
+
+
+def api_channel_timeline(mac):
+    """Per-device channel hopping timeline."""
+    analyzer = getattr(state, 'channel_analyzer', None)
+    if not analyzer:
+        from channel_analysis import ChannelAnalyzer
+        analyzer = ChannelAnalyzer()
+        state.channel_analyzer = analyzer
+    return jsonify(analyzer.get_device_channel_timeline(mac))
+
+
+def api_channel_expected():
+    """Get/set expected channels per SSID."""
+    if request.method == 'GET':
+        analyzer = getattr(state, 'channel_analyzer', None)
+        if not analyzer:
+            return jsonify({})
+        return jsonify(analyzer.get_expected_channels())
+    else:
+        data = request.get_json(silent=True) or {}
+        ssid = data.get('ssid', '').strip()
+        channels = data.get('channels', [])
+        if not ssid:
+            return jsonify({"error": "ssid required"}), 400
+        analyzer = getattr(state, 'channel_analyzer', None)
+        if not analyzer:
+            from channel_analysis import ChannelAnalyzer
+            analyzer = ChannelAnalyzer()
+            state.channel_analyzer = analyzer
+        analyzer.set_expected_channels(ssid, set(channels))
+        return jsonify({"status": "ok", "ssid": ssid, "channels": sorted(channels)})
+
+
+# ── Multi-Signal Track Detection (Sprint 4) ────────────────────────────────
+
+
+def api_signal_tracks(mac):
+    """Get signal track analysis for a specific device."""
+    mac = mac.upper()
+    dev = state.device_history.get(mac)
+    if not dev:
+        return jsonify({"error": "Device not found"}), 404
+    from signal_analysis.signal_tracks import analyze_signal_tracks
+    return jsonify(analyze_signal_tracks(list(dev.signal_history)))
+
+
+def api_multi_track_devices():
+    """List all devices with multi-signal-track anomalies."""
+    from signal_analysis.signal_tracks import get_multi_track_devices
+    return jsonify(get_multi_track_devices())
+
+
+# ── Direction Finding / Antenna Profiles (Sprint 3) ────────────────────────
+
+
+def api_antenna_profiles():
+    """List available antenna profiles."""
+    from antenna_profile import get_antenna_profiles
+    return jsonify(get_antenna_profiles())
+
+
+def api_device_bearing(mac):
+    """Get bearing data for a specific device."""
+    mac = mac.upper()
+    dev = state.device_history.get(mac)
+    if not dev:
+        return jsonify({"error": "Device not found"}), 404
+    return jsonify({
+        "bssid": mac,
+        "bearing_deg": getattr(dev, "bearing_deg", None),
+        "bearing_confidence": getattr(dev, "bearing_confidence", 0.0),
+        "bearing_method": getattr(dev, "bearing_method", ""),
+        "bearing_timestamp": getattr(dev, "bearing_timestamp", 0.0),
+        "estimated_pos": getattr(dev, "estimated_pos", None),
+        "position_accuracy_m": getattr(dev, "position_accuracy_m", 0.0),
+    })
+
+
+def api_bearing_devices():
+    """List all devices with bearing data."""
+    results = []
+    for mac, dev in state.device_history.items():
+        bearing = getattr(dev, "bearing_deg", None)
+        if bearing is not None:
+            results.append({
+                "bssid": mac,
+                "vendor": getattr(dev, "vendor", "Unknown"),
+                "bearing_deg": bearing,
+                "bearing_confidence": getattr(dev, "bearing_confidence", 0.0),
+                "bearing_method": getattr(dev, "bearing_method", ""),
+                "bearing_timestamp": getattr(dev, "bearing_timestamp", 0.0),
+                "signal_dbm": list(dev.signal_history)[-1] if dev.signal_history else -100,
+            })
+    results.sort(key=lambda x: x["bearing_timestamp"], reverse=True)
+    return jsonify(results)
 
 
 # ── Zones & Geofences ───────────────────────────────────────────────────────
@@ -342,13 +484,124 @@ def api_hunt_bearing_stop():
     hm = getattr(state, 'hunt_mode', None)
     if not hm:
         return jsonify({"error": "No active hunt"}), 400
-    return jsonify(hm.stop_bearing_scan())
+    result = hm.stop_bearing_scan()
+
+    # Sprint 3: Persist bearing to DeviceState
+    if result.get("bearing_deg") is not None:
+        import time as _time
+        target_mac = hm._target.mac if hm._target else None
+        if target_mac:
+            dev = state.device_history.get(target_mac) or state.device_history.get(target_mac.upper())
+            if dev:
+                dev.bearing_deg = result["bearing_deg"]
+                dev.bearing_confidence = result.get("confidence", 0.0)
+                dev.bearing_method = result.get("method", "")
+                dev.bearing_timestamp = _time.time()
+
+            # Sprint 9: Record observation for trilateration
+            try:
+                from trilateration import record_bearing
+                record_bearing(
+                    target_mac,
+                    result["bearing_deg"],
+                    result.get("confidence", 0.0),
+                    sensor_id="default",
+                )
+            except Exception as e:
+                logger.debug(f"Trilateration record error: {e}")
+
+    return jsonify(result)
 
 
 @require_live_mode
 @require_engine('hunt_mode', fallback=[])
 def api_hunt_heatmap(engine):
     return jsonify(engine._heatmap.get_trail())
+
+
+# ── Bearing Lock (Sprint 9 Phase C) ─────────────────────────────────────────
+
+def api_hunt_bearing_lock_start():
+    hm = getattr(state, 'hunt_mode', None)
+    if not hm:
+        return jsonify({"error": "Hunt mode not available"}), 400
+    return jsonify(hm.start_bearing_lock())
+
+
+def api_hunt_bearing_lock_stop():
+    hm = getattr(state, 'hunt_mode', None)
+    if not hm:
+        return jsonify({"error": "Hunt mode not available"}), 400
+    return jsonify(hm.stop_bearing_lock())
+
+
+def api_hunt_bearing_lock_state():
+    hm = getattr(state, 'hunt_mode', None)
+    if not hm:
+        return jsonify({"active": False})
+    return jsonify(hm.get_bearing_lock_state())
+
+
+# ── Trilateration & Sensor Positions (Sprint 9) ─────────────────────────────
+
+def api_sensor_positions():
+    """List all registered sensor positions."""
+    from trilateration import get_sensors
+    return jsonify(get_sensors())
+
+
+def api_sensor_register():
+    """Register or update a sensor adapter position."""
+    data = request.get_json()
+    if not data or 'lat' not in data or 'lon' not in data:
+        return jsonify({"error": "lat and lon required"}), 400
+    try:
+        lat = float(data['lat'])
+        lon = float(data['lon'])
+        alt = float(data.get('alt', 0))
+    except (ValueError, TypeError):
+        return jsonify({"error": "lat, lon, alt must be numeric"}), 400
+    if not (-90 <= lat <= 90) or not (-180 <= lon <= 180):
+        return jsonify({"error": "lat must be [-90,90], lon must be [-180,180]"}), 400
+    from trilateration import register_sensor
+    adapter_id = data.get('adapter_id', 'default')
+    register_sensor(adapter_id, lat, lon, alt, data.get('label', ''))
+    return jsonify({"status": "ok", "adapter_id": adapter_id})
+
+
+def api_sensor_remove():
+    """Remove a sensor position."""
+    data = request.get_json()
+    if not data or 'adapter_id' not in data:
+        return jsonify({"error": "adapter_id required"}), 400
+    from trilateration import remove_sensor
+    remove_sensor(data['adapter_id'])
+    return jsonify({"status": "ok"})
+
+
+def api_trilaterate(mac):
+    """Compute or retrieve trilaterated position for a device."""
+    if not _valid_mac(mac):
+        return jsonify({"error": "Invalid MAC"}), 400
+    from trilateration import compute_trilateration
+    result = compute_trilateration(mac)
+    if result:
+        return jsonify(result)
+    return jsonify({"error": "Insufficient bearing data for trilateration"}), 404
+
+
+def api_trilaterated_devices():
+    """List all devices with estimated positions."""
+    from trilateration import get_trilaterated_devices
+    return jsonify(get_trilaterated_devices())
+
+
+def api_bearing_observations(mac):
+    """Get bearing observations for a device."""
+    if not _valid_mac(mac):
+        return jsonify({"error": "Invalid MAC"}), 400
+    from trilateration import get_observations
+    return jsonify(get_observations(mac))
 
 
 # ── Identity ────────────────────────────────────────────────────────────────
@@ -397,6 +650,40 @@ def api_identity_tag(engine, identity_id):
     if 'remove' in data:
         engine.remove_tag(identity_id, data['remove'])
     return jsonify({})
+
+
+@require_engine('identity_engine')
+def api_identity_notes(engine, identity_id):
+    data = request.get_json()
+    if not data or 'notes' not in data:
+        return jsonify({"error": "JSON body with 'notes' required"}), 400
+    engine.set_notes(identity_id, data['notes'])
+    return jsonify({})
+
+
+@require_engine('identity_engine', fallback=[])
+def api_asset_inventory(engine):
+    """Export all device identities as asset inventory."""
+    return jsonify(engine.get_asset_inventory())
+
+
+def api_asset_export():
+    """Export asset inventory as CSV."""
+    engine = getattr(state, 'identity_engine', None)
+    if not engine:
+        return "Identity engine not available", 503
+    items = engine.get_asset_inventory()
+    import csv, io
+    output = io.StringIO()
+    if items:
+        writer = csv.DictWriter(output, fieldnames=items[0].keys())
+        writer.writeheader()
+        for item in items:
+            row = {k: (', '.join(v) if isinstance(v, list) else v) for k, v in item.items()}
+            writer.writerow(row)
+    resp = make_response(output.getvalue())
+    resp.headers['Content-Disposition'] = 'attachment; filename=aegis6_asset_inventory.csv'
+    return resp
 
 
 @require_engine('identity_engine')
@@ -527,6 +814,7 @@ def register_engine_routes(app):
     app.add_url_rule('/api/deauth/baselines', 'api_deauth_baselines', api_deauth_baselines)
     app.add_url_rule('/api/deauth/stats/<mac>', 'api_deauth_stats', api_deauth_stats)
     app.add_url_rule('/api/deauth/top_sources', 'api_deauth_top_sources', api_deauth_top_sources)
+    app.add_url_rule('/api/deauth/disconnect_stats', 'api_disconnect_stats', api_disconnect_stats)
     app.add_url_rule('/api/cross_protocol/links', 'api_cross_protocol_links', api_cross_protocol_links)
     app.add_url_rule('/api/cross_protocol/cluster/<mac>', 'api_cross_protocol_cluster', api_cross_protocol_cluster)
     app.add_url_rule('/api/attack_chains', 'api_attack_chains', api_attack_chains)
@@ -552,11 +840,26 @@ def register_engine_routes(app):
     app.add_url_rule('/api/hunt/bearing/sample', 'api_hunt_bearing_sample', api_hunt_bearing_sample, methods=['POST'])
     app.add_url_rule('/api/hunt/bearing/stop', 'api_hunt_bearing_stop', api_hunt_bearing_stop, methods=['POST'])
     app.add_url_rule('/api/hunt/heatmap', 'api_hunt_heatmap', api_hunt_heatmap)
+    app.add_url_rule('/api/hunt/bearing/lock/start', 'api_hunt_bearing_lock_start', api_hunt_bearing_lock_start, methods=['POST'])
+    app.add_url_rule('/api/hunt/bearing/lock/stop', 'api_hunt_bearing_lock_stop', api_hunt_bearing_lock_stop, methods=['POST'])
+    app.add_url_rule('/api/hunt/bearing/lock/state', 'api_hunt_bearing_lock_state', api_hunt_bearing_lock_state)
+
+    # Trilateration & Sensor Positions (Sprint 9)
+    app.add_url_rule('/api/sensors', 'api_sensor_positions', api_sensor_positions)
+    app.add_url_rule('/api/sensors/register', 'api_sensor_register', api_sensor_register, methods=['POST'])
+    app.add_url_rule('/api/sensors/remove', 'api_sensor_remove', api_sensor_remove, methods=['POST'])
+    app.add_url_rule('/api/trilaterate/<mac>', 'api_trilaterate', api_trilaterate)
+    app.add_url_rule('/api/trilaterate/devices', 'api_trilaterated_devices', api_trilaterated_devices)
+    app.add_url_rule('/api/trilaterate/observations/<mac>', 'api_bearing_observations', api_bearing_observations)
+
     app.add_url_rule('/api/identities', 'api_identities', api_identities)
     app.add_url_rule('/api/identities/<identity_id>', 'api_identity_detail', api_identity_detail)
     app.add_url_rule('/api/identities/<identity_id>/authorize', 'api_identity_authorize', api_identity_authorize, methods=['PUT'])
     app.add_url_rule('/api/identities/<identity_id>/tag', 'api_identity_tag', api_identity_tag, methods=['PUT'])
+    app.add_url_rule('/api/identities/<identity_id>/notes', 'api_identity_notes', api_identity_notes, methods=['PUT'])
     app.add_url_rule('/api/identities/<identity_id>/merge', 'api_identity_merge', api_identity_merge, methods=['POST'])
+    app.add_url_rule('/api/assets/inventory', 'api_asset_inventory', api_asset_inventory)
+    app.add_url_rule('/api/assets/export', 'api_asset_export', api_asset_export)
     app.add_url_rule('/api/alerts/live', 'api_live_alerts', api_live_alerts)
     app.add_url_rule('/api/alerts/live/<alert_id>', 'api_live_alert_detail', api_live_alert_detail)
     app.add_url_rule('/api/alerts/live/<alert_id>/resolve', 'api_resolve_alert', api_resolve_alert, methods=['POST'])
@@ -564,3 +867,17 @@ def register_engine_routes(app):
     app.add_url_rule('/api/alerts/lifecycle/stats', 'api_lifecycle_stats', api_lifecycle_stats)
     app.add_url_rule('/api/engines/status', 'api_engines_status', api_engines_status)
     app.add_url_rule('/api/mesh_clusters', 'api_mesh_clusters', api_mesh_clusters)
+
+    # Channel state analysis (Sprint 2)
+    app.add_url_rule('/api/channels/state', 'api_channel_state', api_channel_state)
+    app.add_url_rule('/api/channels/timeline/<mac>', 'api_channel_timeline', api_channel_timeline)
+    app.add_url_rule('/api/channels/expected', 'api_channel_expected', api_channel_expected, methods=['GET', 'POST'])
+
+    # Direction finding (Sprint 3)
+    app.add_url_rule('/api/antenna/profiles', 'api_antenna_profiles', api_antenna_profiles)
+    app.add_url_rule('/api/bearing/<mac>', 'api_device_bearing', api_device_bearing)
+    app.add_url_rule('/api/bearing/devices', 'api_bearing_devices', api_bearing_devices)
+
+    # Signal track analysis (Sprint 4)
+    app.add_url_rule('/api/signal_tracks/<mac>', 'api_signal_tracks', api_signal_tracks)
+    app.add_url_rule('/api/signal_tracks/multi', 'api_multi_track_devices', api_multi_track_devices)

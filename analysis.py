@@ -159,6 +159,10 @@ def serialize_device(bssid: str, dev, now: float, authorized_set: set) -> Dict[s
 
     signal_dbm = list(dev.signal_history)[-1] if dev.signal_history else -100
 
+    # OUI classification
+    from oui import classify_device
+    cls_info = classify_device(bssid, dev.vendor, dev)
+
     return {
         "bssid": bssid,
         "ssid": ssid,
@@ -179,7 +183,28 @@ def serialize_device(bssid: str, dev, now: float, authorized_set: set) -> Dict[s
         "authorized": bssid in authorized_set,
         "beacon_seen": getattr(dev, "beacon_seen", False),
         "age_sec": round(now - dev.last_seen, 1),
+        "device_class": cls_info["device_class"],
+        "device_class_label": cls_info["device_class_label"],
+        "vendor_risk": cls_info["vendor_risk"],
+        "oui_tag": cls_info["oui_tag"].get("tag") if cls_info["oui_tag"] else None,
+        # Direction finding (Sprint 3)
+        "bearing_deg": getattr(dev, "bearing_deg", None),
+        "bearing_confidence": getattr(dev, "bearing_confidence", 0.0),
+        "bearing_method": getattr(dev, "bearing_method", ""),
+        "bearing_timestamp": getattr(dev, "bearing_timestamp", 0.0),
+        "estimated_pos": getattr(dev, "estimated_pos", None),
+        # Signal track analysis (Sprint 4) — only if enough history
+        "signal_tracks": _get_signal_tracks(dev) if len(dev.signal_history) >= 15 else None,
     }
+
+
+def _get_signal_tracks(dev) -> dict:
+    """Lazy signal track analysis for device serialization."""
+    try:
+        from signal_analysis.signal_tracks import analyze_signal_tracks
+        return analyze_signal_tracks(list(dev.signal_history))
+    except Exception:
+        return None
 
 
 def normalize_oui_prefix(mac: str) -> str:

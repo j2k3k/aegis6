@@ -145,6 +145,10 @@ class RSNFingerprint:
                 fp.akm_count = struct.unpack_from('<H', data, offset)[0]
                 offset += 2
 
+                if fp.akm_count > 32:
+                    logger.warning(f"RSN akm_count {fp.akm_count} exceeds max 32, clamping")
+                    fp.akm_count = 32
+
                 # AKM Suites (4 bytes each)
                 for _ in range(fp.akm_count):
                     if offset + 4 > len(data):
@@ -163,6 +167,11 @@ class RSNFingerprint:
             if offset + 2 <= len(data):
                 fp.pmkid_count = struct.unpack_from('<H', data, offset)[0]
                 offset += 2
+
+                if fp.pmkid_count > 32:
+                    logger.warning(f"RSN pmkid_count {fp.pmkid_count} exceeds max 32, clamping")
+                    fp.pmkid_count = 32
+
                 for _ in range(fp.pmkid_count):
                     if offset + 16 > len(data):
                         break
@@ -522,23 +531,40 @@ class DeauthBaseline:
     deauths — targeted deauths are far more suspicious.
     """
 
+    # 802.11 reason codes commonly seen in attacks
+    ATTACK_REASON_CODES = {
+        1: "Unspecified",
+        2: "Auth no longer valid",
+        4: "Disassoc due to inactivity",
+        6: "Class 2 frame from non-auth STA",
+        7: "Class 3 frame from non-assoc STA",
+        8: "Disassoc STA has left BSS",
+    }
+    # Reason codes 6 and 7 are most commonly injected by deauth tools
+    SUSPICIOUS_REASON_CODES = {6, 7}
+
     def __init__(self):
         self._lock = threading.Lock()
-        # BSSID → deque of (timestamp, count, is_broadcast)
+        # BSSID -> deque of (timestamp, count, is_broadcast)
         self._samples: Dict[str, deque] = defaultdict(
             lambda: deque(maxlen=500))
-        # BSSID → {mean, std, sample_count, last_computed}
+        # BSSID -> {mean, std, sample_count, last_computed}
         self._baselines: Dict[str, dict] = {}
-        # Source MAC → target MAC → deque of timestamps (targeted tracking)
+        # Source MAC -> target MAC -> deque of timestamps (targeted tracking)
         self._targeted: Dict[str, Dict[str, deque]] = defaultdict(
             lambda: defaultdict(lambda: deque(maxlen=200)))
+        # Source MAC -> reason_code -> deque of timestamps
+        self._reason_codes: Dict[str, Dict[int, deque]] = defaultdict(
+            lambda: defaultdict(lambda: deque(maxlen=200)))
+        # Global reason code counters for dashboard
+        self._reason_totals: Dict[int, int] = defaultdict(int)
         self._last_compute: float = 0
         self._compute_interval: float = CONFIG.get(
             "deauth_baseline_interval", 60)
 
     def record_deauth(self, source: str, target: str, is_broadcast: bool,
-                      timestamp: float = None):
-        """Record a deauth/disassoc frame."""
+                      timestamp: float = None, reason_code: int = 0):
+        """Record a deauth/disassoc frame with optional reason code."""
         ts = timestamp or time.time()
         source = source.upper()
         target = target.upper()
@@ -547,6 +573,22 @@ class DeauthBaseline:
             self._samples[source].append((ts, 1, is_broadcast))
             if not is_broadcast:
                 self._targeted[source][target].append(ts)
+            if reason_code:
+                self._reason_codes[source][reason_code].append(ts)
+                self._reason_totals[reason_code] += 1
+
+    def _prune_reason_codes(self, max_age: float = 600):
+        """Remove stale entries from _reason_codes to bound memory."""
+        now = time.time()
+        for src in list(self._reason_codes.keys()):
+            for code in list(self._reason_codes[src].keys()):
+                dq = self._reason_codes[src][code]
+                while dq and now - dq[0] > max_age:
+                    dq.popleft()
+                if not dq:
+                    del self._reason_codes[src][code]
+            if not self._reason_codes[src]:
+                del self._reason_codes[src]
 
     def compute_baselines(self):
         """Recompute baselines from accumulated samples."""
@@ -556,6 +598,7 @@ class DeauthBaseline:
                 return
             self._last_compute = now
             sources = list(self._samples.keys())
+            self._prune_reason_codes()
 
         for source in sources:
             with self._lock:
@@ -668,8 +711,77 @@ class DeauthBaseline:
 
         return result
 
+    def check_reason_code_anomaly(self, source: str) -> Optional[dict]:
+        """
+        Check if a source is using suspicious reason codes (6/7).
+        These are class 2/3 frame codes commonly injected by attack tools.
+        Returns anomaly dict if detected, else None.
+        """
+        source = source.upper()
+        now = time.time()
+        window = 60
+
+        with self._lock:
+            codes = self._reason_codes.get(source, {})
+            if not codes:
+                return None
+            # Count suspicious codes in last minute
+            suspicious_count = 0
+            total_count = 0
+            code_dist = {}
+            for code, timestamps in codes.items():
+                recent = sum(1 for t in timestamps if now - t < window)
+                if recent:
+                    code_dist[code] = recent
+                    total_count += recent
+                    if code in self.SUSPICIOUS_REASON_CODES:
+                        suspicious_count += recent
+
+        if suspicious_count < 3:
+            return None
+
+        # If >60% of reason codes are suspicious, flag it
+        ratio = suspicious_count / max(total_count, 1)
+        if ratio < 0.6:
+            return None
+
+        return {
+            "source": source,
+            "suspicious_count": suspicious_count,
+            "total_count": total_count,
+            "ratio": round(ratio, 2),
+            "code_distribution": code_dist,
+            "timestamp": now,
+        }
+
+    def get_reason_code_stats(self) -> dict:
+        """Return reason code distribution for dashboard."""
+        now = time.time()
+        window = 300  # 5 minutes
+
+        with self._lock:
+            per_source = {}
+            for source, codes in self._reason_codes.items():
+                src_dist = {}
+                for code, timestamps in codes.items():
+                    recent = sum(1 for t in timestamps if now - t < window)
+                    if recent:
+                        src_dist[code] = recent
+                if src_dist:
+                    per_source[source] = src_dist
+
+            # Global totals (all-time)
+            global_dist = dict(self._reason_totals)
+
+        return {
+            "per_source": per_source,
+            "global_distribution": global_dist,
+            "suspicious_codes": list(self.SUSPICIOUS_REASON_CODES),
+            "code_names": self.ATTACK_REASON_CODES,
+        }
+
     def get_statistics(self) -> dict:
-        """Return deauth baseline stats."""
+        """Return deauth baseline stats with reason codes."""
         with self._lock:
             baselines = {
                 source: {
@@ -679,7 +791,9 @@ class DeauthBaseline:
                 }
                 for source, b in self._baselines.items()
             }
+        reason_stats = self.get_reason_code_stats()
         return {
             "tracked_sources": len(baselines),
             "baselines": baselines,
+            "reason_codes": reason_stats,
         }

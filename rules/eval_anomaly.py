@@ -91,6 +91,63 @@ def _eval_rapid_channel_hop(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bo
     return False, ""
 
 
+def _eval_unexpected_channel(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """
+    Alert when a known SSID appears on a channel not in its expected set.
+    Requires channel_analyzer with learned expected channels (from baseline).
+    """
+    analyzer = getattr(state, 'channel_analyzer', None)
+    if not analyzer:
+        return False, ""
+    ssid = getattr(dev, 'last_ssid', '') or ''
+    if not ssid:
+        return False, ""
+    # Get current channel
+    ch_hist = getattr(dev, 'channel_history', [])
+    if ch_hist:
+        current_ch = ch_hist[-1][1]
+    elif dev.channels_seen:
+        current_ch = list(dev.channels_seen)[-1]
+    else:
+        return False, ""
+
+    anomaly = analyzer.check_unexpected_channel(ssid, current_ch)
+    if anomaly:
+        expected = anomaly["expected_channels"]
+        return True, (
+            f"SSID '{ssid}' seen on channel {current_ch}, "
+            f"expected on {expected}"
+        )
+    return False, ""
+
+
+def _eval_multi_signal_track(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """Detect multiple distinct signal sources for a single BSSID.
+
+    Uses 1D DBSCAN clustering on RSSI history. 2+ clusters with >10dBm
+    separation strongly indicates an evil twin or spoofed BSSID —
+    two transmitters at different distances produce bimodal RSSI.
+    """
+    if not dev or len(dev.signal_history) < 15:
+        return False, ""
+
+    try:
+        from signal_analysis.signal_tracks import analyze_signal_tracks
+        result = analyze_signal_tracks(list(dev.signal_history))
+        if result["is_multi_track"]:
+            clusters = result["clusters"]
+            sep = result["max_separation"]
+            c_desc = ", ".join(f"{c['center']}dBm ({c['size']} samples)" for c in clusters[:3])
+            return True, (
+                f"{result['track_count']} signal tracks detected "
+                f"({sep:.0f}dBm separation): {c_desc}"
+            )
+    except Exception as e:
+        logger.debug(f"Multi-track analysis error for {bssid}: {e}")
+
+    return False, ""
+
+
 def _eval_open_network(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
     """Policy: flag open (unencrypted) networks.
 

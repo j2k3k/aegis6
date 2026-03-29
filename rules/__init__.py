@@ -29,6 +29,7 @@ from .eval_anomaly import (
     _eval_burst_exfil,
     _eval_unauthorized_device,
     _eval_rapid_channel_hop,
+    _eval_unexpected_channel,
     _eval_open_network,
     _eval_wep_network,
     _eval_unassociated_data,
@@ -36,6 +37,7 @@ from .eval_anomaly import (
     _eval_covert_channel,
     _eval_trigger_anomaly,
     _eval_mac_derand_cluster,
+    _eval_multi_signal_track,
 )
 
 from .eval_mesh import (
@@ -69,6 +71,21 @@ from .eval_ble import (
     _eval_behavioral,
 )
 
+from .eval_network import (
+    _eval_unexpected_bssid,
+    _eval_crypto_change,
+    _eval_network_channel_violation,
+)
+
+from .eval_disconnect import (
+    _eval_disconnect_anomaly,
+    _eval_unusual_reason_code,
+)
+
+from .eval_asset import (
+    _eval_new_oui_prefix,
+)
+
 __all__ = [
     # Rogue AP and evil twin detection
     "_eval_evil_twin",
@@ -94,6 +111,7 @@ __all__ = [
     "_eval_burst_exfil",
     "_eval_unauthorized_device",
     "_eval_rapid_channel_hop",
+    "_eval_unexpected_channel",
     "_eval_open_network",
     "_eval_wep_network",
     "_eval_unassociated_data",
@@ -101,6 +119,7 @@ __all__ = [
     "_eval_covert_channel",
     "_eval_trigger_anomaly",
     "_eval_mac_derand_cluster",
+    "_eval_multi_signal_track",
 
     # Mesh detection
     "_eval_rogue_mesh",
@@ -129,4 +148,16 @@ __all__ = [
     "_eval_ble_mac_randomization",
     "_eval_findmy_tracker",
     "_eval_behavioral",
+
+    # Monitored network rules (Sprint 5)
+    "_eval_unexpected_bssid",
+    "_eval_crypto_change",
+    "_eval_network_channel_violation",
+
+    # Disconnect anomaly rules (Sprint 6)
+    "_eval_disconnect_anomaly",
+    "_eval_unusual_reason_code",
+
+    # Asset classification rules (Sprint 8)
+    "_eval_new_oui_prefix",
 ]

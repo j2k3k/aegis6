@@ -132,6 +132,14 @@ class DeviceState:
     bss_color: int = 0
     he_fingerprint: dict = field(default_factory=dict)  # Full HE cap extraction (Phase 1A)
 
+    # ── Direction finding (Sprint 3) ─────────────────────────────
+    bearing_deg: Optional[float] = None        # 0-360 estimated bearing from sensor
+    bearing_confidence: float = 0.0            # 0.0-1.0
+    bearing_method: str = ""                   # "omni", "directional", "multi-sample"
+    bearing_timestamp: float = 0.0             # when bearing was last updated
+    estimated_pos: Optional[tuple] = None      # (lat, lon) estimated position
+    position_accuracy_m: float = 0.0           # estimated position error in meters
+
     # NOTE: AirSnitch SN/RSSI/BSSID/broadcast/mesh tracking is done in
     # centralized state dicts (state.mac_seq_tracker, state.mac_bssid_map,
     # state.broadcast_reflection_tracker, state.mesh_beacons), NOT here.

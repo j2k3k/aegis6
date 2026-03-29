@@ -10,7 +10,7 @@ import { useDeviceStore } from '../../stores/deviceStore'
 import { useEventStore } from '../../stores/eventStore'
 import { useSystemStore } from '../../stores/systemStore'
 import { ContextMenu } from '../ContextMenu'
-import { ROW_HEIGHT, formatAge, riskColor, SignalBars, RiskTrend } from './DeviceTableUtils'
+import { ROW_HEIGHT, formatAge, riskColor, SignalBars, RiskTrend, DeviceClassIcon } from './DeviceTableUtils'
 import { getContextMenuItems } from './DeviceTableContextMenu'
 import { useDeviceRowClick, muteOui, copyMac } from '../../hooks/useDeviceActions'
 
@@ -114,19 +114,29 @@ export function DeviceTable() {
       cell: ({ row }) => {
         const d = row.original
         const vendor = d.vendor && d.vendor !== 'Unknown' ? d.vendor : null
-        const isAP = d.beacon_seen
-        const isBLE = d.type === 'ble'
+        const dc = d.device_class || (d.beacon_seen ? 'ap' : d.type === 'ble' ? 'mobile' : 'unknown')
         const hasXProto = xProtoMacs.has(d.bssid?.toUpperCase())
+        const dcColor = dc === 'attack-tool' ? 'var(--aegis-danger)' : dc === 'iot' ? 'var(--aegis-warning)' :
+                        dc === 'ap' ? 'var(--aegis-cyan)' : dc === 'mobile' ? 'var(--aegis-success)' :
+                        dc === 'infrastructure' ? 'var(--aegis-accent)' : dc === 'client' ? 'var(--aegis-cyan)' : 'var(--aegis-muted)'
         return (
           <div className="flex items-start gap-1">
-            <span className="text-[9px] mt-0.5 shrink-0" title={isAP ? 'Confirmed AP (beacon seen)' : isBLE ? 'BLE Device' : 'Client / Unknown'}
-                  style={{ color: isAP ? 'var(--aegis-cyan)' : isBLE ? 'var(--aegis-purple)' : 'var(--aegis-muted)' }}>
-              {isAP ? '📡' : isBLE ? '🔵' : '💻'}
+            <span className="mt-0.5 shrink-0" title={d.device_class_label || dc}>
+              <DeviceClassIcon cls={dc} color={dcColor} />
             </span>
             <div className="flex flex-col leading-tight min-w-0">
               <div className="flex items-center gap-1">
                 {vendor && (
                   <span className="text-[10px] truncate" style={{ color: 'var(--aegis-text)' }}>{vendor}</span>
+                )}
+                {d.oui_tag && (
+                  <span className="px-0.5 rounded text-[7px] font-bold shrink-0"
+                        title={`OUI tagged: ${d.oui_tag}`}
+                        style={{
+                          background: d.oui_tag === 'banned' ? 'var(--aegis-danger)' :
+                                     d.oui_tag === 'suspicious' ? 'var(--aegis-warning)' : 'var(--aegis-success)',
+                          color: '#fff', lineHeight: '12px',
+                        }}>{d.oui_tag === 'banned' ? 'B' : d.oui_tag === 'suspicious' ? 'S' : 'T'}</span>
                 )}
                 {hasXProto && (
                   <span className="px-0.5 rounded text-[7px] font-bold shrink-0"
