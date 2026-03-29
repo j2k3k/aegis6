@@ -262,7 +262,16 @@ def start_web_server():
         from waitress import create_server
         logger.info(f"Dashboard (Waitress+SSE): http://{display_host}:{port}")
         _web_server = create_server(app, host=host, port=port, threads=16)
-        _web_server.run()
+        try:
+            _web_server.run()
+        except OSError as e:
+            # Waitress on Windows raises WinError 10038 during shutdown when
+            # close() tears down the trigger socket while run() is still
+            # polling.  Suppress this — the server is already stopping.
+            if getattr(e, 'winerror', None) == 10038 or 'not a socket' in str(e).lower():
+                logger.debug(f"Waitress stopped (benign socket teardown)")
+            else:
+                raise
     except ImportError:
         logger.info(f"Dashboard (Flask+SSE): http://{display_host}:{port}")
         app.run(host=host, port=port, debug=False, use_reloader=False, threaded=True)
@@ -274,6 +283,15 @@ def stop_web_server():
     if _web_server is not None:
         try:
             _web_server.close()
+        except OSError as e:
+            # Waitress on Windows raises WinError 10038 ("not a socket") during
+            # shutdown when the trigger socket is torn down before the last
+            # pull_trigger() call.  This is harmless — the server is already
+            # stopping — so we suppress it instead of logging a scary traceback.
+            if getattr(e, 'winerror', None) == 10038 or 'not a socket' in str(e).lower():
+                logger.debug(f"Ignored benign waitress shutdown error: {e}")
+            else:
+                logger.error(f"Failed to close web server: {e}")
         except Exception as e:
             logger.error(f"Failed to close web server: {e}")
 
