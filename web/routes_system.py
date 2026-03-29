@@ -706,8 +706,8 @@ def _compute_security_posture(devices):
     hidden_ssid_aps = []
     channel_usage = {}    # channel → count
     band_counts = {"2.4GHz": 0, "5GHz": 0, "6GHz": 0}
-    authorized_count = len(state.authorized_devices)
     total_aps = 0
+    seen_authorized_count = 0
     vendor_counts = {}
     distance_data = []    # (bssid, ssid, dist_ft, rssi_avg)
     threat_devices = []
@@ -724,6 +724,8 @@ def _compute_security_posture(devices):
             continue
 
         total_aps += 1
+        if bssid.upper() in state.authorized_devices:
+            seen_authorized_count += 1
 
         sec = getattr(dev, 'security', 'OPEN') or 'OPEN'
         sec_counts[sec] = sec_counts.get(sec, 0) + 1
@@ -791,7 +793,7 @@ def _compute_security_posture(devices):
         score -= int(open_pct * 40)   # -40 for all-open
         score -= int(wep_pct * 30)    # -30 for all-WEP
         score -= int((1 - mfp_pct) * 15)  # -15 for no MFP
-        if authorized_count < 3:
+        if seen_authorized_count < 3:
             score -= 15  # not set up yet
 
     # Environment warnings
@@ -804,7 +806,7 @@ def _compute_security_posture(devices):
         warnings.append("No WiFi 6 (802.11ax) capable APs detected")
     if mfp_count == 0 and total_aps > 0:
         warnings.append("No APs support Management Frame Protection (802.11w)")
-    if authorized_count == 0:
+    if seen_authorized_count == 0 and len(state.authorized_devices) == 0:
         warnings.append("No authorized infrastructure — setup wizard not completed")
     if threat_devices:
         warnings.append(f"{len(threat_devices)} device{'s' if len(threat_devices) != 1 else ''} matched attack tool OUI signatures")
@@ -822,8 +824,8 @@ def _compute_security_posture(devices):
         "score": max(0, min(100, score)),
         "total_aps": total_aps,
         "unclassified_devices": unclassified_count,
-        "authorized_count": authorized_count,
-        "unauthorized_count": total_aps - authorized_count,
+        "authorized_count": seen_authorized_count,
+        "unauthorized_count": max(0, total_aps - seen_authorized_count),
         "security_breakdown": sec_counts,
         "mfp_count": mfp_count,
         "wifi6_count": he_count,

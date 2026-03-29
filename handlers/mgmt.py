@@ -282,6 +282,9 @@ def handle_eapol(pkt):
                 details=f"EAPOL msg{msg_num or '?'} on {bssid}")
             results = state.attack_chain_engine.push_event(evt)
             for r in results:
+                from analysis import is_authorized_or_mesh_sibling
+                if is_authorized_or_mesh_sibling(r["match_key"]):
+                    continue
                 state.emit_alert(
                     f"CHAIN_{r['chain_id']}", r["match_key"],
                     r["severity"], r["chain_name"])

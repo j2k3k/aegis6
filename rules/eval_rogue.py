@@ -230,8 +230,14 @@ def _eval_clock_skew_mismatch(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[
     with state.lock:
         known = set(state.ssid_bssid_map.get(ssid, set()))
 
+    from analysis import is_authorized_or_mesh_sibling
+
     for known_bssid, _ in known:
         if known_bssid == bssid:
+            continue
+        # Two authorized APs sharing an SSID with different clock skews
+        # is normal mesh behavior — not an evil twin
+        if is_authorized_or_mesh_sibling(bssid) and is_authorized_or_mesh_sibling(known_bssid):
             continue
         similarity = compare_clock_skew(bssid, known_bssid)
         if similarity == 0.0:

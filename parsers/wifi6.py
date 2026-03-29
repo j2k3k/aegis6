@@ -120,6 +120,10 @@ def track_bss_color(bssid: str, color: int):
 
     # Emit alerts OUTSIDE the lock to avoid deadlock (emit_alert acquires state.lock)
     if collision_bssids:
+        # Skip if all colliding BSSIDs are authorized infrastructure or siblings
+        from analysis import is_authorized_or_mesh_sibling
+        if all(is_authorized_or_mesh_sibling(b) for b in collision_bssids):
+            return
         for b in collision_bssids:
             state.emit_alert(
                 "BSS_COLOR_COLLISION", b, "MEDIUM",

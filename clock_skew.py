@@ -54,6 +54,9 @@ def _analyze_all():
 
         delta = abs(current_ppm - prev_ppm)
         if delta > swap_threshold:
+            from analysis import is_authorized_or_mesh_sibling
+            if is_authorized_or_mesh_sibling(bssid):
+                continue
             state.emit_alert(
                 "DEVICE_SWAP", bssid, "HIGH",
                 f"Clock skew shifted {prev_ppm:.1f} -> {current_ppm:.1f}ppm "
