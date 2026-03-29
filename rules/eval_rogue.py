@@ -260,7 +260,8 @@ def _eval_beacon_hash_change(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[b
     Beacons naturally vary (counters, IEs, channel switch). Only alert after
     multiple distinct hashes in a short window — single changes are normal.
     """
-    if bssid in state.authorized_devices:
+    from analysis import is_authorized_or_mesh_sibling
+    if is_authorized_or_mesh_sibling(bssid):
         return False, ""
     current_hash = ctx.get("beacon_hash", "")
     if not current_hash:

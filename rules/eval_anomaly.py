@@ -185,6 +185,9 @@ def _eval_unassociated_data(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bo
     Flag devices that send data frames but never associate to any known AP.
     Relay nodes in a rogue mesh may operate this way.
     """
+    from analysis import is_authorized_or_mesh_sibling
+    if is_authorized_or_mesh_sibling(bssid):
+        return False, ""
     with state.lock:
         if bssid not in state.unassociated_data_devices:
             return False, ""
@@ -216,6 +219,10 @@ def _eval_distributed_burst(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bo
     - Severity dynamically set based on device count + byte volume
     """
     if not state.burst_detector:
+        return False, ""
+
+    from analysis import is_authorized_or_mesh_sibling
+    if is_authorized_or_mesh_sibling(bssid):
         return False, ""
 
     result = state.burst_detector.check_device(bssid)

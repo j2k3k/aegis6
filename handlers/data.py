@@ -205,12 +205,15 @@ def _run_airsnitch_data_detectors(bssid: str, src: str, dst: str, addr3: str, ke
             from_ds=from_ds, to_ds=to_ds, is_protected=is_protected,
         )
         if gtk_result and not airsnitch_throttled("GTK_ABUSE", src or bssid, timestamp):
-            alert = AlertRecord(
-                timestamp=timestamp, bssid=src or bssid,
-                anomaly_type="GTK_ABUSE", severity="HIGH",
-                details=gtk_result,
-            )
-            enqueue_alert_nowait(alert, "GTK_ABUSE")
+            from analysis import is_authorized_or_mesh_sibling
+            _gtk_bssid = src or bssid
+            if not is_authorized_or_mesh_sibling(_gtk_bssid):
+                alert = AlertRecord(
+                    timestamp=timestamp, bssid=_gtk_bssid,
+                    anomaly_type="GTK_ABUSE", severity="HIGH",
+                    details=gtk_result,
+                )
+                enqueue_alert_nowait(alert, "GTK_ABUSE")
 
     # Broadcast Reflection Detection
     if to_ds and not from_ds:

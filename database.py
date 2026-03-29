@@ -584,43 +584,36 @@ def _handle_note_purge(con, data):
 
 
 def _handle_identity_save(con, data):
-    """Save or update a device identity record."""
-    con.execute(
-        """INSERT INTO device_identities
-           (identity_id, primary_mac, known_macs, confidence,
-            fingerprint_hash, clock_skew_ppm, probe_cadence_ms,
-            ie_order_hash, vendor, device_type, "authorization",
-            first_seen, last_seen, observation_count,
-            alert_history, risk_score, tags, notes)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT (identity_id) DO UPDATE SET
-               primary_mac = EXCLUDED.primary_mac,
-               known_macs = EXCLUDED.known_macs,
-               confidence = EXCLUDED.confidence,
-               fingerprint_hash = EXCLUDED.fingerprint_hash,
-               clock_skew_ppm = EXCLUDED.clock_skew_ppm,
-               probe_cadence_ms = EXCLUDED.probe_cadence_ms,
-               ie_order_hash = EXCLUDED.ie_order_hash,
-               vendor = EXCLUDED.vendor,
-               device_type = EXCLUDED.device_type,
-               "authorization" = EXCLUDED."authorization",
-               last_seen = EXCLUDED.last_seen,
-               observation_count = EXCLUDED.observation_count,
-               alert_history = EXCLUDED.alert_history,
-               risk_score = EXCLUDED.risk_score,
-               tags = EXCLUDED.tags,
-               notes = EXCLUDED.notes""",
-        [data["identity_id"], data["primary_mac"],
-         data["known_macs"], data["confidence"],
-         data["fingerprint_hash"], data["clock_skew_ppm"],
-         data["probe_cadence_ms"], data["ie_order_hash"],
-         data["vendor"], data["device_type"],
-         data["authorization"],
-         datetime.fromtimestamp(data["first_seen"]) if data["first_seen"] else None,
-         datetime.fromtimestamp(data["last_seen"]) if data["last_seen"] else None,
-         data["observation_count"], data["alert_history"],
-         data["risk_score"], data["tags"], data["notes"]]
-    )
+    """Save or update a device identity record.
+
+    Uses DELETE+INSERT instead of ON CONFLICT upsert to work around
+    DuckDB index corruption bug that causes FATAL crashes on duplicate keys.
+    """
+    params = [data["identity_id"], data["primary_mac"],
+              data["known_macs"], data["confidence"],
+              data["fingerprint_hash"], data["clock_skew_ppm"],
+              data["probe_cadence_ms"], data["ie_order_hash"],
+              data["vendor"], data["device_type"],
+              data["authorization"],
+              datetime.fromtimestamp(data["first_seen"]) if data["first_seen"] else None,
+              datetime.fromtimestamp(data["last_seen"]) if data["last_seen"] else None,
+              data["observation_count"], data["alert_history"],
+              data["risk_score"], data["tags"], data["notes"]]
+    try:
+        con.execute(
+            "DELETE FROM device_identities WHERE identity_id = ?",
+            [data["identity_id"]])
+        con.execute(
+            """INSERT INTO device_identities
+               (identity_id, primary_mac, known_macs, confidence,
+                fingerprint_hash, clock_skew_ppm, probe_cadence_ms,
+                ie_order_hash, vendor, device_type, "authorization",
+                first_seen, last_seen, observation_count,
+                alert_history, risk_score, tags, notes)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            params)
+    except Exception as e:
+        logger.warning(f"identity_save failed for {data['identity_id']}: {e}")
 
 
 def _handle_identity_delete(con, data):
