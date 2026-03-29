@@ -329,10 +329,13 @@ class CorrelationEngine:
         # FIX #5: Copy the devices list to prevent mutation issues
         devices = list(devices)
 
-        # Mesh-aware exemption: if ALL devices in the chain are authorized
-        # or siblings of authorized devices, this is normal mesh forwarding
+        # Mesh-aware exemption: suppress chains dominated by authorized
+        # infrastructure. Chains like AP→neighbor→AP are normal RF proximity.
+        # Only alert if <50% of devices are authorized/siblings (i.e., the
+        # chain is primarily unknown/hostile devices).
         from analysis import is_authorized_or_mesh_sibling
-        if all(is_authorized_or_mesh_sibling(d) for d in devices):
+        auth_count = sum(1 for d in devices if is_authorized_or_mesh_sibling(d))
+        if auth_count >= len(devices) / 2:
             return
 
         key = tuple(sorted(devices))

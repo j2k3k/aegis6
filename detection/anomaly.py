@@ -326,11 +326,15 @@ def check_cross_detection(mac: str, timestamp: float) -> Optional[str]:
     cutoff = timestamp - corr_window
 
     mac_upper = mac.upper()
+
+    # Skip authorized devices and their mesh siblings (LA-bit variants, etc.)
+    from analysis import is_authorized_or_mesh_sibling
+    if is_authorized_or_mesh_sibling(mac_upper):
+        return None
+
     with state.lock:
         hits = state.detection_hits.get(mac_upper)
         if not hits:
-            return None
-        if mac_upper in state.authorized_devices:
             return None
 
         recent_types = [dt for dt, ts in hits.items() if ts >= cutoff]
