@@ -99,6 +99,11 @@ def check_gtk_abuse(bssid: str, addr1: str, addr2: str, addr3: str,
 
     Indicators: FromDS=1, ToDS=0, addr1=broadcast, CCMP key_id=1|2,
     with RSSI mismatch from AP baseline or SN discontinuity.
+
+    Mesh-aware: authorized APs legitimately forward broadcast frames from
+    clients on other APs in the mesh. The addr3 (SA) in these forwarded
+    frames will be the original client's MAC, not the AP's own MAC. This
+    is normal 802.11s mesh behavior, not GTK reinjection.
     """
     if not (from_ds and not to_ds and is_protected):
         return None
@@ -109,6 +114,12 @@ def check_gtk_abuse(bssid: str, addr1: str, addr2: str, addr3: str,
 
     ap_bssid = addr2  # claimed BSSID
     now = time.time()
+
+    # Authorized APs: still track rate/SN baselines (useful for monitoring)
+    # but don't flag addr3 anomalies — mesh forwarding is expected.
+    with state.lock:
+        is_authorized = ap_bssid in state.authorized_devices
+
     reasons = []
 
     with state.lock:
@@ -124,7 +135,6 @@ def check_gtk_abuse(bssid: str, addr1: str, addr2: str, addr3: str,
             reasons.append(f"broadcast burst: {recent_count} frames in 5s (baseline ~{avg_rate_per_5s:.1f}/5s)")
 
         # RSSI mismatch from AP baseline
-        # Only add to baseline if RSSI is within range — prevents attacker poisoning
         rssi_history = list(state.ap_rssi_baseline[ap_bssid])
         if len(rssi_history) >= 10:
             avg_rssi = float(np.mean(rssi_history))
@@ -133,7 +143,6 @@ def check_gtk_abuse(bssid: str, addr1: str, addr2: str, addr3: str,
             else:
                 state.ap_rssi_baseline[ap_bssid].append(rssi)
         else:
-            # Bootstrap phase: accept all values until we have enough samples
             state.ap_rssi_baseline[ap_bssid].append(rssi)
 
         # Sequence number discontinuity in AP broadcast stream
@@ -145,11 +154,12 @@ def check_gtk_abuse(bssid: str, addr1: str, addr2: str, addr3: str,
                 reasons.append(f"SN discontinuity: seq={seq}, last={last_sn}, gap={gap}")
         sn_history.append((now, seq))
 
-        # Address 3 anomaly: unfamiliar SA in broadcast frame
-        if addr3 and addr3.lower() != ap_bssid.lower():
+        # Address 3 anomaly: unfamiliar SA in broadcast frame.
+        # Skip for authorized APs — mesh forwarding produces addr3 values
+        # from clients on other mesh nodes, which is expected behavior.
+        if not is_authorized and addr3 and addr3.lower() != ap_bssid.lower():
             dev = state.device_history.get(ap_bssid)
             if dev:
-                # addr3 should typically be AP's own MAC or known upstream
                 known_sas = {ap_bssid.lower()}
                 for gw in state.known_gateways:
                     known_sas.add(gw.lower())
@@ -179,9 +189,13 @@ def check_port_stealing(src_mac: str, bssid: str, dest_mac: str,
         state.mac_bssid_map[src_mac].add(bssid)
         if len(state.mac_bssid_map[src_mac]) > 1:
             bssids = set(state.mac_bssid_map[src_mac])  # snapshot for string formatting
-            reasons.append(
-                f"MAC {src_mac} on multiple BSSIDs: {bssids}"
-            )
+            # Mesh-aware: if ALL BSSIDs for this client are authorized,
+            # this is just a client roaming between mesh APs — not port stealing.
+            all_authorized = all(b in state.authorized_devices for b in bssids)
+            if not all_authorized:
+                reasons.append(
+                    f"MAC {src_mac} on multiple BSSIDs: {bssids}"
+                )
 
         # Rapid ToDS burst detection
         state.tods_burst_tracker[src_mac].append(timestamp)

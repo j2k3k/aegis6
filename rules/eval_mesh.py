@@ -302,10 +302,9 @@ def _eval_rogue_mesh(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str
     if not dev:
         return False, ""
 
-    # Must not be authorized
-    with state.lock:
-        is_authorized = bssid in state.authorized_devices
-    if is_authorized:
+    # Must not be authorized (or a sibling of an authorized device)
+    from analysis import is_authorized_or_mesh_sibling
+    if is_authorized_or_mesh_sibling(bssid):
         return False, ""
 
     he_capable = ctx.get("he_capable", False) or getattr(dev, 'he_capable', False)
@@ -367,6 +366,11 @@ def _eval_chain_correlation(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bo
     if not state.correlation_engine:
         return False, ""
 
+    # Skip authorized devices and their mesh siblings
+    from analysis import is_authorized_or_mesh_sibling
+    if is_authorized_or_mesh_sibling(bssid):
+        return False, ""
+
     min_chain_size = CONFIG.get("chain_alert_min_devices", 4)
 
     with state.lock:
@@ -376,6 +380,9 @@ def _eval_chain_correlation(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bo
         if bssid in chain.get('devices', []):
             score = chain.get('correlation_score', 0)
             size = len(chain['devices'])
+            # If all devices in this chain are authorized/siblings, skip
+            if all(is_authorized_or_mesh_sibling(d) for d in chain['devices']):
+                continue
             if size >= min_chain_size and score >= 0.9:
                 return True, f"Part of {size}-device chain (r={score:.2f})"
     return False, ""

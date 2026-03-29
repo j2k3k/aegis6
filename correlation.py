@@ -176,8 +176,11 @@ class CorrelationEngine:
                                     "channels_b": ch_b,
                                 }
 
-        # Report relay chains
+        # Report relay chains (skip authorized mesh infrastructure)
+        from analysis import is_authorized_or_mesh_sibling
         for (dev_a, dev_b), info in relay_candidates.items():
+            if is_authorized_or_mesh_sibling(dev_a) and is_authorized_or_mesh_sibling(dev_b):
+                continue
             state.emit_alert(
                 "CROSS_CHANNEL_RELAY", f"{dev_a} ↔ {dev_b}", "HIGH",
                 f"Cross-channel relay: corr={info['correlation']:.2f}, "
@@ -325,6 +328,13 @@ class CorrelationEngine:
     def _report_chain(self, devices: List[str], score: float, chain_type: str):
         # FIX #5: Copy the devices list to prevent mutation issues
         devices = list(devices)
+
+        # Mesh-aware exemption: if ALL devices in the chain are authorized
+        # or siblings of authorized devices, this is normal mesh forwarding
+        from analysis import is_authorized_or_mesh_sibling
+        if all(is_authorized_or_mesh_sibling(d) for d in devices):
+            return
+
         key = tuple(sorted(devices))
         now = time.time()
 
@@ -402,6 +412,14 @@ class DistributedBurstDetector:
                 ((b, v) for b, v in self._device_bytes.items() if v > 0),
                 key=lambda x: x[1], reverse=True,
             )[:4]
+
+            # Mesh-aware exemption: if all active devices are authorized
+            # infrastructure, this is normal mesh traffic distribution
+            from analysis import is_authorized_or_mesh_sibling
+            active_bssids = [b for b, v in self._device_bytes.items() if v > 0]
+            if all(is_authorized_or_mesh_sibling(b) for b in active_bssids):
+                return
+
             label = " + ".join(b for b, _ in top)
             state.emit_alert(
                 "DISTRIBUTED_BURST", label, "HIGH",
