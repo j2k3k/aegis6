@@ -126,7 +126,18 @@ export const useDeviceStore = create((set, get) => ({
     set({ bleDevices: data, deviceHistory: history })
   },
 
-  setRiskScores: (data) => set({ riskScores: data }),
+  // Track previous risk scores for trend arrows
+  prevRiskMap: {},
+
+  setRiskScores: (data) => {
+    // Snapshot current scores before overwriting
+    const prevMap = {}
+    get().riskScores.forEach(r => {
+      const key = r.bssid?.toUpperCase()
+      if (key) prevMap[key] = r.score ?? 0
+    })
+    set({ riskScores: data, prevRiskMap: prevMap })
+  },
   setAirsnitch: (data) => set({ airsnitch: data }),
   setMeshStatus: (data) => set({ meshStatus: data }),
   setSearchQuery: (q) => set({ searchQuery: q }),
@@ -255,7 +266,7 @@ export const useDeviceStore = create((set, get) => ({
 
   // --- Live view (original, with stability fix) ---
   getUnifiedDevices: () => {
-    const { wifiDevices, bleDevices, riskScores, searchQuery, activeFilters, airsnitch, authorizedBssids, mutedSsids } = get()
+    const { wifiDevices, bleDevices, riskScores, searchQuery, activeFilters, airsnitch, authorizedBssids, mutedSsids, prevRiskMap } = get()
     const riskMap = {}
     riskScores.forEach(r => { riskMap[r.bssid?.toUpperCase()] = r })
 
@@ -273,6 +284,7 @@ export const useDeviceStore = create((set, get) => ({
         ...d,
         type: 'wifi',
         risk: riskMap[key]?.score ?? 0,
+        prevRisk: prevRiskMap[key] ?? null,
         riskLevel: riskMap[key]?.level ?? 'normal',
         riskReasons: riskMap[key]?.reasons ?? [],
         snAnomalies: snMap[key]?.sn_anomalies ?? 0,

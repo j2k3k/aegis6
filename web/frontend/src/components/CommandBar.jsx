@@ -19,6 +19,15 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, onSetupWiz
   const setDeviceCollapsed = useDeviceStore(s => s.setPanelCollapsed)
   const timelineCollapsed = useEventStore(s => s.panelCollapsed)
   const setTimelineCollapsed = useEventStore(s => s.setPanelCollapsed)
+  const alerts = useEventStore(s => s.alerts)
+  const reviewedAlerts = useEventStore(s => s.reviewedAlerts)
+  const markAllReviewed = useEventStore(s => s.markAllReviewed)
+
+  // Compute unreviewed alert count
+  const unreviewedCount = alerts.filter(a => {
+    const key = `${a.timestamp}::${a.bssid}::${a.anomaly_type}`
+    return !reviewedAlerts.has(key)
+  }).length
 
   const isPcapMode = status?.ingest_mode === 'pcap'
   const [pcapRecording, setPcapRecording] = useState(false)
@@ -167,6 +176,26 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, onSetupWiz
           </>
         )}
       </div>
+
+      {/* Alert counter badge */}
+      {unreviewedCount > 0 && (
+        <button className="relative flex items-center gap-1 px-2 py-1 text-[11px] rounded border font-medium shrink-0"
+                onClick={markAllReviewed}
+                title={`${unreviewedCount} unreviewed alert${unreviewedCount !== 1 ? 's' : ''} — click to mark all reviewed`}
+                style={{
+                  background: unreviewedCount >= 10 ? 'var(--aegis-danger)' : 'var(--aegis-bg)',
+                  borderColor: unreviewedCount >= 10 ? 'var(--aegis-danger)' : 'var(--aegis-risk-high)',
+                  color: unreviewedCount >= 10 ? '#fff' : 'var(--aegis-risk-high)',
+                  animation: unreviewedCount >= 20 ? 'pulse 1.5s infinite' : 'none',
+                }}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+            <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+          </svg>
+          <span className="font-bold">{unreviewedCount > 99 ? '99+' : unreviewedCount}</span>
+        </button>
+      )}
 
       {/* Omni-search */}
       <div className="relative flex-1 max-w-md" ref={searchContainerRef}>

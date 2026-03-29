@@ -38,16 +38,39 @@ export function formatTimestamp(ts) {
 
 export function SignalBars({ dbm }) {
   const strength = dbm > -50 ? 4 : dbm > -60 ? 3 : dbm > -70 ? 2 : dbm > -80 ? 1 : 0
+  // Color reflects signal quality: green=strong, yellow=fair, orange=weak, red=critical
+  const color = strength >= 3 ? 'var(--aegis-success)'
+    : strength === 2 ? 'var(--aegis-warning)'
+    : strength === 1 ? 'var(--aegis-risk-high)'
+    : 'var(--aegis-danger)'
   return (
     <span className="inline-flex items-end gap-px" title={`${dbm} dBm`}>
       {[1, 2, 3, 4].map(i => (
         <span key={i} style={{
           width: '3px',
           height: `${4 + i * 3}px`,
-          background: i <= strength ? 'var(--aegis-success)' : 'var(--aegis-border)',
+          background: i <= strength ? color : 'var(--aegis-border)',
           borderRadius: '1px',
         }} />
       ))}
+    </span>
+  )
+}
+
+/** Risk trend arrow: compares current score to previous snapshot */
+export function RiskTrend({ current, previous }) {
+  if (previous == null || current === 0) return null
+  const delta = current - previous
+  if (Math.abs(delta) < 5) return null // ignore noise
+  const rising = delta > 0
+  return (
+    <span className="text-[9px] font-bold ml-0.5"
+          title={`${rising ? '+' : ''}${delta} from previous`}
+          style={{
+            color: rising ? 'var(--aegis-danger)' : 'var(--aegis-success)',
+            animation: rising && delta >= 20 ? 'pulse 1s infinite' : 'none',
+          }}>
+      {rising ? '▲' : '▼'}
     </span>
   )
 }

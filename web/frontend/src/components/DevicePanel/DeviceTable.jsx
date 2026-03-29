@@ -10,7 +10,7 @@ import { useDeviceStore } from '../../stores/deviceStore'
 import { useEventStore } from '../../stores/eventStore'
 import { useSystemStore } from '../../stores/systemStore'
 import { ContextMenu } from '../ContextMenu'
-import { ROW_HEIGHT, formatAge, riskColor, SignalBars } from './DeviceTableUtils'
+import { ROW_HEIGHT, formatAge, riskColor, SignalBars, RiskTrend } from './DeviceTableUtils'
 import { getContextMenuItems } from './DeviceTableContextMenu'
 import { useDeviceRowClick, muteOui, copyMac } from '../../hooks/useDeviceActions'
 
@@ -28,8 +28,21 @@ export function DeviceTable() {
   const toggleAuthorize = useDeviceStore(s => s.toggleAuthorize)
   const toggleMuteSsid = useDeviceStore(s => s.toggleMuteSsid)
   const setSelectedMacFilter = useEventStore(s => s.setSelectedMacFilter)
+  const crossProtocol = useEventStore(s => s.crossProtocol)
   const connected = useSystemStore(s => s.connected)
   const status = useSystemStore(s => s.status)
+
+  // Build a set of MACs that have cross-protocol links for badge display
+  const xProtoMacs = useMemo(() => {
+    const macs = new Set()
+    if (crossProtocol?.links) {
+      crossProtocol.links.forEach(l => {
+        if (l.wifi_mac) macs.add(l.wifi_mac.toUpperCase())
+        if (l.ble_mac) macs.add(l.ble_mac.toUpperCase())
+      })
+    }
+    return macs
+  }, [crossProtocol])
 
   const [ctxMenu, setCtxMenu] = useState(null) // { x, y, device }
   const [focusedIdx, setFocusedIdx] = useState(-1)   // keyboard focus
@@ -67,23 +80,27 @@ export function DeviceTable() {
     {
       accessorKey: 'risk',
       header: 'Risk',
-      size: 50,
-      cell: ({ getValue }) => {
-        const score = getValue()
+      size: 58,
+      cell: ({ row }) => {
+        const score = row.original.risk
+        const prev = row.original.prevRisk
         if (score === 0) {
           return <span className="text-[10px]" style={{ color: 'var(--aegis-muted)' }}>—</span>
         }
         const bg = riskColor(score)
         return (
-          <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold text-center"
-                style={{
-                  background: bg,
-                  color: '#fff',
-                  minWidth: '28px',
-                  boxShadow: score >= 70 ? `0 0 6px ${bg}` : 'none',
-                  animation: score >= 80 ? 'pulse 1.5s infinite' : 'none',
-                }}>
-            {score}
+          <span className="inline-flex items-center">
+            <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold text-center"
+                  style={{
+                    background: bg,
+                    color: '#fff',
+                    minWidth: '28px',
+                    boxShadow: score >= 70 ? `0 0 6px ${bg}` : 'none',
+                    animation: score >= 80 ? 'pulse 1.5s infinite' : 'none',
+                  }}>
+              {score}
+            </span>
+            <RiskTrend current={score} previous={prev} />
           </span>
         )
       },
@@ -97,6 +114,7 @@ export function DeviceTable() {
         const vendor = d.vendor && d.vendor !== 'Unknown' ? d.vendor : null
         const isAP = d.beacon_seen
         const isBLE = d.type === 'ble'
+        const hasXProto = xProtoMacs.has(d.bssid?.toUpperCase())
         return (
           <div className="flex items-start gap-1">
             <span className="text-[9px] mt-0.5 shrink-0" title={isAP ? 'Confirmed AP (beacon seen)' : isBLE ? 'BLE Device' : 'Client / Unknown'}
@@ -104,9 +122,16 @@ export function DeviceTable() {
               {isAP ? '📡' : isBLE ? '🔵' : '💻'}
             </span>
             <div className="flex flex-col leading-tight min-w-0">
-              {vendor && (
-                <span className="text-[10px] truncate" style={{ color: 'var(--aegis-text)' }}>{vendor}</span>
-              )}
+              <div className="flex items-center gap-1">
+                {vendor && (
+                  <span className="text-[10px] truncate" style={{ color: 'var(--aegis-text)' }}>{vendor}</span>
+                )}
+                {hasXProto && (
+                  <span className="px-0.5 rounded text-[7px] font-bold shrink-0"
+                        title="Cross-protocol link (WiFi ↔ BLE)"
+                        style={{ background: 'var(--aegis-purple)', color: '#fff', lineHeight: '12px' }}>X</span>
+                )}
+              </div>
               <span className="font-mono text-[10px] cursor-pointer hover:underline whitespace-nowrap"
                     onClick={(e) => handleCopyMac(e, d.bssid)}
                     title="Click to copy"

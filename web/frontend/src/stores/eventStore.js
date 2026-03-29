@@ -16,6 +16,7 @@ export const useEventStore = create((set, get) => ({
   bleClusters: null,
   timelineFilter: 'all',
   selectedMacFilter: null,
+  reviewedAlerts: new Set(), // Set of alert IDs/keys that have been acknowledged
   notesSearchQuery: '',
   notesTagFilter: '',
   panelCollapsed: false,
@@ -78,6 +79,29 @@ export const useEventStore = create((set, get) => ({
   setNotesSearchQuery: (q) => set({ notesSearchQuery: q }),
   setNotesTagFilter: (t) => set({ notesTagFilter: t }),
   setPanelCollapsed: (v) => set({ panelCollapsed: v }),
+
+  // Alert acknowledge/review workflow
+  toggleReviewAlert: (alertKey) => set((s) => {
+    const next = new Set(s.reviewedAlerts)
+    next.has(alertKey) ? next.delete(alertKey) : next.add(alertKey)
+    return { reviewedAlerts: next }
+  }),
+  markAllReviewed: () => {
+    const alerts = get().alerts
+    const keys = new Set(get().reviewedAlerts)
+    alerts.forEach(a => {
+      const key = `${a.timestamp}::${a.bssid}::${a.anomaly_type}`
+      keys.add(key)
+    })
+    set({ reviewedAlerts: keys })
+  },
+  getUnreviewedCount: () => {
+    const { alerts, reviewedAlerts } = get()
+    return alerts.filter(a => {
+      const key = `${a.timestamp}::${a.bssid}::${a.anomaly_type}`
+      return !reviewedAlerts.has(key)
+    }).length
+  },
 
   clearAll: () => set({
     alerts: [], signals: [], channelStats: {}, probes: [], chains: [],

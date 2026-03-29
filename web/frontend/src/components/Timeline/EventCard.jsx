@@ -12,6 +12,12 @@ export function EventCard({ event }) {
   const toggleAuthorize = useDeviceStore(s => s.toggleAuthorize)
   const toggleMuteSsid = useDeviceStore(s => s.toggleMuteSsid)
   const setSelectedMacFilter = useEventStore(s => s.setSelectedMacFilter)
+  const toggleReviewAlert = useEventStore(s => s.toggleReviewAlert)
+  const reviewedAlerts = useEventStore(s => s.reviewedAlerts)
+
+  const alertKey = event.eventType === 'alert'
+    ? `${event.timestamp}::${event.bssid}::${event.anomaly_type}` : null
+  const isReviewed = alertKey ? reviewedAlerts.has(alertKey) : false
 
   const [ctxMenu, setCtxMenu] = useState(null)
   const [editing, setEditing] = useState(false)
@@ -89,13 +95,27 @@ export function EventCard({ event }) {
 
   return (
     <div className="flex text-xs px-3 py-2"
-         style={{ borderLeft: `3px solid ${style.border}`, borderBottom: '1px solid var(--aegis-border)' }}
+         style={{
+           borderLeft: `3px solid ${isReviewed ? 'var(--aegis-border)' : style.border}`,
+           borderBottom: '1px solid var(--aegis-border)',
+           opacity: isReviewed ? 0.45 : 1,
+           transition: 'opacity 0.2s ease',
+         }}
          onContextMenu={handleContextMenu}
          onMouseEnter={() => setHovered(true)}
          onMouseLeave={() => setHovered(false)}>
-      {/* Icon */}
-      <div className="shrink-0 w-5 pt-0.5 text-center" style={{ color: style.border }}>
-        {style.icon}
+      {/* Icon / Review toggle */}
+      <div className="shrink-0 w-5 pt-0.5 text-center" style={{ color: isReviewed ? 'var(--aegis-success)' : style.border }}>
+        {alertKey ? (
+          <button onClick={(e) => { e.stopPropagation(); toggleReviewAlert(alertKey) }}
+                  className="cursor-pointer hover:opacity-80"
+                  title={isReviewed ? 'Mark as unreviewed' : 'Mark as reviewed'}
+                  style={{ background: 'none', border: 'none', padding: 0, color: 'inherit', lineHeight: 1 }}>
+            {isReviewed ? '✓' : style.icon}
+          </button>
+        ) : (
+          style.icon
+        )}
       </div>
 
       {/* Content */}
