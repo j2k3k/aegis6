@@ -183,16 +183,50 @@ export const useDeviceStore = create((set, get) => ({
     const { authorizedBssids } = get()
     const isAuth = authorizedBssids.has(bssid?.toUpperCase())
     set({ mutationLoading: { ...get().mutationLoading, toggleAuthorize: true } })
-    const result = await apiFetch('/api/authorize', {
+
+    const res = await fetch('/api/authorize', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
       body: JSON.stringify({ bssid, authorized: !isAuth }),
-    }, { retries: 1 })
+    })
+    const result = res.ok ? await res.json().catch(() => null) : null
+
     set({ mutationLoading: { ...get().mutationLoading, toggleAuthorize: false } })
     if (result !== null) {
       const next = new Set(authorizedBssids)
       const key = bssid?.toUpperCase()
-      isAuth ? next.delete(key) : next.add(key)
+      if (isAuth) {
+        next.delete(key)
+      } else {
+        next.add(key)
+        const { showToast } = useSystemStore.getState()
+
+        // Auto-authorized siblings: verified by clock skew or RSSI correlation
+        const autoSibs = result.auto_authorized_siblings || []
+        for (const sib of autoSibs) {
+          next.add((sib.bssid || sib).toUpperCase())
+        }
+        if (autoSibs.length > 0) {
+          const verifications = autoSibs.map(s =>
+            `${s.bssid} (${s.verification}: ${(s.evidence || []).join(', ')})`
+          ).join('; ')
+          showToast(
+            `Verified & authorized ${autoSibs.length} related radio${autoSibs.length > 1 ? 's' : ''}: ${verifications}`,
+            'success'
+          )
+        }
+
+        // Unverified siblings: need user review before authorization
+        const reviewSibs = result.needs_review_siblings || []
+        if (reviewSibs.length > 0) {
+          const macs = reviewSibs.map(s => s.bssid).join(', ')
+          showToast(
+            `Found ${reviewSibs.length} possible related radio${reviewSibs.length > 1 ? 's' : ''} (${macs}) — awaiting clock skew verification. Check device list to review.`,
+            'warning'
+          )
+        }
+      }
       set({ authorizedBssids: next })
       return true
     }

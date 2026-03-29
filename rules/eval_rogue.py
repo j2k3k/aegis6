@@ -13,6 +13,23 @@ from models import DeviceState
 logger = logging.getLogger(__name__)
 
 
+def _is_sequential_mac(mac_a: str, mac_b: str, max_distance: int = 4) -> bool:
+    """Return True if two MACs differ by at most `max_distance` in the last 3 bytes.
+
+    Multi-BSSID radios allocate sequential addresses (e.g., ...7f:49 and ...7f:4a).
+    Matching the first 3 bytes (OUI) is the caller's responsibility.
+    """
+    try:
+        a_bytes = bytes.fromhex(mac_a.replace(":", ""))
+        b_bytes = bytes.fromhex(mac_b.replace(":", ""))
+        # Compare last 3 bytes as integers
+        a_suffix = int.from_bytes(a_bytes[3:], "big")
+        b_suffix = int.from_bytes(b_bytes[3:], "big")
+        return abs(a_suffix - b_suffix) <= max_distance
+    except (ValueError, IndexError):
+        return False
+
+
 def _eval_evil_twin(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
     """Detect same SSID from different BSSID with mismatched security.
 
@@ -46,6 +63,22 @@ def _eval_evil_twin(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]
             _emit_whitelist_prompt(bssid, ssid, security, known_bssid, my_oui)
             continue
         if known_sec != security:
+            if same_oui and _is_sequential_mac(bssid, known_bssid):
+                # Same vendor OUI + sequential MACs + different security.
+                # If the sibling is authorized, this is confirmed multi-BSSID
+                # config (e.g., Ubiquiti OPEN + WPA3-SAE on same radio).
+                # If sibling is NOT authorized, still suspicious — an attacker
+                # with same-vendor hardware (e.g., batch of Pis) could match.
+                with state.lock:
+                    sibling_authorized = known_bssid in state.authorized_devices
+                if sibling_authorized:
+                    _emit_whitelist_prompt(bssid, ssid, security, known_bssid, my_oui)
+                    continue
+                # Sibling not authorized — fire but note the same-OUI context
+                return True, (
+                    f"SSID '{ssid}' seen on {bssid} ({security}) vs {known_bssid} ({known_sec}) "
+                    f"[same-OUI sequential MAC — may be multi-BSSID config, verify manually]"
+                )
             return True, f"SSID '{ssid}' seen on {bssid} ({security}) vs {known_bssid} ({known_sec})"
         # Different OUI, same security — still suspicious
         if not same_oui:

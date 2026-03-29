@@ -150,6 +150,183 @@ def api_latest_report():
 
 # ── Actions (writes via queue) ────────────────────────────────
 
+# Maximum distance in the last 3 MAC bytes to consider two BSSIDs
+# as being from the same physical radio (multi-BSSID allocation).
+_SIBLING_MAC_MAX_DISTANCE = 16  # covers up to 16 virtual BSSIDs per radio
+
+
+def _discover_hardware_siblings(bssid: str) -> list:
+    """Find and *verify* hardware siblings of an authorized BSSID.
+
+    Multi-BSSID radios (Ubiquiti UniFi, etc.) create additional hidden
+    interfaces for mesh backhaul, management, and guest networks using
+    sequential MAC addresses from the same OUI. These are invisible to
+    normal users and generate false ROGUE_MESH / EVIL_TWIN alerts.
+
+    Phase 1 — candidate selection (all must match):
+      1. Same OUI prefix (first 3 bytes)
+      2. Sequential MAC address (last 3 bytes within ±16)
+      3. Similar signal strength (within 15 dBm)
+      4. Not already authorized
+
+    Phase 2 — hardware verification (unforgeable signals):
+      A. Clock skew match — TSF oscillator fingerprint. Two radios on the
+         same physical AP share one crystal, so their clock drift in PPM is
+         nearly identical. An attacker on different hardware will have a
+         measurably different oscillator. Similarity >= 0.8 = confirmed.
+      B. RSSI correlation — co-located antennas experience identical
+         multipath fading over time. Pearson r >= 0.85 = co-located.
+
+    Returns list of dicts with bssid, verification level, and evidence.
+    Verification levels:
+      "confirmed"  — clock skew matches (same oscillator, unforgeable)
+      "likely"     — RSSI correlated + MAC sequential (strong but not proof)
+      "unverified" — MAC heuristic only (needs more beacon samples)
+    """
+    from analysis import compare_clock_skew
+
+    oui = bssid[:8].upper()
+    try:
+        target_bytes = bytes.fromhex(bssid.replace(":", ""))
+        target_suffix = int.from_bytes(target_bytes[3:], "big")
+    except (ValueError, IndexError):
+        return []
+
+    # Get the authorized device's signal for comparison
+    target_signal = None
+    target_rssi_samples = []
+    with state.lock:
+        target_dev = state.device_history.get(bssid)
+        if target_dev:
+            target_signal = getattr(target_dev, 'signal_dbm', None) or getattr(target_dev, 'rssi', None)
+            target_rssi_samples = list(getattr(target_dev, 'signal_history', []))[-60:]
+
+        # Scan all known devices for candidates
+        candidates_raw = []
+        for dev_bssid, dev in state.device_history.items():
+            if dev_bssid == bssid:
+                continue
+            if dev_bssid in state.authorized_devices:
+                continue
+            if dev_bssid[:8].upper() != oui:
+                continue
+
+            try:
+                dev_bytes = bytes.fromhex(dev_bssid.replace(":", ""))
+                dev_suffix = int.from_bytes(dev_bytes[3:], "big")
+            except (ValueError, IndexError):
+                continue
+
+            mac_distance = abs(target_suffix - dev_suffix)
+            if mac_distance > _SIBLING_MAC_MAX_DISTANCE:
+                continue
+
+            dev_signal = getattr(dev, 'signal_dbm', None) or getattr(dev, 'rssi', None)
+            if target_signal is not None and dev_signal is not None:
+                if abs(target_signal - dev_signal) > 15:
+                    continue
+
+            dev_ssid = getattr(dev, 'ssid', '') or ''
+            dev_vendor = getattr(dev, 'vendor', '') or get_vendor(dev_bssid)
+            is_hidden = dev_ssid in ('', '<hidden>', '<HIDDEN>')
+            dev_rssi_samples = list(getattr(dev, 'signal_history', []))[-60:]
+
+            candidates_raw.append({
+                "bssid": dev_bssid,
+                "ssid": dev_ssid if not is_hidden else "(hidden)",
+                "vendor": dev_vendor,
+                "signal_dbm": dev_signal,
+                "mac_distance": mac_distance,
+                "is_hidden": is_hidden,
+                "rssi_samples": dev_rssi_samples,
+            })
+
+    # Phase 2: verify each candidate with physics-based fingerprints
+    candidates = []
+    for c in candidates_raw:
+        verification = "unverified"
+        evidence = []
+
+        # Check A: clock skew (strongest — same oscillator = unforgeable)
+        skew_sim = compare_clock_skew(bssid, c["bssid"])
+        if skew_sim >= 0.8:
+            verification = "confirmed"
+            evidence.append(f"clock skew match ({skew_sim:.2f})")
+        elif skew_sim > 0:
+            evidence.append(f"clock skew partial ({skew_sim:.2f})")
+
+        # Check B: RSSI correlation (strong — co-located antennas)
+        rssi_corr = _rssi_correlation(target_rssi_samples, c["rssi_samples"])
+        if rssi_corr is not None:
+            if rssi_corr >= 0.85 and verification != "confirmed":
+                verification = "likely"
+                evidence.append(f"RSSI correlated (r={rssi_corr:.2f})")
+            elif rssi_corr >= 0.85:
+                evidence.append(f"RSSI correlated (r={rssi_corr:.2f})")
+            else:
+                evidence.append(f"RSSI uncorrelated (r={rssi_corr:.2f})")
+
+        if not evidence:
+            evidence.append("awaiting beacon samples for verification")
+
+        c["verification"] = verification
+        c["evidence"] = evidence
+        c["reason"] = (
+            f"Same OUI as {bssid}, MAC offset ±{c['mac_distance']}"
+            + (f", signal {c['signal_dbm']} dBm" if c["signal_dbm"] else "")
+            + (" (hidden SSID)" if c["is_hidden"] else "")
+            + f" — {verification}: {', '.join(evidence)}"
+        )
+        # Clean up internal fields
+        del c["rssi_samples"]
+        del c["is_hidden"]
+        candidates.append(c)
+
+    return candidates
+
+
+def _rssi_correlation(samples_a: list, samples_b: list) -> float | None:
+    """Compute Pearson correlation between two RSSI time series.
+
+    Returns None if insufficient overlapping samples.
+    Two antennas on the same AP experience identical multipath fading,
+    producing highly correlated RSSI traces. Different physical locations
+    produce uncorrelated fading.
+    """
+    if len(samples_a) < 10 or len(samples_b) < 10:
+        return None
+
+    # samples may be (timestamp, rssi) tuples or bare values
+    def _extract(s):
+        if isinstance(s, (list, tuple)) and len(s) == 2:
+            return float(s[1])
+        return float(s) if s is not None else None
+
+    a_vals = [_extract(s) for s in samples_a if _extract(s) is not None]
+    b_vals = [_extract(s) for s in samples_b if _extract(s) is not None]
+
+    # Align by taking the last N overlapping samples
+    n = min(len(a_vals), len(b_vals))
+    if n < 10:
+        return None
+    a_vals = a_vals[-n:]
+    b_vals = b_vals[-n:]
+
+    # Pearson correlation
+    try:
+        mean_a = sum(a_vals) / n
+        mean_b = sum(b_vals) / n
+        cov = sum((a - mean_a) * (b - mean_b) for a, b in zip(a_vals, b_vals))
+        var_a = sum((a - mean_a) ** 2 for a in a_vals)
+        var_b = sum((b - mean_b) ** 2 for b in b_vals)
+        denom = (var_a * var_b) ** 0.5
+        if denom == 0:
+            return None
+        return cov / denom
+    except (ValueError, ZeroDivisionError):
+        return None
+
+
 def authorize_device():
     bssid = request.json.get('bssid') if request.json else None
     if not bssid:
@@ -157,6 +334,7 @@ def authorize_device():
     if not _valid_mac(bssid):
         return jsonify({"error": "Invalid MAC address format"}), 400
     authorized = request.json.get('authorized', True)
+    auto_siblings = request.json.get('auto_authorize_siblings', True)
     if authorized:
         state.write_queue.put(("authorize", {
             "bssid": bssid, "vendor": get_vendor(bssid),
@@ -164,11 +342,55 @@ def authorize_device():
         }))
         with state.lock:
             state.authorized_devices.add(bssid)
+
+        # Auto-discover related BSSIDs from same hardware.
+        # Multi-BSSID radios (Ubiquiti, etc.) create hidden management/backhaul
+        # interfaces with sequential MACs and the same OUI. A normal user has
+        # no way to correlate these — we do it automatically.
+        siblings = _discover_hardware_siblings(bssid)
+        auto_authorized = []
+        needs_review = []
+        if auto_siblings and siblings:
+            for sib in siblings:
+                # Only auto-authorize if physics-verified or strong evidence.
+                # "unverified" siblings get flagged for user review.
+                if sib["verification"] in ("confirmed", "likely"):
+                    with state.lock:
+                        if sib["bssid"] not in state.authorized_devices:
+                            state.authorized_devices.add(sib["bssid"])
+                            state.write_queue.put(("authorize", {
+                                "bssid": sib["bssid"],
+                                "vendor": sib.get("vendor", ""),
+                                "ssid": sib.get("ssid", ""),
+                            }))
+                            auto_authorized.append({
+                                "bssid": sib["bssid"],
+                                "verification": sib["verification"],
+                                "evidence": sib["evidence"],
+                            })
+                else:
+                    needs_review.append({
+                        "bssid": sib["bssid"],
+                        "verification": sib["verification"],
+                        "evidence": sib["evidence"],
+                        "reason": sib["reason"],
+                    })
     else:
         with state.lock:
             state.authorized_devices.discard(bssid)
         state.write_queue.put(("unauthorize", {"bssid": bssid}))
-    return jsonify({"bssid": bssid, "authorized": authorized})
+        siblings = []
+        auto_authorized = []
+        needs_review = []
+
+    resp = {"bssid": bssid, "authorized": authorized}
+    if auto_authorized:
+        resp["auto_authorized_siblings"] = auto_authorized
+    if needs_review:
+        resp["needs_review_siblings"] = needs_review
+    if siblings:
+        resp["discovered_siblings"] = siblings
+    return jsonify(resp)
 
 
 def save_mission_log():

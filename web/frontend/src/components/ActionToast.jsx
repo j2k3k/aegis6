@@ -32,7 +32,7 @@ export function ActionToast() {
   if (toasts.length === 0) return null
 
   return (
-    <div className="fixed bottom-4 right-4 z-[9998] flex flex-col gap-2" style={{ pointerEvents: 'auto' }}>
+    <div className="fixed bottom-4 right-4 z-[10001] flex flex-col gap-2" style={{ pointerEvents: 'auto' }}>
       {toasts.map(t => (
         <div key={t.id}
              onClick={() => removeToast(t.id)}

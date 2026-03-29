@@ -344,10 +344,13 @@ class TestTrackBssColor:
         # Add second BSSID with same color
         track_bss_color("11:22:33:44:55:66", 42)
 
-        # Should emit collision alert
-        mock_state.emit_alert.assert_called_once()
-        call_args = mock_state.emit_alert.call_args
-        assert call_args[0][0] == "BSS_COLOR_COLLISION"
+        # Should emit collision alert for each BSSID in the collision set
+        assert mock_state.emit_alert.call_count == 2
+        for call_args in mock_state.emit_alert.call_args_list:
+            assert call_args[0][0] == "BSS_COLOR_COLLISION"
+        # Verify both BSSIDs got alerts
+        alerted_bssids = {c[0][1] for c in mock_state.emit_alert.call_args_list}
+        assert alerted_bssids == {"AA:BB:CC:DD:EE:FF", "11:22:33:44:55:66"}
 
 
 # ═════════════════════════════════════════════════════════════════════
@@ -493,13 +496,22 @@ class TestParseRadiotapHe:
 #  Test: Trigger Frame Parsing
 # ═════════════════════════════════════════════════════════════════════
 
+class _FakePkt:
+    """Helper: MagicMock's __bytes__ doesn't work with bytes() builtin
+    because bytes() has C-level fast path that doesn't invoke __bytes__
+    on mock objects. This wrapper makes bytes(pkt) return the raw data."""
+    def __init__(self, raw: bytes):
+        self._raw = raw
+    def __bytes__(self):
+        return self._raw
+
+
 class TestParseTriggerFrame:
     """Test WiFi 6 trigger frame parsing."""
 
     def test_trigger_frame_too_short(self):
         """Handles packets shorter than minimum."""
-        pkt = MagicMock()
-        pkt.__bytes__ = MagicMock(return_value=b"\x00" * 20)
+        pkt = _FakePkt(b"\x00" * 20)
 
         result = parse_trigger_frame(pkt)
 
@@ -507,14 +519,12 @@ class TestParseTriggerFrame:
 
     def test_trigger_frame_basic_type(self):
         """Identifies basic trigger type."""
-        pkt = MagicMock()
-        # Common info starts at byte 16, trigger type in low 4 bits
         raw = (
             b"\x00" * 16 +  # Header
             bytes([0x00]) +  # Common info: trigger type 0 (Basic)
             b"\x00" * 20
         )
-        pkt.__bytes__ = MagicMock(return_value=raw)
+        pkt = _FakePkt(raw)
 
         result = parse_trigger_frame(pkt)
 
@@ -524,13 +534,12 @@ class TestParseTriggerFrame:
 
     def test_trigger_frame_mu_rts_type(self):
         """Identifies MU-RTS trigger type."""
-        pkt = MagicMock()
         raw = (
             b"\x00" * 16 +
             bytes([0x03]) +  # Trigger type 3 (MU-RTS)
             b"\x00" * 20
         )
-        pkt.__bytes__ = MagicMock(return_value=raw)
+        pkt = _FakePkt(raw)
 
         result = parse_trigger_frame(pkt)
 
@@ -539,14 +548,12 @@ class TestParseTriggerFrame:
 
     def test_trigger_frame_ul_length(self):
         """Extracts UL length field."""
-        pkt = MagicMock()
-        # UL length: bits 4-15 of common info (bytes 16-17)
         raw = (
             b"\x00" * 16 +
             bytes([0x00, 0x10]) +  # UL length 256 in low 12 bits
             b"\x00" * 20
         )
-        pkt.__bytes__ = MagicMock(return_value=raw)
+        pkt = _FakePkt(raw)
 
         result = parse_trigger_frame(pkt)
 
@@ -554,15 +561,13 @@ class TestParseTriggerFrame:
 
     def test_trigger_frame_user_info_parsing(self):
         """Parses per-user RU allocations."""
-        pkt = MagicMock()
-        # Common info (8 bytes) + user info (5 bytes each)
         raw = (
             b"\x00" * 16 +  # MAC header
             b"\x00" * 8 +   # Common info
             bytes([0x01, 0x00, 0x00, 0x00, 0x00]) +  # User 1: AID12=1
             b"\x00" * 10
         )
-        pkt.__bytes__ = MagicMock(return_value=raw)
+        pkt = _FakePkt(raw)
 
         result = parse_trigger_frame(pkt)
 
@@ -571,14 +576,13 @@ class TestParseTriggerFrame:
 
     def test_trigger_frame_user_info_stops_at_0xfff(self):
         """Stops parsing users when AID12=0xFFF."""
-        pkt = MagicMock()
         raw = (
             b"\x00" * 16 +
             b"\x00" * 8 +
             bytes([0xFF, 0x0F, 0x00, 0x00, 0x00]) +  # AID12=0xFFF (terminator)
             b"\x00" * 20
         )
-        pkt.__bytes__ = MagicMock(return_value=raw)
+        pkt = _FakePkt(raw)
 
         result = parse_trigger_frame(pkt)
 
@@ -586,9 +590,11 @@ class TestParseTriggerFrame:
 
     def test_trigger_frame_exception_handling(self):
         """Exceptions in parsing return empty dict."""
-        pkt = MagicMock()
-        pkt.__bytes__ = MagicMock(side_effect=Exception("parse error"))
+        class _RaisingPkt:
+            def __bytes__(self):
+                raise Exception("parse error")
 
+        pkt = _RaisingPkt()
         result = parse_trigger_frame(pkt)
 
         assert result == {}

@@ -389,11 +389,19 @@ def check_sn_gap_pattern(bssid: str) -> Optional[str]:
         return None
 
     cv = float(np.std(intervals) / max(np.mean(intervals), 0.001))
-    # Very regular gap pattern (CV < 0.3) = likely encoded data
-    if cv < 0.3 and len(intervals) >= 5:
+    mean_interval = float(np.mean(intervals))
+    cv_threshold = CONFIG.get("covert_sn_gap_cv_threshold", 0.15)
+
+    # Very regular gap pattern = likely encoded data.
+    # Power-save beacons typically have intervals >60s with CV 0.2-0.4.
+    # True covert channels have tighter timing (CV < 0.15) and usually
+    # shorter intervals. Require more samples for long intervals to
+    # distinguish from power-save cycles.
+    min_gaps = 5 if mean_interval < 60 else 8
+    if cv < cv_threshold and len(intervals) >= min_gaps:
         return (
             f"Structured SN gap pattern on {bssid}: {len(times)} gaps, "
-            f"CV={cv:.2f} (regular interval ~{np.mean(intervals):.2f}s)"
+            f"CV={cv:.2f} (regular interval ~{mean_interval:.2f}s)"
         )
     return None
 

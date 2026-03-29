@@ -93,11 +93,30 @@ def _eval_gtk_abuse(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]
     Detect GTK abuse: attacker uses shared Group Temporal Key to inject
     broadcast frames that bypass AP-side client isolation.
     Checks for anomalous broadcast rates, RSSI mismatches, and SN gaps.
+
+    Mesh-aware: when the unexpected source address and the transmitter share
+    the same OUI prefix and are both known APs on the same SSID, this is
+    802.11s frame forwarding, not GTK reinjection. Suppress in that case.
     """
     with state.lock:
         # Skip if real-time detector already fired recently
         if _has_recent_realtime_alert("GTK_ABUSE", bssid):
             return False, ""
+
+        # Mesh-aware exemption: if this BSSID has same-OUI peers that are
+        # authorized or share the same SSID, the "unexpected SA" in broadcast
+        # is likely 802.11s mesh forwarding, not an attack.
+        bssid_oui = bssid[:8].upper()
+        ssid = ctx.get("ssid", "")
+        if ssid and ssid != "<hidden>":
+            same_oui_peers = state.ssid_bssid_map.get(ssid, set())
+            has_authorized_peer = any(
+                peer_bssid[:8].upper() == bssid_oui and peer_bssid in state.authorized_devices
+                for peer_bssid, _ in same_oui_peers
+                if peer_bssid != bssid
+            )
+            if has_authorized_peer:
+                return False, ""
 
         rate_history = state.ap_broadcast_rate.get(bssid)
         if not rate_history or len(rate_history) < 10:
@@ -138,7 +157,14 @@ def _eval_port_stealing(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, 
 
     Trackers are keyed by client MAC (addr2). Direct-match only —
     the real-time detector in handle_data_frame handles per-frame checks.
+
+    Mesh/roaming-aware: consumer devices frequently appear on multiple BSSIDs
+    due to roaming between mesh APs, radio switches, or power-save transitions.
+    Require SN backward jumps above a configurable threshold (default 15) to
+    reduce false positives in residential environments.
     """
+    sn_threshold = CONFIG.get("port_steal_sn_threshold", 15)
+
     with state.lock:
         # Skip if real-time detector already fired recently
         if _has_recent_realtime_alert("PORT_STEALING", bssid):
@@ -156,6 +182,11 @@ def _eval_port_stealing(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, 
                 now = time.time()
                 burst_rate = sum(1 for t in burst_history if now - t < 2.0)
 
+            # Require either a ToDS burst OR significant SN anomalies.
+            # Just being on multiple BSSIDs is normal for mesh/roaming clients.
+            if burst_rate <= 50 and anomalies < sn_threshold:
+                return False, ""
+
             details = f"MAC {bssid} on {len(bssid_set)} BSSIDs: {bssid_set}"
             if burst_rate > 50:
                 details += f", {burst_rate} ToDS frames in 2s"
@@ -168,6 +199,17 @@ def _eval_port_stealing(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, 
             if bssid in bssids and len(bssids) > 1:
                 tracker = state.mac_seq_tracker.get(mac, {})
                 anomalies = tracker.get("anomalies", 0)
+
+                burst_history = state.tods_burst_tracker.get(mac)
+                burst_rate = 0
+                if burst_history:
+                    now = time.time()
+                    burst_rate = sum(1 for t in burst_history if now - t < 2.0)
+
+                # Same threshold: require real evidence, not just multi-BSSID presence
+                if burst_rate <= 50 and anomalies < sn_threshold:
+                    continue
+
                 details = f"Client {mac} on {len(bssids)} BSSIDs: {bssids}"
                 if anomalies > 0:
                     details += f", {anomalies} SN backward jumps"
