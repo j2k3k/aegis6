@@ -21,6 +21,7 @@ from state import state
 from database import db_read
 from web.responses import json_ok, json_error, json_status
 from web.validators import _clamp_int
+from web.middleware import require_confirmation
 
 logger = logging.getLogger(__name__)
 
@@ -311,12 +312,15 @@ def export_alerts():
     cols = ["timestamp", "bssid", "anomaly_type", "severity", "details"]
     where_clauses = []
     params = []
-    if after:
-        where_clauses.append("timestamp >= ?")
-        params.append(float(after))
-    if before:
-        where_clauses.append("timestamp <= ?")
-        params.append(float(before))
+    try:
+        if after:
+            where_clauses.append("timestamp >= ?")
+            params.append(float(after))
+        if before:
+            where_clauses.append("timestamp <= ?")
+            params.append(float(before))
+    except (ValueError, TypeError):
+        return json_error("after/before must be numeric timestamps", 400)
 
     where_sql = f" WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
     query = f"SELECT {','.join(cols)} FROM alerts{where_sql} ORDER BY timestamp DESC LIMIT ?"
@@ -353,6 +357,7 @@ def export_alerts():
     return send_file(filepath, as_attachment=True)
 
 
+@require_confirmation
 def api_clear_events():
     """Clear all alerts, signals, and in-memory event state. Used when resetting PCAP replay."""
     from database import get_read_connection, _safe_table

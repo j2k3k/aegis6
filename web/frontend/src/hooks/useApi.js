@@ -16,7 +16,10 @@ const RETRY_DELAY_MS = 1000
  * Returns parsed JSON on success, null on failure.
  * Includes credentials: 'same-origin' for CSRF protection via cookie-based auth.
  */
-export async function apiFetch(url, options = {}, { retries = MAX_RETRIES, timeout = DEFAULT_TIMEOUT_MS } = {}) {
+export async function apiFetch(url, options = {}, { retries = MAX_RETRIES, timeout = DEFAULT_TIMEOUT_MS, confirm = false } = {}) {
+  if (confirm) {
+    options.headers = { ...options.headers, 'X-Confirm': 'yes' }
+  }
   for (let attempt = 0; attempt <= retries; attempt++) {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeout)

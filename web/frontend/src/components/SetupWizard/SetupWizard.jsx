@@ -158,7 +158,7 @@ export function SetupWizard({ onClose, onComplete }) {
     if (data?.status === 'ok') {
       setPcapFiles([])
       setPcapSelected(new Set())
-      await apiFetch('/api/events/clear', { method: 'POST' })
+      await apiFetch('/api/events/clear', { method: 'POST' }, { confirm: true })
       useEventStore.getState().clearAll()
       showToast(`Cleared ${data.deleted} file${data.deleted !== 1 ? 's' : ''}`)
     }
@@ -181,7 +181,7 @@ export function SetupWizard({ onClose, onComplete }) {
     if (pcapSelected.size === 0) return
     const selectedFiles = pcapFiles.filter(f => pcapSelected.has(f.filename)).map(f => f.filename)
     if (selectedFiles.length === 0) return
-    await apiFetch('/api/events/clear', { method: 'POST' })
+    await apiFetch('/api/events/clear', { method: 'POST' }, { confirm: true })
     useEventStore.getState().clearAll()
     const modeRes = await apiFetch('/api/setup/ingest-mode', {
       method: 'POST',

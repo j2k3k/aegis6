@@ -601,7 +601,8 @@ class TestIdentitiesAPI(APITestBase):
 class TestRulesAPI(APITestBase):
 
     def test_toggle_no_engine(self):
-        resp = self.client.post("/api/rules/test_rule/toggle")
+        resp = self.client.post("/api/rules/test_rule/toggle",
+                                headers={"X-Confirm": "yes"})
         self.assertEqual(resp.status_code, 500)
 
     def test_toggle_with_engine(self):
@@ -609,11 +610,16 @@ class TestRulesAPI(APITestBase):
         mock_engine.toggle_rule.return_value = {"rule_id": "test_rule", "enabled": False}
         state.rules_engine = mock_engine
 
-        resp = self.client.post("/api/rules/test_rule/toggle")
+        resp = self.client.post("/api/rules/test_rule/toggle",
+                                headers={"X-Confirm": "yes"})
         self.assertEqual(resp.status_code, 200)
         data = json.loads(resp.data)
         self.assertEqual(data["rule_id"], "test_rule")
         self.assertFalse(data["enabled"])
+
+    def test_toggle_requires_confirmation(self):
+        resp = self.client.post("/api/rules/test_rule/toggle")
+        self.assertEqual(resp.status_code, 403)
 
     @patch("web.routes_core.db_read")
     def test_rule_hits(self, mock_db):

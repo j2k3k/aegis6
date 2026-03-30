@@ -67,6 +67,24 @@ def require_bridge(attr, error_msg="Bridge not enabled"):
     return decorator
 
 
+def require_confirmation(fn):
+    """Require ``X-Confirm: yes`` header for destructive operations.
+
+    Prevents drive-by API calls from scripts or cross-site requests that
+    pass CSRF origin checks (e.g. same-network attackers).  The frontend
+    sends this header only from explicit confirm dialogs.
+    """
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        if request.headers.get("X-Confirm", "").lower() != "yes":
+            return jsonify({
+                "error": "Destructive operation requires confirmation",
+                "hint": "Send X-Confirm: yes header",
+            }), 403
+        return fn(*args, **kwargs)
+    return wrapper
+
+
 # ── Helpers ────────────────────────────────────────────────────────────────
 
 def get_json_body():

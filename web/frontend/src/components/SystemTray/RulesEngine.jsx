@@ -17,7 +17,7 @@ export function RulesEngine() {
   useEffect(() => { loadRules() }, [])
 
   const toggleRule = async (ruleId) => {
-    const data = await apiFetch(`/api/rules/${ruleId}/toggle`, { method: 'POST' }, { retries: 1 })
+    const data = await apiFetch(`/api/rules/${ruleId}/toggle`, { method: 'POST' }, { retries: 1, confirm: true })
     if (data) loadRules()
   }
 

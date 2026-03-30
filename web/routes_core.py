@@ -13,6 +13,7 @@ from oui import get_vendor, resolve_vendor
 from analysis import serialize_device, normalize_oui_prefix
 from risk_scoring import score_all_devices, get_top_risks
 from web.responses import json_ok, json_error, json_status, json_page
+from web.middleware import require_confirmation
 
 logger = logging.getLogger(__name__)
 
@@ -277,6 +278,7 @@ def api_rules():
     return jsonify(state.rules_engine.get_rules_status())
 
 
+@require_confirmation
 def api_toggle_rule(rule_id):
     if not state.rules_engine:
         return json_error("Rules engine not initialized", 500)

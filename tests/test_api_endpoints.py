@@ -205,15 +205,23 @@ class TestAuthorizeEndpoint(APITestBase):
     def test_authorize_device(self):
         resp = self.client.post("/api/authorize",
                                  data=json.dumps({"bssid": "AA:BB:CC:DD:EE:01"}),
-                                 content_type="application/json")
+                                 content_type="application/json",
+                                 headers={"X-Confirm": "yes"})
         self.assertEqual(resp.status_code, 200)
         self.assertIn("AA:BB:CC:DD:EE:01", state.authorized_devices)
 
     def test_authorize_missing_bssid(self):
         resp = self.client.post("/api/authorize",
                                  data=json.dumps({}),
-                                 content_type="application/json")
+                                 content_type="application/json",
+                                 headers={"X-Confirm": "yes"})
         self.assertIn(resp.status_code, [400, 200])
+
+    def test_authorize_requires_confirmation(self):
+        resp = self.client.post("/api/authorize",
+                                 data=json.dumps({"bssid": "AA:BB:CC:DD:EE:02"}),
+                                 content_type="application/json")
+        self.assertEqual(resp.status_code, 403)
 
 
 @unittest.skipUnless(HAS_FLASK, "flask not installed")

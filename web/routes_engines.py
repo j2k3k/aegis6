@@ -10,7 +10,7 @@ from flask import jsonify, request, make_response
 from config import CONFIG
 from state import state
 from web.validators import _valid_mac, _clamp_int, _valid_iface, _is_valid_channel, require_live_mode
-from web.middleware import require_engine, require_bridge, get_json_body
+from web.middleware import require_engine, require_bridge, get_json_body, require_confirmation
 from web.responses import json_ok, json_error, json_status, json_page
 
 logger = logging.getLogger(__name__)
@@ -545,6 +545,7 @@ def api_sensor_positions():
     return jsonify(get_sensors())
 
 
+@require_confirmation
 def api_sensor_register():
     """Register or update a sensor adapter position."""
     data = request.get_json()

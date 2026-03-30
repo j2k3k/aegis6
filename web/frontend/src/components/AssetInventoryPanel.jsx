@@ -36,7 +36,7 @@ export default function AssetInventoryPanel({ onClose }) {
     await apiFetch(`/api/identities/${identityId}/authorize`, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status }),
-    }, { retries: 1 })
+    }, { retries: 1, confirm: true })
     fetchAssets()
   }, [fetchAssets])
 

@@ -166,7 +166,7 @@ export function SettingsPanel() {
           </button>
           <button onClick={async () => {
                     if (!confirm('This will wipe ALL collected data, alerts, and trained models. Config and authorized devices are kept. Continue?')) return
-                    const data = await apiFetch('/api/system/reset', { method: 'POST' }, { retries: 1 })
+                    const data = await apiFetch('/api/system/reset', { method: 'POST' }, { retries: 1, confirm: true })
                     if (data) {
                       flash(`Reset complete — cleared ${data.cleared_tables} tables`)
                       setTimeout(() => window.location.reload(), 1500)

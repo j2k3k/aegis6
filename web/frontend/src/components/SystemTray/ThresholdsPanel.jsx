@@ -195,7 +195,7 @@ export function ThresholdsPanel() {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ value }),
-    })
+    }, { confirm: true })
     if (d) {
       flash(`${key} → ${value} (user override)`)
       fetchThresholds()

@@ -18,7 +18,7 @@ from database import db_read
 from oui import get_vendor, resolve_vendor
 from risk_scoring import score_all_devices
 from web.validators import _valid_mac, _valid_baseline_name, _clamp_int, _safe_int, require_live_mode
-from web.middleware import require_engine, require_bridge, get_json_body
+from web.middleware import require_engine, require_bridge, get_json_body, require_confirmation
 from web.responses import json_ok, json_error, json_status, json_page
 
 logger = logging.getLogger(__name__)
@@ -117,7 +117,7 @@ def api_generate_report():
     try:
         data = get_json_body()
         path = generate_report(title=data.get("title"), notes=data.get("notes", ""))
-        return jsonify({"path": path})
+        return jsonify({"path": os.path.basename(path)})
     except (ValueError, TypeError) as e:
         # JSON parsing or type conversion errors
         logger.warning(f"Invalid report request: {e}")
@@ -328,6 +328,7 @@ def _rssi_correlation(samples_a: list, samples_b: list) -> float | None:
         return None
 
 
+@require_confirmation
 def authorize_device():
     bssid = request.json.get('bssid') if request.json else None
     if not bssid:
@@ -417,6 +418,7 @@ def cleanup():
     return json_ok()
 
 
+@require_confirmation
 def system_reset():
     """Full data reset — clears all collected data, alerts, trained models,
     and in-memory state. Keeps config, authorized devices, and OUI database."""

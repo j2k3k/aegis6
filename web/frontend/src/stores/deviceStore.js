@@ -186,7 +186,7 @@ export const useDeviceStore = create((set, get) => ({
 
     const res = await fetch('/api/authorize', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-Confirm': 'yes' },
       credentials: 'same-origin',
       body: JSON.stringify({ bssid, authorized: !isAuth }),
     })

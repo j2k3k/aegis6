@@ -19,6 +19,7 @@ from utils.distance import calculate_distance
 from rules.eval_tools import HAK5_OUIS, ESPRESSIF_ALL, REALTEK_OUIS
 from web.responses import json_ok, json_error, json_status
 from web.validators import _clamp_int
+from web.middleware import require_confirmation
 
 logger = logging.getLogger(__name__)
 
@@ -369,6 +370,7 @@ def api_thresholds_detail(key):
     return jsonify(detail)
 
 
+@require_confirmation
 def api_thresholds_override(key):
     """Set a user override for a threshold.
     Body: {"value": <int|float>}
