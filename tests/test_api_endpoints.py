@@ -32,7 +32,7 @@ class APITestBase(unittest.TestCase):
         # Mock db_read in all route sub-modules to avoid real DB
         self.db_patchers = [
             patch("web.routes_core.db_read", return_value=[]),
-            patch("web.routes_system.db_read", return_value=[]),
+            patch("web.routes_sensor.db_read", return_value=[]),
             patch("web.routes_ops.db_read", return_value=[]),
         ]
         self.mock_dbs = [p.start() for p in self.db_patchers]
@@ -177,7 +177,7 @@ class TestProbesEndpoint(APITestBase):
 
 @unittest.skipUnless(HAS_FLASK, "flask not installed")
 class TestSystemStatusEndpoint(APITestBase):
-    @patch("web.routes_system.get_system_status")
+    @patch("web.routes_hardware.get_system_status")
     def test_system_status(self, mock_status):
         mock_status.return_value = {
             "uptime": 100,

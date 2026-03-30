@@ -9,6 +9,7 @@ from config import CONFIG
 from state import state
 from web.validators import _clamp_int
 from web.middleware import require_engine, get_json_body
+from web.responses import json_ok, json_error, json_status, json_page
 
 logger = logging.getLogger(__name__)
 
@@ -35,10 +36,10 @@ def agent_status():
 @require_engine('agent')
 def agent_chat(agent):
     if not agent.available:
-        return jsonify({"error": "Agent not available"}), 503
+        return json_error("Agent not available", 503)
     message = (request.json or {}).get('message', '').strip()
     if not message:
-        return jsonify({"error": "message required"}), 400
+        return json_error("message required", 400)
     reply = agent.chat(message)
     return jsonify({"reply": reply, "timestamp": time.time()})
 
@@ -103,7 +104,7 @@ def agent_clear():
     agent = getattr(state, 'agent', None)
     if agent:
         agent.clear_history()
-    return jsonify({})
+    return json_ok()
 
 
 @require_engine('agent')
@@ -112,11 +113,11 @@ def agent_chat_stream(agent):
     import json as _json
 
     if not agent.available:
-        return jsonify({"error": "Agent not available"}), 503
+        return json_error("Agent not available", 503)
 
     message = (request.json or {}).get('message', '').strip()
     if not message:
-        return jsonify({"error": "message required"}), 400
+        return json_error("message required", 400)
 
     # Connection limit — max 3 concurrent agent chat streams per IP
     client_ip = request.remote_addr
@@ -124,7 +125,7 @@ def agent_chat_stream(agent):
     agent_chat_stream._ip_counts = _agent_stream_counts
     current = _agent_stream_counts.get(client_ip, 0)
     if current >= 3:
-        return jsonify({"error": "Too many concurrent agent streams"}), 429
+        return json_error("Too many concurrent agent streams", 429)
     _agent_stream_counts[client_ip] = current + 1
 
     cfg = CONFIG.get("agent", {})
@@ -187,11 +188,11 @@ def agent_chat_stream(agent):
 def agent_hunt_brief(agent):
     """On-demand tactical brief for the active hunt target."""
     if not agent.available:
-        return jsonify({"error": "Agent not available"}), 503
+        return json_error("Agent not available", 503)
 
     hm = getattr(state, 'hunt_mode', None)
     if not hm or not hm.active:
-        return jsonify({"error": "No active hunt"}), 400
+        return json_error("No active hunt", 400)
 
     brief = agent.hunt_brief()
     return jsonify({"brief": brief, "timestamp": time.time()})
@@ -220,7 +221,7 @@ def api_situation_resolve(tracker, sit_id):
     reason = data.get('reason', 'operator_resolved')
     result = tracker.resolve(sit_id, reason=reason)
     if not result:
-        return jsonify({"error": "Situation not found"}), 404
+        return json_error("Situation not found", 404)
     return jsonify({"resolved": True, "id": sit_id})
 
 

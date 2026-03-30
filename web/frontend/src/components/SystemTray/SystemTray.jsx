@@ -13,6 +13,7 @@ import { CrossProtocolPanel } from './CrossProtocolPanel'
 import { AttackChainPanel } from './AttackChainPanel'
 import { ProbeIntelPanel } from './ProbeIntelPanel'
 import { BLEClusterPanel } from './BLEClusterPanel'
+import { ThresholdsPanel } from './ThresholdsPanel'
 import { useSystemStore } from '../../stores/systemStore'
 
 const TABS = [
@@ -23,6 +24,7 @@ const TABS = [
   { key: 'oui', label: 'OUI' },
   { key: 'discovery', label: 'Discovery' },
   { key: 'btrpa', label: 'btrpa' },
+  { key: 'thresholds', label: 'Thresholds' },
   { key: 'settings', label: 'Settings' },
   { key: 'xproto', label: 'X-Proto' },
   { key: 'chains', label: 'Chains' },
@@ -55,6 +57,7 @@ export function SystemTray() {
       case 'oui': return <OuiPanel />
       case 'discovery': return <DiscoveryScan />
       case 'btrpa': return <BtrpaControls />
+      case 'thresholds': return <ThresholdsPanel />
       case 'settings': return <SettingsPanel />
       case 'xproto': return <CrossProtocolPanel />
       case 'chains': return <AttackChainPanel />

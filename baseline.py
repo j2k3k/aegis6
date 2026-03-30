@@ -128,18 +128,45 @@ def load_baseline(name: str) -> Optional[Dict]:
 
 
 def activate_baseline(name: str) -> bool:
-    """Load a baseline for active comparison."""
+    """Load a baseline for active comparison and recompute thresholds."""
     data = load_baseline(name)
     if not data:
         return False
     state.active_baseline = data
     logger.info(f"Baseline activated: {name}")
+
+    # Recompute detection thresholds with baseline context
+    try:
+        from config import resolve_thresholds, CONFIG, DEFAULTS
+        provenance = resolve_thresholds(data)
+        logger.info(f"Thresholds recomputed with baseline context "
+                    f"({len(data.get('devices', {}))} devices)")
+        # Field validation snapshot
+        from threshold_resolver import log_resolution_snapshot, compute_baseline_context
+        ctx = compute_baseline_context(data)
+        env = CONFIG.get("deployment_environment", "corporate")
+        log_resolution_snapshot(CONFIG, DEFAULTS, env, ctx, trigger="baseline_activate")
+    except Exception as e:
+        logger.warning(f"Threshold resolution after baseline activate failed: {e}")
+
     return True
 
 
 def deactivate_baseline():
-    """Stop baseline comparison."""
+    """Stop baseline comparison and recompute thresholds without baseline."""
     state.active_baseline = None
+    logger.info("Baseline deactivated")
+
+    # Recompute thresholds without baseline context
+    try:
+        from config import resolve_thresholds, CONFIG, DEFAULTS
+        resolve_thresholds(None)
+        logger.info("Thresholds recomputed without baseline context")
+        from threshold_resolver import log_resolution_snapshot
+        env = CONFIG.get("deployment_environment", "corporate")
+        log_resolution_snapshot(CONFIG, DEFAULTS, env, None, trigger="baseline_deactivate")
+    except Exception as e:
+        logger.warning(f"Threshold resolution after baseline deactivate failed: {e}")
 
 
 def compare_to_baseline() -> Dict:

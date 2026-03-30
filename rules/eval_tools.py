@@ -17,7 +17,11 @@ logger = logging.getLogger(__name__)
 #  Known Attack Tool OUI Prefixes
 # ═══════════════════════════════════════════════════════════════════
 
-HAK5_OUIS = {"00:c0:ca"}
+# NOTE: Hak5 WiFi Pineapple uses various chipsets and doesn't have a dedicated OUI.
+# 00:C0:CA = ALFA Inc (legitimate adapter vendor, NOT Hak5).
+# Detection relies on behavioral indicators (karma/beacon flood), not OUI alone.
+# These are OUIs commonly seen on Pineapple hardware (MediaTek, Ralink):
+HAK5_OUIS = {"00:0c:43", "00:17:7c"}  # Ralink, MediaTek — common Pineapple chipsets
 ESP32_OUIS = {"24:0a:c4", "24:6f:28", "24:62:ab", "30:ae:a4",
               "a4:cf:12", "ac:67:b2", "b4:e6:2d", "c8:c9:a3"}
 ESP8266_OUIS = {"18:fe:34", "2c:3a:e8", "5c:cf:7f", "60:01:94",
@@ -83,11 +87,19 @@ def _eval_flipper(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
         return False, ""
 
     oui = _get_oui(bssid)
-    if oui not in ESP32_OUIS:
+    # Flipper Zero WiFi devboard uses ESP32, but Flipper itself has OUI 0C:FA:22
+    FLIPPER_OUI = "0c:fa:22"
+    is_flipper_oui = (oui == FLIPPER_OUI)
+    if oui not in ESP32_OUIS and not is_flipper_oui:
         return False, ""
 
     indicators = []
     score = 0
+
+    # Flipper-specific OUI is a strong indicator by itself
+    if is_flipper_oui:
+        indicators.append(f"Flipper Zero OUI ({FLIPPER_OUI})")
+        score += 50
 
     # Check for deauth activity from this device
     with state.lock:
@@ -176,9 +188,11 @@ def _eval_rogue_adapter(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, 
     if oui not in (ESPRESSIF_ALL | REALTEK_OUIS):
         return False, ""
 
-    # Must be very close range (signal > -30 dBm implies physically plugged in)
+    # Must be close range — USB implants are within a few meters
+    # -50 dBm ≈ 1-3 meters; -30 was too strict and missed nearby-desk implants
+    rogue_adapter_rssi = CONFIG.get("rogue_adapter_rssi_threshold", -50)
     signal = ctx.get("signal_dbm", -100)
-    if signal < -30:
+    if signal < rogue_adapter_rssi:
         return False, ""
 
     # Must be sending data frames but never seen probe requests

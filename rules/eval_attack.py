@@ -9,6 +9,7 @@ from typing import Tuple
 from state import state
 from config import CONFIG
 from models import DeviceState
+from analysis import is_authorized_or_mesh_sibling
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +54,7 @@ def _eval_pmkid_harvest(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, 
 
         # Check sweep pattern: same source hitting multiple BSSIDs
         # pmkid_sweep_tracker: {source_mac: {bssid: [timestamps]}}
-        sweep = getattr(state, 'pmkid_sweep_tracker', {})
+        sweep = getattr(state, 'pmkid_sweep_tracker', {}).copy()
         sweep_sources = []
         for src_mac, targets in sweep.items():
             # Count BSSIDs hit in last 60 seconds
@@ -71,7 +72,9 @@ def _eval_pmkid_harvest(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, 
                       f"with incomplete handshakes in 60s")
 
     # Simple threshold (still useful for targeted harvesting)
-    if attempts > 3:
+    # >5 filters out normal WPA handshake retries (typically 1-3 per association)
+    pmkid_threshold = CONFIG.get("pmkid_attempt_threshold", 5)
+    if attempts > pmkid_threshold:
         return True, f"{attempts} incomplete EAPOL exchanges — possible PMKID harvest"
 
     return False, ""
@@ -98,7 +101,6 @@ def _eval_gtk_abuse(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]
     the same OUI prefix and are both known APs on the same SSID, this is
     802.11s frame forwarding, not GTK reinjection. Suppress in that case.
     """
-    from analysis import is_authorized_or_mesh_sibling
     if is_authorized_or_mesh_sibling(bssid):
         return False, ""
 
@@ -123,7 +125,8 @@ def _eval_gtk_abuse(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]
                 return False, ""
 
         rate_history = state.ap_broadcast_rate.get(bssid)
-        if not rate_history or len(rate_history) < 10:
+        rate_min = CONFIG.get("broadcast_rate_history_min", 10)
+        if not rate_history or len(rate_history) < rate_min:
             return False, ""
 
         now = time.time()
@@ -133,15 +136,19 @@ def _eval_gtk_abuse(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]
         multiplier = CONFIG.get("gtk_abuse_rate_multiplier", 3.0)
 
         # Check for broadcast burst exceeding Nx baseline
-        # Floor of 30 prevents false positives from normal broadcast traffic
-        # (ARP, mDNS, DHCP can easily produce 15-20 broadcast frames in 5s)
-        if recent_count > max(avg_rate * multiplier, 30):
+        # Floor of 100 prevents false positives from normal broadcast traffic
+        # (ARP, mDNS, DHCP, SSDP can easily produce 30-50 broadcast frames in 5s
+        #  on busy networks; mesh APs forward broadcasts across nodes)
+        gtk_abuse_floor = CONFIG.get("gtk_abuse_floor", 100)
+        if recent_count > max(avg_rate * multiplier, gtk_abuse_floor):
             sn_history = state.ap_broadcast_baseline.get(bssid)
             sn_gaps = 0
             if sn_history and len(sn_history) >= 2:
                 for i in range(1, len(sn_history)):
-                    gap = (sn_history[i][1] - sn_history[i-1][1]) % 4096
-                    if gap > 2048:
+                    sn_mod = CONFIG.get("sn_gap_modulo", 4096)
+                    sn_back = CONFIG.get("sn_gap_backward_threshold", 2048)
+                    gap = (sn_history[i][1] - sn_history[i-1][1]) % sn_mod
+                    if gap > sn_back:
                         sn_gaps += 1
 
             details = (
@@ -156,18 +163,20 @@ def _eval_gtk_abuse(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]
 
 def _eval_port_stealing(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
     """
-    Detect port stealing: same MAC appears on multiple BSSIDs simultaneously,
-    with rapid ToDS frame bursts to maintain CAM table poisoning.
+    Detect MAC address conflict / multi-BSSID spoofing.
 
-    Trackers are keyed by client MAC (addr2). Direct-match only —
-    the real-time detector in handle_data_frame handles per-frame checks.
+    Originally modeled as CAM table port-stealing, but CAM tables are a
+    wired-switch concept (not WiFi). Repurposed: detects a single client MAC
+    simultaneously associated to 3+ BSSIDs with SN discontinuities — indicates
+    MAC cloning or spoofing rather than normal roaming (which is 2 BSSIDs
+    during a handoff).
 
-    Mesh/roaming-aware: consumer devices frequently appear on multiple BSSIDs
-    due to roaming between mesh APs, radio switches, or power-save transitions.
-    Require SN backward jumps above a configurable threshold (default 15) to
-    reduce false positives in residential environments.
+    Requires BOTH:
+      1. Client MAC on 3+ BSSIDs concurrently (not just 2 — roaming is normal)
+      2. Significant SN backward jumps (multiple transmitters don't share SN state)
     """
     sn_threshold = CONFIG.get("port_steal_sn_threshold", 15)
+    min_bssids = 3  # require 3+ BSSIDs — 2 is normal roaming
 
     with state.lock:
         # Skip if real-time detector already fired recently
@@ -176,47 +185,27 @@ def _eval_port_stealing(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, 
 
         # Direct check: is this bssid itself on multiple BSSIDs?
         bssid_set = state.mac_bssid_map.get(bssid, set())
-        if len(bssid_set) > 1:
+        if len(bssid_set) >= min_bssids:
             tracker = state.mac_seq_tracker.get(bssid, {})
             anomalies = tracker.get("anomalies", 0)
 
-            burst_history = state.tods_burst_tracker.get(bssid)
-            burst_rate = 0
-            if burst_history:
-                now = time.time()
-                burst_rate = sum(1 for t in burst_history if now - t < 2.0)
-
-            # Require either a ToDS burst OR significant SN anomalies.
-            # Just being on multiple BSSIDs is normal for mesh/roaming clients.
-            if burst_rate <= 50 and anomalies < sn_threshold:
+            # Require SN anomalies — multiple real transmitters won't share SN state
+            if anomalies < sn_threshold:
                 return False, ""
 
-            details = f"MAC {bssid} on {len(bssid_set)} BSSIDs: {bssid_set}"
-            if burst_rate > 50:
-                details += f", {burst_rate} ToDS frames in 2s"
-            if anomalies > 0:
-                details += f", {anomalies} SN backward jumps"
+            details = f"MAC {bssid} on {len(bssid_set)} BSSIDs simultaneously, {anomalies} SN backward jumps"
             return True, details
 
-        # Indirect check: is any client MAC appearing on this bssid AND others?
+        # Indirect check: is any client MAC appearing on this bssid AND 2+ others?
         for mac, bssids in state.mac_bssid_map.items():
-            if bssid in bssids and len(bssids) > 1:
+            if bssid in bssids and len(bssids) >= min_bssids:
                 tracker = state.mac_seq_tracker.get(mac, {})
                 anomalies = tracker.get("anomalies", 0)
 
-                burst_history = state.tods_burst_tracker.get(mac)
-                burst_rate = 0
-                if burst_history:
-                    now = time.time()
-                    burst_rate = sum(1 for t in burst_history if now - t < 2.0)
-
-                # Same threshold: require real evidence, not just multi-BSSID presence
-                if burst_rate <= 50 and anomalies < sn_threshold:
+                if anomalies < sn_threshold:
                     continue
 
-                details = f"Client {mac} on {len(bssids)} BSSIDs: {bssids}"
-                if anomalies > 0:
-                    details += f", {anomalies} SN backward jumps"
+                details = f"Client {mac} on {len(bssids)} BSSIDs simultaneously, {anomalies} SN backward jumps"
                 return True, details
 
     return False, ""
@@ -283,7 +272,7 @@ def _eval_mac_spoofing(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, s
             return False, ""
 
         sn_thresh = CONFIG.get("mac_spoof_sn_threshold", 5)
-        rssi_thresh = CONFIG.get("mac_spoof_rssi_threshold", 5)
+        rssi_thresh = CONFIG.get("mac_spoof_rssi_threshold", 8)
 
         tracker = state.mac_seq_tracker.get(bssid, {})
         sn_anomalies = tracker.get("anomalies", 0)
@@ -294,7 +283,8 @@ def _eval_mac_spoofing(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, s
         if sn_anomalies >= sn_thresh:
             indicators.append(f"SN backward jumps: {sn_anomalies}")
         if rssi_jumps >= rssi_thresh:
-            indicators.append(f"RSSI jumps >15dBm: {rssi_jumps}")
+            rssi_jump_dbm = CONFIG.get("mac_spoof_rssi_jump_dbm", 20)
+            indicators.append(f"RSSI jumps >{rssi_jump_dbm}dBm: {rssi_jumps}")
         if multi_bssid:
             indicators.append("present on multiple BSSIDs")
 
@@ -317,8 +307,7 @@ def _eval_mesh_beacon(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, st
     Cooldown: fires once on discovery, then only re-alerts when cluster
     membership changes (hash of mesh members differs from last alert).
     """
-    from analysis import is_authorized_or_mesh_sibling as _auth_check
-    if _auth_check(bssid):
+    if is_authorized_or_mesh_sibling(bssid):
         return False, ""
 
     with state.lock:

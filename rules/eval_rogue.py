@@ -9,6 +9,7 @@ from typing import Tuple
 from state import state
 from config import CONFIG
 from models import DeviceState
+from analysis import is_authorized_or_mesh_sibling
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +41,6 @@ def _eval_evil_twin(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]
     True EVIL_TWIN fires when security differs or vendor differs.
     """
     # Authorized infrastructure is trusted — skip
-    from analysis import is_authorized_or_mesh_sibling
     if is_authorized_or_mesh_sibling(bssid):
         return False, ""
     ssid = ctx.get("ssid", "")
@@ -68,8 +68,6 @@ def _eval_evil_twin(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]
                 # Same vendor OUI + sequential MACs + different security.
                 # If the sibling is authorized, this is confirmed multi-BSSID
                 # config (e.g., Ubiquiti OPEN + WPA3-SAE on same radio).
-                # If sibling is NOT authorized, still suspicious — an attacker
-                # with same-vendor hardware (e.g., batch of Pis) could match.
                 sibling_authorized = is_authorized_or_mesh_sibling(known_bssid)
                 if sibling_authorized:
                     _emit_whitelist_prompt(bssid, ssid, security, known_bssid, my_oui)
@@ -79,7 +77,22 @@ def _eval_evil_twin(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]
                     f"SSID '{ssid}' seen on {bssid} ({security}) vs {known_bssid} ({known_sec}) "
                     f"[same-OUI sequential MAC — may be multi-BSSID config, verify manually]"
                 )
-            return True, f"SSID '{ssid}' seen on {bssid} ({security}) vs {known_bssid} ({known_sec})"
+            # Prioritize security downgrades — attacker cloning with weaker security
+            # is the classic evil twin pattern. Upgrades (OPEN→WPA3) are less concerning.
+            sec_rank = {"OPEN": 0, "WEP": 1, "WPA": 2, "WPA2": 3, "WPA3": 4,
+                        "WPA2/WPA3": 4, "WPA3-SAE": 4}
+            new_rank = sec_rank.get(security.split("+")[0] if "+" in security else security, 2)
+            known_rank = sec_rank.get(known_sec.split("+")[0] if "+" in known_sec else known_sec, 2)
+            if new_rank < known_rank:
+                return True, (
+                    f"SSID '{ssid}' security DOWNGRADE: {bssid} ({security}) "
+                    f"vs {known_bssid} ({known_sec}) — classic evil twin pattern"
+                )
+            # Security upgrade or lateral change — lower severity, still report
+            return True, (
+                f"SSID '{ssid}' security mismatch: {bssid} ({security}) "
+                f"vs {known_bssid} ({known_sec})"
+            )
         # Different OUI, same security — still suspicious
         if not same_oui:
             return True, f"SSID '{ssid}' on different-vendor BSSIDs: {bssid} vs {known_bssid}"
@@ -121,14 +134,16 @@ def _emit_whitelist_prompt(bssid, ssid, security, sibling_bssid, oui):
 
 def _eval_karma_attack(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
     """Detect Karma/MANA attacks — AP responding to many different SSIDs."""
-    from analysis import is_authorized_or_mesh_sibling
     if is_authorized_or_mesh_sibling(bssid):
         return False, ""
     if not dev:
         return False, ""
     ssid_count = len(dev.ssids_probed)
-    if ssid_count > 5:
-        return True, f"AP responding to {ssid_count} different SSIDs"
+    # Legitimate APs respond to a handful of SSIDs (multi-SSID configs).
+    # Karma/MANA responds to ALL probes — threshold of 15+ filters normal behavior.
+    karma_threshold = CONFIG.get("karma_ssid_threshold", 15)
+    if ssid_count > karma_threshold:
+        return True, f"AP responding to {ssid_count} different SSIDs (threshold: {karma_threshold})"
     return False, ""
 
 
@@ -137,8 +152,7 @@ def _eval_hidden_ssid(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, st
     Enhanced hidden SSID detection.
     Escalates severity when multiple hidden SSIDs cluster by timing/proximity.
     """
-    from analysis import is_authorized_or_mesh_sibling as _auth_sib
-    if _auth_sib(bssid):
+    if is_authorized_or_mesh_sibling(bssid):
         return False, ""
     ssid = ctx.get("ssid", "")
     if ssid not in ("", "<hidden>", "<HIDDEN>"):
@@ -160,13 +174,15 @@ def _eval_hidden_ssid(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, st
             if not other_dev or len(other_dev.signal_history) < 2:
                 continue
 
-            # Proximity check: RSSI within 15 dBm = likely same area
+            # Proximity check: RSSI within configured dBm = likely same area
+            rssi_prox = CONFIG.get("hidden_ssid_rssi_proximity_dbm", 15)
             other_rssi = other_dev.signal_history[-1] if other_dev.signal_history else -100
-            if abs(my_rssi - other_rssi) < 15:
+            if abs(my_rssi - other_rssi) < rssi_prox:
                 hidden_neighbors += 1
 
-            # Timing check: appeared within 60s of each other
-            if abs(dev.first_seen - other_dev.first_seen) < 60:
+            # Timing check: appeared within configured window of each other
+            timing_win = CONFIG.get("hidden_ssid_timing_window", 60)
+            if abs(dev.first_seen - other_dev.first_seen) < timing_win:
                 timing_correlated += 1
 
     # Escalate based on cluster size — mesh networks normally have 5-10+
@@ -174,8 +190,22 @@ def _eval_hidden_ssid(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, st
     min_cluster = CONFIG.get("hidden_ssid_cluster_min", 8)
     min_timing = CONFIG.get("hidden_ssid_timing_min", 5)
     if hidden_neighbors >= min_cluster and timing_correlated >= min_timing:
+        # OUI diversity check: if all hidden BSSIDs share the same OUI,
+        # this is almost certainly legitimate mesh backhaul (Ubiquiti, TP-Link, etc.)
+        my_oui = bssid[:8].upper()
+        neighbor_ouis = set()
+        with state.lock:
+            for other_bssid in state.hidden_ssid_map:
+                if other_bssid != bssid:
+                    neighbor_ouis.add(other_bssid[:8].upper())
+        neighbor_ouis.add(my_oui)
+        if len(neighbor_ouis) <= 1:
+            # All same vendor — legitimate mesh backhaul, not rogue
+            return False, ""
+
         return True, (
-            f"Hidden SSID cluster: {hidden_neighbors + 1} hidden APs in proximity, "
+            f"Hidden SSID cluster: {hidden_neighbors + 1} hidden APs in proximity "
+            f"from {len(neighbor_ouis)} vendors, "
             f"{timing_correlated + 1} appeared within 60s — possible rogue mesh"
         )
     return False, ""
@@ -232,8 +262,6 @@ def _eval_clock_skew_mismatch(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[
     with state.lock:
         known = set(state.ssid_bssid_map.get(ssid, set()))
 
-    from analysis import is_authorized_or_mesh_sibling
-
     for known_bssid, _ in known:
         if known_bssid == bssid:
             continue
@@ -258,49 +286,57 @@ def _eval_clock_skew_mismatch(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[
 
 def _eval_beacon_hash_change(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
     """
-    Phase 4A: Detect beacon content changes for known APs.
-    Beacons naturally vary (counters, IEs, channel switch). Only alert after
-    multiple distinct hashes in a short window — single changes are normal.
+    Phase 4A: Detect beacon *structural* changes for known APs.
+
+    Raw beacon content hashes are useless — TIM bitmap, counters, and
+    channel-switch IEs change every beacon interval. Instead, track the
+    *set of IE type IDs* present. A structural change (IEs added or removed)
+    indicates firmware change, AP replacement, or rogue impersonation.
+
+    Only fires when the set of IE IDs changes 3+ times in 5 minutes —
+    legitimate firmware upgrades happen once, not repeatedly.
     """
-    from analysis import is_authorized_or_mesh_sibling
     if is_authorized_or_mesh_sibling(bssid):
         return False, ""
-    current_hash = ctx.get("beacon_hash", "")
-    if not current_hash:
+
+    # Use IE structure (set of IE type IDs) instead of content hash
+    ie_structure = ctx.get("beacon_ie_ids", "")
+    if not ie_structure:
+        # Fall back to beacon_hash if ie_ids not available (legacy compat)
+        ie_structure = ctx.get("beacon_hash", "")
+    if not ie_structure:
         return False, ""
 
     now = time.time()
     change_window = CONFIG.get("beacon_hash_change_window", 300)  # 5 min
-    change_threshold = CONFIG.get("beacon_hash_change_threshold", 5)  # distinct hashes
+    change_threshold = CONFIG.get("beacon_hash_change_threshold", 3)  # structural changes
 
     with state.lock:
         baseline = state.beacon_hash_baseline.get(bssid)
         if not baseline:
-            # First time — set baseline, init change tracker
-            state.beacon_hash_baseline[bssid] = current_hash
+            state.beacon_hash_baseline[bssid] = ie_structure
             return False, ""
-        if baseline == current_hash:
+        if baseline == ie_structure:
             return False, ""
 
-        # Track distinct hashes seen recently
+        # Track structural changes (not every hash — only when structure differs)
         if not hasattr(state, '_beacon_hash_history'):
             state._beacon_hash_history = {}
         history = state._beacon_hash_history.setdefault(bssid, [])
-        history.append((now, current_hash))
+        history.append((now, ie_structure))
         # Prune old entries
         history[:] = [(t, h) for t, h in history if now - t < change_window]
 
         # Update baseline to latest
-        old_hash = baseline
-        state.beacon_hash_baseline[bssid] = current_hash
+        state.beacon_hash_baseline[bssid] = ie_structure
 
-        # Count distinct hashes in window
+        # Count distinct IE structures in window
         distinct = len(set(h for _, h in history))
 
     if distinct >= change_threshold:
         return True, (
-            f"Beacon content unstable for {bssid}: "
-            f"{distinct} distinct hashes in {change_window}s "
+            f"Beacon IE structure unstable for {bssid}: "
+            f"{distinct} distinct IE layouts in {change_window}s "
             f"— possible AP replacement or compromise"
         )
     return False, ""

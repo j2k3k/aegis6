@@ -12,8 +12,10 @@ Install for serial fallback:  pip install pyserial pynmea2
 """
 
 import json
+import os
 import subprocess
 import socket
+import sys
 import time
 import glob
 import logging
@@ -37,12 +39,38 @@ GPSD_CONTROL_SOCK = "/var/run/gpsd.sock"
 
 
 def _find_gps_port() -> str:
-    """Auto-detect GPS serial port."""
+    """Auto-detect GPS serial port (Linux + Windows)."""
     configured = CONFIG.get("gps_serial_port", "")
     if configured:
         logger.debug(f"GPS: using configured port: {configured}")
         return configured
 
+    # ── Windows: scan COM ports via pyserial ────────────────────
+    if sys.platform == "win32":
+        candidates = []
+        try:
+            import serial.tools.list_ports
+            for port_info in serial.tools.list_ports.comports():
+                desc = (port_info.description or "").lower()
+                hwid = (port_info.hwid or "").lower()
+                # Match common GPS chipset descriptors / USB-serial adapters
+                gps_keywords = ["gps", "globalsat", "u-blox", "ublox", "sirf",
+                                "prolific", "pl2303", "cp210", "ftdi", "ch340",
+                                "serial", "nmea"]
+                if any(kw in desc or kw in hwid for kw in gps_keywords):
+                    candidates.append(port_info.device)
+            # If no keyword match, fall back to all available COM ports
+            if not candidates:
+                candidates = [p.device for p in serial.tools.list_ports.comports()]
+        except ImportError:
+            logger.debug("GPS: pyserial not installed — cannot scan Windows COM ports")
+        if candidates:
+            logger.debug(f"GPS: found Windows serial candidates: {candidates}")
+        else:
+            logger.debug("GPS: no Windows COM ports found")
+        return candidates[0] if candidates else ""
+
+    # ── Linux/macOS: scan /dev paths ────────────────────────────
     candidates = (
         glob.glob("/dev/ttyUSB*")
         + glob.glob("/dev/ttyACM*")
@@ -304,11 +332,38 @@ def _try_gpsd() -> bool:
     _tpv_count = 0
     _sky_count = 0
     _last_status_log = 0.0
+    _first_connected_at = 0.0  # timestamp of first successful gpsd connection
+    _got_fix = False           # True once we've seen mode >= 2
+
+    # How long to wait for a fix from gpsd before bailing to serial.
+    # Covers the case where gpsd connects but has no device, wrong baud,
+    # or the port is held open but not forwarding NMEA.
+    gpsd_no_fix_timeout = CONFIG.get("gpsd_no_fix_timeout", 60)
 
     while not state.shutdown.is_set():
         try:
             if sock is None:
                 sock, buf, connected, _reconnect_count = _gpsd_connect(sock, buf, connected, _reconnect_count)
+                if _first_connected_at == 0.0:
+                    _first_connected_at = time.time()
+
+            # ── No-fix timeout: bail to serial if gpsd never delivers ──
+            if (not _got_fix and _first_connected_at > 0
+                    and (time.time() - _first_connected_at) > gpsd_no_fix_timeout):
+                logger.warning(
+                    f"GPS: gpsd connected but no fix after {gpsd_no_fix_timeout}s "
+                    f"(TPV={_tpv_count}, SKY={_sky_count}, sats={satellites_seen}) "
+                    f"— falling back to direct serial")
+                state.service_status["GPS"] = {
+                    "status": "degraded",
+                    "detail": f"gpsd no fix after {gpsd_no_fix_timeout}s — trying serial",
+                }
+                if sock:
+                    try:
+                        sock.close()
+                    except Exception:
+                        pass
+                return False
 
             # Read data from gpsd
             chunk = sock.recv(4096)
@@ -338,6 +393,9 @@ def _try_gpsd() -> bool:
                     last_track, last_diag_log = _gpsd_handle_tpv_report(
                         report, satellites_seen, last_track, last_diag_log, track_interval
                     )
+                    # Mark fix achieved so we don't bail
+                    if report.get("mode", 0) >= 2:
+                        _got_fix = True
 
                 elif report_class == "DEVICES":
                     sock, buf, _last_auto_add_attempt = _gpsd_handle_devices_report(

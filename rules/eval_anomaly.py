@@ -10,6 +10,7 @@ from typing import Tuple
 from state import state
 from config import CONFIG
 from models import DeviceState
+from analysis import is_authorized_or_mesh_sibling
 
 logger = logging.getLogger(__name__)
 
@@ -20,11 +21,16 @@ def _eval_signal_anomaly(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool,
         return False, ""
 
     # FIX #2: numpy imported at top level
-    recent = list(dev.signal_history)[-10:]
+    window = CONFIG.get("signal_history_window", 10)
+    recent = list(dev.signal_history)[-window:]
     variance = float(np.var(recent))
 
-    if variance > 150:
-        return True, f"Signal variance {variance:.0f} (last 10 readings: {recent[-3:]})"
+    # Variance >150 fires on normal multipath fading / body blocking.
+    # 250+ dBm² indicates >15dBm swings — consistent with two transmitters
+    # (evil twin) or rapid physical relocation, not normal indoor propagation.
+    signal_variance_threshold = CONFIG.get("signal_variance_threshold", 250)
+    if variance > signal_variance_threshold:
+        return True, f"Signal variance {variance:.0f} dBm² (last 10 readings: {recent[-3:]})"
     return False, ""
 
 
@@ -38,8 +44,12 @@ def _eval_burst_exfil(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, st
         return False, ""
 
     recent_bytes = sum(b for t, b in getattr(dev, 'burst_log', []) if now - t < 5)
-    if recent_bytes > CONFIG.get("burst_threshold", 55) * 1000:
-        return True, f"{recent_bytes / 1000:.0f}KB burst in 5s window"
+    # 55KB (original) = 88Kbps — fires on any normal web browsing.
+    # 5000KB (5MB) in 5s = 8Mbps burst — flags genuine high-volume exfil
+    # while ignoring normal streaming/downloads.
+    burst_kb = CONFIG.get("burst_threshold", 5000)
+    if recent_bytes > burst_kb * 1000:
+        return True, f"{recent_bytes / 1000:.0f}KB burst in 5s window (threshold: {burst_kb}KB)"
     return False, ""
 
 
@@ -48,7 +58,6 @@ def _eval_unauthorized_device(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[
     if not dev:
         return False, ""
 
-    from analysis import is_authorized_or_mesh_sibling
     if is_authorized_or_mesh_sibling(bssid):
         return False, ""
 
@@ -66,7 +75,6 @@ def _eval_rapid_channel_hop(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bo
     Suppress during/after discovery scans — our own channel sweep makes every
     AP appear to hop channels rapidly.
     """
-    from analysis import is_authorized_or_mesh_sibling
     if is_authorized_or_mesh_sibling(bssid):
         return False, ""
     if not dev or not hasattr(dev, 'channel_history'):
@@ -81,12 +89,20 @@ def _eval_rapid_channel_hop(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bo
     if len(ch_hist) < 5:
         return False, ""
 
-    recent = ch_hist[-10:]
+    # Require sustained hopping: 8+ unique channels over >5s window.
+    # Short bursts (5 channels in <3s) can be DFS channel switches or
+    # normal AP band steering. Sustained scanning across many channels
+    # indicates airodump-ng or similar reconnaissance tool.
+    min_channels = CONFIG.get("rapid_hop_min_channels", 8)
+    min_window = CONFIG.get("rapid_hop_min_window", 5)
+    max_window = CONFIG.get("rapid_hop_max_window", 30)
+
+    recent = ch_hist[-20:]  # look at more history for sustained pattern
     unique_channels = len(set(ch for _, ch in recent))
     time_span = recent[-1][0] - recent[0][0] if len(recent) > 1 else 999
 
-    if unique_channels >= 5 and time_span < 10:
-        return True, f"{unique_channels} channels in {time_span:.1f}s"
+    if unique_channels >= min_channels and min_window < time_span < max_window:
+        return True, f"{unique_channels} channels in {time_span:.1f}s (sustained scanning)"
     return False, ""
 
 
@@ -141,7 +157,7 @@ def _eval_multi_signal_track(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[b
                 f"{result['track_count']} signal tracks detected "
                 f"({sep:.0f}dBm separation): {c_desc}"
             )
-    except Exception as e:
+    except (KeyError, IndexError, TypeError) as e:
         logger.debug(f"Multi-track analysis error for {bssid}: {e}")
 
     return False, ""
@@ -153,7 +169,6 @@ def _eval_open_network(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, s
     Only alert for SSIDs that don't also have a secured BSSID — open guest
     networks alongside WPA2/WPA3 are intentional.
     """
-    from analysis import is_authorized_or_mesh_sibling
     if is_authorized_or_mesh_sibling(bssid):
         return False, ""
     security = ctx.get("security", "OPEN")
@@ -185,7 +200,6 @@ def _eval_unassociated_data(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bo
     Flag devices that send data frames but never associate to any known AP.
     Relay nodes in a rogue mesh may operate this way.
     """
-    from analysis import is_authorized_or_mesh_sibling
     if is_authorized_or_mesh_sibling(bssid):
         return False, ""
     with state.lock:
@@ -221,7 +235,6 @@ def _eval_distributed_burst(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bo
     if not state.burst_detector:
         return False, ""
 
-    from analysis import is_authorized_or_mesh_sibling
     if is_authorized_or_mesh_sibling(bssid):
         return False, ""
 
@@ -254,9 +267,13 @@ def _eval_covert_channel(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool,
     """
     Phase 3C: Detect covert channels via beacon timing anomalies,
     SN gap patterns, or Duration/NAV encoding.
+
+    NOTE: Each individual indicator has a high false-positive rate (>50%).
+    Beacon jitter is normal (power-save, AP load), SN gaps occur with
+    retransmissions, and NAV values vary with contention. We require 2+
+    independent indicators to fire, significantly reducing FP rate.
     """
     from analysis import check_beacon_timing_anomaly, check_sn_gap_pattern
-    import time
 
     indicators = []
 
@@ -276,11 +293,13 @@ def _eval_covert_channel(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool,
         if nav_hits:
             now = time.time()
             recent = sum(1 for t in nav_hits if now - t < 60)
-            if recent >= 3:
+            if recent >= 5:  # raised from 3 to reduce noise
                 indicators.append(f"Duration/NAV anomalies: {recent} in last 60s")
 
-    if indicators:
-        return True, f"Covert channel indicators: {'; '.join(indicators)}"
+    # Require 2+ independent indicators to reduce false positive rate
+    min_indicators = CONFIG.get("covert_channel_min_indicators", 2)
+    if len(indicators) >= min_indicators:
+        return True, f"Covert channel indicators ({len(indicators)}): {'; '.join(indicators)}"
     return False, ""
 
 

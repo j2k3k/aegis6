@@ -30,7 +30,7 @@ def _eval_unexpected_bssid(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[boo
                 f"BSSID {bssid} advertises monitored SSID '{ssid}' "
                 f"but is not in expected list ({len(expected)} known BSSIDs)"
             )
-    except Exception as e:
+    except (KeyError, IndexError, TypeError) as e:
         logger.debug(f"Unexpected BSSID check error: {e}")
 
     return False, ""
@@ -55,7 +55,7 @@ def _eval_crypto_change(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, 
                 f"expected {anomaly['expected_security']}, "
                 f"observed {observed_sec}"
             )
-    except Exception as e:
+    except (KeyError, IndexError, TypeError) as e:
         logger.debug(f"Crypto change check error: {e}")
 
     return False, ""
@@ -86,7 +86,7 @@ def _eval_network_channel_violation(bssid: str, dev: DeviceState, ctx: dict) -> 
                 f"Monitored SSID '{ssid}' on channel {current_ch}, "
                 f"expected channels: {expected}"
             )
-    except Exception as e:
+    except (KeyError, IndexError, TypeError) as e:
         logger.debug(f"Network channel check error: {e}")
 
     return False, ""

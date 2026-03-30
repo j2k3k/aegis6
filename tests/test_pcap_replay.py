@@ -50,7 +50,7 @@ class PcapAPIBase(unittest.TestCase):
 
         self.db_patchers = [
             patch("web.routes_core.db_read", return_value=[]),
-            patch("web.routes_system.db_read", return_value=[]),
+            patch("web.routes_sensor.db_read", return_value=[]),
             patch("web.routes_ops.db_read", return_value=[]),
         ]
         self.mock_dbs = [p.start() for p in self.db_patchers]
@@ -515,7 +515,7 @@ class TestDeadConfigRemoved(unittest.TestCase):
         app = Flask(__name__)
         app.config["TESTING"] = True
         with patch("web.routes_core.db_read", return_value=[]), \
-             patch("web.routes_system.db_read", return_value=[]), \
+             patch("web.routes_sensor.db_read", return_value=[]), \
              patch("web.routes_ops.db_read", return_value=[]):
             register_routes(app)
             client = app.test_client()
@@ -544,7 +544,7 @@ class TestFeatureGating(unittest.TestCase):
         app = Flask(__name__)
         app.config["TESTING"] = True
         with patch("web.routes_core.db_read", return_value=[]), \
-             patch("web.routes_system.db_read", return_value=[]), \
+             patch("web.routes_sensor.db_read", return_value=[]), \
              patch("web.routes_ops.db_read", return_value=[]):
             register_routes(app)
         cls.app = app

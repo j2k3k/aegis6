@@ -53,7 +53,7 @@ DEFAULTS = {
     # Detection thresholds
     "deauth_threshold": 50,
     "deauth_window": 10,
-    "burst_threshold": 55,
+    "burst_threshold": 5000,               # KB in 5s window (was 55KB — fired on normal browsing)
     "jitter_threshold": 12.0,
     "exfil_volume_threshold": 500000,
     "exfil_volume_window": 60,
@@ -91,8 +91,9 @@ DEFAULTS = {
     # GPS
     "gps_enabled": True,
     "gps_track_interval": 5.0,
-    "gps_serial_port": "",      # auto-detect if empty, or set e.g. /dev/ttyUSB0
+    "gps_serial_port": "",      # auto-detect if empty, or set e.g. /dev/ttyUSB0 or COM3
     "gps_serial_baud": 0,       # auto-detect if 0, or set 4800 for BU-353N
+    "gpsd_no_fix_timeout": 60,  # seconds to wait for gpsd fix before falling back to serial
 
     # WiFi-based geolocation fallback (for indoor / no-GPS-fix)
     "wifi_geo_enabled": True,           # enable WiFi geolocation when GPS has no fix
@@ -123,6 +124,7 @@ DEFAULTS = {
 
     # Setup
     "setup_complete": False,
+    "deployment_environment": "corporate",  # secure_facility|corporate|conference|field_ops|home_lab
 
     # Ingest mode: "live" (hardware sensors) or "pcap" (uploaded PCAP replay)
     "ingest_mode": "live",
@@ -153,9 +155,32 @@ DEFAULTS = {
     # AirSnitch attack detection thresholds
     "broadcast_reflection_threshold": 10,   # max broadcast-dest frames/min before alert
     "mac_spoof_sn_threshold": 5,            # SN backward jumps to confirm spoofing
-    "mac_spoof_rssi_threshold": 5,          # RSSI jumps >15dBm to confirm spoofing
+    "mac_spoof_rssi_threshold": 8,          # count of RSSI jumps to confirm spoofing
+    "mac_spoof_rssi_jump_dbm": 20,          # dBm jump threshold (was 15 — too sensitive)
     "gtk_abuse_rate_multiplier": 3.0,       # broadcast rate multiplier vs baseline
+    "gtk_abuse_floor": 100,                 # min broadcast frames/5s before GTK alert (was 30)
     "port_steal_burst_threshold": 100,      # ToDS frames in 2s for port stealing
+    "port_steal_sn_threshold": 3,           # SN backward jumps for MAC cloning detection
+    "reassoc_flood_threshold": 50,          # reassoc frames in window for flood detection
+    "pmkid_attempt_threshold": 5,           # incomplete EAPOL exchanges (was 3)
+    "karma_ssid_threshold": 15,             # SSIDs responded to before karma alert (was 5)
+    "hidden_ssid_cluster_min": 5,           # min hidden SSID APs before cluster alert
+    "beacon_hash_change_threshold": 3,      # IE structure changes before beacon spoof alert
+    "signal_variance_threshold": 250,       # dBm² variance for signal anomaly (was 150)
+    "signal_history_window": 10,             # recent signal samples for variance calc
+    "hidden_ssid_rssi_proximity_dbm": 15,    # dBm range for hidden SSID proximity check
+    "hidden_ssid_timing_window": 60,         # seconds for hidden SSID timing correlation
+    "broadcast_rate_history_min": 10,        # min broadcast frames before GTK analysis
+    "sn_gap_modulo": 4096,                   # sequence number wrap modulo
+    "sn_gap_backward_threshold": 2048,       # SN gap indicating backward jump
+    "sn_transition_min": 10,                 # min SN transitions for monotonicity check
+    "mesh_frame_size_small": 200,            # frame size bin: small (control)
+    "mesh_frame_size_large": 400,            # frame size bin: large (data)
+    "rogue_adapter_rssi_threshold": -50,    # dBm — USB implant proximity (was -30)
+    "covert_channel_min_indicators": 2,     # require 2+ indicators (was 1)
+    "rapid_hop_min_channels": 8,            # unique channels for scanner detection (was 5)
+    "rapid_hop_min_window": 5,              # minimum seconds of sustained hopping
+    "rapid_hop_max_window": 30,             # maximum window to check
     "gateway_bounce_correlation_window": 0.005,  # 5ms RTT for local bounce detection
     "known_gateway_macs": (),               # manually configured gateway MACs
 
@@ -469,7 +494,34 @@ def _check_startup_warnings(cfg: dict[str, object]) -> None:
         )
 
 
+# Track which config keys the user explicitly set (in yaml or via Settings API).
+# Keys in this set are never overwritten by threshold resolution.
+_user_overrides: set[str] = set()
+
+# Keys that are system-managed and should NOT be considered user overrides
+# even when present in yaml (they were written by the environment preset or resolver).
+_SYSTEM_MANAGED_KEYS = {
+    "setup_complete", "baseline_setup_complete", "deployment_environment",
+}
+
+
+def get_user_overrides() -> set[str]:
+    """Return the set of config keys explicitly set by the user."""
+    return set(_user_overrides)
+
+
+def mark_user_override(key: str) -> None:
+    """Mark a config key as explicitly set by the user."""
+    _user_overrides.add(key)
+
+
+def clear_user_override(key: str) -> None:
+    """Remove a user override, allowing threshold resolution to manage it."""
+    _user_overrides.discard(key)
+
+
 def load_config() -> dict[str, object]:
+    global _user_overrides
     cfg: dict[str, object] = deepcopy(DEFAULTS)
     yaml_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aegis6.yaml")
 
@@ -478,8 +530,18 @@ def load_config() -> dict[str, object]:
             import yaml
             with open(yaml_path, "r") as f:
                 user_cfg = yaml.safe_load(f) or {}
+            # Track which keys the user explicitly set in yaml.
+            # Import threshold registry to filter — only detection thresholds
+            # that differ from defaults are considered user overrides.
+            from threshold_resolver import THRESHOLD_REGISTRY
+            for k, v in user_cfg.items():
+                if k in _SYSTEM_MANAGED_KEYS:
+                    continue
+                if k in THRESHOLD_REGISTRY and v != DEFAULTS.get(k):
+                    _user_overrides.add(k)
             cfg.update(user_cfg)
-            logger.info(f"Loaded config from {yaml_path}")
+            logger.info(f"Loaded config from {yaml_path} "
+                        f"({len(_user_overrides)} user overrides detected)")
         except ImportError:
             logger.warning("PyYAML not installed — using defaults")
         except Exception as e:
@@ -523,7 +585,7 @@ def save_config(cfg: dict) -> bool:
 CONFIG = load_config()
 
 
-def config_update(key: str, value, persist: bool = False) -> None:
+def config_update(key: str, value, persist: bool = False, is_user: bool = False) -> None:
     """
     Designated mutation path for CONFIG. Logs all changes for auditability.
     Use this instead of direct CONFIG[key] = value assignments.
@@ -532,9 +594,31 @@ def config_update(key: str, value, persist: bool = False) -> None:
         key: Top-level config key to update.
         value: New value.
         persist: If True, also save to aegis6.yaml.
+        is_user: If True, mark this as a user override (won't be overwritten
+                 by threshold resolution).
     """
     old = CONFIG.get(key, "<unset>")
     CONFIG[key] = value
     logger.info(f"Config updated: {key}={value!r} (was {old!r})")
+    if is_user:
+        _user_overrides.add(key)
     if persist:
         save_config(CONFIG)
+
+
+def resolve_thresholds(baseline=None) -> dict:
+    """Recompute all detection thresholds from environment + baseline.
+
+    Convenience wrapper that pulls environment from CONFIG and
+    delegates to threshold_resolver.resolve_all().
+
+    Args:
+        baseline: Active baseline dict (state.active_baseline), or None.
+
+    Returns:
+        Provenance dict {key: source}.
+    """
+    from threshold_resolver import resolve_all, compute_baseline_context
+    env = CONFIG.get("deployment_environment", "corporate")
+    ctx = compute_baseline_context(baseline)
+    return resolve_all(CONFIG, DEFAULTS, _user_overrides, env, ctx)

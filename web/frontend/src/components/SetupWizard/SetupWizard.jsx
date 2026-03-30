@@ -1,0 +1,708 @@
+import { useState, useEffect, useRef } from 'react'
+import { showToast } from '../ActionToast'
+import { apiFetch } from '../../hooks/useApi'
+import { useEventStore } from '../../stores/eventStore'
+import * as PS from '../panelStyles'
+import { ErrorBoundary } from './ErrorBoundary'
+import { HardwarePhase } from './HardwarePhase'
+import { OUIPhase } from './OUIPhase'
+import { EnvironmentPhase } from './EnvironmentPhase'
+import { ChannelsPhase } from './ChannelsPhase'
+import { PCAPUploadPhase } from './PCAPUploadPhase'
+import { ScanIntroPhase } from './ScanIntroPhase'
+import { ScanningPhase } from './ScanningPhase'
+import { ReviewPhase } from './ReviewPhase'
+import { DonePhase } from './DonePhase'
+
+const STEPS_LIVE = ['Hardware', 'OUI', 'Profile', 'Channels', 'Scan', 'Review', 'Done']
+const STEPS_PCAP = ['Mode', 'OUI', 'Profile', 'Upload', 'Done']
+const PHASE = { HARDWARE: 0, OUI: 1, ENVIRONMENT: 2, CHANNELS: 3, SCAN_INTRO: 4, SCANNING: 5, REVIEW: 6, DONE: 7 }
+const phaseToStep = (p) => p <= 2 ? p : p === 3 ? 3 : p <= 5 ? 4 : p === 6 ? 5 : 6
+const phaseToStepPcap = (p) => {
+  if (p === 0) return 0
+  if (p === 1) return 1
+  if (p === 2) return 2
+  if (p === 3) return 3
+  return 4
+}
+
+export function SetupWizard({ onClose, onComplete }) {
+  const [phase, setPhase] = useState(PHASE.HARDWARE)
+  const [ingestMode, setIngestMode] = useState('live')
+  const isPcap = ingestMode === 'pcap'
+
+  // ── PCAP upload state ──
+  const [pcapFile, setPcapFile] = useState(null)
+  const [pcapUploading, setPcapUploading] = useState(false)
+  const [pcapFiles, setPcapFiles] = useState([])
+  const [pcapSelected, setPcapSelected] = useState(new Set())
+  const [pcapReplaySpeed, setPcapReplaySpeed] = useState(0)
+  const [pcapListLoading, setPcapListLoading] = useState(false)
+
+  // ── Hardware state ──
+  const [hwDetected, setHwDetected] = useState(null)
+  const [hwLoading, setHwLoading] = useState(false)
+  const [hwConfigured, setHwConfigured] = useState(false)
+  const [hwMsg, setHwMsg] = useState('')
+
+  // ── OUI state ──
+  const [ouiStatus, setOuiStatus] = useState(null)
+  const [ouiDownloading, setOuiDownloading] = useState(false)
+
+  // ── Environment profile state ──
+  const [envProfile, setEnvProfile] = useState('corporate')
+  const [envApplying, setEnvApplying] = useState(false)
+  const [envApplied, setEnvApplied] = useState(false)
+  const [envPreview, setEnvPreview] = useState(null)
+
+  // ── Channel survey state ──
+  const [channelData, setChannelData] = useState(null)
+  const [channelLoading, setChannelLoading] = useState(false)
+
+  // ── Infrastructure scan state ──
+  const [duration, setDuration] = useState(120)
+  const [progress, setProgress] = useState({ elapsed: 0, devices_found: 0 })
+  const [groups, setGroups] = useState([])
+  const [totalSeen, setTotalSeen] = useState(0)
+  const [selected, setSelected] = useState(new Set())
+  const [approving, setApproving] = useState(false)
+  const [expandedGroups, setExpandedGroups] = useState(new Set())
+  const [threatFlags, setThreatFlags] = useState([])
+  const [postureSummary, setPostureSummary] = useState(null)
+  const pollRef = useRef(null)
+
+  // ── Replay status (PCAP done phase) ──
+  const [replayStatus, setReplayStatus] = useState(null)
+  const replayPollRef = useRef(null)
+
+  // ── Save as mission state ──
+  const [missionName, setMissionName] = useState('')
+  const [missionSaving, setMissionSaving] = useState(false)
+  const [missionSaved, setMissionSaved] = useState(false)
+
+  // ── Ingest mode selection ──
+  const selectIngestMode = async (mode) => {
+    setIngestMode(mode)
+    await apiFetch('/api/setup/ingest-mode', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode }),
+    })
+  }
+
+  // ── PCAP file operations ──
+  const loadPcapList = async () => {
+    setPcapListLoading(true)
+    const data = await apiFetch('/api/pcap/list')
+    if (data?.files) {
+      setPcapFiles(data.files)
+      if (pcapSelected.size === 0 && data.files.length > 0) {
+        const wifiFiles = data.files.filter(f => f.has_wifi !== false)
+        setPcapSelected(new Set(wifiFiles.length > 0 ? wifiFiles.map(f => f.filename) : [data.files[0].filename]))
+      }
+    }
+    setPcapListLoading(false)
+  }
+
+  const uploadPcap = async () => {
+    if (!pcapFile) return
+    setPcapUploading(true)
+    const formData = new FormData()
+    formData.append('file', pcapFile)
+    const data = await apiFetch('/api/pcap/upload', { method: 'POST', body: formData }, { retries: 1 })
+    if (data?.status === 'ok') {
+      const fileEntry = {
+        filename: data.filename, size_kb: data.size_kb,
+        has_wifi: data.has_wifi, has_ethernet: data.has_ethernet,
+        warning: data.warning, packets_sampled: data.packets_sampled,
+        wifi_frames: data.wifi_frames,
+      }
+      setPcapFiles(prev => [...prev, fileEntry])
+      if (data.has_wifi !== false) {
+        setPcapSelected(prev => new Set([...prev, data.filename]))
+      }
+      setPcapFile(null)
+      if (data.warning) {
+        showToast(data.warning, 'warning')
+      } else {
+        showToast(`Uploaded ${data.filename} (${data.size_kb} KB)`)
+      }
+    } else {
+      showToast(data?.error || 'Upload failed', 'error')
+    }
+    setPcapUploading(false)
+  }
+
+  const deletePcap = async (filename) => {
+    const data = await apiFetch('/api/pcap/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename }),
+    })
+    if (data?.status === 'ok') {
+      setPcapFiles(prev => prev.filter(f => f.filename !== filename))
+      setPcapSelected(prev => { const next = new Set(prev); next.delete(filename); return next })
+      showToast(`Deleted ${filename}`)
+    } else {
+      showToast(data?.error || 'Delete failed', 'error')
+    }
+  }
+
+  const deleteAllPcaps = async () => {
+    const data = await apiFetch('/api/pcap/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ all: true }),
+    })
+    if (data?.status === 'ok') {
+      setPcapFiles([])
+      setPcapSelected(new Set())
+      await apiFetch('/api/events/clear', { method: 'POST' })
+      useEventStore.getState().clearAll()
+      showToast(`Cleared ${data.deleted} file${data.deleted !== 1 ? 's' : ''}`)
+    }
+  }
+
+  const handleTogglePcapSelect = (filenameOrSet) => {
+    if (filenameOrSet instanceof Set) {
+      setPcapSelected(filenameOrSet)
+    } else {
+      setPcapSelected(prev => {
+        const next = new Set(prev)
+        if (next.has(filenameOrSet)) next.delete(filenameOrSet)
+        else next.add(filenameOrSet)
+        return next
+      })
+    }
+  }
+
+  const finishPcapSetup = async () => {
+    if (pcapSelected.size === 0) return
+    const selectedFiles = pcapFiles.filter(f => pcapSelected.has(f.filename)).map(f => f.filename)
+    if (selectedFiles.length === 0) return
+    await apiFetch('/api/events/clear', { method: 'POST' })
+    useEventStore.getState().clearAll()
+    const modeRes = await apiFetch('/api/setup/ingest-mode', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'pcap' }),
+    })
+    if (!modeRes || modeRes.error) {
+      showToast(modeRes?.error || 'Failed to set ingest mode', 'error')
+      return
+    }
+    const replayRes = await apiFetch('/api/pcap/replay/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filenames: selectedFiles, speed: pcapReplaySpeed, loop: false }),
+    })
+    if (!replayRes || replayRes.status === 'error' || replayRes.error) {
+      showToast(replayRes?.message || replayRes?.error || 'Failed to start replay', 'error')
+      return
+    }
+    await apiFetch('/api/setup/complete', { method: 'POST' })
+    setPhase(PHASE.DONE)
+    onComplete?.()
+  }
+
+  // ── Hardware detection ──
+  useEffect(() => { if (ingestMode === 'live' && phase === PHASE.HARDWARE) detectHardware() }, [])
+
+  const detectHardware = async () => {
+    setHwLoading(true)
+    setHwMsg('')
+    const data = await apiFetch('/api/setup/detect')
+    if (data) setHwDetected(data)
+    else setHwMsg('Hardware detection failed')
+    setHwLoading(false)
+  }
+
+  const autoConfigureHw = async () => {
+    setHwLoading(true)
+    setHwMsg('Configuring hardware...')
+    const data = await apiFetch('/api/hardware/auto_setup', { method: 'POST' }, { retries: 1 })
+    if (data) {
+      setHwMsg(data.message || 'Hardware configured')
+      setHwConfigured(true)
+    } else {
+      setHwMsg('Auto-configure failed')
+    }
+    setHwLoading(false)
+  }
+
+  // ── OUI ──
+  const checkOui = async () => {
+    const data = await apiFetch('/api/system/oui/status')
+    if (data) setOuiStatus(data)
+  }
+
+  useEffect(() => { if (phase === PHASE.OUI) checkOui() }, [phase])
+
+  const downloadOui = async () => {
+    setOuiDownloading(true)
+    const data = await apiFetch('/api/system/oui/download', { method: 'POST' }, { retries: 1 })
+    if (data?.status === 'ok') {
+      showToast(data.message || 'OUI database downloaded')
+      await checkOui()
+    } else {
+      showToast('OUI download failed', 'error')
+    }
+    setOuiDownloading(false)
+  }
+
+  // ── Environment preview ──
+  useEffect(() => {
+    if (phase !== PHASE.ENVIRONMENT) return
+    let cancelled = false
+    apiFetch(`/api/thresholds/preview?env=${envProfile}`).then(d => {
+      if (!cancelled && d?.thresholds) {
+        const changed = d.thresholds.filter(t => t.effective !== t.default)
+        const lowered = changed.filter(t => t.effective < t.default)
+        const raised = changed.filter(t => t.effective > t.default)
+        setEnvPreview({ total: d.thresholds.length, changed: changed.length, lowered: lowered.length, raised: raised.length })
+      }
+    })
+    return () => { cancelled = true }
+  }, [envProfile, phase])
+
+  // ── Environment profile ──
+  const applyEnvironment = async () => {
+    setEnvApplying(true)
+    const data = await apiFetch('/api/infrastructure/environment', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profile: envProfile }),
+    })
+    if (data?.status === 'ok') {
+      setEnvApplied(true)
+      showToast(`${envProfile.replace('_', ' ')} profile applied`)
+    } else {
+      showToast(data?.error || 'Failed to apply profile', 'error')
+    }
+    setEnvApplying(false)
+  }
+
+  // ── Channels ──
+  const loadChannels = async () => {
+    setChannelLoading(true)
+    const data = await apiFetch('/api/infrastructure/channels')
+    if (data) setChannelData(data)
+    setChannelLoading(false)
+  }
+
+  useEffect(() => { if (phase === PHASE.CHANNELS && !isPcap) loadChannels() }, [phase])
+  useEffect(() => { if (phase === PHASE.CHANNELS && isPcap) loadPcapList() }, [phase])
+
+  // ── Replay status polling ──
+  useEffect(() => {
+    if (phase !== PHASE.DONE || !isPcap) return
+    const poll = async () => {
+      const s = await apiFetch('/api/pcap/replay/status')
+      if (s) setReplayStatus(s)
+    }
+    poll()
+    replayPollRef.current = setInterval(poll, 2000)
+    return () => clearInterval(replayPollRef.current)
+  }, [phase, isPcap])
+
+  // ── Scanning polling ──
+  useEffect(() => {
+    if (phase !== PHASE.SCANNING) return
+    const poll = async () => {
+      const data = await apiFetch('/api/infrastructure/learn/status')
+      if (!data) return
+      setProgress(data)
+      if (data.duration) setDuration(data.duration)
+      if (!data.active) {
+        clearInterval(pollRef.current)
+        await fetchResults()
+      }
+    }
+    pollRef.current = setInterval(poll, 1000)
+    poll()
+    return () => clearInterval(pollRef.current)
+  }, [phase])
+
+  // ── Scan operations ──
+  const startLearning = async () => {
+    const data = await apiFetch('/api/infrastructure/learn/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ duration }),
+    })
+    if (data?.status === 'learning') {
+      setPhase(PHASE.SCANNING)
+    } else {
+      showToast(data?.error || 'Failed to start scan', 'error')
+    }
+  }
+
+  const stopEarly = async () => {
+    clearInterval(pollRef.current)
+    await apiFetch('/api/infrastructure/learn/stop', { method: 'POST' })
+    await fetchResults()
+  }
+
+  const fetchResults = async () => {
+    const data = await apiFetch('/api/infrastructure/learn/results')
+    if (data) {
+      setGroups(data.groups || [])
+      setTotalSeen(data.total_seen || 0)
+      setThreatFlags(data.threat_flags || [])
+      setPostureSummary(data.posture_summary || null)
+      const flaggedBssids = new Set((data.threat_flags || []).map(f => f.bssid))
+      const safeBssids = new Set()
+      for (const g of (data.groups || [])) {
+        for (const d of g.devices) {
+          if (!flaggedBssids.has(d.bssid)) safeBssids.add(d.bssid)
+        }
+      }
+      setSelected(safeBssids)
+      setExpandedGroups(new Set(data.groups?.map((_, i) => i) || []))
+      setPhase(PHASE.REVIEW)
+    }
+  }
+
+  const toggleGroup = (group) => {
+    const bssids = group.devices.map(d => d.bssid)
+    const allSelected = bssids.every(b => selected.has(b))
+    setSelected(prev => {
+      const next = new Set(prev)
+      bssids.forEach(b => allSelected ? next.delete(b) : next.add(b))
+      return next
+    })
+  }
+
+  const toggleDevice = (bssid) => {
+    setSelected(prev => {
+      const next = new Set(prev)
+      next.has(bssid) ? next.delete(bssid) : next.add(bssid)
+      return next
+    })
+  }
+
+  const toggleExpand = (idx) => {
+    setExpandedGroups(prev => {
+      const next = new Set(prev)
+      next.has(idx) ? next.delete(idx) : next.add(idx)
+      return next
+    })
+  }
+
+  const approveSelected = async () => {
+    if (selected.size === 0) return showToast('No devices selected', 'error')
+    setApproving(true)
+    const data = await apiFetch('/api/infrastructure/approve', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bssids: [...selected] }),
+    })
+    if (data) {
+      showToast(`Authorized ${data.approved} device${data.approved !== 1 ? 's' : ''}`)
+    } else {
+      showToast('Approval failed', 'error')
+    }
+    setApproving(false)
+    await apiFetch('/api/setup/complete', { method: 'POST' })
+    await apiFetch('/api/infrastructure/complete-setup', { method: 'POST' })
+    setPhase(PHASE.DONE)
+    onComplete?.()
+  }
+
+  const skipSetup = () => onClose()
+
+  const finishDone = async () => {
+    await apiFetch('/api/setup/complete', { method: 'POST' })
+    await apiFetch('/api/infrastructure/complete-setup', { method: 'POST' })
+    onClose()
+  }
+
+  const saveMission = async () => {
+    if (!missionName.trim()) return
+    setMissionSaving(true)
+    const data = await apiFetch('/api/infrastructure/save-mission', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: missionName.trim(), description: `Setup wizard — ${envProfile} profile` }),
+    })
+    if (data?.status === 'ok') {
+      setMissionSaved(true)
+      showToast(`Mission "${missionName}" saved`)
+    } else {
+      showToast(data?.error || 'Failed to save mission', 'error')
+    }
+    setMissionSaving(false)
+  }
+
+  // ── Escape to close ──
+  useEffect(() => {
+    const handler = (e) => { if (e.key === 'Escape' && phase !== PHASE.SCANNING) onClose() }
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
+  }, [onClose, phase])
+
+  const pct = duration > 0 ? Math.min(100, (progress.elapsed / duration) * 100) : 0
+  const stableCount = groups.reduce((a, g) => a + g.devices.length, 0)
+  const STEPS = isPcap ? STEPS_PCAP : STEPS_LIVE
+  const stepIdx = isPcap ? phaseToStepPcap(phase) : phaseToStep(phase)
+  const wifiCount = Array.isArray(hwDetected?.wifi) ? hwDetected.wifi.length : 0
+  const bleCount = Array.isArray(hwDetected?.ble) ? hwDetected.ble.length : 0
+  const gpsFound = hwDetected?.gps?.found
+
+  return (
+    <div style={PS.overlay}
+         onClick={phase !== PHASE.SCANNING ? onClose : undefined}
+         role="dialog" aria-modal="true" aria-label="Aegis-6 Setup">
+      <div style={PS.modal(680)} onClick={e => e.stopPropagation()}>
+        {/* ── Step indicator ── */}
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 0,
+          padding: '16px 20px 12px', borderBottom: '1px solid var(--aegis-border)',
+          overflowX: 'auto',
+        }}>
+          {STEPS.map((label, i) => (
+            <div key={i} style={{ display: 'flex', alignItems: 'center', flex: i < STEPS.length - 1 ? 1 : 'none' }}>
+              <div style={{
+                display: 'flex', alignItems: 'center', gap: 6,
+                opacity: i <= stepIdx ? 1 : 0.35,
+              }}>
+                <div style={{
+                  width: 22, height: 22, borderRadius: '50%',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  fontSize: 10, fontWeight: 700,
+                  background: i < stepIdx ? 'var(--aegis-success)' : i === stepIdx ? 'var(--aegis-accent)' : 'var(--aegis-bg)',
+                  color: i <= stepIdx ? '#fff' : 'var(--aegis-muted)',
+                  border: i > stepIdx ? '1px solid var(--aegis-border)' : 'none',
+                  transition: 'all 0.3s', flexShrink: 0,
+                }}>
+                  {i < stepIdx ? '✓' : i + 1}
+                </div>
+                <span style={{
+                  fontSize: 10, fontWeight: i === stepIdx ? 600 : 400,
+                  color: i === stepIdx ? 'var(--aegis-text)' : 'var(--aegis-muted)',
+                  whiteSpace: 'nowrap',
+                }}>{label}</span>
+              </div>
+              {i < STEPS.length - 1 && (
+                <div style={{
+                  flex: 1, height: 1, margin: '0 8px',
+                  background: i < stepIdx ? 'var(--aegis-success)' : 'var(--aegis-border)',
+                  transition: 'background 0.3s', minWidth: 8,
+                }} />
+              )}
+            </div>
+          ))}
+        </div>
+
+        {/* ── Content area ── */}
+        <div style={{ flex: 1, overflow: 'auto', padding: 24 }}>
+          <ErrorBoundary>
+            {phase === PHASE.HARDWARE && (
+              <HardwarePhase
+                hwDetected={hwDetected}
+                hwLoading={hwLoading}
+                hwConfigured={hwConfigured}
+                hwMsg={hwMsg}
+                onRetryDetect={detectHardware}
+                onAutoConfig={autoConfigureHw}
+              />
+            )}
+
+            {phase === PHASE.OUI && (
+              <OUIPhase
+                ouiStatus={ouiStatus}
+                ouiDownloading={ouiDownloading}
+                onDownload={downloadOui}
+              />
+            )}
+
+            {phase === PHASE.ENVIRONMENT && (
+              <EnvironmentPhase
+                envProfile={envProfile}
+                envApplying={envApplying}
+                envApplied={envApplied}
+                envPreview={envPreview}
+                onSelectProfile={setEnvProfile}
+                onApply={applyEnvironment}
+              />
+            )}
+
+            {phase === PHASE.CHANNELS && !isPcap && (
+              <ChannelsPhase
+                channelData={channelData}
+                channelLoading={channelLoading}
+              />
+            )}
+
+            {phase === PHASE.CHANNELS && isPcap && (
+              <PCAPUploadPhase
+                pcapFiles={pcapFiles}
+                pcapFile={pcapFile}
+                pcapSelected={pcapSelected}
+                pcapUploading={pcapUploading}
+                pcapListLoading={pcapListLoading}
+                pcapReplaySpeed={pcapReplaySpeed}
+                onFileSelect={setPcapFile}
+                onUpload={uploadPcap}
+                onDelete={deletePcap}
+                onDeleteAll={deleteAllPcaps}
+                onToggleSelect={handleTogglePcapSelect}
+                onSetReplaySpeed={setPcapReplaySpeed}
+              />
+            )}
+
+            {phase === PHASE.SCAN_INTRO && (
+              <ScanIntroPhase
+                duration={duration}
+                onDurationChange={setDuration}
+              />
+            )}
+
+            {phase === PHASE.SCANNING && (
+              <ScanningPhase
+                progress={progress}
+                duration={duration}
+              />
+            )}
+
+            {phase === PHASE.REVIEW && (
+              <ReviewPhase
+                groups={groups}
+                selected={selected}
+                expandedGroups={expandedGroups}
+                threatFlags={threatFlags}
+                postureSummary={postureSummary}
+                totalSeen={totalSeen}
+                onToggleGroup={toggleGroup}
+                onToggleDevice={toggleDevice}
+                onToggleExpand={toggleExpand}
+                onSelectAll={() => {
+                  const all = new Set()
+                  groups.forEach(g => g.devices.forEach(d => all.add(d.bssid)))
+                  setSelected(all)
+                }}
+                onClearAll={() => setSelected(new Set())}
+              />
+            )}
+
+            {phase === PHASE.DONE && (
+              <DonePhase
+                isPcap={isPcap}
+                missionName={missionName}
+                missionSaving={missionSaving}
+                missionSaved={missionSaved}
+                replayStatus={replayStatus}
+                onMissionNameChange={setMissionName}
+                onSaveMission={saveMission}
+              />
+            )}
+          </ErrorBoundary>
+        </div>
+
+        {/* ── Footer actions ── */}
+        <div style={{
+          display: 'flex', justifyContent: (phase === PHASE.REVIEW) ? 'space-between' : 'flex-end',
+          alignItems: 'center', gap: 8,
+          padding: '12px 24px', borderTop: '1px solid var(--aegis-border)',
+        }}>
+          {phase === PHASE.HARDWARE && (
+            <>
+              <button onClick={skipSetup} style={PS.btnGhost}>Skip for Now</button>
+              <div style={{ display: 'flex', gap: 8 }}>
+                {!isPcap && hwDetected && !hwConfigured && (
+                  <button onClick={autoConfigureHw} disabled={hwLoading} style={{
+                    ...PS.btnGhost, color: 'var(--aegis-text)', opacity: hwLoading ? 0.6 : 1,
+                  }}>{hwLoading ? 'Configuring...' : 'Auto-Configure'}</button>
+                )}
+                {!isPcap && !hwDetected && !hwLoading && (
+                  <button onClick={detectHardware} style={PS.btnPrimary}>Retry Detection</button>
+                )}
+                <button onClick={() => setPhase(PHASE.OUI)} style={PS.btnPrimary}>
+                  {isPcap ? 'Next' : hwConfigured ? 'Next' : 'Skip to OUI'}
+                </button>
+              </div>
+            </>
+          )}
+          {phase === PHASE.OUI && (
+            <>
+              <button onClick={() => setPhase(PHASE.HARDWARE)} style={PS.btnGhost}>Back</button>
+              <button onClick={() => setPhase(PHASE.ENVIRONMENT)} style={PS.btnPrimary}>Next</button>
+            </>
+          )}
+          {phase === PHASE.ENVIRONMENT && (
+            <>
+              <button onClick={() => setPhase(PHASE.OUI)} style={PS.btnGhost}>Back</button>
+              <div style={{ display: 'flex', gap: 8 }}>
+                {!envApplied && (
+                  <button onClick={applyEnvironment} disabled={envApplying} style={{
+                    ...PS.btnGhost, color: 'var(--aegis-accent)', borderColor: 'var(--aegis-accent)',
+                    opacity: envApplying ? 0.6 : 1,
+                  }}>{envApplying ? 'Applying...' : 'Apply Profile'}</button>
+                )}
+                <button onClick={() => { if (!envApplied) applyEnvironment().then(() => setPhase(PHASE.CHANNELS)); else setPhase(PHASE.CHANNELS) }} style={PS.btnPrimary}>
+                  {isPcap ? 'Next — Upload PCAP' : 'Next'}
+                </button>
+              </div>
+            </>
+          )}
+          {phase === PHASE.CHANNELS && isPcap && (
+            <>
+              <button onClick={() => setPhase(PHASE.ENVIRONMENT)} style={PS.btnGhost}>Back</button>
+              <button onClick={finishPcapSetup} disabled={pcapSelected.size === 0} style={{
+                ...PS.btnPrimary,
+                opacity: pcapSelected.size > 0 ? 1 : 0.5,
+                cursor: pcapSelected.size > 0 ? 'pointer' : 'not-allowed',
+              }}>
+                {pcapSelected.size <= 1 ? 'Start Replay & Finish' : `Replay ${pcapSelected.size} Files & Finish`}
+              </button>
+            </>
+          )}
+          {phase === PHASE.CHANNELS && !isPcap && (
+            <>
+              <button onClick={() => setPhase(PHASE.ENVIRONMENT)} style={PS.btnGhost}>Back</button>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button onClick={loadChannels} disabled={channelLoading} style={{ ...PS.btnGhost, fontSize: 11 }}>
+                  {channelLoading ? 'Loading...' : 'Refresh'}
+                </button>
+                <button onClick={() => setPhase(PHASE.SCAN_INTRO)} style={PS.btnPrimary}>Next</button>
+              </div>
+            </>
+          )}
+          {phase === PHASE.SCAN_INTRO && (
+            <>
+              <button onClick={() => setPhase(PHASE.CHANNELS)} style={PS.btnGhost}>Back</button>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button onClick={skipSetup} style={PS.btnGhost}>Skip</button>
+                <button onClick={startLearning} style={PS.btnPrimary}>Start Scanning</button>
+              </div>
+            </>
+          )}
+          {phase === PHASE.SCANNING && (
+            <button onClick={stopEarly} style={{
+              ...PS.btnGhost, color: 'var(--aegis-warning)',
+              borderColor: 'color-mix(in srgb, var(--aegis-warning) 40%, transparent)',
+            }}>Stop Early & Review</button>
+          )}
+          {phase === PHASE.REVIEW && (
+            <>
+              <button onClick={() => { setPhase(PHASE.SCAN_INTRO); setGroups([]); setSelected(new Set()) }} style={PS.btnGhost}>Rescan</button>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button onClick={skipSetup} style={PS.btnGhost}>Skip</button>
+                <button onClick={approveSelected} disabled={approving || selected.size === 0} style={{
+                  ...PS.btnPrimary,
+                  opacity: (approving || selected.size === 0) ? 0.5 : 1,
+                  cursor: (approving || selected.size === 0) ? 'not-allowed' : 'pointer',
+                }}>
+                  {approving ? 'Authorizing...' : `Authorize ${selected.size} Device${selected.size !== 1 ? 's' : ''}`}
+                </button>
+              </div>
+            </>
+          )}
+          {phase === PHASE.DONE && (
+            <button onClick={finishDone} style={PS.btnPrimary}>Done</button>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

@@ -19,6 +19,7 @@ from oui import get_vendor, resolve_vendor
 from risk_scoring import score_all_devices
 from web.validators import _valid_mac, _valid_baseline_name, _clamp_int, _safe_int, require_live_mode
 from web.middleware import require_engine, require_bridge, get_json_body
+from web.responses import json_ok, json_error, json_status, json_page
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +64,7 @@ def api_notes_create():
     data = get_json_body()
     note = data.get('note', '').strip()
     if not note:
-        return jsonify({"error": "note is required"}), 400
+        return json_error("note is required", 400)
     note_id = uuid.uuid4().hex[:8]
     operator = getattr(state, 'operator_name', '')
     mission = state.active_mission.name if state.active_mission else ''
@@ -78,19 +79,19 @@ def api_notes_update(note_id):
     data = get_json_body()
     note = data.get('note', '').strip()
     if not note:
-        return jsonify({"error": "note is required"}), 400
+        return json_error("note is required", 400)
     state.write_queue.put(("note_update", {"id": note_id, "note": note}))
-    return jsonify({})
+    return json_ok()
 
 
 def api_notes_delete(note_id):
     state.write_queue.put(("note_delete", {"id": note_id}))
-    return jsonify({})
+    return json_ok()
 
 
 def api_notes_restore(note_id):
     state.write_queue.put(("note_restore", {"id": note_id}))
-    return jsonify({})
+    return json_ok()
 
 
 # ── Auth / Operator ───────────────────────────────────────────
@@ -120,11 +121,11 @@ def api_generate_report():
     except (ValueError, TypeError) as e:
         # JSON parsing or type conversion errors
         logger.warning(f"Invalid report request: {e}")
-        return jsonify({"error": "Invalid report parameters"}), 400
+        return json_error("Invalid report parameters", 400)
     except Exception as e:
         # Catch-all for unexpected errors — log traceback
         logger.error(f"Report generation failed: {e}", exc_info=True)
-        return jsonify({"error": "Report generation failed"}), 500
+        return json_error("Report generation failed", 500)
 
 
 def api_list_reports():
@@ -136,15 +137,15 @@ def api_latest_report():
     from reports import list_reports
     reports = list_reports()
     if not reports:
-        return jsonify({"error": "No reports available"}), 404
+        return json_error("No reports available", 404)
     latest = reports[0]
     reports_dir = os.path.abspath(CONFIG["reports_dir"])
     safe_name = os.path.basename(latest["filename"])
     filepath = os.path.join(reports_dir, safe_name)
     if not os.path.abspath(filepath).startswith(reports_dir):
-        return jsonify({"error": "Invalid filename"}), 400
+        return json_error("Invalid filename", 400)
     if not os.path.isfile(filepath) or os.path.islink(filepath):
-        return jsonify({"error": "File not found"}), 404
+        return json_error("File not found", 404)
     return send_file(filepath, mimetype="text/html")
 
 
@@ -330,9 +331,9 @@ def _rssi_correlation(samples_a: list, samples_b: list) -> float | None:
 def authorize_device():
     bssid = request.json.get('bssid') if request.json else None
     if not bssid:
-        return jsonify({"error": "bssid required"}), 400
+        return json_error("bssid required", 400)
     if not _valid_mac(bssid):
-        return jsonify({"error": "Invalid MAC address format"}), 400
+        return json_error("Invalid MAC address format", 400)
     authorized = request.json.get('authorized', True)
     auto_siblings = request.json.get('auto_authorize_siblings', True)
     if authorized:
@@ -396,7 +397,7 @@ def authorize_device():
 def save_mission_log():
     note = request.json.get('note', '') if request.json else ''
     if not note:
-        return jsonify({"error": "note required"}), 400
+        return json_error("note required", 400)
     state.write_queue.put(("mission", note))
     note_id = uuid.uuid4().hex[:8]
     operator = getattr(state, 'operator_name', '')
@@ -413,7 +414,7 @@ def cleanup():
     with state.lock:
         state.chain_candidates.clear()
         state.reported_chains.clear()
-    return jsonify({})
+    return json_ok()
 
 
 @require_live_mode
@@ -432,7 +433,7 @@ def api_baselines_list():
         return jsonify(list_baselines())
     except Exception as e:
         logger.error(f"Baseline list error: {e}")
-        return jsonify({"error": "Baseline module not available"}), 503
+        return json_error("Baseline module not available", 503)
 
 
 def api_baselines_capture():
@@ -440,45 +441,45 @@ def api_baselines_capture():
     data = get_json_body()
     name = data.get('name') or f'baseline-{int(time.time())}'
     if not _valid_baseline_name(name):
-        return jsonify({"error": "Invalid baseline name. Use only letters, numbers, dashes, and underscores (no spaces)."}), 400
+        return json_error("Invalid baseline name. Use only letters, numbers, dashes, and underscores (no spaces).", 400)
     ok = capture_baseline(name)
     if not ok:
-        return jsonify({"error": "Failed to capture baseline"}), 500
+        return json_error("Failed to capture baseline", 500)
     return jsonify({"name": name})
 
 
 def api_baselines_activate(name):
     if not _valid_baseline_name(name):
-        return jsonify({"error": "Invalid baseline name"}), 400
+        return json_error("Invalid baseline name", 400)
     from baseline import activate_baseline
     ok = activate_baseline(name)
     if not ok:
-        return jsonify({"error": "Baseline not found"}), 404
+        return json_error("Baseline not found", 404)
     return jsonify({"name": name})
 
 
 def api_baselines_deactivate():
     from baseline import deactivate_baseline
     deactivate_baseline()
-    return jsonify({})
+    return json_ok()
 
 
 def api_baselines_compare():
     from baseline import compare_to_baseline
     result = compare_to_baseline()
     if result is None:
-        return jsonify({"error": "No active baseline"}), 400
+        return json_error("No active baseline", 400)
     return jsonify(result)
 
 
 def api_baselines_delete(name):
     if not _valid_baseline_name(name):
-        return jsonify({"error": "Invalid baseline name"}), 400
+        return json_error("Invalid baseline name", 400)
     from baseline import delete_baseline
     ok = delete_baseline(name)
     if not ok:
-        return jsonify({"error": "Baseline not found"}), 404
-    return jsonify({})
+        return json_error("Baseline not found", 404)
+    return json_ok()
 
 
 # ── Missions ──────────────────────────────────────────────────
@@ -489,7 +490,7 @@ def api_list_missions():
         return jsonify(list_missions())
     except Exception as e:
         logger.error(f"Missions list error: {e}")
-        return jsonify({"error": "Missions module not available"}), 503
+        return json_error("Missions module not available", 503)
 
 
 def api_save_mission():
@@ -497,11 +498,11 @@ def api_save_mission():
     data = request.get_json() or {}
     name = data.get('name', '').strip()
     if not name:
-        return jsonify({"error": "Name required"}), 400
+        return json_error("Name required", 400)
     ok = save_current_as_mission(name, data.get('description', ''))
     if not ok:
-        return jsonify({"error": "Failed to save mission"}), 500
-    return jsonify({})
+        return json_error("Failed to save mission", 500)
+    return json_ok()
 
 
 def api_activate_mission():
@@ -509,11 +510,11 @@ def api_activate_mission():
     data = request.get_json() or {}
     name = data.get('name', '').strip()
     if not name:
-        return jsonify({"error": "Name required"}), 400
+        return json_error("Name required", 400)
     ok = activate_mission(name)
     if not ok:
-        return jsonify({"error": "Mission not found"}), 404
-    return jsonify({})
+        return json_error("Mission not found", 404)
+    return json_ok()
 
 
 def api_delete_mission():
@@ -521,11 +522,11 @@ def api_delete_mission():
     data = request.get_json() or {}
     name = data.get('name', '').strip()
     if not name:
-        return jsonify({"error": "Name required"}), 400
+        return json_error("Name required", 400)
     ok = delete_mission(name)
     if not ok:
-        return jsonify({"error": "Mission not found"}), 404
-    return jsonify({})
+        return json_error("Mission not found", 404)
+    return json_ok()
 
 
 # ── IRK / btrpa ───────────────────────────────────────────────
@@ -542,9 +543,9 @@ def api_irk_list(bridge):
 def api_irk_add(bridge):
     data = request.get_json()
     if not data:
-        return jsonify({"error": "JSON body required"}), 400
+        return json_error("JSON body required", 400)
     if not bridge.add_irk(data.get("irk", ""), data.get("label", ""), data.get("identity_address", "")):
-        return jsonify({"error": "Invalid IRK (need 32 hex chars)"}), 400
+        return json_error("Invalid IRK (need 32 hex chars)", 400)
     return jsonify({"count": len(bridge.irks)})
 
 
@@ -552,10 +553,10 @@ def api_irk_add(bridge):
 def api_irk_remove(bridge):
     data = request.get_json()
     if not data:
-        return jsonify({"error": "JSON body required"}), 400
+        return json_error("JSON body required", 400)
     if bridge.remove_irk(data.get("irk", "")):
         return jsonify({"status": "removed"})
-    return jsonify({"error": "IRK not found"}), 404
+    return json_error("IRK not found", 404)
 
 
 @require_bridge('btrpa_bridge', error_msg=_BTRPA_ERR)
@@ -565,9 +566,9 @@ def api_irk_import(bridge):
     payload = data.get("data", "")
     fmt = data.get("format", "auto")
     if not payload:
-        return jsonify({"error": "data field required (IRK text/JSON)"}), 400
+        return json_error("data field required (IRK text/JSON)", 400)
     if fmt not in ("auto", "json", "wireshark", "hci", "plain"):
-        return jsonify({"error": "format must be auto|json|wireshark|hci|plain"}), 400
+        return json_error("format must be auto|json|wireshark|hci|plain", 400)
     results = bridge.import_irks(payload, fmt)
     added = sum(1 for r in results if r["status"] == "added")
     return jsonify({"results": results, "added": added, "total": len(results)})
@@ -610,7 +611,7 @@ def api_btrpa_scan(bridge):
     timeout = _clamp_int(data.get("timeout", 30), 1, 120, 30)
     result = bridge.run_scan(timeout=timeout, irk_hex=data.get("irk"))
     if result is None:
-        return jsonify({"error": "btrpa-scan not found or failed"}), 500
+        return json_error("btrpa-scan not found or failed", 500)
     return jsonify(result)
 
 
@@ -621,7 +622,7 @@ def api_btrpa_live_start(bridge):
     data = get_json_body()
     if bridge.live_scanner.start(irk_hex=data.get("irk"), target_mac=data.get("target_mac")):
         return jsonify({"status": "started", "gui_url": bridge.live_scanner.gui_url})
-    return jsonify({"error": "Failed to start btrpa live scanner"}), 500
+    return json_error("Failed to start btrpa live scanner", 500)
 
 
 @require_bridge('btrpa_bridge', error_msg=_BTRPA_ERR)
@@ -891,7 +892,7 @@ def _build_device_detail(mac, device_data):
 
 def api_device_detail(bssid):
     if not _valid_mac(bssid):
-        return jsonify({"error": "Invalid MAC address format"}), 400
+        return json_error("Invalid MAC address format", 400)
     bssid_upper = bssid.upper()
 
     with state.lock:
@@ -910,7 +911,7 @@ def api_set_device_name():
     mac = data.get('mac', '').upper()
     name = data.get('name', '').strip()
     if not mac or not _valid_mac(mac):
-        return jsonify({"error": "Valid MAC address required"}), 400
+        return json_error("Valid MAC address required", 400)
     if not hasattr(state, 'custom_device_names'):
         state.custom_device_names = {}
     if name:
@@ -925,7 +926,7 @@ def api_set_device_name():
 def trigger_discovery_scan():
     band = request.json.get("band", "all") if request.is_json else "all"
     if band not in ("all", "2ghz", "5ghz", "6ghz"):
-        return jsonify({"error": "Invalid band"}), 400
+        return json_error("Invalid band", 400)
     state.discovery_scan_requested = True
     return jsonify({"status": "queued", "band": band, "last_scan": state.last_discovery_scan})
 

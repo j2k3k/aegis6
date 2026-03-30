@@ -328,9 +328,10 @@ class TestDeauthFloodDetection(unittest.TestCase):
         dev = DeviceState(first_seen=now, last_seen=now)
         dev.times = deque(maxlen=200)
 
-        # Add 60 timestamps within the deauth_window
-        for i in range(60):
-            dev.times.append(now - (i * 0.1))  # Spread over ~6 seconds
+        # Add 120 timestamps within the deauth_window (must exceed CONFIG threshold
+        # which may be 50 default or 100 from aegis6.yaml)
+        for i in range(120):
+            dev.times.append(now - (i * 0.05))  # Spread over ~6 seconds
 
         mock_state_module.device_history = {deauth_key: dev}
 
@@ -370,21 +371,18 @@ class TestKarmaAttackDetection(unittest.TestCase):
     """Test KARMA_ATTACK rule detection."""
 
     def test_karma_attack_triggered(self):
-        """Should detect Karma attack when AP responds to many SSIDs."""
+        """Should detect Karma attack when AP responds to many SSIDs (>15)."""
         bssid = "AA:BB:CC:DD:EE:FF"
 
-        # Device probing for many different SSIDs
+        # Device probing for many different SSIDs — must exceed threshold of 15
         dev = DeviceState(first_seen=time.time(), last_seen=time.time())
-        dev.ssids_probed = {
-            "Network1", "Network2", "Network3", "Network4",
-            "Network5", "Network6", "Network7"
-        }
+        dev.ssids_probed = {f"Network{i}" for i in range(20)}
 
         ctx = {}
         fired, details = _eval_karma_attack(bssid, dev, ctx)
 
         self.assertTrue(fired)
-        self.assertIn("7", details)  # Should mention the count
+        self.assertIn("20", details)  # Should mention the count
 
     def test_karma_attack_not_triggered_low_count(self):
         """Should not fire if SSID count is low."""
@@ -560,9 +558,9 @@ class TestPMKIDHarvestDetection(unittest.TestCase):
 
     @patch('rules.eval_attack.state')
     def test_pmkid_harvest_triggered(self, mock_state_module):
-        """Should detect PMKID harvest attempts."""
+        """Should detect PMKID harvest attempts (threshold >5)."""
         mock_state_module.lock = self.mock_state.lock
-        mock_state_module.pmkid_attempts = {self.bssid: 5}
+        mock_state_module.pmkid_attempts = {self.bssid: 7}
 
         dev = DeviceState(first_seen=time.time(), last_seen=time.time())
         ctx = {}

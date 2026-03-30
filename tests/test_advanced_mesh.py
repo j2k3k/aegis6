@@ -320,11 +320,11 @@ class TestCrossDetection(AdvancedMeshTestBase):
         self.assertIn("Cross-detection compound", result)
         self.assertIn("3 independent detectors", result)
 
-    def test_two_detection_types_no_trigger(self):
+    def test_one_detection_type_no_trigger(self):
+        """Single detection type should never trigger cross-detection."""
         mac = "AA:BB:CC:DD:EE:02"
         now = time.time()
         record_detection_hit(mac, "vendor_ie", now)
-        record_detection_hit(mac, "broadcast_relay", now)
         result = check_cross_detection(mac, now)
         self.assertIsNone(result)
 

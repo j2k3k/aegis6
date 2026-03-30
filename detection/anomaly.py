@@ -470,6 +470,6 @@ def check_duration_nav_anomaly(pkt) -> Optional[str]:
         if 32768 <= duration <= 49151:
             return f"Reserved Duration/ID range: {duration} — possible covert channel"
 
-    except Exception as e:
+    except (AttributeError, ImportError, TypeError) as e:
         logger.debug(f"Duration/ID anomaly check failed: {e}")
     return None

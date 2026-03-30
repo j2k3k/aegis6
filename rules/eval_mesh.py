@@ -9,6 +9,7 @@ from typing import Tuple
 from state import state
 from config import CONFIG
 from models import DeviceState
+from analysis import is_authorized_or_mesh_sibling
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +66,8 @@ def _mesh_standard_indicators(bssid: str, dev: DeviceState,
     # SN monotonicity violation (two physical transmitters on same BSSID)
     from detection.airsnitch import check_sn_monotonicity
     sn_violations, sn_transitions = check_sn_monotonicity(bssid)
-    if sn_violations > 0 and sn_transitions >= 10:
+    sn_trans_min = CONFIG.get("sn_transition_min", 10)
+    if sn_violations > 0 and sn_transitions >= sn_trans_min:
         score += 25
         evidence.append(f"SN non-monotonic ({sn_violations}/{sn_transitions} backward)")
 
@@ -134,15 +136,12 @@ def _mesh_proprietary_indicators(bssid: str, oui: str) -> Tuple[int, list]:
                 score += 25
                 evidence.append(f"known mesh vendor IEs ({len(vie_set)} types)")
             else:
-                shared = False
-                for sig in vie_set:
-                    count = sum(
-                        1 for ob, ie_s in state.esp_vendor_ies.items()
-                        if ob != bssid and sig in ie_s
-                    )
-                    if count >= 1:
-                        shared = True
-                        break
+                # O(devices) — check if any other AP shares any vendor IE
+                shared = any(
+                    not vie_set.isdisjoint(ie_s)
+                    for ob, ie_s in state.esp_vendor_ies.items()
+                    if ob != bssid and ie_s
+                )
                 if shared:
                     score += 20
                     evidence.append(f"shared vendor IEs across APs")
@@ -258,9 +257,11 @@ def _mesh_advanced_indicators(bssid: str) -> Tuple[int, list]:
         sizes = state.frame_size_tracker.get(bssid)
         if sizes and len(sizes) >= 50:
             size_list = list(sizes)
-            small = sum(1 for s in size_list if s < 200)
-            large = sum(1 for s in size_list if s > 400)
-            mid = sum(1 for s in size_list if 200 <= s <= 400)
+            sz_small = CONFIG.get("mesh_frame_size_small", 200)
+            sz_large = CONFIG.get("mesh_frame_size_large", 400)
+            small = sum(1 for s in size_list if s < sz_small)
+            large = sum(1 for s in size_list if s > sz_large)
+            mid = sum(1 for s in size_list if sz_small <= s <= sz_large)
             total = len(size_list)
             if (small / total >= 0.15 and large / total >= 0.15
                     and mid / total < 0.20):
@@ -305,7 +306,6 @@ def _eval_rogue_mesh(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str
         return False, ""
 
     # Must not be authorized (or a sibling of an authorized device)
-    from analysis import is_authorized_or_mesh_sibling
     if is_authorized_or_mesh_sibling(bssid):
         return False, ""
 
@@ -373,7 +373,6 @@ def _eval_chain_correlation(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bo
         return False, ""
 
     # Skip authorized devices and their mesh siblings
-    from analysis import is_authorized_or_mesh_sibling
     if is_authorized_or_mesh_sibling(bssid):
         return False, ""
 
@@ -423,7 +422,6 @@ def _eval_external_mesh(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, 
     if not dev:
         return False, ""
 
-    from analysis import is_authorized_or_mesh_sibling
     if is_authorized_or_mesh_sibling(bssid):
         return False, ""
 
@@ -443,7 +441,6 @@ def _eval_suspicious_mesh(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool
     if not dev:
         return False, ""
 
-    from analysis import is_authorized_or_mesh_sibling
     if is_authorized_or_mesh_sibling(bssid):
         return False, ""
 

@@ -321,6 +321,24 @@ def _init_ai_agent():
 
 def init_all_engines():
     """Initialize all analysis engines (main startup orchestrator)."""
+    # Resolve adaptive thresholds before any engine reads CONFIG
+    try:
+        from config import resolve_thresholds
+        baseline = getattr(state, 'active_baseline', None)
+        provenance = resolve_thresholds(baseline)
+        env = CONFIG.get("deployment_environment", "corporate")
+        adjusted = sum(1 for s in provenance.values() if s != "default")
+        logger.info(f"Threshold resolution: env={env}, "
+                    f"baseline={'active' if baseline else 'none'}, "
+                    f"{adjusted} thresholds adjusted")
+        # Field validation snapshot at startup
+        from config import DEFAULTS
+        from threshold_resolver import log_resolution_snapshot, compute_baseline_context
+        ctx = compute_baseline_context(baseline)
+        log_resolution_snapshot(CONFIG, DEFAULTS, env, ctx, trigger="startup")
+    except Exception as e:
+        logger.warning(f"Threshold resolution at startup failed: {e}")
+
     _init_simple_engines()
     _init_multi_class_engines()
     _init_btrpa_bridge()

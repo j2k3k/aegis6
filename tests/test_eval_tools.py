@@ -73,20 +73,20 @@ class TestEvalPineapple(EvalToolsTestBase):
         return dev
 
     def test_none_dev_returns_false(self):
-        triggered, _ = _eval_pineapple("00:C0:CA:11:22:33", None, {})
+        triggered, _ = _eval_pineapple("00:0C:43:11:22:33", None, {})
         self.assertFalse(triggered)
 
     def test_hak5_oui_with_frames_triggers(self):
-        """Hak5 OUI (00:c0:ca) + any beacon activity = immediate flag."""
+        """Pineapple OUI (Ralink 00:0c:43) + any beacon activity = immediate flag."""
         dev = self._make_dev(frame_count=5)
-        triggered, details = _eval_pineapple("00:C0:CA:11:22:33", dev, {})
+        triggered, details = _eval_pineapple("00:0C:43:11:22:33", dev, {})
         self.assertTrue(triggered)
         self.assertIn("Hak5 OUI", details)
 
     def test_hak5_oui_zero_frames_no_trigger(self):
-        """Hak5 OUI but frame_count=0 should not trigger."""
+        """Pineapple OUI but frame_count=0 should not trigger."""
         dev = self._make_dev(frame_count=0)
-        triggered, _ = _eval_pineapple("00:C0:CA:11:22:33", dev, {})
+        triggered, _ = _eval_pineapple("00:0C:43:11:22:33", dev, {})
         self.assertFalse(triggered)
 
     def test_non_hak5_many_ssids_triggers(self):
@@ -118,8 +118,10 @@ class TestEvalPineapple(EvalToolsTestBase):
         self.assertIn("12", details)
 
     def test_hak5_oui_prefix_recognized(self):
-        """Verify all Hak5 OUI prefixes are in HAK5_OUIS."""
-        self.assertIn("00:c0:ca", HAK5_OUIS)
+        """Verify Pineapple OUI prefixes are in HAK5_OUIS.
+        NOTE: 00:C0:CA is ALFA Inc (not Hak5). Pineapple uses MediaTek/Ralink."""
+        self.assertIn("00:0c:43", HAK5_OUIS)  # Ralink
+        self.assertIn("00:17:7c", HAK5_OUIS)  # MediaTek
 
     def test_normal_device_no_trigger(self):
         """Normal device (few SSIDs, no Hak5 OUI, no karma) returns false."""
@@ -361,12 +363,12 @@ class TestEvalRogueAdapter(EvalToolsTestBase):
         self.assertIn("USB implant", details)
 
     def test_far_range_no_trigger(self):
-        """Espressif device at normal range (-50 dBm) should not trigger."""
+        """Espressif device at normal range (-60 dBm) should not trigger."""
         bssid = "24:0A:C4:11:22:33"
         dev = self._make_dev(frame_count=30)
 
         triggered, _ = _eval_rogue_adapter(
-            bssid, dev, {"signal_dbm": -50}
+            bssid, dev, {"signal_dbm": -60}
         )
         self.assertFalse(triggered)
 

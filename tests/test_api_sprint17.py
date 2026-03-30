@@ -40,7 +40,7 @@ class APITestBase(unittest.TestCase):
 
         self.db_patchers = [
             patch("web.routes_core.db_read", return_value=[]),
-            patch("web.routes_system.db_read", return_value=[]),
+            patch("web.routes_sensor.db_read", return_value=[]),
             patch("web.routes_ops.db_read", return_value=[]),
         ]
         self.mock_dbs = [p.start() for p in self.db_patchers]

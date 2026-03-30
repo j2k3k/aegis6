@@ -431,7 +431,8 @@ def _score_bandit_device(bssid: str, dev=None) -> Tuple[int, str]:
 
     # ── WiFi Pineapple signatures ──────────────────────────────
     # Hak5 Pineapple uses specific OUIs and responds to many SSIDs (KARMA)
-    PINEAPPLE_OUIS = {"00:C0:CA", "1C:BF:CE"}  # Hak5 OUIs
+    # NOTE: 00:C0:CA = ALFA Inc (not Hak5). Pineapple uses Ralink/MediaTek chipsets.
+    PINEAPPLE_OUIS = {"00:0C:43", "00:17:7C", "1C:BF:CE"}  # Ralink, MediaTek, Hak5
     if oui in PINEAPPLE_OUIS:
         return 25, f"WiFi Pineapple OUI ({oui})"
 

@@ -213,6 +213,6 @@ def _eval_behavioral(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str
             best = max(high_conf, key=lambda s: s["confidence"])
             all_names = ", ".join(s["signature"] for s in high_conf)
             return True, f"[{all_names}] {best['details']} (conf={best['confidence']:.2f})"
-    except Exception as e:
+    except (KeyError, IndexError, AttributeError, TypeError) as e:
         logger.debug(f"Behavioral eval error for {bssid}: {e}")
     return False, ""

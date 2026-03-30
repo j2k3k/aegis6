@@ -1,309 +1,29 @@
 """
-Aegis-6 System Routes — hardware, setup, monitor, BLE, OUI, antenna, diagnostics, PCAP, export.
+Aegis-6 System Routes — infrastructure setup wizard, threshold resolution, security posture, save-mission.
+
+Endpoints:
+  - Infrastructure learning: start, stop, status, results, approve, needs_setup, complete_setup
+  - Environment profiles: apply, channel survey
+  - Threshold resolution: list, detail, override, reset, preview, snapshot
+  - Security posture: comprehensive dashboard
+  - Save mission: save current setup as profile
 """
-import os
-import csv
-import time
 import logging
-from datetime import datetime
-from flask import jsonify, request, send_file
+import time
+from flask import jsonify, request
 
 from config import CONFIG
 from state import state
-from database import db_read
-from analysis import normalize_oui_prefix, start_learning_mode, finish_learning, get_frequency_from_channel
+from analysis import start_learning_mode, finish_learning, get_frequency_from_channel
 from utils.distance import calculate_distance
 from rules.eval_tools import HAK5_OUIS, ESPRESSIF_ALL, REALTEK_OUIS
-
-
-def _channel_to_band(ch: int) -> str:
-    """Map WiFi channel number to band label."""
-    if ch <= 14:
-        return "2.4GHz"
-    elif ch <= 177:
-        return "5GHz"
-    return "6GHz"
-from system_control import (
-    stop_monitor_mode, stop_ble, get_system_status,
-    start_pcap_capture, stop_pcap_capture,
-)
-from hardware_detect import (
-    start_monitor_mode, start_ble,
-    get_hardware_status, detect_wifi_adapters, detect_ble_interfaces,
-    detect_gps_device, get_antenna_profiles, set_antenna_profile,
-    get_active_antenna, run_auto_setup,
-)
+from web.responses import json_ok, json_error, json_status
+from web.validators import _clamp_int
 
 logger = logging.getLogger(__name__)
 
-# ── Input validation (shared) ────────────────────────────────────
-from web.validators import _valid_iface, _clamp_int, _sanitize_error, require_live_mode
 
-
-# ──────────────────────────────────────────────────────────────────────────
-# MODULE-LEVEL ROUTE HANDLERS
-# ──────────────────────────────────────────────────────────────────────────
-
-def api_system_status():
-    return jsonify(get_system_status())
-
-
-@require_live_mode
-def api_monitor_start():
-    iface = request.json.get('interface') if request.json else None
-    if iface and not _valid_iface(iface):
-        return jsonify({"error": "Invalid interface name"}), 400
-    ok, msg = start_monitor_mode(iface)
-    return jsonify({"status": "ok" if ok else "error", "message": msg}), 200 if ok else 400
-
-
-@require_live_mode
-def api_monitor_stop():
-    ok, msg = stop_monitor_mode()
-    return jsonify({"status": "ok" if ok else "error", "message": msg}), 200 if ok else 400
-
-
-@require_live_mode
-def api_ble_start():
-    iface = request.json.get('interface') if request.json else None
-    if iface and not _valid_iface(iface):
-        return jsonify({"error": "Invalid interface name"}), 400
-    ok, msg = start_ble(iface)
-    return jsonify({"status": "ok" if ok else "error", "message": msg}), 200 if ok else 400
-
-
-@require_live_mode
-def api_ble_stop():
-    ok, msg = stop_ble()
-    return jsonify({"status": "ok" if ok else "error", "message": msg}), 200 if ok else 400
-
-
-def toggle_auth_filter():
-    try:
-        from wifi_handler import set_ignore_authorized, get_ignore_authorized
-        current = get_ignore_authorized()
-        set_ignore_authorized(not current)
-        return jsonify({"ignore_authorized": not current})
-    except Exception as e:
-        logger.error(f"Auth filter toggle error: {e}")
-        return jsonify({"error": "WiFi handler not available"}), 503
-
-
-# ── OUI ───────────────────────────────────────────────────────
-
-def api_oui_download():
-    from system_control import download_oui_database
-    ok, msg = download_oui_database()
-    return jsonify({"status": "ok" if ok else "error", "message": msg})
-
-
-def api_oui_status():
-    path = CONFIG["oui_path"]
-    if os.path.exists(path):
-        stat = os.stat(path)
-        return jsonify({
-            "found": True, "path": path,
-            "size_kb": round(stat.st_size / 1024, 1),
-            "modified": datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M"),
-            "loaded": len(state.oui_db),
-        })
-    return jsonify({"found": False, "loaded": len(state.oui_db)})
-
-
-def api_oui_reload():
-    from oui import load_oui_database
-    try:
-        load_oui_database()
-        return jsonify({"status": "ok", "message": f"Loaded {len(state.oui_db)} vendors"})
-    except Exception as e:
-        logger.error(f"OUI reload failed: {e}", exc_info=True)
-        return jsonify({"status": "error", "message": "Internal server error"}), 500
-
-
-def api_oui_search():
-    q = request.args.get('q', '').strip().upper()
-    if len(q) < 2:
-        return jsonify([])
-    results = []
-    for prefix, vendor in list(state.oui_db.items()):
-        if q in prefix or q in vendor.upper():
-            results.append({"prefix": prefix, "vendor": vendor})
-            if len(results) >= 25:
-                break
-    return jsonify(results)
-
-
-def api_oui_muted():
-    return jsonify(sorted(getattr(state, 'muted_ouis', set())))
-
-
-def api_oui_mute():
-    data = request.get_json(silent=True) or {}
-    prefix = normalize_oui_prefix(data.get('prefix', ''))
-    if len(prefix) < 6:
-        return jsonify({"error": "OUI prefix must be 6 hex chars"}), 400
-    with state.lock:
-        if not hasattr(state, 'muted_ouis'):
-            state.muted_ouis = set()
-        state.muted_ouis.add(prefix)
-        count = len(state.muted_ouis)
-    return jsonify({"status": "muted", "prefix": prefix, "count": count})
-
-
-def api_oui_unmute():
-    data = request.get_json(silent=True) or {}
-    prefix = normalize_oui_prefix(data.get('prefix', ''))
-    with state.lock:
-        getattr(state, 'muted_ouis', set()).discard(prefix)
-    return jsonify({"status": "unmuted", "prefix": prefix})
-
-
-# ── OUI Classification (Sprint 1) ────────────────────────────
-
-def api_oui_stats():
-    """Return OUI/vendor statistics: distribution, class breakdown, tags, new vendors."""
-    from oui import get_oui_stats
-    return jsonify(get_oui_stats())
-
-
-def api_oui_classify(mac):
-    """Classify a single device by MAC address."""
-    from oui import classify_device, get_vendor
-    vendor = get_vendor(mac)
-    dev = state.get_device(mac)
-    cls_info = classify_device(mac, vendor, dev)
-    cls_info["vendor"] = vendor
-    cls_info["mac"] = mac
-    return jsonify(cls_info)
-
-
-def api_oui_tags():
-    """Return all custom OUI tags."""
-    from oui import get_all_oui_tags
-    return jsonify(get_all_oui_tags())
-
-
-def api_oui_tag_set():
-    """Set a custom tag on an OUI prefix."""
-    from oui import set_oui_tag
-    data = request.get_json(silent=True) or {}
-    prefix = normalize_oui_prefix(data.get('prefix', ''))
-    tag = data.get('tag', '').strip()
-    note = data.get('note', '').strip()
-    if not prefix:
-        return jsonify({"error": "prefix required"}), 400
-    if tag not in ("trusted", "suspicious", "banned"):
-        return jsonify({"error": "tag must be trusted, suspicious, or banned"}), 400
-    set_oui_tag(prefix, tag, note)
-    return jsonify({"status": "tagged", "prefix": prefix, "tag": tag})
-
-
-def api_oui_tag_remove():
-    """Remove a custom tag from an OUI prefix."""
-    from oui import remove_oui_tag
-    data = request.get_json(silent=True) or {}
-    prefix = normalize_oui_prefix(data.get('prefix', ''))
-    if not prefix:
-        return jsonify({"error": "prefix required"}), 400
-    remove_oui_tag(prefix)
-    return jsonify({"status": "removed", "prefix": prefix})
-
-
-# ── SSID Muting ───────────────────────────────────────────────
-
-def api_ssid_muted():
-    return jsonify(sorted(state.muted_ssids))
-
-
-def api_ssid_mute():
-    data = request.get_json(silent=True) or {}
-    ssid = data.get('ssid', '').strip()
-    if not ssid:
-        return jsonify({"error": "ssid required"}), 400
-    authorized_count = 0
-    with state.lock:
-        state.muted_ssids.add(ssid)
-        bssid_set = state.ssid_bssid_map.get(ssid, set())
-        for bssid, _sec in bssid_set:
-            if bssid not in state.authorized_devices:
-                state.authorized_devices.add(bssid)
-                authorized_count += 1
-        muted_count = len(state.muted_ssids)
-    return jsonify({"status": "muted", "ssid": ssid,
-                    "muted_count": muted_count,
-                    "authorized_bssids": authorized_count})
-
-
-def api_ssid_unmute():
-    data = request.get_json(silent=True) or {}
-    ssid = data.get('ssid', '').strip()
-    with state.lock:
-        state.muted_ssids.discard(ssid)
-    return jsonify({"status": "unmuted", "ssid": ssid})
-
-
-# ── Hardware Detection ────────────────────────────────────────
-
-def api_hardware_status():
-    return jsonify(get_hardware_status())
-
-
-def api_hardware_wifi():
-    return jsonify(detect_wifi_adapters())
-
-
-def api_hardware_ble():
-    return jsonify(detect_ble_interfaces())
-
-
-def api_hardware_gps():
-    return jsonify(detect_gps_device())
-
-
-def api_auto_setup():
-    return jsonify(run_auto_setup())
-
-
-# ── Setup Wizard ──────────────────────────────────────────────
-
-def api_setup_detect():
-    return jsonify({
-        "wifi": detect_wifi_adapters(),
-        "ble": detect_ble_interfaces(),
-        "gps": detect_gps_device(),
-    })
-
-
-def api_setup_complete():
-    from config import save_config, config_update
-    config_update("setup_complete", True)
-    saved = save_config(CONFIG)
-    svc_result = {}
-
-    ingest_mode = CONFIG.get("ingest_mode", "live")
-
-    if ingest_mode == "pcap":
-        # PCAP mode: skip hardware services — replay is started via /api/pcap/replay/start
-        svc_result = {"status": "ok", "message": "PCAP mode — upload a file to begin", "mode": "pcap"}
-    else:
-        # Live mode: start hardware services
-        try:
-            from main import start_deferred_services
-            svc_result = start_deferred_services()
-            svc_result["mode"] = "live"
-        except Exception as e:
-            logger.error(f"Failed to start deferred services: {e}")
-            svc_result = {"status": "error", "message": _sanitize_error(e), "mode": "live"}
-
-    return jsonify({
-        "status": "ok" if saved else "warning",
-        "message": "Setup complete — " + ("PCAP replay mode" if ingest_mode == "pcap" else "services starting")
-                   + ("" if saved else " (config not persisted to disk)"),
-        "services": svc_result,
-    })
-
-
-# ── Setup Wizard — Infrastructure Learning ───────────────────
+# ── Infrastructure Learning (Setup Wizard) ────────────────────
 
 def api_infra_learn_start():
     """Start learning mode: observe environment for N seconds, record all APs."""
@@ -311,18 +31,18 @@ def api_infra_learn_start():
     duration = _clamp_int(data.get("duration", 120), 30, 600, 120)
     with state.lock:
         if state.learning_mode:
-            return jsonify({"error": "Learning already in progress"}), 409
+            return json_error("Learning already in progress", 409)
     start_learning_mode(float(duration))
-    return jsonify({"status": "learning", "duration": duration})
+    return json_status("learning", duration=duration)
 
 
 def api_infra_learn_stop():
     """Force-stop learning early."""
     with state.lock:
         if not state.learning_mode:
-            return jsonify({"error": "Not in learning mode"}), 409
+            return json_error("Not in learning mode", 409)
         state.learning_mode = False
-    return jsonify({"status": "stopped"})
+    return json_status("stopped")
 
 
 def api_infra_learn_status():
@@ -503,7 +223,7 @@ def api_infra_approve():
     data = request.get_json(silent=True) or {}
     bssids = data.get("bssids", [])
     if not bssids or not isinstance(bssids, list):
-        return jsonify({"error": "bssids list required"}), 400
+        return json_error("bssids list required", 400)
 
     approved = 0
     skipped = 0
@@ -557,136 +277,178 @@ def api_infra_complete_setup():
     from config import save_config, config_update
     config_update("baseline_setup_complete", True)
     save_config(CONFIG)
-    return jsonify({"status": "ok"})
+    return json_status("ok")
 
 
-_ENVIRONMENT_PRESETS = {
-    "secure_facility": {
-        "description": "Zero tolerance — alert on everything. Expect OT/ICS and possibly existing WIDS sensors.",
-        "deauth_threshold": 10,
-        "burst_threshold": 20,
-        "jitter_threshold": 5.0,
-        "alert_cooldown": 10,
-    },
-    "corporate": {
-        "description": "Standard office — balanced thresholds for typical enterprise WiFi.",
-        "deauth_threshold": 50,
-        "burst_threshold": 55,
-        "jitter_threshold": 12.0,
-        "alert_cooldown": 30,
-    },
-    "conference": {
-        "description": "High-noise — many APs and clients expected. Raised thresholds to reduce noise.",
-        "deauth_threshold": 150,
-        "burst_threshold": 120,
-        "jitter_threshold": 25.0,
-        "alert_cooldown": 60,
-    },
-    "field_ops": {
-        "description": "Tactical / mobile — aggressive detection, short cooldowns.",
-        "deauth_threshold": 20,
-        "burst_threshold": 30,
-        "jitter_threshold": 8.0,
-        "alert_cooldown": 15,
-    },
-    "home_lab": {
-        "description": "Development / testing — relaxed thresholds, longer cooldowns.",
-        "deauth_threshold": 100,
-        "burst_threshold": 100,
-        "jitter_threshold": 20.0,
-        "alert_cooldown": 60,
-    },
+# ── Environment Profiles & Threshold Resolution ────────────────
+
+_ENVIRONMENT_DESCRIPTIONS = {
+    "secure_facility": "Zero tolerance — alert on everything. Expect OT/ICS and possibly existing WIDS sensors.",
+    "corporate": "Standard office — balanced thresholds for typical enterprise WiFi.",
+    "conference": "High-noise — many APs and clients expected. Raised thresholds to reduce noise.",
+    "field_ops": "Tactical / mobile — aggressive detection, short cooldowns.",
+    "home_lab": "Development / testing — relaxed thresholds, longer cooldowns.",
 }
+
+_VALID_ENVIRONMENTS = set(_ENVIRONMENT_DESCRIPTIONS.keys())
 
 
 def api_infra_environment_apply():
-    """Apply an environment profile preset to runtime CONFIG.
+    """Apply a deployment environment profile.
+
+    Uses the adaptive threshold resolver (threshold_resolver.py) to compute
+    all detection thresholds from category-based multipliers × baseline context,
+    rather than hardcoding a few raw values.
+
     Body: {"profile": "secure_facility" | "corporate" | "conference" | "field_ops" | "home_lab"}
     """
-    from config import save_config
+    from config import save_config, config_update, resolve_thresholds
+    from threshold_resolver import ENV_MULTIPLIERS
 
     data = request.get_json(silent=True) or {}
     profile_key = data.get("profile", "")
-    preset = _ENVIRONMENT_PRESETS.get(profile_key)
-    if not preset:
-        return jsonify({"error": f"Unknown profile: {profile_key}",
-                        "available": list(_ENVIRONMENT_PRESETS.keys())}), 400
 
-    from config import config_update
-    for k, v in preset.items():
-        if k != "description":
-            config_update(k, v)
+    if profile_key not in _VALID_ENVIRONMENTS:
+        return json_error(f"Unknown profile: {profile_key}", 400,
+                         exc=json_error("available", available=sorted(_VALID_ENVIRONMENTS)))
+
+    # Store the selected environment (this is system-managed, not a user override)
+    config_update("deployment_environment", profile_key)
+
+    # Resolve all thresholds using the new environment + any active baseline
+    from state import state
+    baseline = getattr(state, 'active_baseline', None)
+    provenance = resolve_thresholds(baseline)
+
     save_config(CONFIG)
 
-    logger.info(f"Environment profile applied: {profile_key}")
+    # Field validation snapshot
+    try:
+        from threshold_resolver import log_resolution_snapshot, compute_baseline_context
+        ctx = compute_baseline_context(baseline)
+        from config import DEFAULTS
+        log_resolution_snapshot(CONFIG, DEFAULTS, profile_key, ctx, trigger="environment_change")
+    except Exception:
+        pass
+
+    logger.info(f"Environment profile applied: {profile_key} "
+                f"({sum(1 for s in provenance.values() if s != 'default')} thresholds adjusted)")
+
     return jsonify({
         "status": "ok",
         "profile": profile_key,
-        "description": preset["description"],
-        "applied": {k: v for k, v in preset.items() if k != "description"},
+        "description": _ENVIRONMENT_DESCRIPTIONS[profile_key],
+        "multipliers": ENV_MULTIPLIERS.get(profile_key, {}),
+        "thresholds_adjusted": sum(1 for s in provenance.values() if s != "default"),
+        "provenance_summary": {
+            src: sum(1 for s in provenance.values() if s == src)
+            for src in set(provenance.values())
+        },
     })
 
 
-def api_infra_channel_survey():
-    """Return channel usage from all currently known devices for the setup wizard.
-    Useful for helping the operator understand their RF environment before scanning."""
-    channel_data = {}  # channel → {count, ssids, bands}
-
-    with state.lock:
-        devices = dict(state.device_history)
-
-    for bssid, dev in devices.items():
-        channels = list(getattr(dev, 'channels', set()) or set())
-        ssid = getattr(dev, 'last_ssid', '') or ''
-        for ch in channels:
-            if ch not in channel_data:
-                channel_data[ch] = {"count": 0, "ssids": set()}
-            channel_data[ch]["count"] += 1
-            if ssid and ssid != '<HIDDEN>':
-                channel_data[ch]["ssids"].add(ssid)
-
-    # Build response with band labels
-    result = []
-    for ch, info in sorted(channel_data.items()):
-        result.append({
-            "channel": ch,
-            "band": _channel_to_band(ch),
-            "ap_count": info["count"],
-            "ssids": sorted(info["ssids"])[:5],
-        })
-
-    # Current configured channels
-    configured = {
-        "channels_2g": CONFIG.get("channels_2g", [1, 6, 11]),
-        "channels_5g": CONFIG.get("channels_5g", []),
-        "channels_6g": CONFIG.get("channels_6g", []),
-        "enable_6g": CONFIG.get("enable_6g", False),
-    }
-
+def api_thresholds_list():
+    """Return all detection thresholds with effective values and provenance."""
+    from config import DEFAULTS
+    from threshold_resolver import get_all_threshold_details, get_provenance
+    details = get_all_threshold_details(CONFIG, DEFAULTS)
     return jsonify({
-        "channels": result,
-        "total_channels_active": len(result),
-        "configured": configured,
+        "environment": CONFIG.get("deployment_environment", "corporate"),
+        "baseline_active": getattr(state, 'active_baseline', None) is not None,
+        "thresholds": details,
     })
 
 
-def api_infra_save_mission():
-    """Save current setup as a named mission profile.
-    Body: {"name": "...", "description": "..."}
+def api_thresholds_detail(key):
+    """Return detail for a single threshold."""
+    from config import DEFAULTS
+    from threshold_resolver import get_threshold_detail, THRESHOLD_REGISTRY
+    if key not in THRESHOLD_REGISTRY:
+        return json_error(f"Unknown threshold: {key}", 404)
+    detail = get_threshold_detail(key, CONFIG, DEFAULTS)
+    return jsonify(detail)
+
+
+def api_thresholds_override(key):
+    """Set a user override for a threshold.
+    Body: {"value": <int|float>}
     """
-    from missions import save_current_as_mission
+    from config import config_update, mark_user_override, save_config, DEFAULTS
+    from threshold_resolver import THRESHOLD_REGISTRY
+    if key not in THRESHOLD_REGISTRY:
+        return json_error(f"Unknown threshold: {key}", 404)
 
     data = request.get_json(silent=True) or {}
-    name = (data.get("name") or "").strip()
-    if not name:
-        return jsonify({"error": "Mission name required"}), 400
-    description = data.get("description", "")
+    value = data.get("value")
+    if value is None:
+        return json_error("Missing 'value' field", 400)
 
-    ok = save_current_as_mission(name, description)
-    if ok:
-        return jsonify({"status": "ok", "name": name})
-    return jsonify({"error": "Failed to save mission"}), 500
+    _, dtype = THRESHOLD_REGISTRY[key]
+    try:
+        value = dtype(value)
+    except (ValueError, TypeError):
+        return json_error(f"Invalid value type, expected {dtype.__name__}", 400)
 
+    config_update(key, value, is_user=True)
+    save_config(CONFIG)
+    return jsonify({"key": key, "value": value, "source": "user"})
+
+
+def api_thresholds_reset(key):
+    """Remove a user override, reverting to computed value.
+    Body: (none)
+    """
+    from config import clear_user_override, resolve_thresholds, save_config
+    from threshold_resolver import THRESHOLD_REGISTRY
+    if key not in THRESHOLD_REGISTRY:
+        return json_error(f"Unknown threshold: {key}", 404)
+
+    clear_user_override(key)
+    baseline = getattr(state, 'active_baseline', None)
+    resolve_thresholds(baseline)
+    save_config(CONFIG)
+    return jsonify({"key": key, "value": CONFIG.get(key), "source": "computed"})
+
+
+def api_thresholds_preview():
+    """Preview thresholds for a different environment without applying.
+    Query: ?env=secure_facility
+    """
+    from config import DEFAULTS
+    from threshold_resolver import preview_environment, compute_baseline_context, _VALID_ENVIRONMENTS
+
+    env = request.args.get("env", "corporate")
+    if env not in _ENVIRONMENT_DESCRIPTIONS:
+        return json_error(f"Unknown environment: {env}", 400)
+
+    baseline = getattr(state, 'active_baseline', None)
+    ctx = compute_baseline_context(baseline)
+    preview = preview_environment(DEFAULTS, env, ctx)
+    return jsonify({
+        "environment": env,
+        "baseline_active": baseline is not None,
+        "thresholds": preview,
+    })
+
+
+def api_thresholds_snapshot():
+    """Return a field validation snapshot of all threshold state.
+
+    Includes per-threshold ratios, baseline metrics, category summaries,
+    and provenance breakdown. Useful for tuning multiplier values.
+    """
+    from config import DEFAULTS
+    from threshold_resolver import resolution_snapshot, compute_baseline_context
+
+    baseline = getattr(state, 'active_baseline', None)
+    ctx = compute_baseline_context(baseline)
+    env = CONFIG.get("deployment_environment", "corporate")
+    snap = resolution_snapshot(CONFIG, DEFAULTS, env, ctx)
+    snap["trigger"] = "api_request"
+    return jsonify(snap)
+
+
+# ── Security Posture ──────────────────────────────────────────
 
 def _compute_security_posture(devices):
     """
@@ -713,6 +475,14 @@ def _compute_security_posture(devices):
     threat_devices = []
 
     unclassified_count = 0  # devices with no beacon (clients/data-only)
+
+    def _channel_to_band(ch: int) -> str:
+        """Map WiFi channel number to band label."""
+        if ch <= 14:
+            return "2.4GHz"
+        elif ch <= 177:
+            return "5GHz"
+        return "6GHz"
 
     for bssid, dev in devices.items():
         if not hasattr(dev, 'security'):
@@ -854,532 +624,30 @@ def api_security_posture():
     return jsonify(posture)
 
 
-# ── Antenna Profiles ──────────────────────────────────────────
+# ── Save Mission ───────────────────────────────────────────────
 
-def api_antenna_profiles():
-    return jsonify(get_antenna_profiles())
-
-
-def api_antenna_active():
-    return jsonify(get_active_antenna())
-
-
-def api_antenna_set():
-    data = request.json or {}
-    profile_id = data.get('profile')
-    custom_gain = data.get('gain_dbi')
-    if not profile_id:
-        return jsonify({"error": "profile required"}), 400
-    result = set_antenna_profile(profile_id, custom_gain)
-    if "error" in result:
-        return jsonify(result), 400
-    return jsonify(result)
-
-
-# ── System Services & Diagnostics ─────────────────────────────
-
-def api_service_status():
-    with state.lock:
-        return jsonify(dict(state.service_status))
-
-
-_diag_cache = {"data": None, "ts": 0}
-_DIAG_TTL = 5
-
-
-def api_system_diagnostics():
-    import subprocess as _sp
-    now = time.time()
-    if _diag_cache["data"] and (now - _diag_cache["ts"]) < _DIAG_TTL:
-        return jsonify(_diag_cache["data"])
-    diag = _build_diagnostics(_sp, now)
-    _diag_cache["data"] = diag
-    _diag_cache["ts"] = now
-    return jsonify(diag)
-
-
-# ── PCAP ──────────────────────────────────────────────────────
-
-@require_live_mode
-def api_pcap_start():
-    ok, result = start_pcap_capture()
-    if not ok:
-        return jsonify({"status": "error", "message": result}), 400
-    return jsonify({"status": "recording", "file": result})
-
-
-@require_live_mode
-def api_pcap_stop():
-    ok, result = stop_pcap_capture()
-    if not ok:
-        return jsonify({"status": "error", "message": result}), 400
-    return jsonify({"status": "stopped", "file": result})
-
-
-# ── Export ────────────────────────────────────────────────────
-
-def export_csv_route():
-    try:
-        cols = [
-            "timestamp", "bssid", "ssid", "vendor", "signal_dbm", "dist_ft",
-            "jitter_ms", "entropy", "anomaly_type", "lat", "lon", "channel",
-            "frequency", "frame_type", "he_capable", "security", "device_type",
-            "mfp_capable", "is_randomized_mac",
-        ]
-        limit = _clamp_int(request.args.get('limit', 50000), 1, 100000, 50000)
-        rows = db_read(f"SELECT {','.join(cols)} FROM signals ORDER BY timestamp DESC LIMIT ?", [limit])
-        if not rows:
-            return jsonify({"error": "No signal data yet"}), 404
-    except Exception as e:
-        logger.error(f"Export CSV query failed: {e}")
-        return jsonify({"error": "Database query failed"}), 500
-
-    capture_dir = os.path.abspath(CONFIG["pcap_dir"])
-    os.makedirs(capture_dir, exist_ok=True)
-    filename = f"export_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
-    filepath = os.path.join(capture_dir, filename)
-    with open(filepath, 'w', newline='') as f:
-        w = csv.writer(f)
-        w.writerow(cols)
-        w.writerows(rows)
-    return send_file(filepath, as_attachment=True)
-
-
-def export_pcap():
-    pcap_dir = os.path.realpath(os.path.abspath(CONFIG.get("pcap_dir", "captures")))
-    if os.path.exists(pcap_dir):
-        pcaps = sorted(
-            [f for f in os.listdir(pcap_dir) if f.endswith('.pcap')],
-            reverse=True
-        )
-        if pcaps:
-            safe_pcap = os.path.basename(pcaps[0])
-            pcap_path = os.path.join(pcap_dir, safe_pcap)
-            canonical = os.path.realpath(pcap_path)
-            if not canonical.startswith(pcap_dir + os.sep) and canonical != pcap_dir:
-                return jsonify({"error": "Invalid path"}), 403
-            if not os.path.isfile(canonical) or os.path.islink(pcap_path):
-                return jsonify({"error": "PCAP not accessible"}), 404
-            return send_file(canonical, as_attachment=True)
-    return jsonify({"error": "No captures available"}), 404
-
-
-def export_alerts():
-    """Export alerts as CSV or JSON. Supports time-range filtering for post-replay tuning."""
-    fmt = request.args.get('format', 'csv').lower()
-    limit = _clamp_int(request.args.get('limit', 100000), 1, 500000, 100000)
-
-    # Optional time range filter (unix timestamps)
-    after = request.args.get('after')    # e.g. replay start_time
-    before = request.args.get('before')  # e.g. replay finish_time
-
-    cols = ["timestamp", "bssid", "anomaly_type", "severity", "details"]
-    where_clauses = []
-    params = []
-    if after:
-        where_clauses.append("timestamp >= ?")
-        params.append(float(after))
-    if before:
-        where_clauses.append("timestamp <= ?")
-        params.append(float(before))
-
-    where_sql = f" WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
-    query = f"SELECT {','.join(cols)} FROM alerts{where_sql} ORDER BY timestamp DESC LIMIT ?"
-    params.append(limit)
-
-    try:
-        rows = db_read(query, params)
-        if not rows:
-            return jsonify({"error": "No alerts found"}), 404
-    except Exception as e:
-        logger.error(f"Export alerts query failed: {e}")
-        return jsonify({"error": "Database query failed"}), 500
-
-    if fmt == 'json':
-        data = [dict(zip(cols, r)) for r in rows]
-        # Convert timestamps to ISO strings
-        for d in data:
-            try:
-                d["timestamp"] = datetime.fromtimestamp(float(str(d["timestamp"]).replace(" ", "T").split(".")[0] if isinstance(d["timestamp"], str) else d["timestamp"])).isoformat() if d["timestamp"] else None
-            except Exception as e:
-                logger.debug(f"Timestamp conversion failed: {e}", exc_info=True)
-                d["timestamp"] = str(d["timestamp"])
-        return jsonify({"count": len(data), "alerts": data})
-
-    # CSV download
-    capture_dir = os.path.abspath(CONFIG["pcap_dir"])
-    os.makedirs(capture_dir, exist_ok=True)
-    filename = f"alerts_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
-    filepath = os.path.join(capture_dir, filename)
-    with open(filepath, 'w', newline='') as f:
-        w = csv.writer(f)
-        w.writerow(cols)
-        w.writerows(rows)
-    return send_file(filepath, as_attachment=True)
-
-
-def api_clear_events():
-    """Clear all alerts, signals, and in-memory event state. Used when resetting PCAP replay."""
-    from database import get_read_connection
-    # Clear DB tables synchronously (read connections are read-write on Windows)
-    try:
-        con = get_read_connection()
-        for table in ("alerts", "signals", "chain_detections", "rule_hits",
-                      "adversarial_detections", "rsn_changes"):
-            try:
-                con.execute(f"DELETE FROM {table}")
-            except Exception as e:
-                logger.debug(f"Could not clear table {table}: {e}", exc_info=True)  # table may not exist
-        logger.info("Cleared event tables from DB")
-    except Exception as e:
-        logger.warning(f"DB clear failed (will retry via queue): {e}")
-        # Fallback to async queue
-        state.write_queue.put(("clear_events", {
-            "tables": ["alerts", "signals", "chain_detections", "rule_hits",
-                        "adversarial_detections", "rsn_changes"]
-        }))
-    # Clear in-memory state immediately
-    with state.lock:
-        state.device_history.clear()
-        state.ble_devices.clear()
-        state.probe_tracker.clear()
-        state.deauth_tracker.clear()
-    state.recent_alerts.clear()
-    state._alert_cooldowns.clear()
-    # Drain the alert queue so pending alerts don't get re-inserted
-    while not state.alert_queue.empty():
-        try:
-            state.alert_queue.get_nowait()
-        except Exception as e:
-            logger.debug(f"Alert queue drain failed: {e}", exc_info=True)
-            break
-    logger.info("Cleared in-memory event state")
-    return jsonify({"status": "ok"})
-
-
-# ── PCAP Replay (ingest_mode=pcap) ──────────────────────────
-
-def _sniff_pcap_traffic_type(path: str, max_packets: int = 200) -> dict:
-    """Scan first N packets of a PCAP to classify traffic type.
-
-    Returns dict with:
-      has_wifi: bool   — True if any 802.11 (Dot11) frames found
-      has_ethernet: bool — True if Ethernet/IP frames found
-      packets_sampled: int
-      wifi_frames: int
-      warning: str | None — human-readable warning if no WiFi frames
+def api_infra_save_mission():
+    """Save current setup as a named mission profile.
+    Body: {"name": "...", "description": "..."}
     """
-    try:
-        from scapy.all import PcapReader, Dot11
-    except ImportError:
-        return {"has_wifi": None, "has_ethernet": None, "warning": None, "packets_sampled": 0, "wifi_frames": 0}
-
-    wifi_count = 0
-    eth_count = 0
-    sampled = 0
-    try:
-        reader = PcapReader(path)
-        for pkt in reader:
-            sampled += 1
-            if pkt.haslayer(Dot11):
-                wifi_count += 1
-            else:
-                eth_count += 1
-            if sampled >= max_packets:
-                break
-        reader.close()
-    except Exception as e:
-        logger.warning(f"PCAP sniff failed for {path}: {e}")
-        return {"has_wifi": None, "has_ethernet": None, "warning": None, "packets_sampled": 0, "wifi_frames": 0}
-
-    has_wifi = wifi_count > 0
-    has_eth = eth_count > 0
-    warning = None
-    if sampled > 0 and not has_wifi:
-        warning = f"No 802.11 WiFi frames detected in first {sampled} packets. This appears to be Ethernet/IP traffic — Aegis won't generate devices or alerts from it."
-
-    return {
-        "has_wifi": has_wifi,
-        "has_ethernet": has_eth,
-        "packets_sampled": sampled,
-        "wifi_frames": wifi_count,
-        "warning": warning,
-    }
-
-
-def api_pcap_upload():
-    """Accept a PCAP file upload for replay mode."""
-    from werkzeug.utils import secure_filename
-
-    if 'file' not in request.files:
-        return jsonify({"error": "No file in request"}), 400
-    f = request.files['file']
-    if not f.filename:
-        return jsonify({"error": "Empty filename"}), 400
-
-    # Sanitize filename first (werkzeug handles unicode, path separators, dot-files)
-    safe_name = secure_filename(f.filename)
-    if not safe_name:
-        return jsonify({"error": "Invalid filename"}), 400
-
-    # Validate extension on the sanitized name
-    name_lower = safe_name.lower()
-    if not any(name_lower.endswith(ext) for ext in ('.pcap', '.pcapng', '.cap')):
-        return jsonify({"error": "File must be .pcap, .pcapng, or .cap"}), 400
-
-    upload_dir = os.path.abspath(CONFIG.get("pcap_upload_dir", "uploads"))
-    os.makedirs(upload_dir, exist_ok=True)
-
-    # Avoid overwriting existing files
-    dest = os.path.join(upload_dir, safe_name)
-    if os.path.exists(dest):
-        base, ext = os.path.splitext(safe_name)
-        safe_name = f"{base}_{int(time.time())}{ext}"
-        dest = os.path.join(upload_dir, safe_name)
-
-    f.save(dest)
-
-    size_kb = round(os.path.getsize(dest) / 1024, 1)
-    logger.info(f"PCAP uploaded: {safe_name} ({size_kb} KB)")
-
-    # Sniff first N packets to detect traffic type (WiFi vs Ethernet-only)
-    traffic_info = _sniff_pcap_traffic_type(dest)
-
-    # Return only the filename — never expose absolute server paths
-    return jsonify({
-        "status": "ok",
-        "filename": safe_name,
-        "size_kb": size_kb,
-        **traffic_info,
-    })
-
-
-def api_pcap_list():
-    """List uploaded PCAP files in the upload directory."""
-    upload_dir = os.path.abspath(CONFIG.get("pcap_upload_dir", "uploads"))
-    if not os.path.isdir(upload_dir):
-        return jsonify({"files": []})
-    VALID_EXT = ('.pcap', '.pcapng', '.cap')
-    files = []
-    for name in sorted(os.listdir(upload_dir)):
-        if not name.lower().endswith(VALID_EXT):
-            continue
-        path = os.path.join(upload_dir, name)
-        if not os.path.isfile(path):
-            continue
-        traffic_info = _sniff_pcap_traffic_type(path)
-        files.append({
-            "filename": name,
-            "size_kb": round(os.path.getsize(path) / 1024, 1),
-            **traffic_info,
-        })
-    return jsonify({"files": files})
-
-
-def api_pcap_delete():
-    """Delete one or all uploaded PCAP files."""
-    from werkzeug.utils import secure_filename
-    data = request.get_json(silent=True) or {}
-    upload_dir = os.path.abspath(CONFIG.get("pcap_upload_dir", "uploads"))
-
-    # Delete all
-    if data.get("all"):
-        if not os.path.isdir(upload_dir):
-            return jsonify({"status": "ok", "deleted": 0})
-        VALID_EXT = ('.pcap', '.pcapng', '.cap')
-        count = 0
-        for name in os.listdir(upload_dir):
-            if name.lower().endswith(VALID_EXT):
-                path = os.path.join(upload_dir, name)
-                if os.path.isfile(path):
-                    os.remove(path)
-                    count += 1
-        logger.info(f"Deleted all uploaded PCAPs ({count} files)")
-        return jsonify({"status": "ok", "deleted": count})
-
-    # Delete single file
-    filename = data.get("filename", "")
-    if not filename:
-        return jsonify({"error": "No filename specified"}), 400
-    safe = secure_filename(filename)
-    if not safe:
-        return jsonify({"error": "Invalid filename"}), 400
-    path = os.path.join(upload_dir, safe)
-    real = os.path.normcase(os.path.realpath(path))
-    upload_norm = os.path.normcase(upload_dir + os.sep)
-    if not real.startswith(upload_norm):
-        return jsonify({"error": "File not in upload directory"}), 403
-    if not os.path.isfile(path):
-        return jsonify({"error": "File not found"}), 404
-    os.remove(path)
-    logger.info(f"Deleted uploaded PCAP: {safe}")
-    return jsonify({"status": "ok", "filename": safe})
-
-
-def _resolve_pcap_path(filename: str):
-    """Resolve and security-check a PCAP filename. Returns (path, error_response)."""
-    from werkzeug.utils import secure_filename as _sf
-    upload_dir = os.path.abspath(CONFIG.get("pcap_upload_dir", "uploads"))
-    pcap_dir = os.path.abspath(CONFIG.get("pcap_dir", "captures"))
-
-    safe = _sf(filename)
-    if not safe:
-        return None, (jsonify({"error": "Invalid filename"}), 400)
-    resolved = os.path.join(upload_dir, safe)
-    real = os.path.normcase(os.path.realpath(resolved))
-    upload_norm = os.path.normcase(upload_dir + os.sep)
-    pcap_norm = os.path.normcase(pcap_dir + os.sep)
-    if not (real.startswith(upload_norm) or real.startswith(pcap_norm)):
-        logger.warning(f"PCAP path containment failed: {real}")
-        return None, (jsonify({"error": "PCAP must be in uploads or captures directory"}), 403)
-    return real, None
-
-
-def api_pcap_replay_start():
-    """Start replaying an uploaded PCAP file (single or queue of files)."""
-    from pcap_replay import replay_engine
+    from missions import save_current_as_mission
 
     data = request.get_json(silent=True) or {}
+    name = (data.get("name") or "").strip()
+    if not name:
+        return json_error("Mission name required", 400)
+    description = data.get("description", "")
 
-    # Support both single filename and list of filenames
-    filenames = data.get("filenames") or []
-    if not filenames:
-        # Backwards compat: single filename field
-        single = data.get("filename", "")
-        if single:
-            filenames = [single]
-    if not filenames:
-        return jsonify({"error": "No PCAP filename(s) specified"}), 400
-
-    # Resolve all paths
-    resolved_paths = []
-    for fn in filenames:
-        path, err = _resolve_pcap_path(fn)
-        if err:
-            return err
-        if not os.path.isfile(path):
-            return jsonify({"error": f"File not found: {fn}"}), 404
-        resolved_paths.append(path)
-
-    speed = float(data.get("speed", CONFIG.get("pcap_replay_speed", 0)))
-    loop = bool(data.get("loop", CONFIG.get("pcap_replay_loop", False)))
-
-    ok, msg = replay_engine.start_queue(resolved_paths, speed=speed, loop=loop)
-    return jsonify({"status": "ok" if ok else "error", "message": msg}), 200 if ok else 400
+    ok = save_current_as_mission(name, description)
+    if ok:
+        return json_status("ok", name=name)
+    return json_error("Failed to save mission", 500)
 
 
-def api_pcap_replay_stop():
-    """Stop the current PCAP replay."""
-    from pcap_replay import replay_engine
-    ok, msg = replay_engine.stop()
-    return jsonify({"status": "ok" if ok else "error", "message": msg}), 200 if ok else 400
-
-
-def api_pcap_replay_status():
-    """Get current replay progress."""
-    from pcap_replay import replay_engine
-    return jsonify(replay_engine.get_status())
-
-
-def api_ingest_mode_set():
-    """Set the ingest mode (live or pcap). Called by setup wizard."""
-    from config import config_update
-    data = request.get_json(silent=True) or {}
-    mode = data.get("mode", "")
-    if mode not in ("live", "pcap"):
-        return jsonify({"error": "mode must be 'live' or 'pcap'"}), 400
-    config_update("ingest_mode", mode)
-    return jsonify({"status": "ok", "ingest_mode": mode})
-
-
-# ── Monitored Networks (Sprint 5) ─────────────────────────────────────────
-
-
-def api_monitored_networks():
-    """List all monitored networks."""
-    from monitored_networks import get_all_networks
-    return jsonify(get_all_networks())
-
-
-def api_monitored_network_add():
-    """Add or update a monitored network definition."""
-    from monitored_networks import add_network
-    data = request.get_json(silent=True) or {}
-    result = add_network(data)
-    if "error" in result:
-        return jsonify(result), 400
-    return jsonify(result)
-
-
-def api_monitored_network_remove():
-    """Remove a monitored network."""
-    from monitored_networks import remove_network
-    data = request.get_json(silent=True) or {}
-    ssid = data.get("ssid", "")
-    if not ssid:
-        return jsonify({"error": "ssid required"}), 400
-    remove_network(ssid)
-    return jsonify({"status": "removed", "ssid": ssid})
-
-
-def api_monitored_network_update():
-    """Partial update to a monitored network."""
-    from monitored_networks import update_network
-    data = request.get_json(silent=True) or {}
-    ssid = data.pop("ssid", "")
-    if not ssid:
-        return jsonify({"error": "ssid required"}), 400
-    result = update_network(ssid, data)
-    if not result:
-        return jsonify({"error": "Network not found"}), 404
-    return jsonify(result)
-
-
-def api_monitored_network_discover():
-    """Auto-discover networks from current scan state."""
-    from monitored_networks import discover_networks
-    return jsonify(discover_networks())
-
-
-def api_monitored_network_status():
-    """Get compliance status of all monitored networks."""
-    from monitored_networks import get_network_status
-    return jsonify(get_network_status())
-
+# ── Route Registration ─────────────────────────────────────────
 
 def register_system_routes(app):
     """Wiring function: register all system route handlers with the Flask app."""
-    app.add_url_rule('/api/system/status', 'api_system_status', api_system_status)
-    app.add_url_rule('/api/system/monitor/start', 'api_monitor_start', api_monitor_start, methods=['POST'])
-    app.add_url_rule('/api/system/monitor/stop', 'api_monitor_stop', api_monitor_stop, methods=['POST'])
-    app.add_url_rule('/api/system/ble/start', 'api_ble_start', api_ble_start, methods=['POST'])
-    app.add_url_rule('/api/system/ble/stop', 'api_ble_stop', api_ble_stop, methods=['POST'])
-    app.add_url_rule('/api/auth_filter/toggle', 'toggle_auth_filter', toggle_auth_filter, methods=['POST'])
-    app.add_url_rule('/api/system/oui/download', 'api_oui_download', api_oui_download, methods=['POST'])
-    app.add_url_rule('/api/system/oui/status', 'api_oui_status', api_oui_status)
-    app.add_url_rule('/api/system/oui/reload', 'api_oui_reload', api_oui_reload, methods=['POST'])
-    app.add_url_rule('/api/oui/search', 'api_oui_search', api_oui_search)
-    app.add_url_rule('/api/oui/muted', 'api_oui_muted', api_oui_muted, methods=['GET'])
-    app.add_url_rule('/api/oui/mute', 'api_oui_mute', api_oui_mute, methods=['POST'])
-    app.add_url_rule('/api/oui/unmute', 'api_oui_unmute', api_oui_unmute, methods=['POST'])
-    app.add_url_rule('/api/ssid/muted', 'api_ssid_muted', api_ssid_muted, methods=['GET'])
-    app.add_url_rule('/api/ssid/mute', 'api_ssid_mute', api_ssid_mute, methods=['POST'])
-    app.add_url_rule('/api/ssid/unmute', 'api_ssid_unmute', api_ssid_unmute, methods=['POST'])
-    app.add_url_rule('/api/hardware/status', 'api_hardware_status', api_hardware_status)
-    app.add_url_rule('/api/hardware/wifi', 'api_hardware_wifi', api_hardware_wifi)
-    app.add_url_rule('/api/hardware/ble', 'api_hardware_ble', api_hardware_ble)
-    app.add_url_rule('/api/hardware/gps', 'api_hardware_gps', api_hardware_gps)
-    app.add_url_rule('/api/hardware/auto_setup', 'api_auto_setup', api_auto_setup, methods=['POST'])
-    app.add_url_rule('/api/setup/detect', 'api_setup_detect', api_setup_detect)
-    app.add_url_rule('/api/setup/complete', 'api_setup_complete', api_setup_complete, methods=['POST'])
-    # PCAP Replay
-    app.add_url_rule('/api/pcap/upload', 'api_pcap_upload', api_pcap_upload, methods=['POST'])
-    app.add_url_rule('/api/pcap/list', 'api_pcap_list', api_pcap_list)
-    app.add_url_rule('/api/pcap/delete', 'api_pcap_delete', api_pcap_delete, methods=['POST'])
-    app.add_url_rule('/api/pcap/replay/start', 'api_pcap_replay_start', api_pcap_replay_start, methods=['POST'])
-    app.add_url_rule('/api/pcap/replay/stop', 'api_pcap_replay_stop', api_pcap_replay_stop, methods=['POST'])
-    app.add_url_rule('/api/pcap/replay/status', 'api_pcap_replay_status', api_pcap_replay_status)
-    app.add_url_rule('/api/setup/ingest-mode', 'api_ingest_mode_set', api_ingest_mode_set, methods=['POST'])
     # Infrastructure Setup Wizard
     app.add_url_rule('/api/infrastructure/learn/start', 'api_infra_learn_start', api_infra_learn_start, methods=['POST'])
     app.add_url_rule('/api/infrastructure/learn/stop', 'api_infra_learn_stop', api_infra_learn_stop, methods=['POST'])
@@ -1389,214 +657,15 @@ def register_system_routes(app):
     app.add_url_rule('/api/infrastructure/needs-setup', 'api_infra_needs_setup', api_infra_needs_setup)
     app.add_url_rule('/api/infrastructure/complete-setup', 'api_infra_complete_setup', api_infra_complete_setup, methods=['POST'])
     app.add_url_rule('/api/infrastructure/environment', 'api_infra_environment_apply', api_infra_environment_apply, methods=['POST'])
-    app.add_url_rule('/api/infrastructure/channels', 'api_infra_channel_survey', api_infra_channel_survey)
-    app.add_url_rule('/api/infrastructure/save-mission', 'api_infra_save_mission', api_infra_save_mission, methods=['POST'])
+
+    # Threshold resolution API
+    app.add_url_rule('/api/thresholds', 'api_thresholds_list', api_thresholds_list)
+    app.add_url_rule('/api/thresholds/preview', 'api_thresholds_preview', api_thresholds_preview)
+    app.add_url_rule('/api/thresholds/<key>', 'api_thresholds_detail', api_thresholds_detail)
+    app.add_url_rule('/api/thresholds/<key>', 'api_thresholds_override', api_thresholds_override, methods=['PUT'])
+    app.add_url_rule('/api/thresholds/<key>/reset', 'api_thresholds_reset', api_thresholds_reset, methods=['DELETE'])
+    app.add_url_rule('/api/thresholds/snapshot', 'api_thresholds_snapshot', api_thresholds_snapshot)
+
+    # Security posture & missions
     app.add_url_rule('/api/security/posture', 'api_security_posture', api_security_posture)
-
-    app.add_url_rule('/api/antenna/profiles', 'api_antenna_profiles', api_antenna_profiles)
-    app.add_url_rule('/api/antenna/active', 'api_antenna_active', api_antenna_active)
-    app.add_url_rule('/api/antenna/set', 'api_antenna_set', api_antenna_set, methods=['POST'])
-    app.add_url_rule('/api/system/services', 'api_service_status', api_service_status)
-    app.add_url_rule('/api/system/diagnostics', 'api_system_diagnostics', api_system_diagnostics)
-    app.add_url_rule('/api/pcap/start', 'api_pcap_start', api_pcap_start, methods=['POST'])
-    app.add_url_rule('/api/pcap/stop', 'api_pcap_stop', api_pcap_stop, methods=['POST'])
-    app.add_url_rule('/api/export/csv', 'export_csv_route', export_csv_route)
-    app.add_url_rule('/api/export/alerts', 'export_alerts', export_alerts)
-    app.add_url_rule('/api/events/clear', 'api_clear_events', api_clear_events, methods=['POST'])
-    app.add_url_rule('/api/export/pcap', 'export_pcap', export_pcap)
-    # OUI Classification (Sprint 1)
-    app.add_url_rule('/api/oui/stats', 'api_oui_stats', api_oui_stats)
-    app.add_url_rule('/api/oui/classify/<mac>', 'api_oui_classify', api_oui_classify)
-    app.add_url_rule('/api/oui/tags', 'api_oui_tags', api_oui_tags, methods=['GET'])
-    app.add_url_rule('/api/oui/tag', 'api_oui_tag_set', api_oui_tag_set, methods=['POST'])
-    app.add_url_rule('/api/oui/tag/remove', 'api_oui_tag_remove', api_oui_tag_remove, methods=['POST'])
-
-    # Monitored Networks (Sprint 5)
-    app.add_url_rule('/api/networks/monitored', 'api_monitored_networks', api_monitored_networks)
-    app.add_url_rule('/api/networks/monitored/add', 'api_monitored_network_add', api_monitored_network_add, methods=['POST'])
-    app.add_url_rule('/api/networks/monitored/remove', 'api_monitored_network_remove', api_monitored_network_remove, methods=['POST'])
-    app.add_url_rule('/api/networks/monitored/update', 'api_monitored_network_update', api_monitored_network_update, methods=['POST'])
-    app.add_url_rule('/api/networks/monitored/discover', 'api_monitored_network_discover', api_monitored_network_discover)
-    app.add_url_rule('/api/networks/monitored/status', 'api_monitored_network_status', api_monitored_network_status)
-
-
-def _diag_wifi_2g5g(_sp, now):
-    """Diagnose 2.4/5GHz WiFi interface status."""
-    wifi_iface = CONFIG.get("wifi_interface", "")
-    wifi_diag = {
-        "interface": wifi_iface,
-        "monitor_mode": getattr(state, "monitor_mode_active", False),
-        "current_channel": getattr(state, "current_channel", 0),
-        "status": "not_configured",
-    }
-    if wifi_iface and _valid_iface(wifi_iface):
-        try:
-            r = _sp.run(["iw", "dev", wifi_iface, "info"], capture_output=True, text=True, timeout=3)
-            if r.returncode == 0:
-                for line in r.stdout.splitlines():
-                    line = line.strip()
-                    if line.startswith("type "):
-                        wifi_diag["hw_mode"] = line.split("type ", 1)[1]
-                    elif line.startswith("channel "):
-                        wifi_diag["hw_channel"] = line.split("channel ", 1)[1]
-                wifi_diag["status"] = "monitor" if wifi_diag.get("hw_mode") == "monitor" else "managed"
-            else:
-                wifi_diag["status"] = "missing"
-                wifi_diag["error"] = r.stderr.strip()[:200]
-        except Exception as e:
-            wifi_diag["status"] = "error"
-            logger.debug(f"WiFi diag error: {e}")
-            wifi_diag["error"] = "Diagnostic check failed"
-        try:
-            r = _sp.run(["rfkill", "list", "wifi"], capture_output=True, text=True, timeout=3)
-            if "Soft blocked: yes" in r.stdout or "Hard blocked: yes" in r.stdout:
-                wifi_diag["rfkill_blocked"] = True
-                wifi_diag["status"] = "blocked"
-        except Exception as e:
-            logger.debug(f"rfkill check failed: {e}", exc_info=True)
-    elif wifi_iface:
-        wifi_diag["status"] = "error"
-        wifi_diag["error"] = f"Invalid interface name: {wifi_iface[:20]}"
-    with state.lock:
-        svc = dict(state.service_status.get("WiFiSniffer", {}))
-    wifi_diag["service_status"] = svc.get("status", "unknown")
-    wifi_diag["service_detail"] = svc.get("detail", "")
-    return wifi_diag
-
-
-def _diag_wifi_6g():
-    """Diagnose 6GHz WiFi interface status."""
-    wifi6g_iface = CONFIG.get("wifi_interface_6g", "")
-    wifi6g_diag = {
-        "interface": wifi6g_iface or "(none)",
-        "monitor_mode": getattr(state, "monitor_mode_6g_active", False),
-        "current_channel": getattr(state, "current_channel_6g", 0),
-    }
-    with state.lock:
-        svc6 = dict(state.service_status.get("WiFiSniffer6G", {}))
-    wifi6g_diag["service_status"] = svc6.get("status", "not_configured" if not wifi6g_iface else "unknown")
-    return wifi6g_diag
-
-
-def _diag_ble(_sp):
-    """Diagnose BLE interface status."""
-    ble_iface = CONFIG.get("ble_interface", "hci0")
-    with state.lock:
-        ble_dev_count = len(getattr(state, "ble_devices", {}))
-    ble_diag = {
-        "interface": ble_iface,
-        "active": getattr(state, "ble_active", False),
-        "devices_seen": ble_dev_count,
-        "status": "unknown",
-    }
-    if _valid_iface(ble_iface):
-        try:
-            r = _sp.run(["btmgmt", "info"], capture_output=True, text=True, timeout=3)
-            if r.returncode == 0:
-                ble_diag["status"] = "available"
-                if "current settings: powered" in r.stdout.lower():
-                    ble_diag["powered"] = True
-            else:
-                ble_diag["status"] = "unavailable"
-        except FileNotFoundError:
-            ble_diag["status"] = "btmgmt_missing"
-        except Exception as e:
-            logger.debug(f"BLE diag error: {e}")
-            ble_diag["error"] = "Diagnostic check failed"
-    with state.lock:
-        svc_ble = dict(state.service_status.get("BLEScanner", {}))
-    ble_diag["service_status"] = svc_ble.get("status", "unknown")
-    return ble_diag
-
-
-def _diag_gps(_sp, now):
-    """Diagnose GPS status."""
-    with state.lock:
-        gps = state.gps_cache.copy()
-        gps_track_len = len(state.gps_track)
-    gps_diag = {
-        "lat": gps.get("lat", 0), "lon": gps.get("lon", 0),
-        "mode": gps.get("mode", 0),
-        "mode_label": {0: "No Fix", 1: "No Fix", 2: "2D Fix", 3: "3D Fix"}.get(gps.get("mode", 0), "Unknown"),
-        "last_update_ago": round(now - gps.get("timestamp", 0), 1) if gps.get("timestamp") else None,
-        "track_points": gps_track_len,
-        "speed": gps.get("speed", 0), "altitude": gps.get("alt", 0),
-        "satellites_seen": gps.get("satellites_seen", 0),
-        "satellites_used": gps.get("satellites_used", 0),
-    }
-    with state.lock:
-        svc_gps = dict(state.service_status.get("GPS", {}))
-    gps_diag["service_status"] = svc_gps.get("status", "unknown")
-    gps_diag["service_detail"] = svc_gps.get("detail", "")
-    try:
-        r = _sp.run(["pgrep", "-x", "gpsd"], capture_output=True, timeout=2)
-        gps_diag["gpsd_running"] = r.returncode == 0
-    except Exception as e:
-        logger.debug(f"gpsd process check failed: {e}", exc_info=True)
-        gps_diag["gpsd_running"] = None
-    return gps_diag
-
-
-def _diag_subsystems():
-    """Diagnose subsystem status (correlation, rules, identity, etc.)."""
-    with state.lock:
-        chains_detected = len(state.reported_chains)
-        chain_candidates = len(state.chain_candidates)
-        identity_count = len(state.mac_to_identity)
-
-    subsystems = {
-        "database": {
-            "active": True,
-            "write_queue_size": state.write_queue.qsize(),
-            "write_queue_max": state.write_queue.maxsize,
-        },
-        "correlation": {
-            "active": state.correlation_engine is not None,
-            "chains_detected": chains_detected,
-            "chain_candidates": chain_candidates,
-        },
-        "rules_engine": {"active": state.rules_engine is not None},
-        "agent": {"active": state.agent is not None},
-        "identity_engine": {
-            "active": state.identity_engine is not None,
-            "identities": identity_count,
-        },
-        "pcap": {
-            "active": getattr(state, "pcap_active", False),
-            "file": getattr(state, "pcap_file", None),
-        },
-    }
-
-    if state.rules_engine:
-        try:
-            rs = state.rules_engine.get_rules_status()
-            subsystems["rules_engine"]["rules_loaded"] = rs.get("total_rules", 0)
-            subsystems["rules_engine"]["trigger_counts"] = rs.get("trigger_counts", {})
-        except Exception as e:
-            logger.debug(f"Rules engine status fetch failed: {e}", exc_info=True)
-
-    return subsystems
-
-
-def _build_diagnostics(_sp, now):
-    """Build the full diagnostics dict."""
-    wifi_iface = CONFIG.get("wifi_interface", "")
-    wifi6g_iface = CONFIG.get("wifi_interface_6g", "")
-    ble_iface = CONFIG.get("ble_interface", "hci0")
-
-    diag = {
-        "sensors": {
-            "wifi_2g5g": _diag_wifi_2g5g(_sp, now),
-            "wifi_6g": _diag_wifi_6g(),
-            "ble": _diag_ble(_sp),
-            "gps": _diag_gps(_sp, now),
-        },
-        "subsystems": _diag_subsystems(),
-        "config": {
-            "setup_complete": CONFIG.get("setup_complete", False),
-            "wifi_interface": wifi_iface,
-            "wifi_interface_6g": wifi6g_iface,
-            "ble_interface": ble_iface,
-        },
-    }
-    return diag
+    app.add_url_rule('/api/infrastructure/save-mission', 'api_infra_save_mission', api_infra_save_mission, methods=['POST'])

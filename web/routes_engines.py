@@ -11,6 +11,7 @@ from config import CONFIG
 from state import state
 from web.validators import _valid_mac, _clamp_int, _valid_iface, _is_valid_channel, require_live_mode
 from web.middleware import require_engine, require_bridge, get_json_body
+from web.responses import json_ok, json_error, json_status, json_page
 
 logger = logging.getLogger(__name__)
 
@@ -38,10 +39,10 @@ def api_autoencoder_collect(engine):
     action = data.get("action", "start")
     if action == "start":
         engine.start_collection()
-        return jsonify({})
+        return json_ok()
     elif action == "stop":
         return jsonify({"samples": len(engine._training_data)})
-    return jsonify({"error": "Invalid action"}), 400
+    return json_error("Invalid action", 400)
 
 
 @require_engine('autoencoder_engine')
@@ -68,17 +69,17 @@ def api_adversarial_stats(engine):
 @require_engine('rsn_compare_engine')
 def api_rsn_fingerprint(engine, bssid):
     if not _valid_mac(bssid):
-        return jsonify({"error": "Invalid MAC address format"}), 400
+        return json_error("Invalid MAC address format", 400)
     fp = engine.get_fingerprint(bssid)
     if not fp:
-        return jsonify({"error": "No RSN data for this BSSID"}), 404
+        return json_error("No RSN data for this BSSID", 404)
     return jsonify(fp)
 
 
 @require_engine('rsn_compare_engine', fallback=[])
 def api_rsn_changes(engine, bssid):
     if not _valid_mac(bssid):
-        return jsonify({"error": "Invalid MAC address format"}), 400
+        return json_error("Invalid MAC address format", 400)
     return jsonify(engine.get_changes(bssid))
 
 
@@ -102,7 +103,7 @@ def api_deauth_baselines(engine):
 
 def api_deauth_stats(mac):
     if not _valid_mac(mac):
-        return jsonify({"error": "Invalid MAC address format"}), 400
+        return json_error("Invalid MAC address format", 400)
     from analysis import get_deauth_statistics
     return jsonify(get_deauth_statistics(mac))
 
@@ -168,10 +169,10 @@ def api_cross_protocol_links(engine):
 @require_engine('cross_protocol_engine')
 def api_cross_protocol_cluster(engine, mac):
     if not _valid_mac(mac):
-        return jsonify({"error": "Invalid MAC address format"}), 400
+        return json_error("Invalid MAC address format", 400)
     result = engine.get_device_cluster(mac)
     if not result:
-        return jsonify({"error": "No cluster found"}), 404
+        return json_error("No cluster found", 404)
     return jsonify(result)
 
 
@@ -195,10 +196,10 @@ def api_attack_chains_stats(engine):
 @require_engine('probe_intel_engine')
 def api_probe_intel_profile(engine, mac):
     if not _valid_mac(mac):
-        return jsonify({"error": "Invalid MAC address format"}), 400
+        return json_error("Invalid MAC address format", 400)
     profile = engine.get_profile(mac)
     if not profile:
-        return jsonify({"error": "No profile found"}), 404
+        return json_error("No profile found", 404)
     return jsonify(profile)
 
 
@@ -228,10 +229,10 @@ def api_ble_clusters(engine):
 @require_engine('ble_cluster_engine')
 def api_ble_cluster_for_mac(engine, mac):
     if not _valid_mac(mac):
-        return jsonify({"error": "Invalid MAC address format"}), 400
+        return json_error("Invalid MAC address format", 400)
     result = engine.get_cluster_for_mac(mac)
     if not result:
-        return jsonify({"error": "No cluster found"}), 404
+        return json_error("No cluster found", 404)
     return jsonify(result)
 
 
@@ -251,7 +252,7 @@ def api_channel_stats(engine):
 @require_engine('channel_scheduler')
 def api_channel_reset(engine):
     engine.reset()
-    return jsonify({})
+    return json_ok()
 
 
 @require_engine('channel_scheduler')
@@ -287,14 +288,14 @@ def api_channel_expected():
     if request.method == 'GET':
         analyzer = getattr(state, 'channel_analyzer', None)
         if not analyzer:
-            return jsonify({})
+            return json_ok()
         return jsonify(analyzer.get_expected_channels())
     else:
         data = request.get_json(silent=True) or {}
         ssid = data.get('ssid', '').strip()
         channels = data.get('channels', [])
         if not ssid:
-            return jsonify({"error": "ssid required"}), 400
+            return json_error("ssid required", 400)
         analyzer = getattr(state, 'channel_analyzer', None)
         if not analyzer:
             from channel_analysis import ChannelAnalyzer
@@ -312,7 +313,7 @@ def api_signal_tracks(mac):
     mac = mac.upper()
     dev = state.device_history.get(mac)
     if not dev:
-        return jsonify({"error": "Device not found"}), 404
+        return json_error("Device not found", 404)
     from signal_analysis.signal_tracks import analyze_signal_tracks
     return jsonify(analyze_signal_tracks(list(dev.signal_history)))
 
@@ -331,7 +332,7 @@ def api_device_bearing(mac):
     mac = mac.upper()
     dev = state.device_history.get(mac)
     if not dev:
-        return jsonify({"error": "Device not found"}), 404
+        return json_error("Device not found", 404)
     return jsonify({
         "bssid": mac,
         "bearing_deg": getattr(dev, "bearing_deg", None),
@@ -379,7 +380,7 @@ def api_geofences_list(engine):
 def api_geofences_add(engine):
     data = request.get_json()
     if not data or 'name' not in data or 'zone' not in data or 'policy' not in data:
-        return jsonify({"error": "JSON body with name, zone, policy required"}), 400
+        return json_error("JSON body with name, zone, policy required", 400)
     try:
         from zone_engine import Geofence, Zone
         zone = Zone(data['zone'])
@@ -391,14 +392,14 @@ def api_geofences_add(engine):
         engine.add_geofence(fence)
         return jsonify(fence.to_dict())
     except ValueError:
-        return jsonify({"error": "Invalid geofence parameters"}), 400
+        return json_error("Invalid geofence parameters", 400)
 
 
 @require_engine('zone_engine')
 def api_geofences_remove(engine, fence_id):
     if not engine.remove_geofence(fence_id):
-        return jsonify({"error": "Geofence not found"}), 404
-    return jsonify({})
+        return json_error("Geofence not found", 404)
+    return json_ok()
 
 
 # ── Hunt Mode ───────────────────────────────────────────────────────────────
@@ -409,14 +410,14 @@ def api_geofences_remove(engine, fence_id):
 def api_hunt_start(engine):
     data = request.get_json()
     if not data or 'mac' not in data:
-        return jsonify({"error": "JSON body with 'mac' required"}), 400
+        return json_error("JSON body with 'mac' required", 400)
     mac = data['mac'].strip().lower()
     if not _valid_mac(mac):
-        return jsonify({"error": "Invalid MAC address format"}), 400
+        return json_error("Invalid MAC address format", 400)
     # Validate channel: 0=auto, 1-14 (2.4GHz), 32-177 (5GHz), 1-233 (6GHz)
     channel = _clamp_int(data.get('channel', 0), 0, 233, 0)
     if not _is_valid_channel(channel):
-        return jsonify({"error": f"Invalid channel {channel}. Valid: 0 (auto), 1-14 (2.4GHz), 32-177 (5GHz), 1-233 (6GHz)"}), 400
+        return json_error(f"Invalid channel {channel}. Valid: 0 (auto), 1-14 (2.4GHz), 32-177 (5GHz), 1-233 (6GHz)", 400)
     device_type = data.get('device_type', 'WIFI')
     if device_type not in ('WIFI', 'BLE'):
         device_type = 'WIFI'
@@ -452,7 +453,7 @@ def api_hunt_status(engine):
 def api_hunt_bearing_start():
     hm = getattr(state, 'hunt_mode', None)
     if not hm or not hm.active:
-        return jsonify({"error": "No active hunt"}), 400
+        return json_error("No active hunt", 400)
     data = get_json_body()
     return jsonify(hm.start_bearing_scan(data.get('antenna_mode', 'omni')))
 
@@ -461,23 +462,23 @@ def api_hunt_bearing_start():
 def api_hunt_bearing_sample():
     hm = getattr(state, 'hunt_mode', None)
     if not hm or not hm.active:
-        return jsonify({"error": "No active hunt"}), 400
+        return json_error("No active hunt", 400)
     data = request.get_json()
     if not data or 'angle' not in data:
-        return jsonify({"error": "JSON body with 'angle' required"}), 400
+        return json_error("JSON body with 'angle' required", 400)
     try:
         angle = float(data['angle']) % 360
     except (TypeError, ValueError):
-        return jsonify({"error": "Invalid angle"}), 400
+        return json_error("Invalid angle", 400)
     hm.feed_bearing_sample(angle)
-    return jsonify({})
+    return json_ok()
 
 
 @require_live_mode
 def api_hunt_bearing_stop():
     hm = getattr(state, 'hunt_mode', None)
     if not hm:
-        return jsonify({"error": "No active hunt"}), 400
+        return json_error("No active hunt", 400)
     result = hm.stop_bearing_scan()
 
     # Sprint 3: Persist bearing to DeviceState
@@ -518,14 +519,14 @@ def api_hunt_heatmap(engine):
 def api_hunt_bearing_lock_start():
     hm = getattr(state, 'hunt_mode', None)
     if not hm:
-        return jsonify({"error": "Hunt mode not available"}), 400
+        return json_error("Hunt mode not available", 400)
     return jsonify(hm.start_bearing_lock())
 
 
 def api_hunt_bearing_lock_stop():
     hm = getattr(state, 'hunt_mode', None)
     if not hm:
-        return jsonify({"error": "Hunt mode not available"}), 400
+        return json_error("Hunt mode not available", 400)
     return jsonify(hm.stop_bearing_lock())
 
 
@@ -548,15 +549,15 @@ def api_sensor_register():
     """Register or update a sensor adapter position."""
     data = request.get_json()
     if not data or 'lat' not in data or 'lon' not in data:
-        return jsonify({"error": "lat and lon required"}), 400
+        return json_error("lat and lon required", 400)
     try:
         lat = float(data['lat'])
         lon = float(data['lon'])
         alt = float(data.get('alt', 0))
     except (ValueError, TypeError):
-        return jsonify({"error": "lat, lon, alt must be numeric"}), 400
+        return json_error("lat, lon, alt must be numeric", 400)
     if not (-90 <= lat <= 90) or not (-180 <= lon <= 180):
-        return jsonify({"error": "lat must be [-90,90], lon must be [-180,180]"}), 400
+        return json_error("lat must be [-90,90], lon must be [-180,180]", 400)
     from trilateration import register_sensor
     adapter_id = data.get('adapter_id', 'default')
     register_sensor(adapter_id, lat, lon, alt, data.get('label', ''))
@@ -567,7 +568,7 @@ def api_sensor_remove():
     """Remove a sensor position."""
     data = request.get_json()
     if not data or 'adapter_id' not in data:
-        return jsonify({"error": "adapter_id required"}), 400
+        return json_error("adapter_id required", 400)
     from trilateration import remove_sensor
     remove_sensor(data['adapter_id'])
     return jsonify({"status": "ok"})
@@ -576,12 +577,12 @@ def api_sensor_remove():
 def api_trilaterate(mac):
     """Compute or retrieve trilaterated position for a device."""
     if not _valid_mac(mac):
-        return jsonify({"error": "Invalid MAC"}), 400
+        return json_error("Invalid MAC", 400)
     from trilateration import compute_trilateration
     result = compute_trilateration(mac)
     if result:
         return jsonify(result)
-    return jsonify({"error": "Insufficient bearing data for trilateration"}), 404
+    return json_error("Insufficient bearing data for trilateration", 404)
 
 
 def api_trilaterated_devices():
@@ -593,7 +594,7 @@ def api_trilaterated_devices():
 def api_bearing_observations(mac):
     """Get bearing observations for a device."""
     if not _valid_mac(mac):
-        return jsonify({"error": "Invalid MAC"}), 400
+        return json_error("Invalid MAC", 400)
     from trilateration import get_observations
     return jsonify(get_observations(mac))
 
@@ -618,7 +619,7 @@ def api_identities(engine):
 def api_identity_detail(engine, identity_id):
     ident = engine.get_identity_by_id(identity_id)
     if not ident:
-        return jsonify({"error": "Identity not found"}), 404
+        return json_error("Identity not found", 404)
     return jsonify(engine.to_dict(ident))
 
 
@@ -626,33 +627,33 @@ def api_identity_detail(engine, identity_id):
 def api_identity_authorize(engine, identity_id):
     data = request.get_json()
     if not data or 'status' not in data:
-        return jsonify({"error": "JSON body with 'status' required"}), 400
+        return json_error("JSON body with 'status' required", 400)
     try:
         engine.set_authorization(identity_id, data['status'])
-        return jsonify({})
+        return json_ok()
     except ValueError:
-        return jsonify({"error": "Invalid authorization status"}), 400
+        return json_error("Invalid authorization status", 400)
 
 
 @require_engine('identity_engine')
 def api_identity_tag(engine, identity_id):
     data = request.get_json()
     if not data:
-        return jsonify({"error": "JSON body required"}), 400
+        return json_error("JSON body required", 400)
     if 'add' in data:
         engine.add_tag(identity_id, data['add'])
     if 'remove' in data:
         engine.remove_tag(identity_id, data['remove'])
-    return jsonify({})
+    return json_ok()
 
 
 @require_engine('identity_engine')
 def api_identity_notes(engine, identity_id):
     data = request.get_json()
     if not data or 'notes' not in data:
-        return jsonify({"error": "JSON body with 'notes' required"}), 400
+        return json_error("JSON body with 'notes' required", 400)
     engine.set_notes(identity_id, data['notes'])
-    return jsonify({})
+    return json_ok()
 
 
 @require_engine('identity_engine', fallback=[])
@@ -684,11 +685,11 @@ def api_asset_export():
 def api_identity_merge(engine, identity_id):
     data = request.get_json()
     if not data or 'target_id' not in data:
-        return jsonify({"error": "JSON body with 'target_id' required"}), 400
+        return json_error("JSON body with 'target_id' required", 400)
     result = engine.merge_identities(identity_id, data['target_id'])
     if result:
         return jsonify(engine.to_dict(result))
-    return jsonify({"error": "One or both identities not found"}), 404
+    return json_error("One or both identities not found", 404)
 
 
 # ── Alert Lifecycle ────────────────────────────────────────────────────────
@@ -703,7 +704,7 @@ def api_live_alerts(engine):
 def api_live_alert_detail(engine, alert_id):
     alert = engine.get_alert(alert_id)
     if not alert:
-        return jsonify({"error": "Alert not found"}), 404
+        return json_error("Alert not found", 404)
     return jsonify(alert)
 
 
@@ -711,7 +712,7 @@ def api_live_alert_detail(engine, alert_id):
 def api_resolve_alert(engine, alert_id):
     data = get_json_body()
     engine.resolve(alert_id, data.get("resolution", "operator_resolved"))
-    return jsonify({})
+    return json_ok()
 
 
 @require_engine('alert_lifecycle')

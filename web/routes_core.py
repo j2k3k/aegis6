@@ -12,6 +12,7 @@ from database import db_read
 from oui import get_vendor, resolve_vendor
 from analysis import serialize_device, normalize_oui_prefix
 from risk_scoring import score_all_devices, get_top_risks
+from web.responses import json_ok, json_error, json_status, json_page
 
 logger = logging.getLogger(__name__)
 
@@ -28,16 +29,6 @@ def _parse_pagination(default_limit=100):
     return limit, offset
 
 
-def _paginated_response(data, limit, offset, total):
-    """Wrap data list with standard pagination envelope."""
-    return jsonify({
-        "data": data,
-        "pagination": {
-            "limit": limit,
-            "offset": offset,
-            "total": total,
-        }
-    })
 
 
 # ── Health Check ──────────────────────────────────────────────
@@ -151,7 +142,7 @@ def api_signals():
         "security": r[15], "device_type": r[16]
     } for r in rows]
 
-    return _paginated_response(data, limit, offset, total)
+    return json_page(data, limit, offset, total)
 
 
 def api_alerts():
@@ -171,7 +162,7 @@ def api_alerts():
         "anomaly_type": r[2], "severity": r[3], "details": r[4]
     } for r in rows]
 
-    return _paginated_response(data, limit, offset, total)
+    return json_page(data, limit, offset, total)
 
 
 def api_probes():
@@ -186,7 +177,7 @@ def api_probes():
             for mac, ssids in probes_slice
         ]
 
-    return _paginated_response(probes, limit, offset, total)
+    return json_page(probes, limit, offset, total)
 
 
 def api_ble_devices():
@@ -226,7 +217,7 @@ def api_gps_track():
              "speed": tp.speed, "heading": tp.heading, "timestamp": tp.timestamp}
             for tp in tracks_slice
         ]
-        return _paginated_response(data, limit, offset, total)
+        return json_page(data, limit, offset, total)
 
     try:
         count_result = db_read("SELECT COUNT(*) FROM gps_track")
@@ -242,10 +233,10 @@ def api_gps_track():
              "speed": r[4], "heading": r[5], "timestamp": str(r[0])}
             for r in reversed(rows)
         ]
-        return _paginated_response(data, limit, offset, total)
+        return json_page(data, limit, offset, total)
     except Exception as e:
         logger.error(f"gps_track query failed: {e}")
-        return _paginated_response([], limit, offset, 0)
+        return json_page([], limit, offset, 0)
 
 
 def api_p2p_sessions():
@@ -264,7 +255,7 @@ def api_p2p_sessions():
         "action_type": r[3], "duration_sec": r[4]
     } for r in rows]
 
-    return _paginated_response(data, limit, offset, total)
+    return json_page(data, limit, offset, total)
 
 
 # ── Risk Scoring ──────────────────────────────────────────────
@@ -288,7 +279,7 @@ def api_rules():
 
 def api_toggle_rule(rule_id):
     if not state.rules_engine:
-        return jsonify({"error": "Rules engine not initialized"}), 500
+        return json_error("Rules engine not initialized", 500)
     return jsonify(state.rules_engine.toggle_rule(rule_id))
 
 
@@ -308,14 +299,14 @@ def api_rule_hits():
         "bssid": r[3], "severity": r[4], "details": r[5]
     } for r in rows]
 
-    return _paginated_response(data, limit, offset, total)
+    return json_page(data, limit, offset, total)
 
 
 def api_reset_cooldowns():
     if not state.rules_engine:
-        return jsonify({"error": "Rules engine not initialized"}), 500
+        return json_error("Rules engine not initialized", 500)
     state.rules_engine.reset_cooldowns()
-    return jsonify({"status": "cooldowns_reset"})
+    return json_status("cooldowns_reset")
 
 
 # ── Chain Detection ───────────────────────────────────────────
