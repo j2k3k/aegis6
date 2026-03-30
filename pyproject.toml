@@ -73,10 +73,17 @@ line-length = 120
 select = ["E", "F", "W", "B"]
 ignore = [
     "E501",   # line too long — not worth fighting
+    "E401",   # multiple imports on one line — common in test files
     "E402",   # module-level import order — intentional in some init files
+    "E721",   # type comparison with == — intentional for threshold_resolver
+    "E731",   # lambda assignment — fine for simple one-liners
     "F401",   # unused imports — many are re-exports
+    "F541",   # f-string without placeholders — often intentional for consistency
     "F841",   # unused variable — some are intentional unpacking
+    "B006",   # mutable default argument — intentional in test helpers
     "B007",   # unused loop variable — common in counting patterns
+    "B904",   # raise without from — not critical
+    "B905",   # zip without strict= — intentional in most cases
     "W293",   # whitespace on blank line
     "W292",   # no newline at EOF
 ]

@@ -308,7 +308,6 @@ def should_engines_run() -> bool:
     at the top of their evaluation loops to avoid generating stale alerts from
     replay data after the replay finishes.
     """
-    from config import CONFIG
     if CONFIG.get("ingest_mode") != "pcap":
         return True
     return replay_engine.running

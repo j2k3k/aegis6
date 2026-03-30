@@ -949,7 +949,6 @@ def check_rssi_spatial_consistency(cluster_id: str) -> Optional[Dict[str, Any]]:
         return None
 
     values = list(node_rssi.values())
-    import numpy as np
     mean_rssi = float(np.mean(values))
     std_rssi = float(np.std(values))
     spread = max(values) - min(values)

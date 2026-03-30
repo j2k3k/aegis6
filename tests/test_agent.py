@@ -986,7 +986,7 @@ class TestAgentReviewer(unittest.TestCase):
 
         agent_reviewer()
 
-        self.assertTrue(any("stopped" in str(call).lower() for call in mock_logger.info.call_args_list))
+        self.assertTrue(any("stopped" in str(c).lower() for c in mock_logger.info.call_args_list))
 
     @patch("agent.CONFIG", {
         "agent": {

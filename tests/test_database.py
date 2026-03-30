@@ -14,7 +14,6 @@ import tempfile
 import time
 import uuid
 import threading
-import tempfile
 import unittest
 import duckdb
 from queue import Queue, Empty

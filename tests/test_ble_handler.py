@@ -502,8 +502,6 @@ class TestEdgeCases(TestCase):
 
     def test_concurrent_device_access(self):
         """Test thread-safe access to ble_devices dict."""
-        import threading
-
         def add_devices(start_idx, count):
             for i in range(start_idx, start_idx + count):
                 mac = f"{i:02X}:{i:02X}:{i:02X}:{i:02X}:{i:02X}:{i:02X}"
@@ -719,7 +717,6 @@ class TestStateThreadSafety(TestCase):
 
     def test_concurrent_reads_and_writes(self):
         """Test concurrent device reads and writes."""
-        import threading
         import random
 
         def reader_thread():
