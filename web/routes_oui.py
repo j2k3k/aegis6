@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 # ── OUI Database Management ────────────────────────────────────
 
+@require_confirmation
 def api_oui_download():
     from system_control import download_oui_database
     ok, msg = download_oui_database()
@@ -41,6 +42,7 @@ def api_oui_status():
     return jsonify({"found": False, "loaded": len(state.oui_db)})
 
 
+@require_confirmation
 def api_oui_reload():
     from oui import load_oui_database
     try:

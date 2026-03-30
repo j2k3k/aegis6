@@ -25,7 +25,7 @@ export function DiscoveryScan() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ band }),
-    }, { retries: 1 })
+    }, { retries: 1, confirm: true })
     if (data) {
       setMsg(`${band} scan queued`)
     } else {

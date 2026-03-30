@@ -102,6 +102,7 @@ def agent_toggle():
         return jsonify({"enabled": False, "available": False})
 
 
+@require_confirmation
 def agent_clear():
     agent = getattr(state, 'agent', None)
     if agent:
@@ -216,6 +217,7 @@ def api_situations_escalated(tracker):
     return jsonify({"situations": tracker.get_escalated()})
 
 
+@require_confirmation
 @require_engine('situation_tracker')
 def api_situation_resolve(tracker, sit_id):
     """Manually resolve a situation."""

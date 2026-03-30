@@ -127,6 +127,7 @@ def api_setup_detect():
     })
 
 
+@require_confirmation
 def api_setup_complete():
     from config import save_config, config_update
     config_update("setup_complete", True)
@@ -178,6 +179,7 @@ def api_antenna_active():
     return jsonify(get_active_antenna())
 
 
+@require_confirmation
 def api_antenna_set():
     data = request.json or {}
     profile_id = data.get('profile')
@@ -410,6 +412,7 @@ def _build_diagnostics(_sp, now):
 
 # ── PCAP Capture ───────────────────────────────────────────────
 
+@require_confirmation
 @require_live_mode
 def api_pcap_start():
     ok, result = start_pcap_capture()
@@ -418,6 +421,7 @@ def api_pcap_start():
     return json_status("recording", file=result)
 
 
+@require_confirmation
 @require_live_mode
 def api_pcap_stop():
     ok, result = stop_pcap_capture()

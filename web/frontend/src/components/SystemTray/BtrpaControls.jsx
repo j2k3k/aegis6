@@ -49,7 +49,7 @@ export function BtrpaControls() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ irk: newIrk.trim(), label: newLabel.trim() }),
-    }, { retries: 1 })
+    }, { retries: 1, confirm: true })
     if (data) {
       setNewIrk('')
       setNewLabel('')
@@ -62,13 +62,13 @@ export function BtrpaControls() {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ irk }),
-    }, { retries: 1 })
+    }, { retries: 1, confirm: true })
     if (data) loadIrks()
   }
 
   const startLive = async () => {
     setMsg('Starting...')
-    const data = await apiFetch('/api/btrpa/live/start', { method: 'POST' }, { retries: 1 })
+    const data = await apiFetch('/api/btrpa/live/start', { method: 'POST' }, { retries: 1, confirm: true })
     if (data) {
       setMsg(data.status || 'Started')
       loadLiveStatus()
@@ -79,7 +79,7 @@ export function BtrpaControls() {
   }
 
   const stopLive = async () => {
-    const data = await apiFetch('/api/btrpa/live/stop', { method: 'POST' }, { retries: 1 })
+    const data = await apiFetch('/api/btrpa/live/stop', { method: 'POST' }, { retries: 1, confirm: true })
     if (data) {
       setMsg('Stopped')
       setGuiUrl(null)

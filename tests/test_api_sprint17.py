@@ -531,7 +531,8 @@ class TestZonesAPI(APITestBase):
                                     "lat": 41.0, "lon": -95.0,
                                     "radius_m": 50,
                                 }),
-                                content_type="application/json")
+                                content_type="application/json",
+                                headers={"X-Confirm": "yes"})
         # Should fail gracefully (503 or similar)
         self.assertIn(resp.status_code, [200, 400, 503])
 

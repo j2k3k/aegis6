@@ -19,7 +19,7 @@ export function OuiPanel() {
 
   const downloadOui = async () => {
     setMsg('Downloading...')
-    const data = await apiFetch('/api/system/oui/download', { method: 'POST' }, { retries: 1 })
+    const data = await apiFetch('/api/system/oui/download', { method: 'POST' }, { retries: 1, confirm: true })
     if (data) {
       setMsg(data.message || 'Done')
       loadStatus()
@@ -31,7 +31,7 @@ export function OuiPanel() {
 
   const reloadOui = async () => {
     setMsg('Reloading...')
-    const data = await apiFetch('/api/system/oui/reload', { method: 'POST' }, { retries: 1 })
+    const data = await apiFetch('/api/system/oui/reload', { method: 'POST' }, { retries: 1, confirm: true })
     if (data) {
       setMsg(data.message || 'Done')
       loadStatus()

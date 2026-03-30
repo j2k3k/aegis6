@@ -560,6 +560,7 @@ def api_irk_list(bridge):
     return jsonify(bridge.get_all())
 
 
+@require_confirmation
 @require_bridge('btrpa_bridge', error_msg=_BTRPA_ERR)
 def api_irk_add(bridge):
     data = request.get_json()
@@ -570,6 +571,7 @@ def api_irk_add(bridge):
     return jsonify({"count": len(bridge.irks)})
 
 
+@require_confirmation
 @require_bridge('btrpa_bridge', error_msg=_BTRPA_ERR)
 def api_irk_remove(bridge):
     data = request.get_json()
@@ -580,6 +582,7 @@ def api_irk_remove(bridge):
     return json_error("IRK not found", 404)
 
 
+@require_confirmation
 @require_bridge('btrpa_bridge', error_msg=_BTRPA_ERR)
 def api_irk_import(bridge):
     """Import IRKs from Wireshark exports, HCI dumps, JSON, or plain hex."""
@@ -626,6 +629,7 @@ def api_btrpa_status():
     return jsonify(bridge.get_status())
 
 
+@require_confirmation
 @require_bridge('btrpa_bridge', error_msg=_BTRPA_ERR)
 def api_btrpa_scan(bridge):
     data = get_json_body()
@@ -636,6 +640,7 @@ def api_btrpa_scan(bridge):
     return jsonify(result)
 
 
+@require_confirmation
 @require_bridge('btrpa_bridge', error_msg=_BTRPA_ERR)
 def api_btrpa_live_start(bridge):
     if bridge.live_scanner.running:
@@ -646,6 +651,7 @@ def api_btrpa_live_start(bridge):
     return json_error("Failed to start btrpa live scanner", 500)
 
 
+@require_confirmation
 @require_bridge('btrpa_bridge', error_msg=_BTRPA_ERR)
 def api_btrpa_live_stop(bridge):
     bridge.live_scanner.stop()
@@ -945,6 +951,7 @@ def api_set_device_name():
 
 # ── Discovery Scan ────────────────────────────────────────────
 
+@require_confirmation
 def trigger_discovery_scan():
     band = request.json.get("band", "all") if request.is_json else "all"
     if band not in ("all", "2ghz", "5ghz", "6ghz"):

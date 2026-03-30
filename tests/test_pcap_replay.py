@@ -230,13 +230,16 @@ class TestPcapReplayAPI(PcapAPIBase):
         resp = self.client.post("/api/pcap/upload", data=data, content_type="multipart/form-data")
         return json.loads(resp.data)["filename"]
 
+    _confirm = {"X-Confirm": "yes"}
+
     @patch("pcap_replay.replay_engine")
     def test_replay_start_with_filename(self, mock_engine):
         mock_engine.start_queue.return_value = (True, "Replay started")
         fname = self._upload_file()
         resp = self.client.post("/api/pcap/replay/start",
                                 data=json.dumps({"filename": fname, "speed": 0}),
-                                content_type="application/json")
+                                content_type="application/json",
+                                headers=self._confirm)
         self.assertEqual(resp.status_code, 200)
         body = json.loads(resp.data)
         self.assertEqual(body["status"], "ok")
@@ -252,7 +255,8 @@ class TestPcapReplayAPI(PcapAPIBase):
         The route returns 404 before start_queue is ever called."""
         resp = self.client.post("/api/pcap/replay/start",
                                 data=json.dumps({"filename": "../../etc/passwd"}),
-                                content_type="application/json")
+                                content_type="application/json",
+                                headers=self._confirm)
         body = json.loads(resp.data)
         # secure_filename strips traversal → resolves inside upload_dir → file not found → 404
         self.assertIn(resp.status_code, [400, 404])
@@ -262,13 +266,14 @@ class TestPcapReplayAPI(PcapAPIBase):
     def test_replay_start_no_filename(self):
         resp = self.client.post("/api/pcap/replay/start",
                                 data=json.dumps({}),
-                                content_type="application/json")
+                                content_type="application/json",
+                                headers=self._confirm)
         self.assertEqual(resp.status_code, 400)
 
     @patch("pcap_replay.replay_engine")
     def test_replay_stop(self, mock_engine):
         mock_engine.stop.return_value = (True, "Replay stopped")
-        resp = self.client.post("/api/pcap/replay/stop")
+        resp = self.client.post("/api/pcap/replay/stop", headers=self._confirm)
         self.assertEqual(resp.status_code, 200)
 
     @patch("pcap_replay.replay_engine")
@@ -546,7 +551,7 @@ class TestDeadConfigRemoved(unittest.TestCase):
             CONFIG["ingest_mode"] = "pcap"
             CONFIG["setup_complete"] = False
             try:
-                resp = client.post("/api/setup/complete")
+                resp = client.post("/api/setup/complete", headers={"X-Confirm": "yes"})
                 body = json.loads(resp.data)
                 self.assertEqual(body["services"]["mode"], "pcap")
                 self.assertEqual(body["services"]["status"], "ok")

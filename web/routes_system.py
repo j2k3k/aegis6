@@ -634,6 +634,7 @@ def api_security_posture():
 
 # ── Save Mission ───────────────────────────────────────────────
 
+@require_confirmation
 def api_infra_save_mission():
     """Save current setup as a named mission profile.
     Body: {"name": "...", "description": "..."}

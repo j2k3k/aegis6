@@ -294,6 +294,9 @@ def api_channel_expected():
             return json_ok()
         return jsonify(analyzer.get_expected_channels())
     else:
+        # POST requires confirmation header
+        if request.headers.get('X-Confirm', '').lower() != 'yes':
+            return json_error("Confirmation required — set X-Confirm: yes header", 403)
         data = request.get_json(silent=True) or {}
         ssid = data.get('ssid', '').strip()
         channels = data.get('channels', [])
@@ -379,6 +382,7 @@ def api_geofences_list(engine):
     return jsonify(engine.get_geofences())
 
 
+@require_confirmation
 @require_engine('zone_engine')
 def api_geofences_add(engine):
     data = request.get_json()
@@ -398,6 +402,7 @@ def api_geofences_add(engine):
         return json_error("Invalid geofence parameters", 400)
 
 
+@require_confirmation
 @require_engine('zone_engine')
 def api_geofences_remove(engine, fence_id):
     if not engine.remove_geofence(fence_id):
@@ -408,6 +413,7 @@ def api_geofences_remove(engine, fence_id):
 # ── Hunt Mode ───────────────────────────────────────────────────────────────
 
 
+@require_confirmation
 @require_live_mode
 @require_engine('hunt_mode')
 def api_hunt_start(engine):
@@ -440,6 +446,7 @@ def api_hunt_start(engine):
     return jsonify(result)
 
 
+@require_confirmation
 @require_live_mode
 @require_engine('hunt_mode')
 def api_hunt_stop(engine):
@@ -452,6 +459,7 @@ def api_hunt_status(engine):
     return jsonify(engine.get_telemetry_dict())
 
 
+@require_confirmation
 @require_live_mode
 def api_hunt_bearing_start():
     hm = getattr(state, 'hunt_mode', None)
@@ -461,6 +469,7 @@ def api_hunt_bearing_start():
     return jsonify(hm.start_bearing_scan(data.get('antenna_mode', 'omni')))
 
 
+@require_confirmation
 @require_live_mode
 def api_hunt_bearing_sample():
     hm = getattr(state, 'hunt_mode', None)
@@ -477,6 +486,7 @@ def api_hunt_bearing_sample():
     return json_ok()
 
 
+@require_confirmation
 @require_live_mode
 def api_hunt_bearing_stop():
     hm = getattr(state, 'hunt_mode', None)
@@ -519,6 +529,7 @@ def api_hunt_heatmap(engine):
 
 # ── Bearing Lock (Sprint 9 Phase C) ─────────────────────────────────────────
 
+@require_confirmation
 def api_hunt_bearing_lock_start():
     hm = getattr(state, 'hunt_mode', None)
     if not hm:
@@ -526,6 +537,7 @@ def api_hunt_bearing_lock_start():
     return jsonify(hm.start_bearing_lock())
 
 
+@require_confirmation
 def api_hunt_bearing_lock_stop():
     hm = getattr(state, 'hunt_mode', None)
     if not hm:

@@ -111,10 +111,10 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, onSetupWiz
 
   const togglePcap = async () => {
     if (pcapRecording) {
-      await apiFetch('/api/pcap/stop', { method: 'POST' }, { retries: 1 })
+      await apiFetch('/api/pcap/stop', { method: 'POST' }, { retries: 1, confirm: true })
       setPcapRecording(false)
     } else {
-      await apiFetch('/api/pcap/start', { method: 'POST' }, { retries: 1 })
+      await apiFetch('/api/pcap/start', { method: 'POST' }, { retries: 1, confirm: true })
       setPcapRecording(true)
     }
   }

@@ -196,12 +196,12 @@ export function SetupWizard({ onClose, onComplete }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ filenames: selectedFiles, speed: pcapReplaySpeed, loop: false }),
-    })
+    }, { confirm: true })
     if (!replayRes || replayRes.status === 'error' || replayRes.error) {
       showToast(replayRes?.message || replayRes?.error || 'Failed to start replay', 'error')
       return
     }
-    await apiFetch('/api/setup/complete', { method: 'POST' })
+    await apiFetch('/api/setup/complete', { method: 'POST' }, { confirm: true })
     setPhase(PHASE.DONE)
     onComplete?.()
   }
@@ -241,7 +241,7 @@ export function SetupWizard({ onClose, onComplete }) {
 
   const downloadOui = async () => {
     setOuiDownloading(true)
-    const data = await apiFetch('/api/system/oui/download', { method: 'POST' }, { retries: 1 })
+    const data = await apiFetch('/api/system/oui/download', { method: 'POST' }, { retries: 1, confirm: true })
     if (data?.status === 'ok') {
       showToast(data.message || 'OUI database downloaded')
       await checkOui()
@@ -404,7 +404,7 @@ export function SetupWizard({ onClose, onComplete }) {
       showToast('Approval failed', 'error')
     }
     setApproving(false)
-    await apiFetch('/api/setup/complete', { method: 'POST' })
+    await apiFetch('/api/setup/complete', { method: 'POST' }, { confirm: true })
     await apiFetch('/api/infrastructure/complete-setup', { method: 'POST' }, { confirm: true })
     setPhase(PHASE.DONE)
     onComplete?.()
@@ -413,7 +413,7 @@ export function SetupWizard({ onClose, onComplete }) {
   const skipSetup = () => onClose()
 
   const finishDone = async () => {
-    await apiFetch('/api/setup/complete', { method: 'POST' })
+    await apiFetch('/api/setup/complete', { method: 'POST' }, { confirm: true })
     await apiFetch('/api/infrastructure/complete-setup', { method: 'POST' }, { confirm: true })
     onClose()
   }
@@ -425,7 +425,7 @@ export function SetupWizard({ onClose, onComplete }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: missionName.trim(), description: `Setup wizard — ${envProfile} profile` }),
-    })
+    }, { confirm: true })
     if (data?.status === 'ok') {
       setMissionSaved(true)
       showToast(`Mission "${missionName}" saved`)

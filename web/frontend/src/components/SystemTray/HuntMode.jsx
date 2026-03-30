@@ -54,13 +54,13 @@ export function HuntMode() {
         mac: targetMac.trim().toLowerCase(), channel: parseInt(targetChannel) || 0,
         device_type: targetType, audio: audioOn, antenna_mode: antennaMode,
       }),
-    }, { retries: 1 })
+    }, { retries: 1, confirm: true })
     if (data?.error) setErrors({ api: data.error })
     else if (!data) setErrors({ api: 'Failed to start hunt' })
   }
 
   const stopHunt = async () => {
-    await apiFetch('/api/hunt/stop', { method: 'POST' }, { retries: 1 })
+    await apiFetch('/api/hunt/stop', { method: 'POST' }, { retries: 1, confirm: true })
     rssiHistory.current = []
   }
 
@@ -69,19 +69,19 @@ export function HuntMode() {
     await apiFetch('/api/hunt/bearing/start', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ antenna_mode: antennaMode }),
-    }, { retries: 1 })
+    }, { retries: 1, confirm: true })
   }
 
   const feedBearingSample = async () => {
     const data = await apiFetch('/api/hunt/bearing/sample', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ angle: bearingAngle }),
-    }, { retries: 1 })
+    }, { retries: 1, confirm: true })
     if (data) setBearingAngle((bearingAngle + 15) % 360)
   }
 
   const stopBearingScan = async () => {
-    await apiFetch('/api/hunt/bearing/stop', { method: 'POST' }, { retries: 1 })
+    await apiFetch('/api/hunt/bearing/stop', { method: 'POST' }, { retries: 1, confirm: true })
   }
 
   const setMac = (v) => { setTargetMac(v); setErrors(e => ({ ...e, mac: undefined, api: undefined })) }

@@ -96,14 +96,14 @@ export function HuntOverlay({ onClose, initialMac }) {
         mac: targetMac.trim().toLowerCase(), channel: parseInt(targetChannel) || 0,
         device_type: targetType, audio: audioOn, antenna_mode: antennaMode,
       }),
-    }, { retries: 1 })
+    }, { retries: 1, confirm: true })
     if (data?.error) showToast(data.error, 'error')
     else if (data) showToast('Hunt started')
     else showToast('Failed to start hunt', 'error')
   }
 
   const stopHunt = async () => {
-    const data = await apiFetch('/api/hunt/stop', { method: 'POST' }, { retries: 1 })
+    const data = await apiFetch('/api/hunt/stop', { method: 'POST' }, { retries: 1, confirm: true })
     if (data) showToast('Hunt stopped')
     else showToast('Failed to stop hunt', 'error')
     rssiHistory.current = []
@@ -114,7 +114,7 @@ export function HuntOverlay({ onClose, initialMac }) {
     const data = await apiFetch('/api/hunt/bearing/start', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ antenna_mode: antennaMode }),
-    }, { retries: 1 })
+    }, { retries: 1, confirm: true })
     if (!data) showToast('Failed to start bearing sweep', 'error')
   }
 
@@ -122,24 +122,24 @@ export function HuntOverlay({ onClose, initialMac }) {
     const data = await apiFetch('/api/hunt/bearing/sample', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ angle: bearingAngle }),
-    }, { retries: 1 })
+    }, { retries: 1, confirm: true })
     if (data) setBearingAngle((bearingAngle + 15) % 360)
     else showToast('Failed to record bearing sample', 'error')
   }
 
   const stopBearing = async () => {
-    const data = await apiFetch('/api/hunt/bearing/stop', { method: 'POST' }, { retries: 1 })
+    const data = await apiFetch('/api/hunt/bearing/stop', { method: 'POST' }, { retries: 1, confirm: true })
     if (!data) showToast('Failed to stop bearing sweep', 'error')
   }
 
   const startBearingLock = async () => {
-    const data = await apiFetch('/api/hunt/bearing/lock/start', { method: 'POST' }, { retries: 1 })
+    const data = await apiFetch('/api/hunt/bearing/lock/start', { method: 'POST' }, { retries: 1, confirm: true })
     if (data?.error) showToast(data.error, 'error')
     else if (!data) showToast('Failed to lock bearing', 'error')
   }
 
   const stopBearingLock = async () => {
-    const data = await apiFetch('/api/hunt/bearing/lock/stop', { method: 'POST' }, { retries: 1 })
+    const data = await apiFetch('/api/hunt/bearing/lock/stop', { method: 'POST' }, { retries: 1, confirm: true })
     if (!data) showToast('Failed to release bearing lock', 'error')
   }
 

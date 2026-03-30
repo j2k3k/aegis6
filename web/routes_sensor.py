@@ -207,6 +207,7 @@ def _resolve_pcap_path(filename: str):
 
 # ── PCAP Replay ────────────────────────────────────────────────
 
+@require_confirmation
 def api_pcap_replay_start():
     """Start replaying an uploaded PCAP file (single or queue of files)."""
     from pcap_replay import replay_engine
@@ -240,6 +241,7 @@ def api_pcap_replay_start():
     return json_status("ok" if ok else "error", 200 if ok else 400, message=msg)
 
 
+@require_confirmation
 def api_pcap_replay_stop():
     """Stop the current PCAP replay."""
     from pcap_replay import replay_engine
