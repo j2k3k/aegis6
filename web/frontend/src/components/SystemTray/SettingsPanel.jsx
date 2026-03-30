@@ -26,7 +26,7 @@ export function SettingsPanel() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ enabled: !agent.enabled }),
-    }, { retries: 1 })
+    }, { retries: 1, confirm: true })
     if (data) {
       setAgent(data)
       flash(data.enabled

@@ -8,7 +8,7 @@ from flask import jsonify, request, Response
 from config import CONFIG
 from state import state
 from web.validators import _clamp_int
-from web.middleware import require_engine, get_json_body
+from web.middleware import require_engine, get_json_body, require_confirmation
 from web.responses import json_ok, json_error, json_status, json_page
 
 logger = logging.getLogger(__name__)
@@ -55,6 +55,7 @@ def agent_history(agent):
     return jsonify(agent.get_chat_history())
 
 
+@require_confirmation
 def agent_toggle():
     """Enable or disable the AI agent at runtime. Persists to config."""
     data = request.get_json(silent=True) or {}

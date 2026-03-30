@@ -28,7 +28,7 @@ export function MissionPanel({ onClose }) {
     const data = await apiFetch('/api/missions/save', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: saveName.trim(), description: saveDesc.trim() }),
-    }, { retries: 1 })
+    }, { retries: 1, confirm: true })
     if (data) {
       showToast('Mission saved')
       setSaveName('')
@@ -41,7 +41,7 @@ export function MissionPanel({ onClose }) {
     const data = await apiFetch('/api/missions/activate', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name }),
-    }, { retries: 1 })
+    }, { retries: 1, confirm: true })
     if (data) showToast(`Mission "${name}" activated`)
     else showToast('Failed to activate', 'error')
   }

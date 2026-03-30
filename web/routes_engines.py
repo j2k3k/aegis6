@@ -24,6 +24,7 @@ def api_autoencoder_status(engine):
     return jsonify(engine.get_statistics())
 
 
+@require_confirmation
 @require_engine('autoencoder_engine')
 def api_autoencoder_train(engine):
     result = engine.train()
@@ -33,6 +34,7 @@ def api_autoencoder_train(engine):
     return jsonify(result)
 
 
+@require_confirmation
 @require_engine('autoencoder_engine')
 def api_autoencoder_collect(engine):
     data = get_json_body()
@@ -686,6 +688,7 @@ def api_asset_export():
     return resp
 
 
+@require_confirmation
 @require_engine('identity_engine')
 def api_identity_merge(engine, identity_id):
     data = request.get_json()

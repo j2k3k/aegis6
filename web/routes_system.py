@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 # ── Infrastructure Learning (Setup Wizard) ────────────────────
 
+@require_confirmation
 def api_infra_learn_start():
     """Start learning mode: observe environment for N seconds, record all APs."""
     data = request.get_json(silent=True) or {}
@@ -37,6 +38,7 @@ def api_infra_learn_start():
     return json_status("learning", duration=duration)
 
 
+@require_confirmation
 def api_infra_learn_stop():
     """Force-stop learning early."""
     with state.lock:
@@ -215,6 +217,7 @@ def api_infra_learn_results():
     return jsonify(results)
 
 
+@require_confirmation
 def api_infra_approve():
     """
     Approve specific BSSIDs from the learning results.
@@ -295,6 +298,7 @@ _ENVIRONMENT_DESCRIPTIONS = {
 _VALID_ENVIRONMENTS = set(_ENVIRONMENT_DESCRIPTIONS.keys())
 
 
+@require_confirmation
 def api_infra_environment_apply():
     """Apply a deployment environment profile.
 

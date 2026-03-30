@@ -150,6 +150,8 @@ class TestPcapUpload(PcapAPIBase):
 @unittest.skipUnless(HAS_FLASK, "flask not installed")
 class TestPcapListDelete(PcapAPIBase):
 
+    _confirm = {"X-Confirm": "yes"}
+
     def _upload(self, name="test.pcap"):
         data = {"file": (io.BytesIO(_pcap_header()), name)}
         return self.client.post("/api/pcap/upload", data=data, content_type="multipart/form-data")
@@ -173,7 +175,8 @@ class TestPcapListDelete(PcapAPIBase):
         self._upload("kill_me.pcap")
         r = self.client.post("/api/pcap/delete",
             data=json.dumps({"filename": "kill_me.pcap"}),
-            content_type="application/json")
+            content_type="application/json",
+            headers=self._confirm)
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.get_json()["filename"], "kill_me.pcap")
         # Verify gone
@@ -183,7 +186,8 @@ class TestPcapListDelete(PcapAPIBase):
     def test_delete_nonexistent(self):
         r = self.client.post("/api/pcap/delete",
             data=json.dumps({"filename": "nope.pcap"}),
-            content_type="application/json")
+            content_type="application/json",
+            headers=self._confirm)
         self.assertEqual(r.status_code, 404)
 
     def test_delete_all(self):
@@ -191,7 +195,8 @@ class TestPcapListDelete(PcapAPIBase):
         self._upload("b.pcap")
         r = self.client.post("/api/pcap/delete",
             data=json.dumps({"all": True}),
-            content_type="application/json")
+            content_type="application/json",
+            headers=self._confirm)
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.get_json()["deleted"], 2)
         files = self.client.get("/api/pcap/list").get_json()["files"]
@@ -200,9 +205,16 @@ class TestPcapListDelete(PcapAPIBase):
     def test_delete_path_traversal(self):
         r = self.client.post("/api/pcap/delete",
             data=json.dumps({"filename": "../../etc/passwd"}),
-            content_type="application/json")
+            content_type="application/json",
+            headers=self._confirm)
         # secure_filename strips traversal, resulting file won't exist
         self.assertIn(r.status_code, [403, 404])
+
+    def test_delete_requires_confirmation(self):
+        r = self.client.post("/api/pcap/delete",
+            data=json.dumps({"filename": "test.pcap"}),
+            content_type="application/json")
+        self.assertEqual(r.status_code, 403)
 
 
 # ══════════════════════════════════════════════════════════════════

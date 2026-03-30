@@ -26,7 +26,7 @@ _clients_lock = threading.Lock()
 
 # ── Per-IP connection tracking ────────────────────────────────────
 _ip_connection_count: dict = {}  # IP address → connection count
-MAX_CONNECTIONS_PER_IP = 5
+MAX_CONNECTIONS_PER_IP = 10
 
 # How often to push each data type (seconds)
 INTERVALS = {

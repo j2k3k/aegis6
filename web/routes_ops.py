@@ -450,6 +450,7 @@ def api_baselines_list():
         return json_error("Baseline module not available", 503)
 
 
+@require_confirmation
 def api_baselines_capture():
     from baseline import capture_baseline
     data = get_json_body()
@@ -462,6 +463,7 @@ def api_baselines_capture():
     return jsonify({"name": name})
 
 
+@require_confirmation
 def api_baselines_activate(name):
     if not _valid_baseline_name(name):
         return json_error("Invalid baseline name", 400)
@@ -472,6 +474,7 @@ def api_baselines_activate(name):
     return jsonify({"name": name})
 
 
+@require_confirmation
 def api_baselines_deactivate():
     from baseline import deactivate_baseline
     deactivate_baseline()
@@ -486,6 +489,7 @@ def api_baselines_compare():
     return jsonify(result)
 
 
+@require_confirmation
 def api_baselines_delete(name):
     if not _valid_baseline_name(name):
         return json_error("Invalid baseline name", 400)
@@ -507,6 +511,7 @@ def api_list_missions():
         return json_error("Missions module not available", 503)
 
 
+@require_confirmation
 def api_save_mission():
     from missions import save_current_as_mission
     data = request.get_json() or {}
@@ -519,6 +524,7 @@ def api_save_mission():
     return json_ok()
 
 
+@require_confirmation
 def api_activate_mission():
     from missions import activate_mission
     data = request.get_json() or {}

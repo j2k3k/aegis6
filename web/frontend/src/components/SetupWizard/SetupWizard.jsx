@@ -139,7 +139,7 @@ export function SetupWizard({ onClose, onComplete }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ filename }),
-    })
+    }, { confirm: true })
     if (data?.status === 'ok') {
       setPcapFiles(prev => prev.filter(f => f.filename !== filename))
       setPcapSelected(prev => { const next = new Set(prev); next.delete(filename); return next })
@@ -154,7 +154,7 @@ export function SetupWizard({ onClose, onComplete }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ all: true }),
-    })
+    }, { confirm: true })
     if (data?.status === 'ok') {
       setPcapFiles([])
       setPcapSelected(new Set())
@@ -273,7 +273,7 @@ export function SetupWizard({ onClose, onComplete }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ profile: envProfile }),
-    })
+    }, { confirm: true })
     if (data?.status === 'ok') {
       setEnvApplied(true)
       showToast(`${envProfile.replace('_', ' ')} profile applied`)
@@ -330,7 +330,7 @@ export function SetupWizard({ onClose, onComplete }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ duration }),
-    })
+    }, { confirm: true })
     if (data?.status === 'learning') {
       setPhase(PHASE.SCANNING)
     } else {
@@ -340,7 +340,7 @@ export function SetupWizard({ onClose, onComplete }) {
 
   const stopEarly = async () => {
     clearInterval(pollRef.current)
-    await apiFetch('/api/infrastructure/learn/stop', { method: 'POST' })
+    await apiFetch('/api/infrastructure/learn/stop', { method: 'POST' }, { confirm: true })
     await fetchResults()
   }
 
@@ -397,7 +397,7 @@ export function SetupWizard({ onClose, onComplete }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ bssids: [...selected] }),
-    })
+    }, { confirm: true })
     if (data) {
       showToast(`Authorized ${data.approved} device${data.approved !== 1 ? 's' : ''}`)
     } else {

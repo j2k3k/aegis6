@@ -23,7 +23,7 @@ export function BaselinePanel({ onClose }) {
     const name = newName.trim() || `baseline-${new Date().toISOString().slice(0, 16).replace('T', '-')}`
     try {
       const res = await fetch('/api/baselines/capture', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Confirm': 'yes' },
         credentials: 'same-origin',
         body: JSON.stringify({ name }),
       })
@@ -41,7 +41,7 @@ export function BaselinePanel({ onClose }) {
   }
 
   const activate = async (name) => {
-    const data = await apiFetch(`/api/baselines/${encodeURIComponent(name)}/activate`, { method: 'POST' }, { retries: 1 })
+    const data = await apiFetch(`/api/baselines/${encodeURIComponent(name)}/activate`, { method: 'POST' }, { retries: 1, confirm: true })
     if (data) {
       setActiveBaseline(name)
       showToast(`Baseline "${name}" activated`)
@@ -50,7 +50,7 @@ export function BaselinePanel({ onClose }) {
   }
 
   const deactivate = async () => {
-    await apiFetch('/api/baselines/deactivate', { method: 'POST' }, { retries: 1 })
+    await apiFetch('/api/baselines/deactivate', { method: 'POST' }, { retries: 1, confirm: true })
     setActiveBaseline(null)
     setComparison(null)
     showToast('Baseline deactivated')

@@ -60,7 +60,7 @@ export function MonitoredNetworksPanel({ onClose }) {
         expected_channels: proposal.expected_channels,
         expected_security: proposal.expected_security,
       }),
-    })
+    }, { confirm: true })
     refresh()
   }
 
@@ -69,7 +69,7 @@ export function MonitoredNetworksPanel({ onClose }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ssid }),
-    })
+    }, { confirm: true })
     refresh()
   }
 
@@ -78,7 +78,7 @@ export function MonitoredNetworksPanel({ onClose }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ssid, enabled: !enabled }),
-    })
+    }, { confirm: true })
     refresh()
   }
 

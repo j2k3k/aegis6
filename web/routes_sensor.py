@@ -97,6 +97,7 @@ def api_pcap_list():
     return jsonify({"files": files})
 
 
+@require_confirmation
 def api_pcap_delete():
     """Delete one or all uploaded PCAP files."""
     from werkzeug.utils import secure_filename
@@ -405,6 +406,7 @@ def api_monitored_networks():
     return jsonify(get_all_networks())
 
 
+@require_confirmation
 def api_monitored_network_add():
     """Add or update a monitored network definition."""
     from monitored_networks import add_network
@@ -415,6 +417,7 @@ def api_monitored_network_add():
     return jsonify(result)
 
 
+@require_confirmation
 def api_monitored_network_remove():
     """Remove a monitored network."""
     from monitored_networks import remove_network
@@ -426,6 +429,7 @@ def api_monitored_network_remove():
     return json_status("removed", ssid=ssid)
 
 
+@require_confirmation
 def api_monitored_network_update():
     """Partial update to a monitored network."""
     from monitored_networks import update_network
