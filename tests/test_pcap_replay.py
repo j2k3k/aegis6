@@ -280,10 +280,13 @@ class TestPcapReplayAPI(PcapAPIBase):
 @unittest.skipUnless(HAS_FLASK, "flask not installed")
 class TestIngestMode(PcapAPIBase):
 
+    _confirm = {"X-Confirm": "yes"}
+
     def test_set_pcap_mode(self):
         resp = self.client.post("/api/setup/ingest-mode",
                                 data=json.dumps({"mode": "pcap"}),
-                                content_type="application/json")
+                                content_type="application/json",
+                                headers=self._confirm)
         self.assertEqual(resp.status_code, 200)
         body = json.loads(resp.data)
         self.assertEqual(body["ingest_mode"], "pcap")
@@ -292,21 +295,30 @@ class TestIngestMode(PcapAPIBase):
     def test_set_live_mode(self):
         resp = self.client.post("/api/setup/ingest-mode",
                                 data=json.dumps({"mode": "live"}),
-                                content_type="application/json")
+                                content_type="application/json",
+                                headers=self._confirm)
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(CONFIG["ingest_mode"], "live")
 
     def test_invalid_mode_rejected(self):
         resp = self.client.post("/api/setup/ingest-mode",
                                 data=json.dumps({"mode": "evil"}),
-                                content_type="application/json")
+                                content_type="application/json",
+                                headers=self._confirm)
         self.assertEqual(resp.status_code, 400)
 
     def test_empty_mode_rejected(self):
         resp = self.client.post("/api/setup/ingest-mode",
                                 data=json.dumps({}),
-                                content_type="application/json")
+                                content_type="application/json",
+                                headers=self._confirm)
         self.assertEqual(resp.status_code, 400)
+
+    def test_ingest_mode_requires_confirmation(self):
+        resp = self.client.post("/api/setup/ingest-mode",
+                                data=json.dumps({"mode": "pcap"}),
+                                content_type="application/json")
+        self.assertEqual(resp.status_code, 403)
 
 
 # ══════════════════════════════════════════════════════════════════

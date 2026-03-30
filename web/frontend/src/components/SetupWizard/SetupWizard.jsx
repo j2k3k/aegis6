@@ -88,7 +88,7 @@ export function SetupWizard({ onClose, onComplete }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ mode }),
-    })
+    }, { confirm: true })
   }
 
   // ── PCAP file operations ──
@@ -187,7 +187,7 @@ export function SetupWizard({ onClose, onComplete }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ mode: 'pcap' }),
-    })
+    }, { confirm: true })
     if (!modeRes || modeRes.error) {
       showToast(modeRes?.error || 'Failed to set ingest mode', 'error')
       return

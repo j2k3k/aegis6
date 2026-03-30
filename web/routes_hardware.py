@@ -83,6 +83,7 @@ def api_ble_stop():
 
 # ── Auth Filter Toggle ────────────────────────────────────────
 
+@require_confirmation
 def toggle_auth_filter():
     try:
         from wifi_handler import set_ignore_authorized, get_ignore_authorized
@@ -155,6 +156,7 @@ def api_setup_complete():
     })
 
 
+@require_confirmation
 def api_ingest_mode_set():
     """Set the ingest mode (live or pcap). Called by setup wizard."""
     from config import config_update
@@ -389,10 +391,11 @@ def _build_diagnostics(_sp, now):
             section.pop("interface", None)
             section.pop("device", None)
 
-    # Redact precise GPS coordinates — expose only status
+    # Redact precise GPS coordinates — expose only status/mode
     gps = sensor_data.get("gps")
     if isinstance(gps, dict):
-        for field in ("latitude", "longitude", "altitude", "last_update_ago"):
+        for field in ("lat", "lon", "altitude", "speed", "last_update_ago",
+                       "track_points", "satellites_seen", "satellites_used"):
             gps.pop(field, None)
 
     diag = {
