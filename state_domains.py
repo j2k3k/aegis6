@@ -18,7 +18,7 @@ Architecture:
 
 import threading
 from collections import defaultdict, deque
-from typing import Dict, Set, Tuple, Optional, List, Callable
+from typing import Any, Dict, Set, Tuple, Optional, List, Callable
 
 from models import (
     DeviceState, BLEDevice, AlertRecord, P2PSession,
@@ -208,6 +208,8 @@ class _DetectionState:
         "known_gateways",
         # Mesh
         "mesh_beacons", "mesh_action_sources", "mesh_clusters",
+        # ESP-Mesh-Lite detection
+        "mesh_lite_nodes", "mesh_lite_tree", "mesh_lite_topology",
         # Vendor cluster / rogue mesh
         "vendor_cluster_tracker", "broadcast_relay_tracker",
         "periodic_frame_tracker", "esp_vendor_ies",
@@ -259,6 +261,11 @@ class _DetectionState:
         self.mesh_beacons: Dict[str, Dict] = {}
         self.mesh_action_sources: Dict[str, Set[int]] = defaultdict(set)
         self.mesh_clusters: Dict[str, Dict] = {}
+
+        # ── ESP-Mesh-Lite detection ─────────────────────────────
+        self.mesh_lite_nodes: Dict[str, Dict] = {}      # {bssid: node_info}
+        self.mesh_lite_tree: Dict[str, Any] = {}         # parent/child relationships
+        self.mesh_lite_topology: Optional[Dict] = None   # reconstructed topology
 
         # ── Vendor cluster / rogue mesh ──────────────────────────
         self.vendor_cluster_tracker: Dict[str, Dict] = {}

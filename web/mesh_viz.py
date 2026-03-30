@@ -378,7 +378,30 @@ def register_mesh_viz(app):
                      mesh_viz_status, methods=["GET"])
     app.add_url_rule("/api/mesh/viz/enable", "mesh_viz_enable",
                      mesh_viz_enable, methods=["POST"])
+    app.add_url_rule("/api/mesh/esp-lite", "mesh_esp_lite_topology",
+                     mesh_esp_lite_topology, methods=["GET"])
     logger.info("Mesh visualization API endpoints registered")
+
+
+def mesh_esp_lite_topology():
+    """Return ESP-Mesh-Lite detected topology for dashboard rendering."""
+    from detection.esp_mesh import get_mesh_lite_summary, reconstruct_mesh_topology
+    import time
+
+    # Rebuild topology fresh
+    with state.lock:
+        has_nodes = bool(state.mesh_lite_nodes)
+    if has_nodes:
+        topo = reconstruct_mesh_topology(time.time())
+    else:
+        topo = None
+
+    summary = get_mesh_lite_summary()
+
+    return jsonify({
+        "summary": summary,
+        "topology": topo,
+    })
 
 
 def _build_node(mac, dev, now):

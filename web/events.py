@@ -14,7 +14,7 @@ from flask import Response
 from state import state
 from system_control import get_system_status
 from database import db_read
-from oui import get_vendor
+from oui import get_vendor, resolve_vendor
 from analysis import estimate_distance_ft, normalize_oui_prefix, serialize_device
 from risk_scoring import get_top_risks
 
@@ -268,7 +268,7 @@ def _emit_devices():
                     if dev_ssids and dev_ssids & muted_ssids:
                         continue
                 d = serialize_device(bssid, dev, now, state.authorized_devices)
-                d["vendor"] = d["vendor"] or get_vendor(bssid)
+                d["vendor"] = resolve_vendor(d.get("vendor", ""), bssid)
                 d["custom_name"] = custom_names.get(bssid.upper(), "")
                 devices.append(d)
 

@@ -56,6 +56,16 @@ def handle_deauth(pkt):
     elif pkt.haslayer(Dot11Disas):
         reason_code = getattr(pkt[Dot11Disas], 'reason', 0)
 
+    # ── ESP-Mesh-Lite: Track deauth/disassoc for re-parenting ─────
+    try:
+        from detection.esp_mesh import track_disassoc_event
+        dot11 = pkt.getlayer(Dot11)
+        frame_subtype = dot11.subtype if dot11 else 0
+        track_disassoc_event(src_mac, target_mac, reason_code,
+                             timestamp, frame_subtype)
+    except Exception as e:
+        logger.warning(f"ESP-Mesh disassoc track error: {e}", exc_info=True)
+
     # ── Feed statistical deauth baseline engine ───────────────────
     if state.deauth_baseline and src_mac:
         try:

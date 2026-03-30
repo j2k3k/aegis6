@@ -64,9 +64,9 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, onSetupWiz
         }
       })
 
-      // Search alerts
+      // Search alerts (also search details and vendor text)
       alerts.forEach(a => {
-        if (a.bssid?.toLowerCase().includes(q) || a.anomaly_type?.toLowerCase().includes(q)) {
+        if (a.bssid?.toLowerCase().includes(q) || a.anomaly_type?.toLowerCase().includes(q) || a.details?.toLowerCase().includes(q)) {
           results.push({ type: 'alert', label: a.anomaly_type, sub: a.bssid, bssid: a.bssid })
         }
       })

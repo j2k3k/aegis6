@@ -280,6 +280,18 @@ def get_vendor(mac: str) -> str:
     return state.oui_db.get(prefix, "Unknown")
 
 
+def resolve_vendor(dev_vendor: str, bssid: str) -> str:
+    """Resolve a display-ready vendor string.
+
+    Falls back to OUI lookup when dev_vendor is empty or 'Unknown'.
+    Returns '' if no vendor can be determined (never returns 'Unknown').
+    """
+    v = dev_vendor or ""
+    if not v or v == "Unknown":
+        v = get_vendor(bssid)
+    return v if v != "Unknown" else ""
+
+
 def is_randomized_mac(mac: str) -> bool:
     """
     Detect if a MAC address is locally administered (randomized).

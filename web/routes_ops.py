@@ -15,7 +15,7 @@ from flask import jsonify, request, send_file
 from config import CONFIG
 from state import state
 from database import db_read
-from oui import get_vendor
+from oui import get_vendor, resolve_vendor
 from risk_scoring import score_all_devices
 from web.validators import _valid_mac, _valid_baseline_name, _clamp_int, _safe_int, require_live_mode
 from web.middleware import require_engine, require_bridge, get_json_body
@@ -745,6 +745,31 @@ def _build_device_detail(mac, device_data):
         deauth_stats, cross_protocol
     """
     result = {"bssid": mac}
+
+    # ── Device identity fields (vendor, SSID, security, etc.) ──
+    if device_data:
+        result["vendor"] = resolve_vendor(getattr(device_data, 'vendor', ''), mac)
+        result["last_ssid"] = getattr(device_data, 'last_ssid', '') or ''
+        result["security"] = getattr(device_data, 'security', 'OPEN') or 'OPEN'
+        result["he_capable"] = getattr(device_data, 'he_capable', False)
+        result["device_type"] = getattr(device_data, 'device_type', 'WIFI')
+        result["channel"] = (list(device_data.channels_seen)[-1]
+                             if getattr(device_data, 'channels_seen', None) else 0)
+        sigs = list(getattr(device_data, 'signal_history', []))
+        result["signal_dbm"] = sigs[-1] if sigs else -100
+    else:
+        result["vendor"] = ''
+        result["last_ssid"] = ''
+        result["security"] = 'OPEN'
+        result["he_capable"] = False
+        result["device_type"] = 'WIFI'
+        result["channel"] = 0
+        result["signal_dbm"] = -100
+
+    # Custom device name
+    custom_names = getattr(state, 'custom_device_names', {})
+    result["custom_name"] = custom_names.get(mac, '')
+
     all_scores = score_all_devices()
     result["risk"] = next((s for s in all_scores if s["bssid"].upper() == mac), None)
 

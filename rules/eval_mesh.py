@@ -320,13 +320,17 @@ def _eval_rogue_mesh(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str
     from analysis import _get_oui_prefix
     oui = _get_oui_prefix(bssid)
 
-    # Accumulate scores from all three indicator groups
+    # Accumulate scores from all indicator groups
     s1, e1 = _mesh_standard_indicators(bssid, dev, is_hidden, he_capable)
     s2, e2 = _mesh_proprietary_indicators(bssid, oui)
     s3, e3 = _mesh_advanced_indicators(bssid)
 
-    score = s1 + s2 + s3
-    evidence = e1 + e2 + e3
+    # ESP-Mesh-Lite specific scoring (Gaps 1-5)
+    from detection.esp_mesh import score_esp_mesh_lite
+    s4, e4 = score_esp_mesh_lite(bssid, time.time())
+
+    score = s1 + s2 + s3 + s4
+    evidence = e1 + e2 + e3 + e4
 
     # ── Threshold evaluation ───────────────────────────────────────
     threshold = CONFIG.get("rogue_mesh_threshold", 50)

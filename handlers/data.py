@@ -23,6 +23,7 @@ except ImportError:
 
 from config import CONFIG
 from state import state
+from detection.esp_mesh import track_mesh_association
 from models import SignalRecord, AlertRecord, DeviceState, TransmitEvent
 from oui import get_vendor
 from analysis import (
@@ -400,6 +401,9 @@ def handle_data_frame(pkt):
 
     _run_mesh_data_detection(src, dst, addr3, bssid, to_ds, from_ds, dot11, timestamp, frame_size)
     _run_airsnitch_data_detectors(bssid, src, dst, addr3, key_id, seq, signal_dbm, from_ds, to_ds, is_protected, timestamp, frame_size)
+
+    # ESP-Mesh-Lite: Track parent→child associations from data frame addressing
+    track_mesh_association(src, dst, bssid, to_ds, from_ds, timestamp)
 
     # ── Identity Engine: lightweight observe on data frames ───────
     if state.identity_engine and src and src != "ff:ff:ff:ff:ff:ff":

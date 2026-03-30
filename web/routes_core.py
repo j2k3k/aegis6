@@ -9,7 +9,7 @@ from flask import jsonify, request
 
 from state import state
 from database import db_read
-from oui import get_vendor
+from oui import get_vendor, resolve_vendor
 from analysis import serialize_device, normalize_oui_prefix
 from risk_scoring import score_all_devices, get_top_risks
 
@@ -124,7 +124,7 @@ def api_devices():
                 if dev_ssid and dev_ssid in muted_ssids:
                     continue
             d = serialize_device(bssid, dev, now, state.authorized_devices)
-            d["vendor"] = d["vendor"] or get_vendor(bssid)
+            d["vendor"] = resolve_vendor(d.get("vendor", ""), bssid)
             devices.append(d)
     return jsonify(devices)
 

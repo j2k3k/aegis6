@@ -166,7 +166,7 @@ def serialize_device(bssid: str, dev, now: float, authorized_set: set) -> Dict[s
     return {
         "bssid": bssid,
         "ssid": ssid,
-        "vendor": dev.vendor or "",
+        "vendor": dev.vendor if dev.vendor and dev.vendor != "Unknown" else "",
         "signal_dbm": signal_dbm,
         "dist_ft": estimate_distance_ft(signal_dbm),
         "channel": list(dev.channels_seen)[-1] if dev.channels_seen else 0,

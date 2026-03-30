@@ -29,6 +29,10 @@ from analysis import (
     learn_device, check_ie_fingerprint_mesh,
     detect_easymesh_ie, build_mesh_clusters,
 )
+from detection.esp_mesh import (
+    parse_phy_capabilities, record_mesh_lite_beacon,
+    reconstruct_mesh_topology, check_reparenting,
+)
 from countermeasures import execute_countermeasure
 from handlers.shared import airsnitch_throttled, prune_airsnitch_throttle_cache, enqueue_alert_nowait
 
@@ -43,10 +47,15 @@ _mesh_cluster_last_build = 0.0
 
 
 def _maybe_rebuild_mesh_clusters(timestamp: float):
-    """Rebuild mesh clusters at most once per interval."""
+    """Rebuild mesh clusters and ESP-Mesh-Lite topology at most once per interval."""
     global _mesh_cluster_last_build
     if timestamp - _mesh_cluster_last_build >= _MESH_CLUSTER_INTERVAL:
         build_mesh_clusters(timestamp)
+        # Also rebuild ESP-Mesh-Lite topology if nodes detected
+        with state.lock:
+            has_ml_nodes = bool(state.mesh_lite_nodes)
+        if has_ml_nodes:
+            reconstruct_mesh_topology(timestamp)
         _mesh_cluster_last_build = timestamp
 
 
@@ -91,6 +100,9 @@ def _extract_beacon_metadata(pkt):
     # Phase 4B: RSN deep comparison
     rsn_details = parse_rsn_details(pkt)
 
+    # ESP-Mesh-Lite: Parse PHY capabilities (HT/VHT/HE)
+    phy_caps = parse_phy_capabilities(pkt)
+
     # Feed RSN IE bytes into deep comparison engine
     if state.rsn_compare_engine:
         try:
@@ -117,6 +129,7 @@ def _extract_beacon_metadata(pkt):
         "tsf": tsf_value if tsf_value is not None else 0,
         "b_hash": b_hash,
         "rsn_details": rsn_details,
+        "phy_caps": phy_caps,
     }
 
 
@@ -279,8 +292,27 @@ def _evaluate_beacon_rules(bssid, meta, timestamp):
     return triggered
 
 
-def _run_mesh_detections(bssid, pkt, timestamp):
+def _run_mesh_detections(bssid, pkt, timestamp, phy_caps=None):
     """Run all mesh/rogue AP detection checks and emit alerts."""
+    # ── ESP-Mesh-Lite detection (all 5 gaps) ────────────────────
+    if phy_caps:
+        ml_result = record_mesh_lite_beacon(bssid, pkt, timestamp, phy_caps)
+        if ml_result and not airsnitch_throttled("MESH_LITE", bssid, timestamp):
+            state.emit_alert(
+                anomaly_type="ROGUE_MESH", bssid=bssid,
+                severity="HIGH", details=ml_result, cooldown=120,
+            )
+            record_detection_hit(bssid, "esp_mesh_lite", timestamp)
+
+        # Re-parenting check
+        rp_result = check_reparenting(bssid, timestamp)
+        if rp_result and not airsnitch_throttled("MESH_REPARENT", bssid, timestamp):
+            state.emit_alert(
+                anomaly_type="ROGUE_MESH", bssid=bssid,
+                severity="HIGH", details=rp_result, cooldown=120,
+            )
+            record_detection_hit(bssid, "mesh_reparent", timestamp)
+
     # EasyMesh Multi-AP IE (OUI 50:6F:9A) — parse before vendor IE check
     em_result = detect_easymesh_ie(bssid, pkt)
     if em_result and not airsnitch_throttled("EASYMESH_IE", bssid, timestamp):
@@ -520,7 +552,7 @@ def handle_beacon(pkt):
     is_hidden_ssid = ssid in ("", "<HIDDEN>")
     track_new_ap(bssid, channel, timestamp, is_hidden_ssid, meta["he_capable"])
 
-    _run_mesh_detections(bssid, pkt, timestamp)
+    _run_mesh_detections(bssid, pkt, timestamp, meta.get("phy_caps"))
 
     learn_device(bssid, ssid, vendor, meta["security"], meta["he_capable"], channel, timestamp,
                  signal_dbm=signal_dbm, frequency=meta["frequency"])
