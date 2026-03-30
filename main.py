@@ -260,9 +260,8 @@ def stop_web_server():
     if _web_server is not None:
         # Suppress waitress internal logging during shutdown —
         # WinError 10038 is benign on Windows when sockets tear down.
-        waitress_logger = logging.getLogger('waitress')
-        prev_level = waitress_logger.level
-        waitress_logger.setLevel(logging.CRITICAL)
+        # Keep suppressed permanently; worker threads log after close() returns.
+        logging.getLogger('waitress').setLevel(logging.CRITICAL)
         try:
             _web_server.close()
         except OSError as e:
@@ -272,8 +271,6 @@ def stop_web_server():
                 logger.error(f"Failed to close web server: {e}")
         except Exception as e:
             logger.error(f"Failed to close web server: {e}")
-        finally:
-            waitress_logger.setLevel(prev_level)
 
 
 # ══════════════════════════════════════════════════════════════════
