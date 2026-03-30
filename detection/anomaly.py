@@ -178,11 +178,13 @@ def check_slow_burn(bssid: str, timestamp: float) -> Optional[str]:
     burn_window = CONFIG.get("slow_burn_window", 600)  # 10 min
     burn_min_hits = CONFIG.get("slow_burn_min_hits", 3)
 
+    from analysis import is_authorized_or_mesh_sibling
+    if is_authorized_or_mesh_sibling(bssid):
+        return None
+
     with state.lock:
         misses = state.near_miss_tracker.get(bssid)
         if not misses or len(misses) < burn_min_hits:
-            return None
-        if bssid in state.authorized_devices:
             return None
 
         cutoff = timestamp - burn_window
@@ -229,9 +231,10 @@ def flag_suspicion(mac: str, reason: str, score: int,
         return
 
     mac_upper = mac.upper()
+    from analysis import is_authorized_or_mesh_sibling
+    if is_authorized_or_mesh_sibling(mac_upper):
+        return
     with state.lock:
-        if mac_upper in state.authorized_devices:
-            return
         if mac_upper not in state.suspicion_tracker:
             state.suspicion_tracker[mac_upper] = {
                 "score": 0,

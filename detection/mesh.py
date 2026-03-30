@@ -10,6 +10,26 @@ from state import state
 logger = logging.getLogger(__name__)
 
 
+def _is_authorized_inline(mac: str) -> bool:
+    """Check authorized status + LA-bit sibling WITHOUT acquiring state.lock.
+    Safe to call inside `with state.lock:` blocks.
+    Caller MUST already hold state.lock."""
+    m = mac.upper()
+    if m in state.authorized_devices:
+        return True
+    # Check LA-bit variant (toggle bit 1 of first octet)
+    parts = m.split(":")
+    if len(parts) == 6:
+        try:
+            first_byte = int(parts[0], 16) ^ 0x02
+            sibling = f"{first_byte:02X}:{':'.join(parts[1:])}"
+            if sibling in state.authorized_devices:
+                return True
+        except ValueError:
+            pass
+    return False
+
+
 # ═══════════════════════════════════════════════════════════════════
 #  EasyMesh / Wi-Fi Alliance Multi-AP constants
 # ═══════════════════════════════════════════════════════════════════
@@ -64,8 +84,9 @@ def check_mesh_beacon(bssid: str, pkt) -> Optional[str]:
         elt = next_elt.getlayer(Dot11Elt) if hasattr(next_elt, 'getlayer') else None
 
     if mesh_config:
+        from analysis import is_authorized_or_mesh_sibling
+        is_authorized = is_authorized_or_mesh_sibling(bssid)
         with state.lock:
-            is_authorized = bssid in state.authorized_devices
             state.mesh_beacons[bssid] = {
                 "mesh_config": True,
                 "mesh_id": mesh_id or "",
@@ -91,9 +112,10 @@ def check_mesh_action_frame(src_mac: str, dst_mac: str,
 
     cat_names = {13: "Mesh Path Selection", 14: "Multihop", 15: "Self-Protected (Peering)"}
 
+    from analysis import is_authorized_or_mesh_sibling
+    is_authorized = is_authorized_or_mesh_sibling(src_mac)
     with state.lock:
         state.mesh_action_sources[src_mac].add(category)
-        is_authorized = src_mac in state.authorized_devices
 
     if not is_authorized:
         return (
@@ -213,7 +235,7 @@ def check_vendor_cluster(mac: str, timestamp: float) -> Optional[str]:
         if len(macs) < 2 or age > cluster_window:
             return None
 
-        unauthorized = [m for m in macs if m not in state.authorized_devices]
+        unauthorized = [m for m in macs if not _is_authorized_inline(m)]
         if not unauthorized:
             return None
 
@@ -267,7 +289,7 @@ def check_broadcast_relay_pattern(mac: str, timestamp: float) -> Optional[str]:
         uc_count = len(recent) - bc_count
         bc_ratio = bc_count / len(recent) if recent else 0
 
-        is_authorized = mac in state.authorized_devices
+        is_authorized = _is_authorized_inline(mac)
 
     if is_authorized:
         return None
@@ -317,10 +339,11 @@ def check_mesh_vendor_ie(bssid: str, pkt) -> Optional[str]:
     if not vendor_ies_found:
         return None
 
+    from analysis import is_authorized_or_mesh_sibling
+    is_authorized = is_authorized_or_mesh_sibling(bssid)
     with state.lock:
         for oui_hex, subtype, _ in vendor_ies_found:
             state.esp_vendor_ies[bssid].add((oui_hex, subtype))
-        is_authorized = bssid in state.authorized_devices
 
     if is_authorized:
         return None
@@ -343,7 +366,7 @@ def check_mesh_vendor_ie(bssid: str, pkt) -> Optional[str]:
             sharing_count = sum(
                 1 for other_bssid, ie_set in state.esp_vendor_ies.items()
                 if other_bssid != bssid and sig in ie_set
-                and other_bssid not in state.authorized_devices
+                and not _is_authorized_inline(other_bssid)
             )
             if sharing_count >= 1:  # Same IE on 2+ APs (this + 1 other)
                 return (
@@ -424,7 +447,7 @@ def check_coordinated_heartbeat(timestamp: float) -> List[str]:
                     known_tag = " (known mesh)" if oui in _MESH_PLATFORM_OUIS else ""
                     mac_list = ", ".join(sorted(periodic_macs)[:4])
                     unauthorized = [m for m in periodic_macs
-                                    if m not in state.authorized_devices]
+                                    if not _is_authorized_inline(m)]
                     if unauthorized:
                         alerts.append(
                             f"Coordinated heartbeat: {len(periodic_macs)} "
@@ -493,7 +516,7 @@ def check_dual_role_device(mac: str, timestamp: float) -> Optional[str]:
         # Need meaningful activity in both roles (not just 1 stray frame)
         if entry["ap_count"] < 3 or entry["client_count"] < 3:
             return None
-        if mac_upper in state.authorized_devices:
+        if _is_authorized_inline(mac_upper):
             return None
 
     return (
@@ -527,7 +550,7 @@ def check_ie_fingerprint_mesh(bssid: str, timestamp: float) -> Optional[str]:
             # Count unauthorized members with hidden SSIDs or mesh indicators
             suspicious = []
             for m in members:
-                if m in state.authorized_devices:
+                if _is_authorized_inline(m):
                     continue
                 is_hidden = m in state.hidden_ssid_map
                 has_relay = m in state.broadcast_relay_tracker
@@ -554,7 +577,7 @@ def track_new_ap(bssid: str, channel: int, timestamp: float,
                  is_hidden: bool, he_capable: bool):
     """Track newly appeared APs for multi-channel mesh detection."""
     with state.lock:
-        if bssid in state.authorized_devices:
+        if _is_authorized_inline(bssid):
             return
         if bssid not in state.new_ap_tracker:
             state.new_ap_tracker[bssid] = {
@@ -590,7 +613,7 @@ def check_multi_channel_mesh(bssid: str, timestamp: float) -> Optional[str]:
                 continue
             if other["first_seen"] < cutoff:
                 continue
-            if other_bssid in state.authorized_devices:
+            if _is_authorized_inline(other_bssid):
                 continue
             ch = other["channel"]
             if ch not in peer_channels:
@@ -637,7 +660,7 @@ def check_frame_size_bimodal(mac: str) -> Optional[str]:
         sizes = state.frame_size_tracker.get(mac)
         if not sizes or len(sizes) < min_frames:
             return None
-        if mac in state.authorized_devices:
+        if _is_authorized_inline(mac):
             return None
         size_list = list(sizes)
 
@@ -718,9 +741,8 @@ def detect_easymesh_ie(bssid: str, pkt) -> Optional[str]:
     if multiap_role is None:
         return None
 
-    with state.lock:
-        is_authorized = bssid in state.authorized_devices
-    if is_authorized:
+    from analysis import is_authorized_or_mesh_sibling
+    if is_authorized_or_mesh_sibling(bssid):
         return None
 
     return (
@@ -799,7 +821,7 @@ def build_mesh_clusters(timestamp: float) -> Dict[str, dict]:
                 )
 
                 # Authorization status
-                auth_count = sum(1 for b in bssids if b in state.authorized_devices)
+                auth_count = sum(1 for b in bssids if _is_authorized_inline(b))
                 all_auth = auth_count == len(bssids)
                 any_auth = auth_count > 0
 

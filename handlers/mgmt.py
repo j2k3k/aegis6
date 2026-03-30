@@ -325,12 +325,14 @@ def handle_action_frame(pkt):
             category=category, timestamp=timestamp,
         )
         if mesh_action_result and not airsnitch_throttled("MESH_ACTION", src, timestamp):
-            alert = AlertRecord(
-                timestamp=timestamp, bssid=src,
-                anomaly_type="MESH_BEACON", severity="HIGH",
-                details=mesh_action_result,
-            )
-            enqueue_alert_nowait(alert, "MESH_ACTION")
+            from analysis import is_authorized_or_mesh_sibling
+            if not is_authorized_or_mesh_sibling(src):
+                alert = AlertRecord(
+                    timestamp=timestamp, bssid=src,
+                    anomaly_type="MESH_BEACON", severity="HIGH",
+                    details=mesh_action_result,
+                )
+                enqueue_alert_nowait(alert, "MESH_ACTION")
 
 
     # WiFi Direct / P2P action frames

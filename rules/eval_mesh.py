@@ -222,8 +222,9 @@ def _mesh_advanced_indicators(bssid: str) -> Tuple[int, list]:
     with state.lock:
         for cluster_id, members in state.mac_clusters.items():
             if bssid in members and len(members) >= 2:
+                from detection.mesh import _is_authorized_inline
                 unauth_members = [m for m in members
-                                  if m not in state.authorized_devices]
+                                  if not _is_authorized_inline(m)]
                 hidden_members = [m for m in unauth_members
                                   if m in state.hidden_ssid_map]
                 if len(hidden_members) >= 2:
@@ -242,7 +243,8 @@ def _mesh_advanced_indicators(bssid: str) -> Tuple[int, list]:
             mc_cutoff = time.time() - 300
             for ob, oe in state.new_ap_tracker.items():
                 if ob != bssid and oe["first_seen"] >= mc_cutoff:
-                    if ob not in state.authorized_devices:
+                    from detection.mesh import _is_authorized_inline
+                    if not _is_authorized_inline(ob):
                         peer_channels.add(oe["channel"])
             if my_ch in peer_channels:
                 peer_channels.discard(my_ch)
@@ -417,9 +419,8 @@ def _eval_external_mesh(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, 
     if not dev:
         return False, ""
 
-    with state.lock:
-        is_authorized = bssid in state.authorized_devices
-    if is_authorized:
+    from analysis import is_authorized_or_mesh_sibling
+    if is_authorized_or_mesh_sibling(bssid):
         return False, ""
 
     from detection.mesh import eval_external_mesh
@@ -438,9 +439,8 @@ def _eval_suspicious_mesh(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool
     if not dev:
         return False, ""
 
-    with state.lock:
-        is_authorized = bssid in state.authorized_devices
-    if is_authorized:
+    from analysis import is_authorized_or_mesh_sibling
+    if is_authorized_or_mesh_sibling(bssid):
         return False, ""
 
     from detection.mesh import eval_suspicious_mesh

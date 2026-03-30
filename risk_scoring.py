@@ -152,7 +152,8 @@ def _score_p2p(bssid: str) -> Tuple[int, str]:
 
 def _score_unauthorized(bssid: str) -> Tuple[int, str]:
     """Authorized devices get a reduction."""
-    if bssid in state.authorized_devices:
+    from analysis import is_authorized_or_mesh_sibling
+    if is_authorized_or_mesh_sibling(bssid):
         return -15, "Authorized device"
     return 0, ""
 

@@ -15,6 +15,7 @@ Tests cover:
 import sys
 import os
 import time
+import threading
 import unittest
 from unittest.mock import patch, MagicMock, PropertyMock
 from collections import deque
@@ -360,16 +361,22 @@ class TestScoreP2P(unittest.TestCase):
 
 class TestScoreUnauthorized(unittest.TestCase):
 
+    @patch("analysis.state")
     @patch("risk_scoring.state")
-    def test_authorized_device_reduction(self, mock_state):
+    def test_authorized_device_reduction(self, mock_state, mock_analysis_state):
         mock_state.authorized_devices = {"AA:BB:CC:DD:EE:FF"}
+        mock_analysis_state.lock = threading.RLock()
+        mock_analysis_state.authorized_devices = {"AA:BB:CC:DD:EE:FF"}
         pts, reason = _score_unauthorized("AA:BB:CC:DD:EE:FF")
         self.assertEqual(pts, -15)
         self.assertIn("Authorized", reason)
 
+    @patch("analysis.state")
     @patch("risk_scoring.state")
-    def test_not_authorized_zero(self, mock_state):
+    def test_not_authorized_zero(self, mock_state, mock_analysis_state):
         mock_state.authorized_devices = set()
+        mock_analysis_state.lock = threading.RLock()
+        mock_analysis_state.authorized_devices = set()
         pts, _ = _score_unauthorized("AA:BB:CC:DD:EE:FF")
         self.assertEqual(pts, 0)
 
@@ -549,8 +556,9 @@ class TestScoreDevice(unittest.TestCase):
         self.assertEqual(result["score"], 0)
         self.assertEqual(result["level"], "unknown")
 
+    @patch("analysis.state")
     @patch("risk_scoring.state")
-    def test_normal_device(self, mock_state):
+    def test_normal_device(self, mock_state, mock_analysis_state):
         """Old, authorized, WPA2+MFP device should score low."""
         dev = _make_dev(first_seen=time.time() - 7200, security="WPA2", mfp_capable=True)
         mock_state.lock = MagicMock()
@@ -560,6 +568,8 @@ class TestScoreDevice(unittest.TestCase):
         mock_state.chain_candidates = {}
         mock_state.p2p_graph = {}
         mock_state.authorized_devices = {"AA:BB:CC:DD:EE:FF"}
+        mock_analysis_state.lock = threading.RLock()
+        mock_analysis_state.authorized_devices = {"AA:BB:CC:DD:EE:FF"}
         mock_state.mac_seq_tracker = {}
         mock_state.mac_bssid_map = {}
         mock_state.ap_broadcast_rate = {}

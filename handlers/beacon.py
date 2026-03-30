@@ -147,7 +147,8 @@ def _update_device_state(bssid, meta, timestamp, skip_authorized=False):
     is_new = False
     with state.lock:
         # Early exit for authorized devices (was separate lock acquisition)
-        if skip_authorized and bssid in state.authorized_devices:
+        from detection.mesh import _is_authorized_inline
+        if skip_authorized and _is_authorized_inline(bssid):
             return None, None
 
         # Seed RSSI baseline (was separate lock acquisition after this call)
@@ -374,6 +375,9 @@ def _run_mesh_detections(bssid, pkt, timestamp):
 
 def _queue_mesh_beacon_alert(bssid, pkt, timestamp):
     """Emit MESH_BEACON alert if detected."""
+    from analysis import is_authorized_or_mesh_sibling
+    if is_authorized_or_mesh_sibling(bssid):
+        return
     mesh_result = check_mesh_beacon(bssid, pkt)
     if mesh_result and not airsnitch_throttled("MESH_BEACON", bssid, timestamp):
         alert = AlertRecord(

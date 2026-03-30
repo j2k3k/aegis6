@@ -174,9 +174,11 @@ def check_sustained_flow(src: str, timestamp: float) -> Optional[str]:
     cutoff = timestamp - flow_window
     alerts_for_src = []
 
+    from analysis import is_authorized_or_mesh_sibling
+    if is_authorized_or_mesh_sibling(src_upper):
+        return None
+
     with state.lock:
-        if src_upper in state.authorized_devices:
-            return None
 
         for pair, frames in state.sustained_flow_tracker.items():
             if pair[0] != src_upper:

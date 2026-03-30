@@ -117,8 +117,8 @@ def check_gtk_abuse(bssid: str, addr1: str, addr2: str, addr3: str,
 
     # Authorized APs: still track rate/SN baselines (useful for monitoring)
     # but don't flag addr3 anomalies — mesh forwarding is expected.
-    with state.lock:
-        is_authorized = ap_bssid in state.authorized_devices
+    from analysis import is_authorized_or_mesh_sibling
+    is_authorized = is_authorized_or_mesh_sibling(ap_bssid)
 
     reasons = []
 
@@ -191,7 +191,7 @@ def check_port_stealing(src_mac: str, bssid: str, dest_mac: str,
             bssids = set(state.mac_bssid_map[src_mac])  # snapshot for string formatting
             # Mesh-aware: if ALL BSSIDs for this client are authorized,
             # this is just a client roaming between mesh APs — not port stealing.
-            all_authorized = all(b in state.authorized_devices for b in bssids)
+            all_authorized = all(b in state.authorized_devices or b.upper() in state.authorized_devices for b in bssids)
             if not all_authorized:
                 reasons.append(
                     f"MAC {src_mac} on multiple BSSIDs: {bssids}"

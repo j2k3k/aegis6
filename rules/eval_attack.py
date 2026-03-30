@@ -98,6 +98,10 @@ def _eval_gtk_abuse(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]
     the same OUI prefix and are both known APs on the same SSID, this is
     802.11s frame forwarding, not GTK reinjection. Suppress in that case.
     """
+    from analysis import is_authorized_or_mesh_sibling
+    if is_authorized_or_mesh_sibling(bssid):
+        return False, ""
+
     with state.lock:
         # Skip if real-time detector already fired recently
         if _has_recent_realtime_alert("GTK_ABUSE", bssid):
@@ -109,7 +113,7 @@ def _eval_gtk_abuse(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]
         bssid_oui = bssid[:8].upper()
         ssid = ctx.get("ssid", "")
         if ssid and ssid != "<hidden>":
-            same_oui_peers = state.ssid_bssid_map.get(ssid, set())
+            same_oui_peers = set(state.ssid_bssid_map.get(ssid, set()))
             has_authorized_peer = any(
                 peer_bssid[:8].upper() == bssid_oui and peer_bssid in state.authorized_devices
                 for peer_bssid, _ in same_oui_peers
@@ -313,6 +317,10 @@ def _eval_mesh_beacon(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, st
     Cooldown: fires once on discovery, then only re-alerts when cluster
     membership changes (hash of mesh members differs from last alert).
     """
+    from analysis import is_authorized_or_mesh_sibling as _auth_check
+    if _auth_check(bssid):
+        return False, ""
+
     with state.lock:
         # Skip if real-time detector already fired recently
         if _has_recent_realtime_alert("MESH_BEACON", bssid):
@@ -320,10 +328,6 @@ def _eval_mesh_beacon(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, st
 
         mesh_info = state.mesh_beacons.get(bssid)
         mesh_actions = state.mesh_action_sources.get(bssid, set())
-        is_authorized = bssid in state.authorized_devices
-
-    if is_authorized:
-        return False, ""
 
     indicators = []
     if mesh_info:

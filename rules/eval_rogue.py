@@ -40,7 +40,8 @@ def _eval_evil_twin(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]
     True EVIL_TWIN fires when security differs or vendor differs.
     """
     # Authorized infrastructure is trusted — skip
-    if bssid in state.authorized_devices:
+    from analysis import is_authorized_or_mesh_sibling
+    if is_authorized_or_mesh_sibling(bssid):
         return False, ""
     ssid = ctx.get("ssid", "")
     security = ctx.get("security", "OPEN")
@@ -69,8 +70,7 @@ def _eval_evil_twin(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]
                 # config (e.g., Ubiquiti OPEN + WPA3-SAE on same radio).
                 # If sibling is NOT authorized, still suspicious — an attacker
                 # with same-vendor hardware (e.g., batch of Pis) could match.
-                with state.lock:
-                    sibling_authorized = known_bssid in state.authorized_devices
+                sibling_authorized = is_authorized_or_mesh_sibling(known_bssid)
                 if sibling_authorized:
                     _emit_whitelist_prompt(bssid, ssid, security, known_bssid, my_oui)
                     continue
@@ -121,7 +121,8 @@ def _emit_whitelist_prompt(bssid, ssid, security, sibling_bssid, oui):
 
 def _eval_karma_attack(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
     """Detect Karma/MANA attacks — AP responding to many different SSIDs."""
-    if bssid in state.authorized_devices:
+    from analysis import is_authorized_or_mesh_sibling
+    if is_authorized_or_mesh_sibling(bssid):
         return False, ""
     if not dev:
         return False, ""
@@ -136,7 +137,8 @@ def _eval_hidden_ssid(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, st
     Enhanced hidden SSID detection.
     Escalates severity when multiple hidden SSIDs cluster by timing/proximity.
     """
-    if bssid in state.authorized_devices:
+    from analysis import is_authorized_or_mesh_sibling as _auth_sib
+    if _auth_sib(bssid):
         return False, ""
     ssid = ctx.get("ssid", "")
     if ssid not in ("", "<hidden>", "<HIDDEN>"):

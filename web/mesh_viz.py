@@ -241,8 +241,9 @@ def mesh_viz_scores():
         for mac in state.broadcast_relay_tracker:
             candidates.add(mac)
 
+        from detection.mesh import _is_authorized_inline
         for mac in candidates:
-            if mac in state.authorized_devices:
+            if _is_authorized_inline(mac):
                 continue
             dev = state.device_history.get(mac)
             breakdown = {}
@@ -404,5 +405,6 @@ def _build_node(mac, dev, now):
         node["vendor_name"] = getattr(dev, 'vendor', '') or ""
         node["security"] = getattr(dev, 'security', '') or ""
     # Note: caller must hold state.lock already
-    node["authorized"] = mac in state.authorized_devices
+    from detection.mesh import _is_authorized_inline
+    node["authorized"] = _is_authorized_inline(mac)
     return node

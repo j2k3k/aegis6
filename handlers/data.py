@@ -392,7 +392,8 @@ def handle_data_frame(pkt):
     # Track unassociated data devices
     if src and src != "ff:ff:ff:ff:ff:ff":
         with state.lock:
-            if src not in state.association_map and src not in state.authorized_devices:
+            from detection.mesh import _is_authorized_inline
+            if src not in state.association_map and not _is_authorized_inline(src):
                 if src not in state.data_only_devices:
                     state.data_only_devices[src] = timestamp
                 state.unassociated_data_devices.add(src)
