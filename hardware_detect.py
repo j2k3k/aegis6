@@ -679,6 +679,9 @@ def start_ble(iface=None) -> tuple:
         return False, "BLE hardware control not supported on Windows"
 
     iface = iface or CONFIG.get("ble_interface", "hci0")
+    # Validate interface name to prevent command injection via bluetoothctl
+    if not re.fullmatch(r"hci\d{1,3}", iface):
+        return False, f"Invalid BLE interface name: {iface}"
     idx = re.sub(r"[^0-9]", "", iface) or "0"
 
     # Try btmgmt first

@@ -17,6 +17,21 @@ logger = logging.getLogger(__name__)
 # ── Read connection pool (one per thread) ─────────────────────────
 _read_local = threading.local()
 
+# ── Table whitelist (prevents SQL injection via table name) ───────
+ALLOWED_TABLES = frozenset({
+    "signals", "ble_devices", "alerts", "mission_logs", "mission_notes",
+    "countermeasure_log", "gps_track", "chain_detections", "p2p_sessions",
+    "rule_hits", "device_identities", "autoencoder_state", "rsn_baselines",
+    "rsn_changes", "deauth_baselines", "adversarial_detections", "situations",
+})
+
+
+def _safe_table(name: str) -> str:
+    """Validate a table name against the whitelist. Raises ValueError if invalid."""
+    if name not in ALLOWED_TABLES:
+        raise ValueError(f"Invalid table name: {name!r}")
+    return name
+
 
 # ── Schema ────────────────────────────────────────────────────────
 
@@ -221,7 +236,7 @@ def _apply_schema_migrations(con):
                 "WHERE table_name = ?", [table]
             ).fetchall()]
             if cols and column not in cols:
-                con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_type}")
+                con.execute(f"ALTER TABLE {_safe_table(table)} ADD COLUMN {column} {col_type}")
                 logger.info(f"Migrated {table}: added {column} column")
         except Exception as e:
             logger.debug(f"Migration check {table}.{column}: {e}")
@@ -630,7 +645,7 @@ def _handle_retention_prune(con, data):
     cutoff_epoch = time.time() - (hours * 3600)
     try:
         for table in ("signals", "alerts", "ble_devices", "gps_track"):
-            con.execute(f"DELETE FROM {table} WHERE timestamp < ?", [cutoff_epoch])
+            con.execute(f"DELETE FROM {_safe_table(table)} WHERE timestamp < ?", [cutoff_epoch])
         logger.debug(f"DB retention: pruned records older than {hours}h")
     except Exception as e:
         logger.debug(f"DB retention error: {e}")
@@ -726,7 +741,7 @@ def _handle_clear_events(con, data: dict):
         if table in ("alerts", "signals", "chain_detections", "rule_hits",
                      "adversarial_detections", "rsn_changes"):
             try:
-                con.execute(f"DELETE FROM {table}")
+                con.execute(f"DELETE FROM {_safe_table(table)}")
                 logger.info(f"Cleared table: {table}")
             except Exception as e:
                 logger.debug(f"clear_events: failed to clear {table}: {e}")
@@ -1059,7 +1074,7 @@ def reset_all_data():
     cleared = []
     for table in tables:
         try:
-            con.execute(f"DELETE FROM {table}")
+            con.execute(f"DELETE FROM {_safe_table(table)}")
             cleared.append(table)
         except Exception as e:
             logger.debug(f"reset: skip {table}: {e}")

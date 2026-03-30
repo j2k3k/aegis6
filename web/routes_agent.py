@@ -91,9 +91,10 @@ def agent_toggle():
             state.service_status["Agent"] = {"status": "unavailable", "reason": "pip install openai"}
             return jsonify({"enabled": True, "available": False, "reason": "pip install openai"})
         except Exception as e:
+            logger.error(f"Agent init failed: {e}", exc_info=True)
             state.agent = None
-            state.service_status["Agent"] = {"status": "down", "reason": str(e)}
-            return jsonify({"enabled": True, "available": False, "reason": str(e)})
+            state.service_status["Agent"] = {"status": "down", "reason": "Initialization failed"}
+            return jsonify({"enabled": True, "available": False, "reason": "Agent initialization failed — check server logs"})
     else:
         state.agent = None
         state.service_status["Agent"] = {"status": "unavailable", "reason": "Disabled by operator"}
@@ -168,8 +169,8 @@ def agent_chat_stream(agent):
         except GeneratorExit:
             pass
         except Exception as e:
-            logger.error(f"Agent stream error: {e}")
-            yield f"event: error\ndata: {_json.dumps({'error': str(e)})}\n\n"
+            logger.error(f"Agent stream error: {e}", exc_info=True)
+            yield f"event: error\ndata: {_json.dumps({'error': 'Internal error — check server logs'})}\n\n"
         finally:
             counts = getattr(agent_chat_stream, '_ip_counts', {})
             if client_ip in counts:

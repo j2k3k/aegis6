@@ -355,14 +355,14 @@ def export_alerts():
 
 def api_clear_events():
     """Clear all alerts, signals, and in-memory event state. Used when resetting PCAP replay."""
-    from database import get_read_connection
+    from database import get_read_connection, _safe_table
     # Clear DB tables synchronously (read connections are read-write on Windows)
     try:
         con = get_read_connection()
         for table in ("alerts", "signals", "chain_detections", "rule_hits",
                       "adversarial_detections", "rsn_changes"):
             try:
-                con.execute(f"DELETE FROM {table}")
+                con.execute(f"DELETE FROM {_safe_table(table)}")
             except Exception as e:
                 logger.debug(f"Could not clear table {table}: {e}", exc_info=True)  # table may not exist
         logger.info("Cleared event tables from DB")
