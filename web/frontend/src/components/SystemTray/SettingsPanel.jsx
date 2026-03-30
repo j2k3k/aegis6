@@ -39,7 +39,7 @@ export function SettingsPanel() {
   }
 
   const toggleCountermeasures = async () => {
-    const data = await apiFetch('/api/countermeasures/toggle', { method: 'POST' }, { retries: 1 })
+    const data = await apiFetch('/api/countermeasures/toggle', { method: 'POST' }, { retries: 1, confirm: true })
     if (data) {
       flash(`Countermeasures: ${data.active ? 'ACTIVE' : 'INACTIVE'}`)
     } else {
@@ -156,7 +156,7 @@ export function SettingsPanel() {
         <div className="text-[10px] font-bold uppercase mb-1" style={{ color: 'var(--aegis-muted)' }}>Maintenance</div>
         <div className="flex gap-2 flex-wrap">
           <button onClick={async () => {
-                    const data = await apiFetch('/api/cleanup', { method: 'POST' }, { retries: 1 })
+                    const data = await apiFetch('/api/cleanup', { method: 'POST' }, { retries: 1, confirm: true })
                     if (data) flash('Cleanup queued')
                     else flash('Error: Failed to queue cleanup')
                   }}

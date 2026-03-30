@@ -18,6 +18,7 @@ from datetime import datetime
 from flask import jsonify, request
 
 from config import CONFIG
+from web.middleware import require_confirmation
 from state import state
 from analysis import get_frequency_from_channel
 from web.responses import json_ok, json_error, json_status
@@ -44,6 +45,7 @@ def api_system_status():
 
 # ── Monitor Mode ───────────────────────────────────────────────
 
+@require_confirmation
 @require_live_mode
 def api_monitor_start():
     iface = request.json.get('interface') if request.json else None
@@ -53,6 +55,7 @@ def api_monitor_start():
     return json_status("ok" if ok else "error", 200 if ok else 400, message=msg)
 
 
+@require_confirmation
 @require_live_mode
 def api_monitor_stop():
     ok, msg = stop_monitor_mode()
@@ -61,6 +64,7 @@ def api_monitor_stop():
 
 # ── BLE Control ───────────────────────────────────────────────
 
+@require_confirmation
 @require_live_mode
 def api_ble_start():
     iface = request.json.get('interface') if request.json else None
@@ -70,6 +74,7 @@ def api_ble_start():
     return json_status("ok" if ok else "error", 200 if ok else 400, message=msg)
 
 
+@require_confirmation
 @require_live_mode
 def api_ble_stop():
     ok, msg = stop_ble()
@@ -365,24 +370,36 @@ def _diag_subsystems():
 
 
 def _build_diagnostics(_sp, now):
-    """Build the full diagnostics dict."""
-    wifi_iface = CONFIG.get("wifi_interface", "")
-    wifi6g_iface = CONFIG.get("wifi_interface_6g", "")
-    ble_iface = CONFIG.get("ble_interface", "hci0")
+    """Build the full diagnostics dict.
+
+    Redacts internal details (interface names, GPS coordinates) to avoid
+    information disclosure to unauthenticated clients.
+    """
+    sensor_data = {
+        "wifi_2g5g": _diag_wifi_2g5g(_sp, now),
+        "wifi_6g": _diag_wifi_6g(),
+        "ble": _diag_ble(_sp),
+        "gps": _diag_gps(_sp, now),
+    }
+
+    # Redact interface names — attackers don't need to know iface layout
+    for key in ("wifi_2g5g", "wifi_6g", "ble"):
+        section = sensor_data.get(key)
+        if isinstance(section, dict):
+            section.pop("interface", None)
+            section.pop("device", None)
+
+    # Redact precise GPS coordinates — expose only status
+    gps = sensor_data.get("gps")
+    if isinstance(gps, dict):
+        for field in ("latitude", "longitude", "altitude", "last_update_ago"):
+            gps.pop(field, None)
 
     diag = {
-        "sensors": {
-            "wifi_2g5g": _diag_wifi_2g5g(_sp, now),
-            "wifi_6g": _diag_wifi_6g(),
-            "ble": _diag_ble(_sp),
-            "gps": _diag_gps(_sp, now),
-        },
+        "sensors": sensor_data,
         "subsystems": _diag_subsystems(),
         "config": {
             "setup_complete": CONFIG.get("setup_complete", False),
-            "wifi_interface": wifi_iface,
-            "wifi_interface_6g": wifi6g_iface,
-            "ble_interface": ble_iface,
         },
     }
     return diag

@@ -35,7 +35,7 @@ export function HardwarePanel() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-    }, { retries: 1 })
+    }, { retries: 1, confirm: true })
     if (data) {
       setActionMsg(data.message || data.status || 'Done')
     } else {

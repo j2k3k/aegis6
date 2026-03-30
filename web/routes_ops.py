@@ -410,6 +410,7 @@ def save_mission_log():
     return jsonify({"id": note_id})
 
 
+@require_confirmation
 def cleanup():
     state.write_queue.put(("cleanup", None))
     with state.lock:
@@ -427,6 +428,7 @@ def system_reset():
     return json_ok({"cleared_tables": len(cleared), "tables": cleared})
 
 
+@require_confirmation
 @require_live_mode
 def toggle_countermeasures():
     with state.lock:

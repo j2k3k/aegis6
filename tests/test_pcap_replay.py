@@ -558,7 +558,7 @@ class TestFeatureGating(unittest.TestCase):
 
     def _assert_blocked(self, method, url, json_body=None):
         fn = getattr(self.client, method)
-        kwargs = {"content_type": "application/json"}
+        kwargs = {"content_type": "application/json", "headers": {"X-Confirm": "yes"}}
         if json_body:
             kwargs["data"] = json.dumps(json_body)
         resp = fn(url, **kwargs)
@@ -593,6 +593,7 @@ class TestFeatureGating(unittest.TestCase):
         # monitor/start will fail (no hardware) but should NOT return 409
         resp = self.client.post("/api/system/monitor/start",
                                 content_type="application/json",
+                                headers={"X-Confirm": "yes"},
                                 data=json.dumps({"interface": "wlan0"}))
         self.assertNotEqual(resp.status_code, 409)
 
