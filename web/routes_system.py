@@ -273,6 +273,7 @@ def api_infra_needs_setup():
     })
 
 
+@require_confirmation
 def api_infra_complete_setup():
     """Mark baseline setup as complete so we stop prompting."""
     from config import save_config, config_update
@@ -396,6 +397,7 @@ def api_thresholds_override(key):
     return jsonify({"key": key, "value": value, "source": "user"})
 
 
+@require_confirmation
 def api_thresholds_reset(key):
     """Remove a user override, reverting to computed value.
     Body: (none)

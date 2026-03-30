@@ -15,6 +15,7 @@ from config import CONFIG
 from state import state
 from analysis import normalize_oui_prefix
 from web.responses import json_ok, json_error, json_status
+from web.middleware import require_confirmation
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +70,7 @@ def api_oui_muted():
     return jsonify(sorted(getattr(state, 'muted_ouis', set())))
 
 
+@require_confirmation
 def api_oui_mute():
     data = request.get_json(silent=True) or {}
     prefix = normalize_oui_prefix(data.get('prefix', ''))
@@ -82,6 +84,7 @@ def api_oui_mute():
     return json_status("muted", prefix=prefix, count=count)
 
 
+@require_confirmation
 def api_oui_unmute():
     data = request.get_json(silent=True) or {}
     prefix = normalize_oui_prefix(data.get('prefix', ''))
@@ -117,6 +120,7 @@ def api_oui_tags():
     return jsonify(get_all_oui_tags())
 
 
+@require_confirmation
 def api_oui_tag_set():
     """Set a custom tag on an OUI prefix."""
     from oui import set_oui_tag
@@ -132,6 +136,7 @@ def api_oui_tag_set():
     return json_status("tagged", prefix=prefix, tag=tag)
 
 
+@require_confirmation
 def api_oui_tag_remove():
     """Remove a custom tag from an OUI prefix."""
     from oui import remove_oui_tag
@@ -149,6 +154,7 @@ def api_ssid_muted():
     return jsonify(sorted(state.muted_ssids))
 
 
+@require_confirmation
 def api_ssid_mute():
     data = request.get_json(silent=True) or {}
     ssid = data.get('ssid', '').strip()
@@ -166,6 +172,7 @@ def api_ssid_mute():
     return json_status("muted", ssid=ssid, muted_count=muted_count, authorized_bssids=authorized_count)
 
 
+@require_confirmation
 def api_ssid_unmute():
     data = request.get_json(silent=True) or {}
     ssid = data.get('ssid', '').strip()

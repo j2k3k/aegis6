@@ -23,7 +23,7 @@ export function getAlertMenuItems({ event, selectDevice, setSelectedMacFilter, t
       const result = await apiFetch(`/api/alerts/live/${id}/resolve`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ resolution: 'operator_resolved' }),
-      }, { retries: 1 })
+      }, { retries: 1, confirm: true })
       showToast(result !== null ? 'Alert resolved' : 'Could not resolve', result !== null ? 'success' : 'error')
     }},
     { label: 'Copy MAC', onClick: () => { navigator.clipboard?.writeText(bssid); showToast('MAC copied') }, disabled: !bssid },

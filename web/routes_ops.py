@@ -84,6 +84,7 @@ def api_notes_update(note_id):
     return json_ok()
 
 
+@require_confirmation
 def api_notes_delete(note_id):
     state.write_queue.put(("note_delete", {"id": note_id}))
     return json_ok()
@@ -103,6 +104,7 @@ def api_whoami():
     })
 
 
+@require_confirmation
 def api_set_operator():
     data = get_json_body()
     name = data.get('name', '').strip()
@@ -529,6 +531,7 @@ def api_activate_mission():
     return json_ok()
 
 
+@require_confirmation
 def api_delete_mission():
     from missions import delete_mission
     data = request.get_json() or {}
@@ -918,6 +921,7 @@ def api_device_names():
     return jsonify(getattr(state, 'custom_device_names', {}))
 
 
+@require_confirmation
 def api_set_device_name():
     data = get_json_body()
     mac = data.get('mac', '').upper()

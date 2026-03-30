@@ -165,7 +165,7 @@ export const useDeviceStore = create((set, get) => ({
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ssid }),
-    }, { retries: 1 })
+    }, { retries: 1, confirm: true })
     set({ mutationLoading: { ...get().mutationLoading, toggleMuteSsid: false } })
     if (result !== null) {
       const next = new Set(mutedSsids)

@@ -56,7 +56,7 @@ export function OuiStatsPanel({ onClose }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(tagForm),
-    })
+    }, { confirm: true })
     if (res?.status === 'tagged') {
       setTagMsg(`Tagged ${tagForm.prefix} as ${tagForm.tag}`)
       setTagForm({ prefix: '', tag: 'suspicious', note: '' })
@@ -72,7 +72,7 @@ export function OuiStatsPanel({ onClose }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ prefix }),
-    })
+    }, { confirm: true })
     refresh()
   }
 

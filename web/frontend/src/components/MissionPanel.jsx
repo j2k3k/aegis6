@@ -50,7 +50,7 @@ export function MissionPanel({ onClose }) {
     const data = await apiFetch('/api/missions/delete', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name }),
-    }, { retries: 1 })
+    }, { retries: 1, confirm: true })
     if (data) { showToast('Mission deleted'); fetchMissions() }
     else showToast('Failed to delete', 'error')
   }

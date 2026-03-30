@@ -405,7 +405,7 @@ export function SetupWizard({ onClose, onComplete }) {
     }
     setApproving(false)
     await apiFetch('/api/setup/complete', { method: 'POST' })
-    await apiFetch('/api/infrastructure/complete-setup', { method: 'POST' })
+    await apiFetch('/api/infrastructure/complete-setup', { method: 'POST' }, { confirm: true })
     setPhase(PHASE.DONE)
     onComplete?.()
   }
@@ -414,7 +414,7 @@ export function SetupWizard({ onClose, onComplete }) {
 
   const finishDone = async () => {
     await apiFetch('/api/setup/complete', { method: 'POST' })
-    await apiFetch('/api/infrastructure/complete-setup', { method: 'POST' })
+    await apiFetch('/api/infrastructure/complete-setup', { method: 'POST' }, { confirm: true })
     onClose()
   }
 

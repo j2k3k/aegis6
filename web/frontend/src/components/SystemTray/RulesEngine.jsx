@@ -22,7 +22,7 @@ export function RulesEngine() {
   }
 
   const resetCooldowns = async () => {
-    const data = await apiFetch('/api/rules/reset_cooldowns', { method: 'POST' }, { retries: 1 })
+    const data = await apiFetch('/api/rules/reset_cooldowns', { method: 'POST' }, { retries: 1, confirm: true })
     if (data) {
       setMsg('Cooldowns reset')
       setTimeout(() => setMsg(''), 2000)

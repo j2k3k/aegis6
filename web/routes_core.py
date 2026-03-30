@@ -304,6 +304,7 @@ def api_rule_hits():
     return json_page(data, limit, offset, total)
 
 
+@require_confirmation
 def api_reset_cooldowns():
     if not state.rules_engine:
         return json_error("Rules engine not initialized", 500)

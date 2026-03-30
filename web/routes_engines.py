@@ -249,6 +249,7 @@ def api_channel_stats(engine):
     return jsonify(engine.get_stats())
 
 
+@require_confirmation
 @require_engine('channel_scheduler')
 def api_channel_reset(engine):
     engine.reset()
@@ -565,6 +566,7 @@ def api_sensor_register():
     return jsonify({"status": "ok", "adapter_id": adapter_id})
 
 
+@require_confirmation
 def api_sensor_remove():
     """Remove a sensor position."""
     data = request.get_json()
@@ -624,6 +626,7 @@ def api_identity_detail(engine, identity_id):
     return jsonify(engine.to_dict(ident))
 
 
+@require_confirmation
 @require_engine('identity_engine')
 def api_identity_authorize(engine, identity_id):
     data = request.get_json()
@@ -636,6 +639,7 @@ def api_identity_authorize(engine, identity_id):
         return json_error("Invalid authorization status", 400)
 
 
+@require_confirmation
 @require_engine('identity_engine')
 def api_identity_tag(engine, identity_id):
     data = request.get_json()
@@ -709,6 +713,7 @@ def api_live_alert_detail(engine, alert_id):
     return jsonify(alert)
 
 
+@require_confirmation
 @require_engine('alert_lifecycle')
 def api_resolve_alert(engine, alert_id):
     data = get_json_body()

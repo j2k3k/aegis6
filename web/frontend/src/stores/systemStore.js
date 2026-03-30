@@ -72,7 +72,7 @@ export const useSystemStore = create((set, get) => ({
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name }),
-    }, { retries: 1 })
+    }, { retries: 1, confirm: true })
     if (result === null) {
       console.warn('[systemStore] operator name saved locally but server sync failed')
     }
