@@ -2,6 +2,7 @@ import { useState, useCallback } from 'react'
 import { useDeviceStore } from '../../stores/deviceStore'
 import { useEventStore } from '../../stores/eventStore'
 import { ContextMenu } from '../ContextMenu'
+import { IconCheck } from '../Icons'
 import { TYPE_STYLES, SEVERITY_COLORS, formatTime, formatRelativeTime, MacLabel } from './EventCardUtils'
 import { NoteContent } from './NoteContent'
 import { getMenuItems } from './EventCardMenus'
@@ -111,7 +112,7 @@ export function EventCard({ event }) {
                   className="cursor-pointer hover:opacity-80"
                   title={isReviewed ? 'Mark as unreviewed' : 'Mark as reviewed'}
                   style={{ background: 'none', border: 'none', padding: 0, color: 'inherit', lineHeight: 1 }}>
-            {isReviewed ? '✓' : style.icon}
+            {isReviewed ? <IconCheck size={12} /> : style.icon}
           </button>
         ) : (
           style.icon

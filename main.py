@@ -457,13 +457,34 @@ def _print_status_summary():
 #  Main
 # ══════════════════════════════════════════════════════════════════
 
+def _parse_args():
+    """Parse command-line arguments."""
+    import argparse
+    parser = argparse.ArgumentParser(
+        description="Aegis-6 KERNELCON — WiFi 6 + BLE Threat Detection",
+    )
+    parser.add_argument(
+        "--fresh", action="store_true",
+        help="Start with a clean slate: wipe all collected data, alerts, "
+             "and trained models while keeping config and authorized devices",
+    )
+    return parser.parse_args()
+
+
 def main():
     """Main entry point: orchestrates platform init, engine init, thread launch, and web server."""
     from engine_init import init_database_and_oui, init_all_engines
     from thread_defs import build_all_thread_defs
 
+    args = _parse_args()
     _init_platform()
     init_database_and_oui()
+
+    if args.fresh:
+        from database import reset_all_data
+        cleared = reset_all_data()
+        logger.info(f"--fresh: wiped {len(cleared)} tables for clean start")
+
     init_all_engines()
     thread_defs = build_all_thread_defs()
     _launch_threads(thread_defs)

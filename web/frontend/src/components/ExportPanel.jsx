@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { showToast } from './ActionToast'
 import { apiFetch } from '../hooks/useApi'
 import { overlay } from './panelStyles'
+import { IconUpload, IconGrid, IconHexagon } from './Icons'
 
 export function ExportPanel({ onClose }) {
   const [reports, setReports] = useState([])
@@ -67,7 +68,7 @@ export function ExportPanel({ onClose }) {
            onClick={e => e.stopPropagation()}>
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b" style={{ borderColor: 'var(--aegis-border)' }}>
-          <span className="text-sm font-bold" style={{ color: 'var(--aegis-text)' }}>↥ Export & Reports</span>
+          <span className="text-sm font-bold flex items-center gap-2" style={{ color: 'var(--aegis-text)' }}><IconUpload size={14} /> Export & Reports</span>
           <button onClick={onClose} className="px-2 py-0.5 rounded text-xs"
                   style={{ color: 'var(--aegis-muted)', border: '1px solid var(--aegis-border)' }} aria-label="Close">Close</button>
         </div>
@@ -79,13 +80,13 @@ export function ExportPanel({ onClose }) {
             <div className="flex gap-2">
               <button onClick={downloadCSV} className="flex-1 py-3 rounded text-xs font-bold flex flex-col items-center gap-1"
                       style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)', color: 'var(--aegis-text)' }}>
-                <span className="text-lg">⊞</span>
+                <IconGrid size={18} style={{ color: 'var(--aegis-accent)' }} />
                 <span>Signal Data (CSV)</span>
                 <span className="text-[9px]" style={{ color: 'var(--aegis-muted)' }}>Up to 100k rows</span>
               </button>
               <button onClick={downloadPCAP} className="flex-1 py-3 rounded text-xs font-bold flex flex-col items-center gap-1"
                       style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)', color: 'var(--aegis-text)' }}>
-                <span className="text-lg">⬡</span>
+                <IconHexagon size={18} style={{ color: 'var(--aegis-accent)' }} />
                 <span>Latest PCAP</span>
                 <span className="text-[9px]" style={{ color: 'var(--aegis-muted)' }}>Raw packet capture</span>
               </button>

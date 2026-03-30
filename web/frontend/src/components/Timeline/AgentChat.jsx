@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { IconCheck } from '../Icons'
 import { apiFetch } from '../../hooks/useApi'
 import { useSystemStore } from '../../stores/systemStore'
 
@@ -217,7 +218,7 @@ export function AgentChat() {
                    style={{ color: tc.status === 'done' ? 'var(--aegis-success)' : 'var(--aegis-info)' }}>
                 {tc.status === 'running'
                   ? <span className="inline-block w-1.5 h-1.5 rounded-full animate-pulse" style={{ background: 'var(--aegis-info)' }} />
-                  : <span>✓</span>
+                  : <IconCheck size={12} />
                 }
                 {TOOL_LABELS[tc.tool] || tc.tool}
               </div>

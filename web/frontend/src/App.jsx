@@ -1,5 +1,6 @@
 import { useSSE } from './hooks/useSSE'
 import { apiFetch } from './hooks/useApi'
+import { IconCheck, IconX } from './components/Icons'
 import { CommandBar } from './components/CommandBar'
 import { DevicePanel } from './components/DevicePanel/DevicePanel'
 import { Timeline } from './components/Timeline/Timeline'
@@ -291,7 +292,10 @@ function ReplayCompleteBanner() {
     <div className="flex items-center justify-between gap-3 px-4 py-2 text-xs"
          style={{ background: 'var(--aegis-bg3)', borderBottom: '1px solid var(--aegis-border)' }}>
       <div className="flex items-center gap-3">
-        <span className="font-bold" style={{ color: 'var(--aegis-success)' }}>✓ Replay Complete</span>
+        <span className="font-bold flex items-center gap-1" style={{ color: 'var(--aegis-success)' }}>
+          <IconCheck size={14} />
+          Replay Complete
+        </span>
         {replayStatus.queue_total > 1 && (
           <span style={{ color: 'var(--aegis-muted)' }}>{replayStatus.queue_total} files</span>
         )}
@@ -316,9 +320,9 @@ function ReplayCompleteBanner() {
         )}
       </div>
       <button onClick={dismiss}
-              className="px-2 py-0.5 rounded text-[10px] font-medium"
+              className="px-2 py-0.5 rounded text-[10px] font-medium flex items-center"
               style={{ color: 'var(--aegis-muted)', border: '1px solid var(--aegis-border)' }}>
-        ✕
+        <IconX size={12} />
       </button>
     </div>
   )

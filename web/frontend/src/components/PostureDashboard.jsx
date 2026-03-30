@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import { IconX } from './Icons'
 import { apiFetch } from '../hooks/useApi'
 import * as PS from './panelStyles'
 
@@ -56,9 +57,11 @@ export function PostureDashboard({ onClose }) {
               padding: '6px 12px', fontSize: 10, color: 'var(--aegis-muted)', cursor: 'pointer',
             }}>Refresh</button>
             <button onClick={onClose} style={{
-              background: 'none', border: 'none', fontSize: 14, color: 'var(--aegis-muted)',
-              cursor: 'pointer', padding: '4px 8px',
-            }}>✕</button>
+              background: 'none', border: 'none', color: 'var(--aegis-muted)',
+              cursor: 'pointer', padding: '4px 8px', display: 'flex', alignItems: 'center',
+            }}>
+              <IconX size={12} />
+            </button>
           </div>
         </div>
 

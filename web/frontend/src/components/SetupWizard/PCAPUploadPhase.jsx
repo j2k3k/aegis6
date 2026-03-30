@@ -1,4 +1,5 @@
 import * as PS from '../panelStyles'
+import { IconCheck, IconX } from '../Icons'
 
 export function PCAPUploadPhase({
   pcapFiles,
@@ -64,7 +65,7 @@ export function PCAPUploadPhase({
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
                   fontSize: 10, color: '#fff', fontWeight: 700,
                 }}>
-                  {isSelected && '✓'}
+                  {isSelected && <IconCheck size={14} style={{ color: '#fff' }} />}
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -99,7 +100,8 @@ export function PCAPUploadPhase({
                 <button onClick={e => { e.stopPropagation(); onDelete(f.filename) }} style={{
                   background: 'none', border: 'none', cursor: 'pointer', padding: '4px 6px',
                   fontSize: 12, color: 'var(--aegis-muted)', lineHeight: 1,
-                }} title="Delete file">✕</button>
+                  display: 'flex', alignItems: 'center',
+                }} title="Delete file"><IconX size={14} /></button>
               </div>
             )
           })}

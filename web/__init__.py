@@ -202,14 +202,15 @@ def create_app() -> Flask:
         from web.mesh_viz import register_mesh_viz
         register_mesh_viz(app)
     except Exception as e:
-        logger.warning(f"Mesh viz add-on failed to load: {e}")
+        _mesh_viz_err = str(e)
+        logger.warning(f"Mesh viz add-on failed to load: {_mesh_viz_err}")
         # Fallback status endpoint so the UI knows it's unavailable
         from flask import jsonify as _jf
 
         @app.route("/api/mesh/viz/status", methods=["GET"])
         def mesh_viz_status_fallback():
             return _jf({"installed": False, "available": False,
-                         "reason": f"Module failed to load: {e}"})
+                         "reason": f"Module failed to load: {_mesh_viz_err}"})
 
     logger.info("Web app created with SSE support")
     return app

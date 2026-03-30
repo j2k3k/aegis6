@@ -13,6 +13,7 @@ import { ScanIntroPhase } from './ScanIntroPhase'
 import { ScanningPhase } from './ScanningPhase'
 import { ReviewPhase } from './ReviewPhase'
 import { DonePhase } from './DonePhase'
+import { IconCheck } from '../Icons'
 
 const STEPS_LIVE = ['Hardware', 'OUI', 'Profile', 'Channels', 'Scan', 'Review', 'Done']
 const STEPS_PCAP = ['Mode', 'OUI', 'Profile', 'Upload', 'Done']
@@ -475,7 +476,7 @@ export function SetupWizard({ onClose, onComplete }) {
                   border: i > stepIdx ? '1px solid var(--aegis-border)' : 'none',
                   transition: 'all 0.3s', flexShrink: 0,
                 }}>
-                  {i < stepIdx ? '✓' : i + 1}
+                  {i < stepIdx ? <IconCheck size={14} /> : i + 1}
                 </div>
                 <span style={{
                   fontSize: 10, fontWeight: i === stepIdx ? 600 : 400,

@@ -417,6 +417,14 @@ def cleanup():
     return json_ok()
 
 
+def system_reset():
+    """Full data reset — clears all collected data, alerts, trained models,
+    and in-memory state. Keeps config, authorized devices, and OUI database."""
+    from database import reset_all_data
+    cleared = reset_all_data()
+    return json_ok({"cleared_tables": len(cleared), "tables": cleared})
+
+
 @require_live_mode
 def toggle_countermeasures():
     with state.lock:
@@ -987,6 +995,7 @@ def register_ops_routes(app):
     app.add_url_rule('/api/authorize', 'authorize_device', authorize_device, methods=['POST'])
     app.add_url_rule('/api/mission_log', 'save_mission_log', save_mission_log, methods=['POST'])
     app.add_url_rule('/api/cleanup', 'cleanup', cleanup, methods=['POST'])
+    app.add_url_rule('/api/system/reset', 'system_reset', system_reset, methods=['POST'])
     app.add_url_rule('/api/countermeasures/toggle', 'toggle_countermeasures', toggle_countermeasures, methods=['POST'])
 
     # Baselines

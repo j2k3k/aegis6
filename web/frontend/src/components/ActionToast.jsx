@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { useEffect } from 'react'
+import { IconCheck, IconX, IconWarning, IconInfo } from './Icons'
 
 // Simple toast store — import showToast anywhere
 export const useToastStore = create((set) => ({
@@ -45,8 +46,11 @@ export function ActionToast() {
                minWidth: '200px',
                animation: 'slideIn 0.15s ease-out',
              }}>
-          <span className="shrink-0" style={{ color: TYPE_COLORS[t.type] }}>
-            {t.type === 'success' ? '✓' : t.type === 'error' ? '✕' : t.type === 'warning' ? '⚠' : 'ℹ'}
+          <span className="shrink-0 flex items-center" style={{ color: TYPE_COLORS[t.type] }}>
+            {t.type === 'success' && <IconCheck size={14} />}
+            {t.type === 'error' && <IconX size={14} />}
+            {t.type === 'warning' && <IconWarning size={14} />}
+            {t.type === 'info' && <IconInfo size={14} />}
           </span>
           <span>{t.msg}</span>
         </div>

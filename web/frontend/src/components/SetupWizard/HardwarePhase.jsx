@@ -1,4 +1,5 @@
 import * as PS from '../panelStyles'
+import { IconWifi, IconBluetooth, IconMapPin, IconCheck, IconWarning, IconDash } from '../Icons'
 
 const S = {
   statusRow: {
@@ -42,7 +43,7 @@ export function HardwarePhase({
             {/* WiFi */}
             <div style={PS.card}>
               <div style={S.statusRow}>
-                <span style={{ fontSize: 20, lineHeight: 1 }}>📡</span>
+                <IconWifi size={20} style={{ flexShrink: 0 }} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--aegis-text)' }}>
                     WiFi
@@ -56,8 +57,9 @@ export function HardwarePhase({
                 <div style={{
                   fontSize: 11, fontWeight: 600,
                   color: wifiCount > 0 ? 'var(--aegis-success)' : 'var(--aegis-warning)',
+                  display: 'flex', alignItems: 'center',
                 }}>
-                  {wifiCount > 0 ? '✓' : '⚠'}
+                  {wifiCount > 0 ? <IconCheck size={14} /> : <IconWarning size={14} />}
                 </div>
               </div>
               {hwDetected.wifi && hwDetected.wifi.length > 0 && (
@@ -75,7 +77,7 @@ export function HardwarePhase({
             {/* Bluetooth */}
             <div style={PS.card}>
               <div style={S.statusRow}>
-                <span style={{ fontSize: 20, lineHeight: 1 }}>🔵</span>
+                <IconBluetooth size={20} style={{ flexShrink: 0 }} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--aegis-text)' }}>
                     Bluetooth
@@ -89,8 +91,9 @@ export function HardwarePhase({
                 <div style={{
                   fontSize: 11, fontWeight: 600,
                   color: bleCount > 0 ? 'var(--aegis-success)' : 'var(--aegis-muted)',
+                  display: 'flex', alignItems: 'center',
                 }}>
-                  {bleCount > 0 ? '✓' : '—'}
+                  {bleCount > 0 ? <IconCheck size={14} /> : <IconDash size={14} />}
                 </div>
               </div>
               {hwDetected.ble && hwDetected.ble.length > 0 && (
@@ -108,7 +111,7 @@ export function HardwarePhase({
             {/* GPS */}
             <div style={PS.card}>
               <div style={S.statusRow}>
-                <span style={{ fontSize: 20, lineHeight: 1 }}>📍</span>
+                <IconMapPin size={20} style={{ flexShrink: 0 }} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--aegis-text)' }}>
                     GPS
@@ -120,8 +123,9 @@ export function HardwarePhase({
                 <div style={{
                   fontSize: 11, fontWeight: 600,
                   color: gpsFound ? 'var(--aegis-success)' : 'var(--aegis-muted)',
+                  display: 'flex', alignItems: 'center',
                 }}>
-                  {gpsFound ? '✓' : '—'}
+                  {gpsFound ? <IconCheck size={14} /> : <IconDash size={14} />}
                 </div>
               </div>
             </div>

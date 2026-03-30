@@ -1,17 +1,26 @@
 import * as PS from '../panelStyles'
+import { IconLock, IconBuilding, IconUsers, IconRadio, IconSettings, IconCheck } from '../Icons'
 
 const ENV_PROFILES = [
-  { key: 'secure_facility', label: 'Secure Facility', icon: '⛊',
+  { key: 'secure_facility', label: 'Secure Facility', icon: 'lock',
     desc: 'Zero tolerance. Alert on everything. May have OT/ICS equipment or existing WIDS sensors — verify Espressif devices before classifying as threats.' },
-  { key: 'corporate', label: 'Corporate Office', icon: '▦',
+  { key: 'corporate', label: 'Corporate Office', icon: 'building',
     desc: 'Balanced thresholds for typical enterprise WiFi. Good default for most deployments.' },
-  { key: 'conference', label: 'Conference / Event', icon: '⌁',
+  { key: 'conference', label: 'Conference / Event', icon: 'users',
     desc: 'High noise expected — many APs, clients, and transient devices. Raised thresholds to reduce alert fatigue.' },
-  { key: 'field_ops', label: 'Field Operations', icon: '◎',
+  { key: 'field_ops', label: 'Field Operations', icon: 'radio',
     desc: 'Tactical / mobile. Aggressive detection with short cooldowns for rapid response.' },
-  { key: 'home_lab', label: 'Home Lab', icon: '⚙',
+  { key: 'home_lab', label: 'Home Lab', icon: 'settings',
     desc: 'Development and testing. Relaxed thresholds, longer cooldowns.' },
 ]
+
+const iconMap = {
+  lock: IconLock,
+  building: IconBuilding,
+  users: IconUsers,
+  radio: IconRadio,
+  settings: IconSettings,
+}
 
 export function EnvironmentPhase({
   envProfile,
@@ -51,8 +60,9 @@ export function EnvironmentPhase({
               <div style={{
                 fontSize: 18, lineHeight: 1, flexShrink: 0,
                 color: envProfile === profile.key ? 'var(--aegis-accent)' : 'var(--aegis-muted)',
+                display: 'flex', alignItems: 'center',
               }}>
-                {profile.icon}
+                {iconMap[profile.icon] && iconMap[profile.icon]({ size: 18 })}
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--aegis-text)', marginBottom: 4 }}>
@@ -68,7 +78,7 @@ export function EnvironmentPhase({
                 background: envProfile === profile.key ? 'var(--aegis-accent)' : 'transparent',
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
               }}>
-                {envProfile === profile.key && <span style={{ color: '#fff', fontSize: 10, fontWeight: 700 }}>✓</span>}
+                {envProfile === profile.key && <IconCheck size={10} style={{ color: '#fff' }} />}
               </div>
             </div>
           </div>

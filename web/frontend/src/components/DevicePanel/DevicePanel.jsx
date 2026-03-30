@@ -1,4 +1,5 @@
 import { useDeviceStore } from '../../stores/deviceStore'
+import { IconX } from '../Icons'
 import { QuickFilters } from './QuickFilters'
 import { DeviceTable } from './DeviceTable'
 import { DeviceHistoryTable } from './DeviceHistoryTable'
@@ -147,8 +148,10 @@ export function DevicePanel() {
             <div className="flex items-center justify-between px-3 py-2 border-b sticky top-0"
                  style={{ borderColor: 'var(--aegis-border)', background: 'var(--aegis-bg2)' }}>
               <span className="font-mono text-xs">{selectedBssid}</span>
-              <button onClick={() => selectDevice(null)} className="text-sm px-1"
-                      style={{ color: 'var(--aegis-muted)' }} aria-label="Close device details">✕</button>
+              <button onClick={() => selectDevice(null)} className="text-sm px-1 flex items-center"
+                      style={{ color: 'var(--aegis-muted)' }} aria-label="Close device details">
+                <IconX size={14} />
+              </button>
             </div>
             <DeviceDetail />
           </div>

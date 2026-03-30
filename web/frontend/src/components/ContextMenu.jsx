@@ -1,14 +1,23 @@
 import { useEffect, useRef } from 'react'
+import { IconCheck, IconX, IconEdit, IconMusicNote, IconMusicOff } from './Icons'
 
 /**
  * Reusable positioned context menu.
  * Usage:
  *   <ContextMenu x={x} y={y} onClose={close} items={[
- *     { label: 'Authorize', icon: '✓', onClick: fn },
+ *     { label: 'Authorize', icon: 'check', onClick: fn },
  *     { divider: true },
  *     { label: 'Copy MAC', icon: '⎘', onClick: fn },
  *   ]} />
  */
+const iconMap = {
+  check: <IconCheck size={12} />,
+  x: <IconX size={12} />,
+  edit: <IconEdit size={12} />,
+  mute: <IconMusicOff size={12} />,
+  music: <IconMusicNote size={12} />,
+}
+
 export function ContextMenu({ x, y, items, onClose }) {
   const ref = useRef(null)
 
@@ -62,7 +71,11 @@ export function ContextMenu({ x, y, items, onClose }) {
                     color: item.danger ? 'var(--aegis-danger)' : item.active ? 'var(--aegis-success)' : 'var(--aegis-text)',
                     background: 'transparent',
                   }}>
-            {item.icon && <span className="w-4 text-center shrink-0" style={{ fontSize: '11px' }}>{item.icon}</span>}
+            {item.icon && (
+              <span className="w-4 text-center shrink-0">
+                {iconMap[item.icon] || item.icon}
+              </span>
+            )}
             <span className="flex-1">{item.label}</span>
             {item.shortcut && (
               <span className="text-[9px] ml-2" style={{ color: 'var(--aegis-muted)' }}>{item.shortcut}</span>

@@ -314,7 +314,7 @@ def _run_mesh_data_detection(src: str, dst: str, addr3: str, bssid: str, to_ds: 
 
     # Check for broadcast relay pattern
     relay_result = check_broadcast_relay_pattern(src, timestamp)
-    if relay_result and not _src_authorized and not _airsnitch_throttled("BROADCAST_RELAY", src, timestamp):
+    if relay_result and not _src_authorized and not airsnitch_throttled("BROADCAST_RELAY", src, timestamp):
         state.emit_alert(
             anomaly_type="ROGUE_MESH", bssid=src,
             severity="HIGH", details=relay_result,
@@ -323,7 +323,7 @@ def _run_mesh_data_detection(src: str, dst: str, addr3: str, bssid: str, to_ds: 
 
     # Check sustained data flow
     flow_result = check_sustained_flow(src, timestamp)
-    if flow_result and not _src_authorized and not _airsnitch_throttled("SUSTAINED_FLOW", src, timestamp):
+    if flow_result and not _src_authorized and not airsnitch_throttled("SUSTAINED_FLOW", src, timestamp):
         record_detection_hit(src, "sustained_flow", timestamp)
         state.emit_alert(
             anomaly_type="ROGUE_MESH", bssid=src,

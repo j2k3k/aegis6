@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useEventStore } from '../stores/eventStore'
 import { apiFetch } from '../hooks/useApi'
 import * as PS from './panelStyles'
+import { IconSignal, IconBolt, IconWarning } from './Icons'
 
 /**
  * Channel State Dashboard — Sprint 2
@@ -74,7 +75,7 @@ export function ChannelStatePanel({ onClose }) {
         {/* Header */}
         <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--aegis-border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <ChannelIcon />
+            <IconSignal size={16} style={{ color: 'var(--aegis-accent)' }} />
             <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--aegis-text)' }}>Channel State</span>
             <span style={{ fontSize: 11, color: 'var(--aegis-muted)' }}>{totalActive} active channels</span>
           </div>
@@ -183,7 +184,7 @@ function ChannelsTab({ channels, byBand }) {
               <td style={cellS}><span style={{ fontWeight: 700 }}>{ch.channel}</span></td>
               <td style={cellS}><span style={{ color: BAND_COLORS[ch.band] }}>{ch.band}</span></td>
               <td style={cellS}>{ch.frequency_mhz}</td>
-              <td style={cellS}>{ch.is_dfs ? <DfsIcon /> : '—'}</td>
+              <td style={cellS}>{ch.is_dfs ? <IconBolt size={12} style={{ color: 'var(--aegis-warning)' }} /> : '—'}</td>
               <td style={cellS}>{ch.device_count}</td>
               <td style={cellS}>{ch.ap_count}</td>
               <td style={cellS}>{ch.client_count}</td>
@@ -239,7 +240,7 @@ function UnexpectedTab({ items }) {
       <div style={PS.sectionTitle}>SSIDs on Unexpected Channels</div>
       {items.map((item, i) => (
         <div key={i} style={{ display: 'flex', gap: 12, padding: '8px 0', borderBottom: i < items.length - 1 ? '1px solid var(--aegis-border)' : 'none', alignItems: 'center' }}>
-          <WarningIcon />
+          <IconWarning size={14} style={{ color: 'var(--aegis-warning)' }} />
           <div style={{ flex: 1 }}>
             <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--aegis-text)' }}>{item.ssid}</div>
             <div style={{ fontSize: 10, color: 'var(--aegis-muted)' }}>{item.bssid}</div>
@@ -264,27 +265,3 @@ function StatBox({ label, value, color }) {
   )
 }
 
-function ChannelIcon() {
-  return (
-    <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="var(--aegis-accent)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-      <path d="M2 20h.01" /><path d="M7 20v-4" /><path d="M12 20v-8" /><path d="M17 20V8" /><path d="M22 4v16" />
-    </svg>
-  )
-}
-
-function DfsIcon() {
-  return (
-    <svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke="var(--aegis-warning)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-      <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z" />
-    </svg>
-  )
-}
-
-function WarningIcon() {
-  return (
-    <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="var(--aegis-warning)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-      <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" />
-      <line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" />
-    </svg>
-  )
-}

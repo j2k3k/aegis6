@@ -4,20 +4,20 @@ import { showToast } from '../ActionToast'
 export function getAlertMenuItems({ event, selectDevice, setSelectedMacFilter, toggleAuthorize, toggleMuteSsid }) {
   const bssid = event.bssid
   return [
-    { label: 'View Device', icon: '◎', onClick: () => { selectDevice(bssid); setSelectedMacFilter(bssid) }, disabled: !bssid },
-    { label: 'Filter by MAC', icon: '⊳', onClick: () => setSelectedMacFilter(bssid), disabled: !bssid },
+    { label: 'View Device', onClick: () => { selectDevice(bssid); setSelectedMacFilter(bssid) }, disabled: !bssid },
+    { label: 'Filter by MAC', onClick: () => setSelectedMacFilter(bssid), disabled: !bssid },
     { divider: true },
-    { label: 'Authorize Device', icon: '✓', onClick: async () => {
+    { label: 'Authorize Device', icon: 'check', onClick: async () => {
       const ok = await toggleAuthorize(bssid)
       showToast(ok ? 'Device authorized' : 'Authorization failed', ok ? 'success' : 'error')
     }, disabled: !bssid },
-    { label: 'Mute SSID', icon: '♩', onClick: async () => {
+    { label: 'Mute SSID', icon: 'mute', onClick: async () => {
       const ssid = event.ssid || event.details?.match?.(/SSID[:\s]+(\S+)/)?.[1]
       if (!ssid) { showToast('No SSID to mute', 'warning'); return }
       const ok = await toggleMuteSsid(ssid)
       showToast(ok ? `Muted ${ssid}` : 'Mute failed', ok ? 'success' : 'error')
     }},
-    { label: 'Resolve Alert', icon: '✓', onClick: async () => {
+    { label: 'Resolve Alert', icon: 'check', onClick: async () => {
       const id = event.alert_id || event.id
       if (!id) { showToast('No alert ID', 'warning'); return }
       const result = await apiFetch(`/api/alerts/live/${id}/resolve`, {
@@ -26,16 +26,16 @@ export function getAlertMenuItems({ event, selectDevice, setSelectedMacFilter, t
       }, { retries: 1 })
       showToast(result !== null ? 'Alert resolved' : 'Could not resolve', result !== null ? 'success' : 'error')
     }},
-    { label: 'Copy MAC', icon: '⎘', onClick: () => { navigator.clipboard?.writeText(bssid); showToast('MAC copied') }, disabled: !bssid },
+    { label: 'Copy MAC', onClick: () => { navigator.clipboard?.writeText(bssid); showToast('MAC copied') }, disabled: !bssid },
   ]
 }
 
 export function getNoteMenuItems({ onEdit, onDelete, noteText }) {
   return [
-    { label: 'Edit Note', icon: '✎', onClick: onEdit },
-    { label: 'Delete Note', icon: '✕', danger: true, onClick: onDelete },
+    { label: 'Edit Note', icon: 'edit', onClick: onEdit },
+    { label: 'Delete Note', icon: 'x', danger: true, onClick: onDelete },
     { divider: true },
-    { label: 'Copy Text', icon: '⎘', onClick: () => { navigator.clipboard?.writeText(noteText); showToast('Copied') } },
+    { label: 'Copy Text', onClick: () => { navigator.clipboard?.writeText(noteText); showToast('Copied') } },
   ]
 }
 
@@ -47,7 +47,7 @@ export function getMenuItems({ event, selectDevice, setSelectedMacFilter, toggle
     return getNoteMenuItems({ onEdit, onDelete, noteText: event.note })
   }
   return [
-    { label: 'Copy Details', icon: '⎘', onClick: () => {
+    { label: 'Copy Details', onClick: () => {
       const text = event.finding || event.note || event.details || JSON.stringify(event)
       navigator.clipboard?.writeText(text)
       showToast('Copied')

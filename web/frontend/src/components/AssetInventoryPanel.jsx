@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { apiFetch } from '../hooks/useApi'
 import { overlay, modal, card, btnPrimary, btnGhost, sectionTitle } from './panelStyles'
+import { IconMonitor, IconDownload } from './Icons'
 
 const AUTH_STATES = [
   { value: 'all', label: 'All' },
@@ -14,19 +15,6 @@ const AUTH_STATES = [
 ]
 
 const AUTH_COLORS = Object.fromEntries(AUTH_STATES.filter(a => a.color).map(a => [a.value, a.color]))
-
-/* ── SVG Icons ─────────────────────────────────────────────────── */
-const AssetIcon = () => (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
-  </svg>
-)
-
-const DownloadIcon = () => (
-  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
-  </svg>
-)
 
 export default function AssetInventoryPanel({ onClose }) {
   const [assets, setAssets] = useState([])
@@ -83,13 +71,13 @@ export default function AssetInventoryPanel({ onClose }) {
         {/* Header */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 20px', borderBottom: '1px solid var(--aegis-border)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <AssetIcon />
+            <IconMonitor size={16} />
             <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--aegis-text)' }}>Asset Inventory</span>
             <span style={{ fontSize: 11, color: 'var(--aegis-muted)' }}>{assets.length} identities</span>
           </div>
           <div style={{ display: 'flex', gap: 6 }}>
             <a href="/api/assets/export" download style={{ ...btnGhost, padding: '4px 10px', textDecoration: 'none', display: 'flex', alignItems: 'center', gap: 4 }}>
-              <DownloadIcon /> CSV
+              <IconDownload size={12} /> CSV
             </a>
             <button onClick={onClose} style={{ ...btnGhost, padding: '4px 10px' }}>ESC</button>
           </div>

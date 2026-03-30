@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { IconX } from '../Icons'
 import { apiFetch } from '../../hooks/useApi'
 
 export function BtrpaControls() {
@@ -106,7 +107,9 @@ export function BtrpaControls() {
               {irk.label && <span className="ml-1" style={{ color: 'var(--aegis-muted)' }}>{irk.label}</span>}
             </div>
             <button onClick={() => removeIrk(irk.irk || irk)}
-                    className="text-[10px] px-1" style={{ color: 'var(--aegis-danger)' }}>✕</button>
+                    className="text-[10px] px-1 flex items-center" style={{ color: 'var(--aegis-danger)' }}>
+              <IconX size={10} />
+            </button>
           </div>
         )) : <span style={{ color: 'var(--aegis-muted)' }}>No IRKs configured</span>}
         <div className="flex gap-1 mt-1">

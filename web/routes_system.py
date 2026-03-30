@@ -415,7 +415,7 @@ def api_thresholds_preview():
     Query: ?env=secure_facility
     """
     from config import DEFAULTS
-    from threshold_resolver import preview_environment, compute_baseline_context, _VALID_ENVIRONMENTS
+    from threshold_resolver import preview_environment, compute_baseline_context
 
     env = request.args.get("env", "corporate")
     if env not in _ENVIRONMENT_DESCRIPTIONS:

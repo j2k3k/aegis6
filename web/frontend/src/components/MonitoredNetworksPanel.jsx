@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { apiFetch } from '../hooks/useApi'
 import * as PS from './panelStyles'
+import { IconWifi } from './Icons'
 
 /**
  * Monitored Networks Panel — Sprint 5
@@ -90,7 +91,7 @@ export function MonitoredNetworksPanel({ onClose }) {
         {/* Header */}
         <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--aegis-border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <NetworkIcon />
+            <IconWifi size={16} style={{ color: 'var(--aegis-accent)' }} />
             <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--aegis-text)' }}>Monitored Networks</span>
             <span style={{ fontSize: 11, color: 'var(--aegis-muted)' }}>{networks.length} defined</span>
             {violationCount > 0 && (
@@ -256,17 +257,6 @@ function DiscoverTab({ discoveries, onAdd }) {
 }
 
 /* ── Icons ── */
-function NetworkIcon() {
-  return (
-    <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="var(--aegis-accent)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-      <path d="M5 12.55a11 11 0 0 1 14.08 0" />
-      <path d="M1.42 9a16 16 0 0 1 21.16 0" />
-      <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
-      <circle cx="12" cy="20" r="1" />
-    </svg>
-  )
-}
-
 function WarningDot() {
   return (
     <svg width={8} height={8} viewBox="0 0 8 8">

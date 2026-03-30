@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
+import { IconCheck, IconX } from '../Icons'
 import { apiFetch } from '../../hooks/useApi'
 
 /**
@@ -108,11 +109,11 @@ function ThresholdRow({ t, onOverride, onReset }) {
                      borderRadius: 3, color: 'var(--aegis-text)', textAlign: 'right',
                      outline: 'none', fontFamily: 'monospace',
                    }} />
-            <button onClick={save} style={{ fontSize: 9, color: 'var(--aegis-success)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
-              ✓
+            <button onClick={save} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, display: 'flex', alignItems: 'center' }}>
+              <IconCheck size={12} style={{ color: 'var(--aegis-success)' }} />
             </button>
-            <button onClick={cancel} style={{ fontSize: 9, color: 'var(--aegis-muted)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
-              ✕
+            <button onClick={cancel} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, display: 'flex', alignItems: 'center' }}>
+              <IconX size={12} style={{ color: 'var(--aegis-muted)' }} />
             </button>
           </div>
         ) : (
@@ -228,10 +229,13 @@ export function ThresholdsPanel() {
   }, [data, filter, search])
 
   // Build preview lookup for comparison
+  // Preview API returns { thresholds: { key: { value, default, source, changed } } }
   const previewLookup = useMemo(() => {
     if (!preview?.thresholds) return null
     const m = {}
-    for (const t of preview.thresholds) m[t.key] = t.effective
+    for (const [key, info] of Object.entries(preview.thresholds)) {
+      m[key] = info.value
+    }
     return m
   }, [preview])
 

@@ -1,4 +1,5 @@
 import * as PS from '../panelStyles'
+import { IconCheck, IconPlay } from '../Icons'
 
 export function DonePhase({
   isPcap,
@@ -23,9 +24,7 @@ export function DonePhase({
                   background: replayStatus.finished ? 'color-mix(in srgb, var(--aegis-success) 10%, transparent)' : 'color-mix(in srgb, var(--aegis-accent) 10%, transparent)',
                   border: `2px solid ${replayStatus.finished ? 'var(--aegis-success)' : 'var(--aegis-accent)'}`,
                 }}>
-                  <span style={{ fontSize: 40, lineHeight: 1 }}>
-                    {replayStatus.finished ? '✓' : '▶'}
-                  </span>
+                  {replayStatus.finished ? <IconCheck size={40} /> : <IconPlay size={40} />}
                 </div>
                 <h2 style={{ fontSize: 16, fontWeight: 700, color: 'var(--aegis-text)', margin: '0 0 6px' }}>
                   {replayStatus.finished ? 'Replay Complete' : 'Replaying Packets'}
@@ -102,7 +101,7 @@ export function DonePhase({
               background: 'color-mix(in srgb, var(--aegis-success) 10%, transparent)',
               border: '2px solid var(--aegis-success)',
             }}>
-              <span style={{ fontSize: 40, lineHeight: 1 }}>✓</span>
+              <IconCheck size={40} />
             </div>
             <h2 style={{ fontSize: 16, fontWeight: 700, color: 'var(--aegis-text)', margin: '0 0 6px' }}>
               Setup Complete

@@ -6,6 +6,7 @@ import {
   flexRender,
 } from '@tanstack/react-table'
 import { useVirtualizer } from '@tanstack/react-virtual'
+import { IconCheck, IconSignal, IconDash } from '../Icons'
 import { useDeviceStore } from '../../stores/deviceStore'
 import { useEventStore } from '../../stores/eventStore'
 import { useSystemStore } from '../../stores/systemStore'
@@ -177,9 +178,11 @@ export function DeviceTable() {
                     style={{ background: 'var(--aegis-cyan)', color: '#fff' }}>6</span>
             )}
             {d.authorized && (
-              <span className="px-0.5 rounded text-[8px] font-bold shrink-0"
+              <span className="px-0.5 rounded text-[8px] font-bold shrink-0 flex items-center"
                     style={{ background: 'var(--aegis-success)', color: '#fff' }}
-                    title="Authorized">✓</span>
+                    title="Authorized">
+                <IconCheck size={12} />
+              </span>
             )}
             {d.isMuted && (
               <span className="px-0.5 rounded text-[8px] shrink-0"
@@ -193,9 +196,9 @@ export function DeviceTable() {
     {
       accessorKey: 'signal_dbm',
       header: () => (
-        <span className="cursor-pointer select-none" onClick={(e) => { e.stopPropagation(); toggleSignalDisplay() }}
+        <span className="cursor-pointer select-none flex items-center gap-1" onClick={(e) => { e.stopPropagation(); toggleSignalDisplay() }}
               title={`Click to switch to ${signalDisplay === 'bars' ? 'dBm' : 'bars'} view`}>
-          Signal {signalDisplay === 'bars' ? '📶' : 'dBm'}
+          Signal {signalDisplay === 'bars' ? <IconSignal size={12} /> : 'dBm'}
         </span>
       ),
       size: 55,
@@ -464,7 +467,9 @@ function StatusCheck({ active, label }) {
   return (
     <span className="flex items-center gap-1 text-[11px]"
           style={{ color: active ? 'var(--aegis-success)' : 'var(--aegis-muted)' }}>
-      <span style={{ fontFamily: 'monospace' }}>{active ? '✓' : '–'}</span>
+      <span className="flex items-center">
+        {active ? <IconCheck size={12} /> : <IconDash size={12} />}
+      </span>
       <span style={{ fontWeight: active ? 600 : 400 }}>{label}</span>
     </span>
   )

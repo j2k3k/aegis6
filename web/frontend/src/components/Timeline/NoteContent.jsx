@@ -1,3 +1,4 @@
+import { IconEdit, IconX } from '../Icons'
 import { formatRelativeTime, formatTime } from './EventCardUtils'
 
 export function NoteContent({
@@ -67,16 +68,16 @@ export function NoteContent({
           <div className="flex items-center gap-0.5 shrink-0"
                style={{ opacity: hovered ? 1 : 0, transition: 'opacity 0.15s' }}>
             <button onClick={(e) => { e.stopPropagation(); onEdit() }}
-                    className="px-1.5 py-0.5 rounded text-[9px]"
+                    className="px-1.5 py-0.5 rounded text-[9px] flex items-center"
                     style={{ color: 'var(--aegis-text)', background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)' }}
                     title="Edit note">
-              ✎
+              <IconEdit size={12} />
             </button>
             <button onClick={(e) => { e.stopPropagation(); onDelete() }}
-                    className="px-1.5 py-0.5 rounded text-[9px]"
+                    className="px-1.5 py-0.5 rounded text-[9px] flex items-center"
                     style={{ color: 'var(--aegis-danger)', background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)' }}
                     title="Delete note">
-              ✕
+              <IconX size={12} />
             </button>
           </div>
         </div>

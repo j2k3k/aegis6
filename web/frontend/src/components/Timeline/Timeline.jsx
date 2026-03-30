@@ -1,4 +1,5 @@
 import { useEventStore } from '../../stores/eventStore'
+import { IconX } from '../Icons'
 import { NoteCompose } from './NoteCompose'
 import { EventFeed } from './EventFeed'
 import { AgentChat } from './AgentChat'
@@ -214,7 +215,9 @@ export function Timeline() {
             Filtering: {selectedMacFilter.length > 11 ? selectedMacFilter.slice(-8) : selectedMacFilter}
             <button onClick={() => setSelectedMacFilter(null)}
                     className="ml-0.5 font-bold hover:opacity-70"
-                    aria-label="Clear MAC filter">✕</button>
+                    aria-label="Clear MAC filter">
+              <IconX size={12} />
+            </button>
           </span>
         )}
       </div>
@@ -240,7 +243,7 @@ export function Timeline() {
                 onClick={() => setNotesSearchQuery('')}
                 className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] font-bold"
                 style={{ color: 'var(--aegis-muted)' }}>
-                ✕
+                <IconX size={12} />
               </button>
             )}
           </div>
@@ -262,9 +265,10 @@ export function Timeline() {
             {notesTagFilter && (
               <button
                 onClick={() => setNotesTagFilter('')}
-                className="text-[9px] font-bold cursor-pointer"
+                className="text-[9px] font-bold cursor-pointer flex items-center gap-0.5"
                 style={{ color: 'var(--aegis-muted)' }}>
-                ✕ clear
+                <IconX size={10} />
+                clear
               </button>
             )}
           </div>

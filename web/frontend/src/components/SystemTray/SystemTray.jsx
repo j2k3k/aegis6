@@ -1,4 +1,5 @@
 import { useState, useCallback, useRef, useEffect } from 'react'
+import { IconX } from '../Icons'
 import { HardwarePanel } from './HardwarePanel'
 import { RulesEngine } from './RulesEngine'
 import { ServiceHealth } from './ServiceHealth'
@@ -132,9 +133,9 @@ export function SystemTray() {
           </button>
         )}
         <button onClick={toggleSystemTray}
-                className="px-2 py-1 text-xs"
+                className="px-2 py-1 text-xs flex items-center"
                 style={{ color: 'var(--aegis-muted)' }}>
-          ✕
+          <IconX size={14} />
         </button>
       </div>
 

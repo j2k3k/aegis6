@@ -154,18 +154,29 @@ export function SettingsPanel() {
       {/* Cleanup */}
       <div>
         <div className="text-[10px] font-bold uppercase mb-1" style={{ color: 'var(--aegis-muted)' }}>Maintenance</div>
-        <button onClick={async () => {
-                  const data = await apiFetch('/api/cleanup', { method: 'POST' }, { retries: 1 })
-                  if (data) {
-                    flash('Cleanup queued')
-                  } else {
-                    flash('Error: Failed to queue cleanup')
-                  }
-                }}
-                className="px-2 py-0.5 rounded border text-[10px] font-medium"
-                style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-warning)', color: 'var(--aegis-warning)' }}>
-          Clear Chains & Cleanup DB
-        </button>
+        <div className="flex gap-2 flex-wrap">
+          <button onClick={async () => {
+                    const data = await apiFetch('/api/cleanup', { method: 'POST' }, { retries: 1 })
+                    if (data) flash('Cleanup queued')
+                    else flash('Error: Failed to queue cleanup')
+                  }}
+                  className="px-2 py-0.5 rounded border text-[10px] font-medium"
+                  style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-warning)', color: 'var(--aegis-warning)' }}>
+            Cleanup Old Data
+          </button>
+          <button onClick={async () => {
+                    if (!confirm('This will wipe ALL collected data, alerts, and trained models. Config and authorized devices are kept. Continue?')) return
+                    const data = await apiFetch('/api/system/reset', { method: 'POST' }, { retries: 1 })
+                    if (data) {
+                      flash(`Reset complete — cleared ${data.cleared_tables} tables`)
+                      setTimeout(() => window.location.reload(), 1500)
+                    } else flash('Error: Reset failed')
+                  }}
+                  className="px-2 py-0.5 rounded border text-[10px] font-medium"
+                  style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-danger)', color: 'var(--aegis-danger)' }}>
+            Full Reset
+          </button>
+        </div>
       </div>
     </div>
   )

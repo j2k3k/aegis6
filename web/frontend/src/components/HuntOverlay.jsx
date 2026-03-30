@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
+import { IconMusicNote, IconMusicOff } from './Icons'
 import { useDeviceStore } from '../stores/deviceStore'
 import { useEventStore } from '../stores/eventStore'
 import { showToast } from './ActionToast'
@@ -248,13 +249,14 @@ export function HuntOverlay({ onClose, initialMac }) {
                 </div>
                 <div className="flex items-end">
                   <button onClick={() => setAudioOn(!audioOn)}
-                          className="px-3 py-2 rounded border text-xs font-medium"
+                          className="px-3 py-2 rounded border text-xs font-medium flex items-center gap-1"
                           style={{
                             background: audioOn ? 'var(--aegis-success)' : 'var(--aegis-bg)',
                             borderColor: audioOn ? 'var(--aegis-success)' : 'var(--aegis-border)',
                             color: audioOn ? '#fff' : 'var(--aegis-muted)',
                           }}>
-                    {audioOn ? '♪ Audio ON' : '♩ Audio OFF'}
+                    {audioOn ? <IconMusicNote size={14} /> : <IconMusicOff size={14} />}
+                    {audioOn ? 'Audio ON' : 'Audio OFF'}
                   </button>
                 </div>
               </div>

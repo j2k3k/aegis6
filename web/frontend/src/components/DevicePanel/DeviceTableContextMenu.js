@@ -17,12 +17,10 @@ export function getContextMenuItems({
   return [
     {
       label: 'View Detail',
-      icon: '◎',
       onClick: () => { selectDevice(device.bssid); setSelectedMacFilter(device.bssid) },
     },
     {
       label: 'Hunt Mode',
-      icon: '⊕',
       onClick: () => {
         const event = new CustomEvent('aegis-hunt-open', { detail: { mac: device.bssid } })
         window.dispatchEvent(event)
@@ -30,13 +28,12 @@ export function getContextMenuItems({
     },
     {
       label: 'Filter Events by MAC',
-      icon: '⊳',
       onClick: () => setSelectedMacFilter(device.bssid),
     },
     { divider: true },
     {
       label: isAuth ? 'Unauthorize' : 'Authorize',
-      icon: isAuth ? '✕' : '✓',
+      icon: isAuth ? 'x' : 'check',
       active: isAuth,
       onClick: () => {
         toggleAuthorize(device.bssid)
@@ -45,7 +42,7 @@ export function getContextMenuItems({
     },
     {
       label: isMuted ? 'Unmute SSID' : 'Mute SSID',
-      icon: isMuted ? '♪' : '♩',
+      icon: isMuted ? 'music' : 'mute',
       hidden: !hasSsid,
       onClick: () => {
         toggleMuteSsid(ssid)
@@ -54,12 +51,11 @@ export function getContextMenuItems({
     },
     {
       label: 'Mute OUI',
-      icon: 'Ø',
       onClick: () => handleMuteOui(device.bssid),
     },
     {
       label: 'Set Name',
-      icon: '✎',
+      icon: 'edit',
       onClick: () => {
         const name = window.prompt('Enter display name for device:', device.ssid || '')
         if (name !== null) {
@@ -70,7 +66,6 @@ export function getContextMenuItems({
     { divider: true },
     {
       label: 'Copy MAC',
-      icon: '⎘',
       shortcut: 'Click MAC',
       onClick: () => copyMac(device.bssid),
     },

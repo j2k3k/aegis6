@@ -1,4 +1,5 @@
 import * as PS from '../panelStyles'
+import { IconClipboard, IconCheck, IconWarning } from '../Icons'
 
 export function OUIPhase({
   ouiStatus,
@@ -29,7 +30,7 @@ export function OUIPhase({
           <div style={PS.card}>
             <div style={{ padding: '16px 14px' }}>
               <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, marginBottom: 12 }}>
-                <span style={{ fontSize: 24, lineHeight: 1 }}>📋</span>
+                <IconClipboard size={24} style={{ flexShrink: 0 }} />
                 <div style={{ flex: 1 }}>
                   <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--aegis-text)', marginBottom: 6 }}>
                     {ouiStatus.last_updated
@@ -43,8 +44,9 @@ export function OUIPhase({
                 <div style={{
                   fontSize: 11, fontWeight: 600,
                   color: ouiStatus.entries > 0 ? 'var(--aegis-success)' : 'var(--aegis-warning)',
+                  display: 'flex', alignItems: 'center',
                 }}>
-                  {ouiStatus.entries > 0 ? '✓' : '⚠'}
+                  {ouiStatus.entries > 0 ? <IconCheck size={14} /> : <IconWarning size={14} />}
                 </div>
               </div>
 

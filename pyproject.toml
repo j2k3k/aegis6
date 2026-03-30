@@ -69,5 +69,14 @@ target-version = "py310"
 line-length = 120
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "UP", "B", "SIM"]
-ignore = ["E501"]
+# Start with errors and likely-bugs only; expand later
+select = ["E", "F", "W", "B"]
+ignore = [
+    "E501",   # line too long — not worth fighting
+    "E402",   # module-level import order — intentional in some init files
+    "F401",   # unused imports — many are re-exports
+    "F841",   # unused variable — some are intentional unpacking
+    "B007",   # unused loop variable — common in counting patterns
+    "W293",   # whitespace on blank line
+    "W292",   # no newline at EOF
+]
