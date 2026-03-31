@@ -3,83 +3,58 @@
 ## Prerequisites
 
 ### Hardware
-- WiFi adapter supporting monitor mode (recommended: Alfa AWUS036ACHM or similar with `mt76` driver for WiFi 6 HE capture)
+- WiFi adapter supporting monitor mode (recommended: Alfa AWUS036AXML for WiFi 6E)
 - BLE adapter (any HCI-compatible USB dongle or built-in)
-- GPS receiver (USB, connected via GPSD) — optional but recommended for mobile deployments
+- GPS receiver (USB serial) — optional but recommended for mobile deployments
 - Directional antenna — optional, required for Hunt Mode bearing estimation
 
 ### Software
-- Linux (tested on Ubuntu 22.04+, Kali, Raspberry Pi OS)
+- Linux (tested on Raspberry Pi OS, Ubuntu 22.04+, Kali)
 - Python 3.10+
-- Node.js 18+ (for frontend build)
-- `aircrack-ng` suite (for `airmon-ng` monitor mode management)
-- `gpsd` (if using GPS)
-- `bluetoothctl` / `hcitool` (for BLE)
 
 ## Quick Start
 
 ```bash
-# Clone and install Python dependencies
-git clone <repo-url> aegis6
-cd aegis6
-pip install -r requirements.txt
-
-# Build frontend
-cd web/frontend
-npm install
-npm run build
-cd ../..
-
-# Create config
-cp aegis6.example.yaml aegis6.yaml
-# Edit aegis6.yaml with your interface names
-
-# Start (requires root for monitor mode)
-sudo python main.py
+git clone <repo-url> /opt/aegis6
+cd /opt/aegis6
+sudo bash install.sh
+sudo python3 main.py
 ```
 
-Dashboard available at `http://localhost:5000`
+The installer handles system packages, Python dependencies (with optional addon selection), systemd service, and permissions. The frontend is pre-built and ships with the repo.
+
+On first run, Aegis-6 automatically creates `aegis6.yaml` (config) and downloads the OUI vendor database. The setup wizard in the dashboard will detect your hardware and configure WiFi monitor mode.
+
+Dashboard: `http://<your-ip>:5000`
 
 ## Configuration
 
-Edit `aegis6.yaml`:
+`aegis6.yaml` is created automatically on first run with sensible defaults. Key settings:
 
 ```yaml
 # ── Interfaces ──────────────────────────────────────
-wifi_interface: wlan1mon     # Monitor-mode interface (or base: wlan1)
+wifi_interface: wlan1mon     # Monitor-mode interface
 ble_interface: hci0          # BLE adapter
 gps_enabled: true            # Enable GPS polling
 
 # ── Security ────────────────────────────────────────
-api_key: "change-me-in-production"   # REQUIRED for non-localhost
+api_key: ""                  # Set for non-localhost deployments
 api_rate_limit: 10           # Requests/sec per IP (0 = disable)
 api_rate_burst: 30           # Burst allowance
 
-# ── Detection Tuning ────────────────────────────────
-autoencoder_check_interval: 30       # Seconds between environment checks
-autoencoder_epochs: 100              # Training epochs
-autoencoder_adaptive_threshold: true # EWMA-based threshold adjustment
-adversarial_analysis_interval: 15    # Seconds between adversarial scans
-adversarial_threshold: 40            # Score threshold (0-100)
-
 # ── Web ─────────────────────────────────────────────
+web_host: 127.0.0.1          # Use 0.0.0.0 for LAN access
 web_port: 5000
-web_host: 0.0.0.0            # Use 127.0.0.1 for localhost-only
+deployment_environment: corporate  # or: conference, field_ops, home_lab
 ```
 
 ## Monitor Mode Setup
 
-Aegis-6 can auto-configure monitor mode via the Setup Wizard (accessible from the dashboard), or manually:
+The Setup Wizard (dashboard) auto-configures monitor mode, or manually:
 
 ```bash
-# Using airmon-ng
 sudo airmon-ng check kill    # Kill interfering processes
 sudo airmon-ng start wlan1   # Creates wlan1mon
-
-# Or using iw directly
-sudo ip link set wlan1 down
-sudo iw wlan1 set type monitor
-sudo ip link set wlan1 up
 ```
 
 Set the monitor interface name in `aegis6.yaml` as `wifi_interface`.
@@ -88,29 +63,13 @@ Set the monitor interface name in `aegis6.yaml` as `wifi_interface`.
 
 ### Systemd Service
 
-Create `/etc/systemd/system/aegis6.service`:
-```ini
-[Unit]
-Description=Aegis-6 Wireless IDS
-After=network.target gpsd.service
-
-[Service]
-Type=simple
-User=root
-WorkingDirectory=/opt/aegis6
-ExecStart=/usr/bin/python3 main.py
-Restart=on-failure
-RestartSec=5
-Environment=PYTHONUNBUFFERED=1
-
-[Install]
-WantedBy=multi-user.target
-```
+The installer creates and enables the service automatically. To manage it:
 
 ```bash
-sudo systemctl daemon-reload
-sudo systemctl enable aegis6
-sudo systemctl start aegis6
+sudo systemctl start aegis6    # Start
+sudo systemctl stop aegis6     # Stop
+sudo systemctl status aegis6   # Check status
+sudo journalctl -u aegis6 -f   # Follow logs
 ```
 
 ### Security Checklist
@@ -147,17 +106,35 @@ server {
 ### Raspberry Pi Notes
 
 - Use a USB 3.0 hub for WiFi + BLE + GPS adapters (power draw)
-- Set `gpu_mem=16` in `/boot/config.txt` to maximize RAM
+- The installer offers to set `gpu_mem=16` to maximize RAM
 - Consider a heatsink — sustained packet capture generates heat
 - Use an external antenna via pigtail for better range
 
+## Optional Features
+
+The installer prompts for these during setup. To add them later:
+
+```bash
+# WiFi/BLE/GPS hardware capture
+sudo pip install -e ".[hardware]" --break-system-packages
+
+# AI-powered threat analysis (requires Ollama or OpenAI-compatible API)
+sudo pip install -e ".[agent]" --break-system-packages
+
+# Hunt Mode audio proximity tones
+sudo pip install -e ".[audio]" --break-system-packages
+
+# Everything
+sudo pip install -e ".[dev]" --break-system-packages
+```
+
 ## Database
 
-Aegis-6 uses DuckDB (file-based, single-writer). The database file is created automatically on first run.
+Aegis-6 uses DuckDB (file-based, single-writer). Created automatically on first run.
 
-- Location: `aegis6.duckdb` in the working directory
+- Location: `aegis6_recon.db` in the working directory
 - Backup: copy the file while Aegis-6 is stopped
-- Reset: delete the file and restart
+- Reset: delete the file and restart, or run `sudo python3 main.py --fresh`
 - Export: use `/api/export/csv` for signal data, or DuckDB CLI for custom queries
 
 ## Troubleshooting
@@ -180,7 +157,6 @@ Aegis-6 uses DuckDB (file-based, single-writer). The database file is created au
 
 ### OOM on Raspberry Pi
 - Reduce DuckDB signal retention (default keeps all)
-- Run test suite file-by-file (full suite OOMs in one process)
 - Consider increasing swap: `sudo dphys-swapfile swapoff && sudo nano /etc/dphys-swapfile`
 
 ## Updating
@@ -188,8 +164,7 @@ Aegis-6 uses DuckDB (file-based, single-writer). The database file is created au
 ```bash
 cd /opt/aegis6
 git pull
-pip install -r requirements.txt
-cd web/frontend && npm install && npm run build && cd ../..
+sudo bash install.sh           # Re-run — idempotent, skips what's done
 sudo systemctl restart aegis6
 ```
 

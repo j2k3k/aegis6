@@ -77,4 +77,3 @@ web/frontend/.vite/
 
 # Claude worktrees
 .claude/
-dist/

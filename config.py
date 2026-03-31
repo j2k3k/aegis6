@@ -547,7 +547,17 @@ def load_config() -> dict[str, object]:
         except Exception as e:
             logger.error(f"Config load error: {e}")
     else:
-        logger.info("No aegis6.yaml — using defaults")
+        logger.info("No aegis6.yaml found — creating from defaults")
+        try:
+            import yaml
+            clean_cfg = _sanitize_for_yaml(cfg)
+            with open(yaml_path, "w") as f:
+                yaml.dump(clean_cfg, f, default_flow_style=False, sort_keys=False)
+            logger.info(f"Created {yaml_path}")
+        except ImportError:
+            logger.warning("PyYAML not installed — cannot create aegis6.yaml")
+        except Exception as e:
+            logger.warning(f"Could not create aegis6.yaml: {e}")
 
     cfg = _validate_config(cfg)
     _apply_secret_overrides(cfg)

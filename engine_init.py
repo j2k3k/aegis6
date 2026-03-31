@@ -26,7 +26,19 @@ def init_database():
 
 
 def init_oui():
-    """Load OUI vendor database into state.oui_db."""
+    """Load OUI vendor database into state.oui_db, downloading if missing."""
+    oui_path = CONFIG.get("oui_path", "oui.txt")
+    if not os.path.exists(oui_path):
+        logger.info("OUI database not found — downloading from IEEE...")
+        try:
+            from system_control import download_oui_database
+            success, msg = download_oui_database()
+            if success:
+                logger.info(f"OUI database downloaded: {msg}")
+            else:
+                logger.warning(f"OUI download failed: {msg}")
+        except Exception as e:
+            logger.warning(f"OUI auto-download failed: {e}")
     if not state.oui_db:
         from oui import load_oui_database
         load_oui_database()
