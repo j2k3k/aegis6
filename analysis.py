@@ -505,7 +505,6 @@ def learn_device(bssid: str, ssid: str, vendor: str,
         if not state._operator.learning_mode:
             return
         if bssid not in state._operator.learned_devices:
-            _learn_add_count += 1
             state._operator.learned_devices[bssid] = {
                 "ssid": ssid,
                 "vendor": vendor,
