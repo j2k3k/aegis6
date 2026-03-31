@@ -41,6 +41,11 @@ logger = logging.getLogger(__name__)
 # Shared with wifi_handler — set via set_ignore_authorized()
 IGNORE_AUTHORIZED = False
 
+# DEBUG: beacon handler call counter (remove post-KERNELCON)
+_beacon_calls = 0
+_beacon_errors = 0
+_beacon_last_error = ""
+
 # Throttle mesh cluster rebuilds to once per 5s
 _MESH_CLUSTER_INTERVAL = CONFIG.get("mesh_cluster_rebuild_interval", 5.0)
 _mesh_cluster_last_build = 0.0
@@ -519,13 +524,19 @@ def _queue_signal_record(bssid, meta, timestamp, signal_dbm, channel, frequency,
 
 def handle_beacon(pkt):
     """Main beacon handler — orchestrates all sub-operations."""
-    global IGNORE_AUTHORIZED
+    global IGNORE_AUTHORIZED, _beacon_calls, _beacon_errors, _beacon_last_error
+    _beacon_calls += 1
 
     bssid = pkt.addr3
     if not bssid or bssid == "ff:ff:ff:ff:ff:ff":
         return
 
-    meta = _extract_beacon_metadata(pkt)
+    try:
+        meta = _extract_beacon_metadata(pkt)
+    except Exception as e:
+        _beacon_errors += 1
+        _beacon_last_error = f"extract_meta: {type(e).__name__}: {e}"
+        raise
     timestamp = meta["timestamp"]
     bssid = meta["bssid"]
     ssid = meta["ssid"]

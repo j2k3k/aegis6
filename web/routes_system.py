@@ -132,6 +132,19 @@ def api_infra_learn_debug():
     diag["authorized_count"] = len(state.authorized_devices)
     diag["device_history_count"] = len(state.device_history)
     diag["monitor_mode_active"] = getattr(state, 'monitor_mode_active', False)
+    # DEBUG: beacon handler stats (remove post-KERNELCON)
+    try:
+        from handlers.beacon import _beacon_calls, _beacon_errors, _beacon_last_error
+        diag["beacon_calls"] = _beacon_calls
+        diag["beacon_errors"] = _beacon_errors
+        diag["beacon_last_error"] = _beacon_last_error
+    except ImportError:
+        diag["beacon_calls"] = "import_error"
+    # Count devices with beacon_seen flag
+    with state.lock:
+        beacon_devs = sum(1 for d in state.device_history.values()
+                         if getattr(d, 'beacon_seen', False))
+    diag["beacon_seen_devices"] = beacon_devs
     return jsonify(diag)
 
 
