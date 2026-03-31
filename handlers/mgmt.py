@@ -132,10 +132,19 @@ def handle_deauth(pkt):
         except Exception as e:
             logger.debug(f"Attack chain disassoc error: {e}")
 
-    # ── Kr00k detection: track disassoc with reason code 7 ────────
-    # CVE-2019-15126: after disassoc with reason 7 ("Class 3 frame received
-    # from nonassociated STA"), vulnerable chips transmit remaining buffered
-    # frames encrypted with an all-zero TK.
+    # ── Kr00k tracking (CVE-2019-15126) — DISABLED ────────────────
+    # Previous implementation counted reason-7 disassocs (≥3 in 30s) and
+    # fired CRITICAL. This was security theater:
+    #   1. Reason code 7 ("Class 3 frame from nonassociated STA") is the
+    #      most common legitimate deauth reason — normal roaming generates it.
+    #   2. The actual Kr00k vulnerability is about the Broadcom/Cypress chip
+    #      transmitting buffered frames with an all-zero TK *after* disassoc.
+    #      Detecting this requires capturing + analyzing data frames, not
+    #      counting management frames.
+    #   3. CVE-2019-15126 has been patched since early 2020 on all major
+    #      platforms. Firing CRITICAL in 2026 is misleading.
+    # We still track reason-7 disassocs for the UNUSUAL_REASON_CODE rule
+    # (which uses statistical distribution, not raw count).
     if pkt.haslayer(Dot11Disas):
         reason = getattr(pkt[Dot11Disas], 'reason', 0)
         if reason == 7:
@@ -143,18 +152,6 @@ def handle_deauth(pkt):
             with state.lock:
                 state.kr00k_disassoc_tracker[victim.upper()].append(
                     (timestamp, reason, bssid))
-            # Check for repeated reason-7 disassocs targeting same client
-            with state.lock:
-                recent = [t for t, _, _ in state.kr00k_disassoc_tracker.get(victim.upper(), [])
-                          if timestamp - t < 30]
-            if len(recent) >= 3:
-                alert = AlertRecord(
-                    timestamp=timestamp, bssid=bssid, anomaly_type="KR00K_ATTACK",
-                    severity="CRITICAL",
-                    details=f"Repeated reason-7 disassoc targeting {victim} "
-                            f"({len(recent)} in 30s) — possible Kr00k exploitation",
-                )
-                enqueue_alert_nowait(alert, "KR00K_ATTACK")
 
     gps = get_gps()
     from models import SignalRecord
@@ -253,6 +250,16 @@ def handle_eapol(pkt):
     # CVE-2017-13077: AP retransmits msg3 → client reinstalls PTK with
     # same nonce, enabling decryption/replay. Detect repeated msg3 frames
     # with same replay counter to the same client within a short window.
+    #
+    # Threshold calibration (Cisco docs):
+    #   - Default EAPOL-Key Max Retries = 2 (range 0-4 depending on vendor)
+    #   - Aruba/HP default = 3 retries
+    #   - So ≤4 msg3 with same replay counter is within normal AP retry behavior
+    #   - Threshold: ≥5 retransmissions = clearly beyond any legitimate retry config
+    #
+    # Severity: HIGH not CRITICAL — CVE-2017-13077 patched since late 2017
+    # on all modern supplicants (wpa_supplicant 2.6+, Windows 10 1709+,
+    # iOS 11.1+, macOS 10.13.1+). Still worth detecting for unpatched IoT.
     if msg_num == 3 and client_mac:
         key = (bssid.upper(), client_mac)
         with state.lock:
@@ -265,12 +272,13 @@ def handle_eapol(pkt):
         from collections import Counter
         rc_counts = Counter(rc for _, rc in recent_msg3)
         max_repeats = max(rc_counts.values()) if rc_counts else 0
-        if max_repeats >= 2:
+        if max_repeats >= 5:
             alert = AlertRecord(
                 timestamp=timestamp, bssid=bssid, anomaly_type="KRACK_ATTACK",
-                severity="CRITICAL",
+                severity="HIGH",
                 details=f"EAPOL msg3 retransmitted {max_repeats}x to {client_mac} "
-                        f"(replay_counter={replay_counter:#x}) — key reinstallation attack",
+                        f"(replay_counter={replay_counter:#x}) — exceeds max normal "
+                        f"retry (vendor default 2-4). CVE-2017-13077 patched since 2017.",
             )
             enqueue_alert_nowait(alert, "KRACK_ATTACK")
     elif msg_num > 0 and client_mac:

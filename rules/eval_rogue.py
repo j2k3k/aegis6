@@ -1,29 +1,38 @@
 """
 Rogue AP and evil twin detection rules.
+
+Evil twin detection uses multi-signal confidence scoring rather than
+binary heuristics. Each signal contributes points to a confidence score;
+the aggregate determines alert severity. This approach is informed by:
+
+  - Arackaparambil et al. (WiSec 2010): TSF clock skew fingerprinting
+  - Yang et al. (IEEE TIFS 2012): ETSniffer multi-parameter correlation
+  - Beacon IE structure comparison for detecting cloning tools
+  - Sequence number analysis for detecting dual-transmitter spoofing
 """
 
 import time
 import logging
-from typing import Tuple
+import numpy as np
+from typing import Tuple, List
 
 from state import state
 from config import CONFIG
 from models import DeviceState
-from analysis import is_authorized_or_mesh_sibling
+from analysis import is_authorized_or_mesh_sibling, compute_clock_skew, compare_clock_skew
 
 logger = logging.getLogger(__name__)
 
 
-def _is_sequential_mac(mac_a: str, mac_b: str, max_distance: int = 4) -> bool:
-    """Return True if two MACs differ by at most `max_distance` in the last 3 bytes.
+# ═══════════════════════════════════════════════════════════════════
+#  Helpers
+# ═══════════════════════════════════════════════════════════════════
 
-    Multi-BSSID radios allocate sequential addresses (e.g., ...7f:49 and ...7f:4a).
-    Matching the first 3 bytes (OUI) is the caller's responsibility.
-    """
+def _is_sequential_mac(mac_a: str, mac_b: str, max_distance: int = 4) -> bool:
+    """Return True if two MACs differ by at most `max_distance` in the last 3 bytes."""
     try:
         a_bytes = bytes.fromhex(mac_a.replace(":", ""))
         b_bytes = bytes.fromhex(mac_b.replace(":", ""))
-        # Compare last 3 bytes as integers
         a_suffix = int.from_bytes(a_bytes[3:], "big")
         b_suffix = int.from_bytes(b_bytes[3:], "big")
         return abs(a_suffix - b_suffix) <= max_distance
@@ -31,105 +40,281 @@ def _is_sequential_mac(mac_a: str, mac_b: str, max_distance: int = 4) -> bool:
         return False
 
 
-def _eval_evil_twin(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
-    """Detect same SSID from different BSSID with mismatched security.
+_SEC_RANK = {
+    "OPEN": 0, "WEP": 1, "WPA": 2, "WPA2": 3,
+    "WPA3": 4, "WPA2/WPA3": 4, "WPA3-SAE": 4,
+}
 
-    Same-vendor + same-security + same-SSID APs now emit an INFO-level
-    "INFRA_WHITELIST_PROMPT" event asking the user if they want to whitelist
-    them as known infrastructure, instead of silently skipping.
 
-    True EVIL_TWIN fires when security differs or vendor differs.
+def _sec_level(security: str) -> int:
+    """Normalize a security string to a numeric rank."""
+    base = security.split("+")[0] if "+" in security else security
+    return _SEC_RANK.get(base, 2)
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  Signal scoring functions — each returns (points, reason)
+# ═══════════════════════════════════════════════════════════════════
+
+def _sig_clock_skew(bssid: str, peer_bssid: str) -> Tuple[int, str]:
+    """Clock skew mismatch = different hardware oscillator."""
+    similarity = compare_clock_skew(bssid, peer_bssid)
+    if similarity == 0.0:
+        return 0, ""  # Not enough data
+    if similarity < 0.3:
+        skew_a = compute_clock_skew(bssid)
+        skew_b = compute_clock_skew(peer_bssid)
+        ppm_a = skew_a.get("skew_ppm", "?") if skew_a else "?"
+        ppm_b = skew_b.get("skew_ppm", "?") if skew_b else "?"
+        return 40, f"clock_skew: {ppm_a}PPM vs {ppm_b}PPM (sim={similarity:.2f})"
+    if similarity < 0.6:
+        return 15, f"clock_skew: marginal similarity={similarity:.2f}"
+    return 0, ""
+
+
+def _sig_beacon_ie_structure(bssid: str, peer_bssid: str) -> Tuple[int, str]:
+    """Compare beacon IE type sets between two same-SSID BSSIDs.
+
+    Cloning tools (hostapd, mana, wifiphisher) rarely replicate the full
+    set of vendor-specific and capability IEs from the target AP.
     """
-    # Authorized infrastructure is trusted — skip
+    with state.lock:
+        my_ie = state.beacon_hash_baseline.get(bssid, "")
+        peer_ie = state.beacon_hash_baseline.get(peer_bssid, "")
+    if not my_ie or not peer_ie:
+        return 0, ""
+    if my_ie != peer_ie:
+        return 35, f"beacon_ie: structure mismatch ({bssid[:8]} vs {peer_bssid[:8]})"
+    return 0, ""
+
+
+def _sig_sn_anomaly(bssid: str) -> Tuple[int, str]:
+    """Sequence number monotonicity violations = two transmitters on one BSSID."""
+    from detection.airsnitch import check_sn_monotonicity
+    violations, transitions = check_sn_monotonicity(bssid, window_sec=60.0)
+    if transitions < 10:
+        return 0, ""  # Not enough data
+    violation_rate = violations / transitions
+    if violation_rate > 0.15:
+        return 30, f"seq_num: {violations}/{transitions} backward jumps ({violation_rate:.0%})"
+    if violation_rate > 0.05:
+        return 15, f"seq_num: {violations}/{transitions} backward jumps ({violation_rate:.0%})"
+    return 0, ""
+
+
+def _sig_security_mismatch(security: str, peer_sec: str) -> Tuple[int, str]:
+    """Security downgrade = classic evil twin; upgrade = less concerning."""
+    if security == peer_sec:
+        return 0, ""
+    my_rank = _sec_level(security)
+    peer_rank = _sec_level(peer_sec)
+    if my_rank < peer_rank:
+        return 20, f"security: DOWNGRADE {security} vs {peer_sec}"
+    return 8, f"security: mismatch {security} vs {peer_sec}"
+
+
+def _sig_vendor_mismatch(bssid: str, peer_bssid: str) -> Tuple[int, str]:
+    """Different OUI = different manufacturer."""
+    my_oui = bssid[:8].upper()
+    peer_oui = peer_bssid[:8].upper()
+    if my_oui != peer_oui:
+        return 15, f"vendor: different OUI ({my_oui} vs {peer_oui})"
+    return 0, ""
+
+
+def _sig_rssi_bimodal(bssid: str, peer_bssid: str) -> Tuple[int, str]:
+    """Two APs at different locations have different RSSI profiles."""
+    with state.lock:
+        dev_a = state.device_history.get(bssid)
+        dev_b = state.device_history.get(peer_bssid)
+    if not dev_a or not dev_b:
+        return 0, ""
+    sigs_a = list(dev_a.signal_history)
+    sigs_b = list(dev_b.signal_history)
+    if len(sigs_a) < 5 or len(sigs_b) < 5:
+        return 0, ""
+    mean_a = float(np.mean(sigs_a[-20:]))
+    mean_b = float(np.mean(sigs_b[-20:]))
+    delta = abs(mean_a - mean_b)
+    # Same physical AP broadcasting multi-BSSID: delta < 5dBm
+    # Different location: delta typically > 10dBm
+    if delta > 15:
+        return 10, f"rssi: {delta:.0f}dBm gap (mean {mean_a:.0f} vs {mean_b:.0f})"
+    if delta > 8:
+        return 5, f"rssi: {delta:.0f}dBm gap"
+    return 0, ""
+
+
+def _sig_beacon_jitter(bssid: str) -> Tuple[int, str]:
+    """Elevated clock jitter = software AP (hostapd/Pineapple).
+
+    Hardware APs have jitter < 50µs; software APs on general-purpose
+    CPUs typically show > 200µs from scheduling variance.
+    """
+    skew = compute_clock_skew(bssid)
+    if not skew or skew.get("sample_count", 0) < 30:
+        return 0, ""
+    jitter = skew.get("jitter_us", 0)
+    if jitter > 500:
+        return 10, f"jitter: {jitter:.0f}µs (software AP signature)"
+    if jitter > 200:
+        return 5, f"jitter: {jitter:.0f}µs (elevated)"
+    return 0, ""
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  Dampeners — reduce score for benign indicators
+# ═══════════════════════════════════════════════════════════════════
+
+def _dampener_same_vendor(bssid: str, peer_bssid: str) -> Tuple[int, str]:
+    """Same vendor OUI = more likely legitimate multi-AP setup."""
+    if bssid[:8].upper() == peer_bssid[:8].upper():
+        return -15, "same_vendor_oui"
+    return 0, ""
+
+
+def _dampener_sequential_mac(bssid: str, peer_bssid: str) -> Tuple[int, str]:
+    """Sequential MACs = multi-BSSID radio (one physical AP, multiple BSSIDs)."""
+    if bssid[:8].upper() == peer_bssid[:8].upper() and _is_sequential_mac(bssid, peer_bssid):
+        return -15, "sequential_mac"
+    return 0, ""
+
+
+def _dampener_both_established(bssid: str, peer_bssid: str) -> Tuple[int, str]:
+    """Both APs present and stable for a long time = less likely attack."""
+    with state.lock:
+        dev_a = state.device_history.get(bssid)
+        dev_b = state.device_history.get(peer_bssid)
+    if not dev_a or not dev_b:
+        return 0, ""
+    now = time.time()
+    age_a = now - dev_a.first_seen
+    age_b = now - dev_b.first_seen
+    # Both present 10+ minutes with stable signal
+    if age_a > 600 and age_b > 600:
+        sigs_a = list(dev_a.signal_history)
+        sigs_b = list(dev_b.signal_history)
+        std_a = float(np.std(sigs_a[-20:])) if len(sigs_a) >= 5 else 99
+        std_b = float(np.std(sigs_b[-20:])) if len(sigs_b) >= 5 else 99
+        if std_a < 6.0 and std_b < 6.0:
+            return -15, "both_stable_10min+"
+    return 0, ""
+
+
+def _dampener_authorized_sibling(peer_bssid: str) -> Tuple[int, str]:
+    """Peer BSSID is authorized = this is a known AP, less suspicious."""
+    if is_authorized_or_mesh_sibling(peer_bssid):
+        return -10, "peer_authorized"
+    return 0, ""
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  Main confidence scorer
+# ═══════════════════════════════════════════════════════════════════
+
+def _score_evil_twin_pair(bssid: str, peer_bssid: str, ssid: str,
+                          security: str, peer_sec: str) -> Tuple[int, List[str]]:
+    """Compute confidence score for a (bssid, peer_bssid) pair sharing an SSID.
+
+    Returns (score, [signal_reasons]).
+    Positive signals add points; dampeners subtract.
+    """
+    signals = []
+    total = 0
+
+    # --- Positive signals ---
+    for pts, reason in [
+        _sig_clock_skew(bssid, peer_bssid),
+        _sig_beacon_ie_structure(bssid, peer_bssid),
+        _sig_sn_anomaly(bssid),
+        _sig_security_mismatch(security, peer_sec),
+        _sig_vendor_mismatch(bssid, peer_bssid),
+        _sig_rssi_bimodal(bssid, peer_bssid),
+        _sig_beacon_jitter(bssid),
+    ]:
+        if pts > 0:
+            total += pts
+            signals.append(f"+{pts} {reason}")
+
+    # --- Dampeners ---
+    for pts, reason in [
+        _dampener_same_vendor(bssid, peer_bssid),
+        _dampener_sequential_mac(bssid, peer_bssid),
+        _dampener_both_established(bssid, peer_bssid),
+        _dampener_authorized_sibling(peer_bssid),
+    ]:
+        if pts < 0:
+            total += pts
+            signals.append(f"{pts} {reason}")
+
+    return max(total, 0), signals
+
+
+def _eval_evil_twin(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """Multi-signal confidence-scored evil twin detection.
+
+    Compares this BSSID against all other BSSIDs broadcasting the same SSID.
+    Each comparison produces a confidence score from multiple independent
+    signals (clock skew, beacon IE structure, sequence numbers, security,
+    vendor OUI, RSSI profile, beacon jitter) minus dampeners (same vendor,
+    sequential MAC, long-lived stability, authorized sibling).
+
+    Thresholds:
+      >= 60  →  HIGH alert (strong evidence)
+      >= 40  →  MEDIUM alert (moderate evidence, investigate)
+      <  40  →  suppress (insufficient evidence)
+    """
     if is_authorized_or_mesh_sibling(bssid):
         return False, ""
+
     ssid = ctx.get("ssid", "")
     security = ctx.get("security", "OPEN")
-    if not ssid or ssid == "<hidden>":
+    if not ssid or ssid in ("<hidden>", "<HIDDEN>", ""):
         return False, ""
 
-    my_oui = bssid[:8].upper()
-
-    # FIX #1: snapshot the set under lock to avoid iteration race
     with state.lock:
         known = set(state.ssid_bssid_map.get(ssid, set()))
+
+    best_score = 0
+    best_peer = ""
+    best_signals: List[str] = []
+    best_peer_sec = ""
 
     for known_bssid, known_sec in known:
         if known_bssid == bssid:
             continue
-        same_oui = known_bssid[:8].upper() == my_oui
-        if same_oui and known_sec == security:
-            # Same vendor, same security — likely legitimate mesh/multi-AP
-            # Instead of silently suppressing, emit a whitelist prompt
-            _emit_whitelist_prompt(bssid, ssid, security, known_bssid, my_oui)
+        # Skip if both are authorized — legitimate multi-AP
+        if is_authorized_or_mesh_sibling(bssid) and is_authorized_or_mesh_sibling(known_bssid):
             continue
-        if known_sec != security:
-            if same_oui and _is_sequential_mac(bssid, known_bssid):
-                # Same vendor OUI + sequential MACs + different security.
-                # If the sibling is authorized, this is confirmed multi-BSSID
-                # config (e.g., Ubiquiti OPEN + WPA3-SAE on same radio).
-                sibling_authorized = is_authorized_or_mesh_sibling(known_bssid)
-                if sibling_authorized:
-                    _emit_whitelist_prompt(bssid, ssid, security, known_bssid, my_oui)
-                    continue
-                # Sibling not authorized — fire but note the same-OUI context
-                return True, (
-                    f"SSID '{ssid}' seen on {bssid} ({security}) vs {known_bssid} ({known_sec}) "
-                    f"[same-OUI sequential MAC — may be multi-BSSID config, verify manually]"
-                )
-            # Prioritize security downgrades — attacker cloning with weaker security
-            # is the classic evil twin pattern. Upgrades (OPEN→WPA3) are less concerning.
-            sec_rank = {"OPEN": 0, "WEP": 1, "WPA": 2, "WPA2": 3, "WPA3": 4,
-                        "WPA2/WPA3": 4, "WPA3-SAE": 4}
-            new_rank = sec_rank.get(security.split("+")[0] if "+" in security else security, 2)
-            known_rank = sec_rank.get(known_sec.split("+")[0] if "+" in known_sec else known_sec, 2)
-            if new_rank < known_rank:
-                return True, (
-                    f"SSID '{ssid}' security DOWNGRADE: {bssid} ({security}) "
-                    f"vs {known_bssid} ({known_sec}) — classic evil twin pattern"
-                )
-            # Security upgrade or lateral change — lower severity, still report
-            return True, (
-                f"SSID '{ssid}' security mismatch: {bssid} ({security}) "
-                f"vs {known_bssid} ({known_sec})"
-            )
-        # Different OUI, same security — still suspicious
-        if not same_oui:
-            return True, f"SSID '{ssid}' on different-vendor BSSIDs: {bssid} vs {known_bssid}"
+
+        score, signals = _score_evil_twin_pair(
+            bssid, known_bssid, ssid, security, known_sec
+        )
+        if score > best_score:
+            best_score = score
+            best_peer = known_bssid
+            best_signals = signals
+            best_peer_sec = known_sec
+
+    # Thresholds
+    high_threshold = CONFIG.get("evil_twin_high_threshold", 60)
+    med_threshold = CONFIG.get("evil_twin_med_threshold", 40)
+
+    if best_score >= high_threshold:
+        signal_summary = "; ".join(best_signals[:4])  # Top signals for readability
+        return True, (
+            f"Evil twin HIGH confidence ({best_score}pts): "
+            f"SSID '{ssid}' on {bssid} ({security}) vs {best_peer} ({best_peer_sec}) "
+            f"[{signal_summary}]"
+        )
+    if best_score >= med_threshold:
+        signal_summary = "; ".join(best_signals[:3])
+        return True, (
+            f"Evil twin MEDIUM confidence ({best_score}pts): "
+            f"SSID '{ssid}' on {bssid} ({security}) vs {best_peer} ({best_peer_sec}) "
+            f"[{signal_summary}]"
+        )
     return False, ""
-
-
-# Track which BSSIDs we've already prompted for whitelist to avoid spamming
-_whitelist_prompted = set()
-
-
-def _emit_whitelist_prompt(bssid, ssid, security, sibling_bssid, oui):
-    """Emit a one-time INFO alert asking user to whitelist same-vendor APs."""
-    if bssid in _whitelist_prompted:
-        return
-    _whitelist_prompted.add(bssid)
-
-    import queue as _q
-    from models import AlertRecord
-    vendor = ""
-    with state.lock:
-        dev = state.device_history.get(bssid)
-        if dev:
-            vendor = getattr(dev, 'vendor', 'Unknown')
-
-    alert = AlertRecord(
-        timestamp=time.time(),
-        bssid=bssid,
-        anomaly_type="INFRA_WHITELIST_PROMPT",
-        severity="INFO",
-        details=(f"Same-vendor AP detected: {bssid} ({vendor}) broadcasting "
-                 f"'{ssid}' ({security}), matching {sibling_bssid}. "
-                 f"Whitelist as known infrastructure?"),
-    )
-    try:
-        state.alert_queue.put_nowait(alert)
-    except _q.Full:
-        pass
 
 
 def _eval_karma_attack(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
@@ -243,45 +428,7 @@ def _eval_shared_probe_ssid(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bo
     return False, ""
 
 
-def _eval_clock_skew_mismatch(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
-    """
-    Phase 1C: Two BSSIDs sharing an SSID but having different clock skews
-    = rogue AP confirmed at hardware level. This catches evil twins that
-    bypass all other heuristics.
-    """
-    from analysis import compute_clock_skew, compare_clock_skew
-
-    ssid = ctx.get("ssid", "")
-    if not ssid or ssid in ("", "<HIDDEN>", "<hidden>"):
-        return False, ""
-
-    skew = compute_clock_skew(bssid)
-    if not skew or skew.get("sample_count", 0) < CONFIG.get("clock_skew_min_samples", 50):
-        return False, ""
-
-    with state.lock:
-        known = set(state.ssid_bssid_map.get(ssid, set()))
-
-    for known_bssid, _ in known:
-        if known_bssid == bssid:
-            continue
-        # Two authorized APs sharing an SSID with different clock skews
-        # is normal mesh behavior — not an evil twin
-        if is_authorized_or_mesh_sibling(bssid) and is_authorized_or_mesh_sibling(known_bssid):
-            continue
-        similarity = compare_clock_skew(bssid, known_bssid)
-        if similarity == 0.0:
-            # No data yet for the other BSSID
-            continue
-        if similarity < 0.3:
-            other_skew = compute_clock_skew(known_bssid)
-            return True, (
-                f"Clock skew mismatch for SSID '{ssid}': "
-                f"{bssid}={skew['skew_ppm']:.1f}PPM vs "
-                f"{known_bssid}={other_skew.get('skew_ppm', '?')}PPM — "
-                f"different hardware (similarity={similarity:.2f})"
-            )
-    return False, ""
+## _eval_clock_skew_mismatch REMOVED — integrated into EVIL_TWIN confidence scorer (_sig_clock_skew).
 
 
 def _eval_beacon_hash_change(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:

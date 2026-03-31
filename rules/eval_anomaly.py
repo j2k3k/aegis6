@@ -16,26 +16,60 @@ logger = logging.getLogger(__name__)
 
 
 def _eval_signal_anomaly(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
-    """Detect sudden RSSI variance indicating spoofing or rapid movement."""
-    if not dev or len(dev.signal_history) < 5:
+    """Detect extreme RSSI variance indicating two transmitters (evil twin).
+
+    Research context (Yang et al., IEEE TIFS 2012): RSSI is most useful as a
+    *comparative* signal between same-SSID BSSIDs, not as absolute variance
+    on a single AP. Single-AP RSSI is dominated by multipath fading and body
+    shadowing (10-15 dBm swings are normal indoors, especially in crowded
+    venues). We set a high threshold to only catch genuinely anomalous cases:
+
+      - Normal indoor: std dev 3-8 dBm  → variance 9-64 dBm²
+      - Body shadowing: std dev 8-15 dBm → variance 64-225 dBm²
+      - Two transmitters: std dev 15-25+ dBm → variance 225-625+ dBm²
+
+    Threshold of 500 dBm² (≈22 dBm std dev) avoids false positives from
+    normal indoor propagation while catching the bimodal RSSI distribution
+    characteristic of two physical transmitters sharing one BSSID.
+    """
+    if not dev or len(dev.signal_history) < 20:
         return False, ""
 
-    # FIX #2: numpy imported at top level
-    window = CONFIG.get("signal_history_window", 10)
+    window = CONFIG.get("signal_history_window", 30)
     recent = list(dev.signal_history)[-window:]
+    if len(recent) < 20:
+        return False, ""
+
     variance = float(np.var(recent))
 
-    # Variance >150 fires on normal multipath fading / body blocking.
-    # 250+ dBm² indicates >15dBm swings — consistent with two transmitters
-    # (evil twin) or rapid physical relocation, not normal indoor propagation.
-    signal_variance_threshold = CONFIG.get("signal_variance_threshold", 250)
+    signal_variance_threshold = CONFIG.get("signal_variance_threshold", 500)
     if variance > signal_variance_threshold:
-        return True, f"Signal variance {variance:.0f} dBm² (last 10 readings: {recent[-3:]})"
+        std_dev = float(np.std(recent))
+        return True, (
+            f"Extreme signal variance {variance:.0f} dBm² (σ={std_dev:.1f} dBm) "
+            f"over {len(recent)} readings — possible two transmitters on one BSSID"
+        )
     return False, ""
 
 
 def _eval_burst_exfil(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
-    """Detect high-entropy burst traffic suggesting encrypted exfiltration."""
+    """Detect sustained high-throughput burst from a single device.
+
+    Research context:
+      - Cisco/Meraki: enterprise AP radio saturates at ~45-100 Mbps aggregate.
+        A single device consuming 80+ Mbps sustained is abnormal in most
+        environments — it would saturate the radio for all other clients.
+      - Exfiltration research (Fidelis, Elastic, MDPI Electronics 2023): real
+        detection uses behavioral patterns (destination novelty, flow duration,
+        encryption ratio) not raw throughput. Raw throughput alone has high FP.
+      - Legitimate causes of 80+ Mbps from one device: WiFi speed test,
+        large file download, OS update, Time Machine backup. All common.
+
+    Threshold: 50,000 KB (50 MB) in 5s = 80 Mbps sustained. This is well above
+    normal per-device throughput but below what a speed test can generate.
+    This rule is best used as one signal among many, not a standalone detector.
+    At conferences, consider disabling (CONFIG burst_threshold=0).
+    """
     if not dev:
         return False, ""
 
@@ -44,12 +78,15 @@ def _eval_burst_exfil(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, st
         return False, ""
 
     recent_bytes = sum(b for t, b in getattr(dev, 'burst_log', []) if now - t < 5)
-    # 55KB (original) = 88Kbps — fires on any normal web browsing.
-    # 5000KB (5MB) in 5s = 8Mbps burst — flags genuine high-volume exfil
-    # while ignoring normal streaming/downloads.
-    burst_kb = CONFIG.get("burst_threshold", 5000)
+    burst_kb = CONFIG.get("burst_threshold", 50000)
+    if burst_kb <= 0:
+        return False, ""  # Disabled via config
     if recent_bytes > burst_kb * 1000:
-        return True, f"{recent_bytes / 1000:.0f}KB burst in 5s window (threshold: {burst_kb}KB)"
+        mbps = (recent_bytes * 8) / (5 * 1_000_000)
+        return True, (
+            f"{recent_bytes / 1_000_000:.1f}MB burst in 5s ({mbps:.0f} Mbps) "
+            f"from single device (threshold: {burst_kb / 1000:.0f}MB)"
+        )
     return False, ""
 
 
@@ -166,8 +203,14 @@ def _eval_multi_signal_track(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[b
 def _eval_open_network(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
     """Policy: flag open (unencrypted) networks.
 
-    Only alert for SSIDs that don't also have a secured BSSID — open guest
-    networks alongside WPA2/WPA3 are intentional.
+    Suppressed when:
+      1. Same SSID also has a secured BSSID (intentional dual-BSSID captive portal)
+      2. Device authorized or mesh sibling
+      3. Network has been stable for >30 minutes (infrastructure, not attack)
+
+    The longevity check is important because hotels, conference venues, coffee
+    shops all run open captive-portal networks. An evil twin open network is
+    typically transient — it appears suddenly and targets a specific SSID.
     """
     if is_authorized_or_mesh_sibling(bssid):
         return False, ""
@@ -180,8 +223,14 @@ def _eval_open_network(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, s
                 known = state.ssid_bssid_map.get(ssid, set())
                 has_secured = any(sec != "OPEN" for _, sec in known)
             if has_secured:
-                # Intentional open+secured dual-BSSID setup (captive portal, etc.)
                 return False, ""
+
+            # Longevity check: stable open networks are infrastructure
+            if dev:
+                age = time.time() - dev.first_seen
+                if age > 1800:  # 30 minutes
+                    return False, ""
+
             return True, f"Open network '{ssid}' detected"
     return False, ""
 
@@ -265,13 +314,25 @@ def _eval_distributed_burst(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bo
 
 def _eval_covert_channel(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
     """
-    Phase 3C: Detect covert channels via beacon timing anomalies,
-    SN gap patterns, or Duration/NAV encoding.
+    Detect covert channels via beacon timing anomalies, SN gap patterns,
+    or Duration/NAV encoding.
 
-    NOTE: Each individual indicator has a high false-positive rate (>50%).
-    Beacon jitter is normal (power-save, AP load), SN gaps occur with
-    retransmissions, and NAV values vary with contention. We require 2+
-    independent indicators to fire, significantly reducing FP rate.
+    Research context:
+      - CHAOS (Shahini & Ricci, NDSS 2025): 520 bps via beacon TSF timing
+        modulation, designed to look like normal IFD drift. Detection requires
+        statistical tests beyond what check_beacon_timing_anomaly currently does.
+      - Tahmasbi (SCN 2016): Adaptive ternary timing channels via 802.11 DCF.
+      - SN gaps: legitimate causes include power-save buffering, A-MPDU
+        aggregation failure, and frame retransmission. Threshold-based SN gap
+        detection has >50% FP rate per Guo et al.
+      - NAV abuse: no published detection threshold for covert NAV encoding
+        vs. normal contention variation exists in the literature.
+
+    Status: RESEARCH-QUALITY detection. Each sub-signal has high FP rate
+    individually. We require ALL THREE indicators simultaneously to fire,
+    which makes this extremely unlikely to false-positive but also unlikely
+    to catch real covert channels (they typically use only one technique).
+    This is an honest trade-off: we'd rather not alert than cry wolf.
     """
     from analysis import check_beacon_timing_anomaly, check_sn_gap_pattern
 
@@ -293,11 +354,11 @@ def _eval_covert_channel(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool,
         if nav_hits:
             now = time.time()
             recent = sum(1 for t in nav_hits if now - t < 60)
-            if recent >= 5:  # raised from 3 to reduce noise
+            if recent >= 10:  # raised from 5 — NAV variation is normal under contention
                 indicators.append(f"Duration/NAV anomalies: {recent} in last 60s")
 
-    # Require 2+ independent indicators to reduce false positive rate
-    min_indicators = CONFIG.get("covert_channel_min_indicators", 2)
+    # Require ALL THREE indicators to fire — any single or pair has too high FP rate
+    min_indicators = CONFIG.get("covert_channel_min_indicators", 3)
     if len(indicators) >= min_indicators:
         return True, f"Covert channel indicators ({len(indicators)}): {'; '.join(indicators)}"
     return False, ""

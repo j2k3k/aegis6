@@ -101,7 +101,7 @@ class Rule:
 
 from rules.eval_rogue import (  # noqa: E402
     _eval_evil_twin, _eval_karma_attack, _eval_hidden_ssid,
-    _eval_shared_probe_ssid, _eval_clock_skew_mismatch, _eval_beacon_hash_change,
+    _eval_shared_probe_ssid, _eval_beacon_hash_change,
 )
 from rules.eval_attack import (  # noqa: E402
     _eval_deauth_flood, _eval_pmkid_harvest,
@@ -125,9 +125,9 @@ from rules.eval_tools import (  # noqa: E402
 )
 from rules.eval_ble import (  # noqa: E402
     _eval_ble_rpa_resolved, _eval_ble_rssi_anomaly,
-    _eval_ble_mac_randomization, _eval_findmy_tracker,
-    _eval_behavioral,
+    _eval_findmy_tracker, _eval_behavioral,
     _eval_ble_proximity_alert, _eval_ble_wifi_correlation,
+    _eval_ble_adv_flood,
 )
 from rules.eval_network import (  # noqa: E402
     _eval_unexpected_bssid, _eval_crypto_change,
@@ -138,6 +138,9 @@ from rules.eval_disconnect import (  # noqa: E402
 )
 from rules.eval_asset import (  # noqa: E402
     _eval_new_oui_prefix,
+)
+from rules.eval_downgrade import (  # noqa: E402
+    _eval_wpa3_downgrade, _eval_ssid_confusion,
 )
 
 
@@ -156,9 +159,9 @@ DEFAULT_RULES: List[Rule] = [
     # Rogue AP detection
     Rule(
         id="EVIL_TWIN", name="Evil Twin Detection",
-        description="Same SSID from different BSSID with security mismatch",
-        category=RuleCategory.ROGUE_AP, severity=Severity.CRITICAL,
-        cooldown_sec=60, score_points=30,
+        description="Multi-signal confidence-scored evil twin detection (clock skew, IE structure, SN, security, RSSI, jitter)",
+        category=RuleCategory.ROGUE_AP, severity=Severity.HIGH,
+        cooldown_sec=120, score_points=20,
         evaluate=_eval_evil_twin,
     ),
     Rule(
@@ -171,8 +174,8 @@ DEFAULT_RULES: List[Rule] = [
     Rule(
         id="HIDDEN_SSID", name="Hidden SSID Broadcaster",
         description="Hidden SSID broadcast — escalates when clustered",
-        category=RuleCategory.ROGUE_AP, severity=Severity.MEDIUM,
-        cooldown_sec=60, score_points=10,
+        category=RuleCategory.ROGUE_AP, severity=Severity.LOW,
+        cooldown_sec=120, score_points=5,
         evaluate=_eval_hidden_ssid,
     ),
 
@@ -193,19 +196,20 @@ DEFAULT_RULES: List[Rule] = [
     ),
     Rule(
         id="KRACK_ATTACK", name="KRACK Key Reinstallation Attack",
-        description="EAPOL msg3 retransmission detected — CVE-2017-13077 key reinstallation",
-        category=RuleCategory.ATTACK, severity=Severity.CRITICAL,
-        cooldown_sec=60, score_points=40,
+        description="EAPOL msg3 retransmitted ≥5x (exceeds max vendor retry of 4) — CVE-2017-13077, patched since 2017",
+        category=RuleCategory.ATTACK, severity=Severity.HIGH,
+        cooldown_sec=120, score_points=20,
     ),
-    Rule(
-        id="KR00K_ATTACK", name="Kr00k Encryption Bypass",
-        description="Repeated disassoc reason-7 targeting client — CVE-2019-15126 zeroed TK exploit",
-        category=RuleCategory.ATTACK, severity=Severity.CRITICAL,
-        cooldown_sec=60, score_points=35,
-    ),
+    # KR00K_ATTACK removed — was security theater (reason-7 counting ≠ Kr00k).
+    # Reason-7 disassocs still tracked for UNUSUAL_REASON_CODE statistical rule.
+    # NOTE: REASSOC_FLOOD is emitted directly from handlers/mgmt.py via
+    # enqueue_alert_nowait(), bypassing the rules engine evaluate loop.
+    # This Rule entry exists only so the rule ID is registered for alert
+    # dedup, risk scoring, and enable/disable via the UI.
+    # Cooldown is managed by enqueue_alert_nowait's _alert_cooldowns dict.
     Rule(
         id="REASSOC_FLOOD", name="Reassociation Flood",
-        description="High rate of 802.11 reassociation requests indicating DoS or forced roaming",
+        description="≥20 reassoc requests in 10s to single AP — handler-emitted, not rules-engine-evaluated",
         category=RuleCategory.ATTACK, severity=Severity.HIGH,
         cooldown_sec=30, score_points=20,
     ),
@@ -306,9 +310,9 @@ DEFAULT_RULES: List[Rule] = [
 
     Rule(
         id="UNAUTHORIZED", name="Unauthorized Device",
-        description="New device not in authorized list",
+        description="New device not in authorized list — informational only, does not contribute to risk score",
         category=RuleCategory.ANOMALY, severity=Severity.LOW,
-        cooldown_sec=300, score_points=10,
+        cooldown_sec=300, score_points=0,
         evaluate=_eval_unauthorized_device,
     ),
 
@@ -346,8 +350,8 @@ DEFAULT_RULES: List[Rule] = [
     Rule(
         id="ROGUE_MESH", name="Rogue WiFi 6 Mesh Network",
         description="Convergence of indicators suggesting a hidden rogue mesh (dynamic severity)",
-        category=RuleCategory.CHAIN, severity=Severity.HIGH,
-        cooldown_sec=120, score_points=50,
+        category=RuleCategory.CHAIN, severity=Severity.MEDIUM,
+        cooldown_sec=120, score_points=15,
         evaluate=_eval_rogue_mesh,
     ),
 
@@ -427,14 +431,7 @@ DEFAULT_RULES: List[Rule] = [
         evaluate=_eval_suspicious_mesh,
     ),
 
-    # Clock Skew Detection
-    Rule(
-        id="CLOCK_SKEW_MISMATCH", name="Clock Skew Mismatch (Evil Twin)",
-        description="Same SSID from different hardware confirmed via TSF clock drift analysis",
-        category=RuleCategory.ROGUE_AP, severity=Severity.CRITICAL,
-        cooldown_sec=120, score_points=50,
-        evaluate=_eval_clock_skew_mismatch,
-    ),
+    # CLOCK_SKEW_MISMATCH removed — now a signal in EVIL_TWIN confidence scorer.
 
     # MAC De-Randomization Cluster
     Rule(
@@ -454,12 +451,12 @@ DEFAULT_RULES: List[Rule] = [
         evaluate=_eval_trigger_anomaly,
     ),
 
-    # Covert Channel Detection
+    # Covert Channel Detection — research-quality, requires all 3 indicators
     Rule(
         id="COVERT_CHANNEL", name="Covert Channel Detected",
-        description="Hidden communication via beacon timing modulation, SN gap encoding, or NAV abuse",
-        category=RuleCategory.EXFILTRATION, severity=Severity.CRITICAL,
-        cooldown_sec=120, score_points=40,
+        description="All three indicators present: beacon timing anomaly + SN gap pattern + NAV abuse (research-quality)",
+        category=RuleCategory.EXFILTRATION, severity=Severity.HIGH,
+        cooldown_sec=300, score_points=20,
         evaluate=_eval_covert_channel,
     ),
 
@@ -467,8 +464,8 @@ DEFAULT_RULES: List[Rule] = [
     Rule(
         id="BEACON_HASH_CHANGE", name="Beacon Content Changed",
         description="AP beacon element hash changed from baseline — possible replacement or compromise",
-        category=RuleCategory.ROGUE_AP, severity=Severity.HIGH,
-        cooldown_sec=300, score_points=25,
+        category=RuleCategory.ROGUE_AP, severity=Severity.MEDIUM,
+        cooldown_sec=300, score_points=10,
         evaluate=_eval_beacon_hash_change,
     ),
 
@@ -480,13 +477,7 @@ DEFAULT_RULES: List[Rule] = [
         cooldown_sec=60, score_points=10,
         evaluate=_eval_ble_rssi_anomaly,
     ),
-    Rule(
-        id="BLE_MAC_RANDOM", name="BLE MAC Randomization",
-        description="New BLE device with locally-administered MAC",
-        category=RuleCategory.BLE, severity=Severity.LOW,
-        cooldown_sec=120, score_points=5,
-        evaluate=_eval_ble_mac_randomization,
-    ),
+    # BLE_MAC_RANDOM removed — every modern phone uses BLE MAC randomization; pure noise.
     Rule(
         id="BLE_PROXIMITY_ALERT", name="Known BLE Device in Proximity",
         description="Resolved BLE identity entered close range (btrpa distance estimation)",
@@ -553,6 +544,32 @@ DEFAULT_RULES: List[Rule] = [
         category=RuleCategory.ATTACK, severity=Severity.CRITICAL,
         cooldown_sec=60, score_points=50,
         evaluate=_eval_deauth_tool,
+    ),
+
+    # ── New rules: protocol downgrade / emerging attacks ────────────
+    Rule(
+        id="WPA3_DOWNGRADE", name="WPA3 Downgrade Attack",
+        description="AP in baseline advertised WPA3/SAE but now seen with WPA2-only — "
+                    "Dragonblood transition-mode downgrade (CVE-2019-9494 family)",
+        category=RuleCategory.ATTACK, severity=Severity.CRITICAL,
+        cooldown_sec=120, score_points=50,
+        evaluate=_eval_wpa3_downgrade,
+    ),
+    Rule(
+        id="SSID_CONFUSION", name="SSID Confusion (CVE-2023-52424)",
+        description="Client migrated between SSIDs sharing credentials without deauth — "
+                    "potential SSID confusion MitM (Vanhoef, WiSec 2024)",
+        category=RuleCategory.ATTACK, severity=Severity.HIGH,
+        cooldown_sec=300, score_points=35,
+        evaluate=_eval_ssid_confusion,
+    ),
+    Rule(
+        id="BLE_ADV_FLOOD", name="BLE Advertising Flood / Notification Spam",
+        description="Massive surge of BLE advertisements — Flipper Zero notification spam "
+                    "or BLE DoS (DEF CON 31, BlueDoS SECRYPT 2024)",
+        category=RuleCategory.BLE, severity=Severity.HIGH,
+        cooldown_sec=60, score_points=25,
+        evaluate=_eval_ble_adv_flood,
     ),
 ]
 

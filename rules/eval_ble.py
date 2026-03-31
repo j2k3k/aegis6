@@ -42,20 +42,7 @@ def _eval_ble_rssi_anomaly(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[boo
     return False, ""
 
 
-def _eval_ble_mac_randomization(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
-    """Detect potential BLE MAC randomization patterns."""
-    if ctx.get("device_type", "WIFI") != "BLE":
-        return False, ""
-
-    try:
-        first_octet = int(bssid.split(":")[0], 16)
-        if first_octet & 0x02:  # Locally administered bit
-            age = time.time() - dev.first_seen if dev else 0
-            if dev and age < 30:
-                return True, f"Locally-administered BLE MAC, age {age:.0f}s"
-    except (ValueError, IndexError):
-        pass
-    return False, ""
+## _eval_ble_mac_randomization REMOVED — pure noise, every modern phone uses BLE MAC randomization.
 
 
 def _eval_ble_proximity_alert(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
@@ -216,3 +203,82 @@ def _eval_behavioral(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str
     except (KeyError, IndexError, AttributeError, TypeError) as e:
         logger.debug(f"Behavioral eval error for {bssid}: {e}")
     return False, ""
+
+
+# ── BLE advertisement flood tracking state ───────────────────────
+_ble_adv_flood_window: list = []  # list of (timestamp, mac) tuples
+_ble_adv_flood_last_alert: float = 0.0
+
+
+def _eval_ble_adv_flood(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """Detect BLE advertising flood / notification spam attacks.
+
+    Research basis:
+      - DEF CON 31 (2023): Demonstration of BLE notification spam using
+        Raspberry Pi + custom firmware. Floods iOS/Android with phantom
+        pairing popups by broadcasting spoofed BLE advertisements.
+      - Flipper Zero BLE spam module: Sends Apple TV, AirPods, Samsung
+        SmartTag, and Windows Swift Pair notifications at high rate.
+      - BlueDoS (SECRYPT 2024): Novel BLE DoS via advertising flood that
+        exhausts target device BLE scanning resources.
+      - iOS 17.2 added partial mitigation, but attack still effective on
+        older OS and non-Apple devices.
+
+    Detection method:
+      Track the rate of *unique* BLE MAC addresses seen in a sliding window.
+      A legitimate environment sees gradual churn. An advertising flood
+      produces 50-200+ unique MACs per second (each spoofed advertisement
+      uses a different random MAC).
+
+    Thresholds (configurable):
+      - Window: 10 seconds
+      - Threshold: 50 unique MACs (CONFIG "ble_adv_flood_threshold")
+      A typical busy conference might see 5-15 new BLE MACs per 10s window.
+      50+ is unambiguously an advertising flood.
+    """
+    global _ble_adv_flood_window, _ble_adv_flood_last_alert
+
+    if ctx.get("device_type", "WIFI") != "BLE":
+        return False, ""
+
+    now = time.time()
+    window_sec = CONFIG.get("ble_adv_flood_window", 10)
+    threshold = CONFIG.get("ble_adv_flood_threshold", 50)
+
+    # Record this BLE advertisement
+    _ble_adv_flood_window.append((now, bssid))
+
+    # Prune entries older than window
+    cutoff = now - window_sec
+    _ble_adv_flood_window = [(t, m) for t, m in _ble_adv_flood_window if t > cutoff]
+
+    # Count unique MACs in window
+    unique_macs = set(m for _, m in _ble_adv_flood_window)
+    unique_count = len(unique_macs)
+
+    if unique_count < threshold:
+        return False, ""
+
+    # Rate-limit this alert (don't fire every frame during a flood)
+    if now - _ble_adv_flood_last_alert < 30:
+        return False, ""
+    _ble_adv_flood_last_alert = now
+
+    # Check for Apple-specific spam signatures
+    apple_count = 0
+    for mac in unique_macs:
+        with state.lock:
+            ble_dev = state.ble_devices.get(mac)
+        if ble_dev:
+            mfr = getattr(ble_dev, 'manufacturer_data', b'') or b''
+            # Apple company ID is 0x004C (little-endian: 4C 00)
+            if b'\x4c\x00' in mfr:
+                apple_count += 1
+
+    attack_type = "Apple notification spam" if apple_count > unique_count * 0.5 else "BLE advertising flood"
+
+    return True, (
+        f"{attack_type}: {unique_count} unique BLE MACs in {window_sec}s window "
+        f"(threshold {threshold}). "
+        f"Likely Flipper Zero / BLE DoS tool active."
+    )

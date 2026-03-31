@@ -38,7 +38,15 @@ def _get_oui(mac: str) -> str:
 def _eval_pineapple(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
     """
     Detect WiFi Pineapple or similar karma/PineAP attack platform.
-    Requires OUI match + behavioral indicator (many SSIDs from one BSSID).
+
+    Detection is purely behavioral — OUI matching alone is security theater
+    because Hak5 OUIs (MediaTek/Ralink chipsets) appear on millions of
+    legitimate consumer routers, and any attacker can `macchanger` in seconds.
+
+    Behavioral signals:
+      - SSID pool: single BSSID beaconing many different SSIDs (PineAP mode)
+      - Karma: responding to probe requests for many different SSIDs
+      - OUI: Hak5-associated chipset OUI lowers the behavioral threshold
     """
     if not dev:
         return False, ""
@@ -53,25 +61,24 @@ def _eval_pineapple(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]
     with state.lock:
         response_ssids = len(state.probe_response_tracker.get(bssid, set()))
 
-    # Hak5 OUI + any beacon activity = immediate flag
-    if is_hak5 and dev.frame_count > 0:
-        return True, (
-            f"Hak5 OUI ({oui}) detected, {ssid_count} SSIDs beaconed, "
-            f"{response_ssids} SSIDs in probe responses"
-        )
+    # Behavioral thresholds — Hak5 OUI lowers the bar but never fires alone.
+    # Without Hak5 OUI: need >10 SSIDs or >10 probe responses (strong signal)
+    # With Hak5 OUI: need >5 SSIDs or >5 probe responses (moderate signal)
+    ssid_threshold = 5 if is_hak5 else 10
+    karma_threshold = 5 if is_hak5 else 10
 
-    # Non-Hak5: require >10 SSIDs from single BSSID (PineAP karma mode)
-    if ssid_count > 10:
+    oui_note = f" [Hak5-associated OUI {oui}]" if is_hak5 else ""
+
+    if ssid_count > ssid_threshold:
         return True, (
             f"SSID pool attack: {ssid_count} SSIDs beaconed from {bssid} "
-            f"(vendor: {ctx.get('vendor', '?')})"
+            f"(vendor: {ctx.get('vendor', '?')}){oui_note}"
         )
 
-    # Probe response karma: >10 different SSIDs responded to
-    if response_ssids > 10:
+    if response_ssids > karma_threshold:
         return True, (
             f"Karma attack: {bssid} responded to {response_ssids} different "
-            f"probe SSIDs (vendor: {ctx.get('vendor', '?')})"
+            f"probe SSIDs (vendor: {ctx.get('vendor', '?')}){oui_note}"
         )
 
     return False, ""
@@ -80,14 +87,25 @@ def _eval_pineapple(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]
 def _eval_flipper(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
     """
     Detect Flipper Zero WiFi activity (ESP32-based).
-    Requires ESP32 OUI + behavioral indicator (deauth or beacon flooding).
-    OUI alone is NOT sufficient — must combine with suspicious behavior.
+
+    Context: Espressif has shipped 1B+ ESP32/ESP8266 chips (espressif.com,
+    2023). ESP32 holds ~40% of the IoT WiFi MCU market. At any conference,
+    dozens of ESP32 devices will be present (badges, IoT demos, dev boards).
+    OUI alone is meaningless — behavioral signals are required.
+
+    Scoring:
+      - Flipper Zero OUI (0c:fa:22): +50 (unique to Flipper hardware)
+      - Deauth activity >5/min: +40
+      - Beacon flooding >5 SSIDs: +30
+      - Just appeared + high frame rate: +20
+      - Stable device >10 min: -20 (dampener — attack tools are transient)
+
+    Threshold: 40 points with at least one behavioral indicator.
     """
     if not dev:
         return False, ""
 
     oui = _get_oui(bssid)
-    # Flipper Zero WiFi devboard uses ESP32, but Flipper itself has OUI 0C:FA:22
     FLIPPER_OUI = "0c:fa:22"
     is_flipper_oui = (oui == FLIPPER_OUI)
     if oui not in ESP32_OUIS and not is_flipper_oui:
@@ -95,6 +113,7 @@ def _eval_flipper(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
 
     indicators = []
     score = 0
+    now = time.time()
 
     # Flipper-specific OUI is a strong indicator by itself
     if is_flipper_oui:
@@ -104,7 +123,6 @@ def _eval_flipper(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
     # Check for deauth activity from this device
     with state.lock:
         deauth_entries = state.deauth_source_tracker.get(bssid, [])
-        now = time.time()
         recent_deauths = sum(1 for ts, _ in deauth_entries if now - ts < 60)
         if recent_deauths > 5:
             indicators.append(f"{recent_deauths} deauths/min")
@@ -121,6 +139,19 @@ def _eval_flipper(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
     if age < 60 and dev.frame_count > 50:
         indicators.append(f"{dev.frame_count} frames in {age:.0f}s")
         score += 20
+
+    # ── Stability dampener ──────────────────────────────────────────
+    # ESP32 IoT devices (smart bulbs, sensors, badges) are stable and long-lived.
+    # Attack tools are transient — they appear, blast, and disappear.
+    # A device present >10 min with consistent RSSI is likely benign IoT.
+    if age > 600:
+        sigs = list(dev.signal_history)
+        if len(sigs) >= 10:
+            import numpy as _np
+            sig_std = float(_np.std(sigs[-20:]))
+            if sig_std < 6.0:
+                score -= 20
+                indicators.append(f"stable {age / 60:.0f}min (dampener)")
 
     if score >= 40 and indicators:
         return True, (

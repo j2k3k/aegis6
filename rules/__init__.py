@@ -8,7 +8,6 @@ from .eval_rogue import (
     _eval_karma_attack,
     _eval_hidden_ssid,
     _eval_shared_probe_ssid,
-    _eval_clock_skew_mismatch,
     _eval_beacon_hash_change,
 )
 
@@ -66,9 +65,14 @@ from .eval_tools import (
 from .eval_ble import (
     _eval_ble_rpa_resolved,
     _eval_ble_rssi_anomaly,
-    _eval_ble_mac_randomization,
     _eval_findmy_tracker,
     _eval_behavioral,
+    _eval_ble_adv_flood,
+)
+
+from .eval_downgrade import (
+    _eval_wpa3_downgrade,
+    _eval_ssid_confusion,
 )
 
 from .eval_network import (
@@ -92,7 +96,6 @@ __all__ = [
     "_eval_karma_attack",
     "_eval_hidden_ssid",
     "_eval_shared_probe_ssid",
-    "_eval_clock_skew_mismatch",
     "_eval_beacon_hash_change",
 
     # Active attack detection
@@ -145,9 +148,13 @@ __all__ = [
     # BLE rules
     "_eval_ble_rpa_resolved",
     "_eval_ble_rssi_anomaly",
-    "_eval_ble_mac_randomization",
     "_eval_findmy_tracker",
     "_eval_behavioral",
+    "_eval_ble_adv_flood",
+
+    # Downgrade / protocol confusion rules
+    "_eval_wpa3_downgrade",
+    "_eval_ssid_confusion",
 
     # Monitored network rules (Sprint 5)
     "_eval_unexpected_bssid",

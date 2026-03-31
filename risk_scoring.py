@@ -85,20 +85,20 @@ def _score_alerts(bssid: str, alerts_by_device: Dict[str, list] = None) -> Tuple
 
     for alert in alerts:
         if alert.severity == "CRITICAL":
-            points += 30
+            points += 15
             reasons.append(f"CRITICAL: {alert.anomaly_type}")
         elif alert.severity == "HIGH":
-            points += 20
+            points += 10
             reasons.append(f"HIGH: {alert.anomaly_type}")
         elif alert.severity == "MEDIUM":
-            points += 10
+            points += 5
             reasons.append(f"MEDIUM: {alert.anomaly_type}")
         elif alert.severity == "LOW":
-            points += 3
+            points += 2
             reasons.append(f"LOW: {alert.anomaly_type}")
 
-    # Cap alert score at 50
-    points = min(points, 50)
+    # Cap alert score at 25
+    points = min(points, 25)
     reason = "; ".join(reasons[:3]) if reasons else ""
     return points, reason
 
@@ -135,7 +135,7 @@ def _score_chain_involvement(bssid: str) -> Tuple[int, str]:
     with state.lock:
         for key, cand in state.chain_candidates.items():
             if bssid in cand.devices:
-                return 30, f"Part of {len(cand.devices)}-hop relay chain (corr: {cand.correlation_score:.2f})"
+                return 15, f"Part of {len(cand.devices)}-hop relay chain (corr: {cand.correlation_score:.2f})"
     return 0, ""
 
 
@@ -155,6 +155,34 @@ def _score_unauthorized(bssid: str) -> Tuple[int, str]:
     from analysis import is_authorized_or_mesh_sibling
     if is_authorized_or_mesh_sibling(bssid):
         return -15, "Authorized device"
+    return 0, ""
+
+
+def _score_longevity(bssid: str, dev) -> Tuple[int, str]:
+    """Long-lived stable devices are less suspicious.
+
+    Neighbor APs that have been seen for minutes with stable signals
+    are almost certainly legitimate infrastructure, not attack tools.
+    """
+    age = time.time() - dev.first_seen
+    sigs = list(dev.signals)
+
+    # Need some history to judge stability
+    if age < 60 or len(sigs) < 5:
+        return 0, ""
+
+    # Check signal stability (low std = stable = legit infrastructure)
+    sig_std = float(np.std(sigs[-20:])) if len(sigs) >= 20 else float(np.std(sigs))
+    stable = sig_std < 6.0  # < 6dBm std is very stable
+
+    if age > 1800 and stable:  # 30+ min, stable
+        return -20, "Stable device (30+ min, low signal variance)"
+    if age > 600 and stable:   # 10+ min, stable
+        return -15, "Established device (10+ min, stable signal)"
+    if age > 300:              # 5+ min
+        return -10, "Seen for 5+ minutes"
+    if age > 120:              # 2+ min
+        return -5, "Seen for 2+ minutes"
     return 0, ""
 
 
@@ -231,11 +259,11 @@ def _score_mesh_detection(bssid: str) -> Tuple[int, str]:
     with state.lock:
         mesh = state.mesh_beacons.get(bssid)
         if mesh:
-            return 20, f"Mesh beacon: ID={mesh.get('mesh_id', 'unknown')}"
+            return 10, f"Mesh beacon: ID={mesh.get('mesh_id', 'unknown')}"
         # Check mesh action frames from this source
         actions = state.mesh_action_sources.get(bssid, set())
         if actions:
-            return 15, f"Mesh action frames: categories {actions}"
+            return 8, f"Mesh action frames: categories {actions}"
     return 0, ""
 
 
@@ -586,6 +614,7 @@ SCORE_FUNCTIONS = [
     _score_adversarial,
     _score_rsn_changes,
     _score_vendor_risk,
+    _score_longevity,
 ]
 
 SCORE_FUNCTIONS_NO_DEV = [

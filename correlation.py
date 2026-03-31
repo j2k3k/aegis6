@@ -355,7 +355,7 @@ class CorrelationEngine:
                     first_detected=now, last_detected=now, event_count=1,
                 )
 
-        severity = "CRITICAL" if len(devices) >= 3 or score > 0.9 else "HIGH"
+        severity = "HIGH" if len(devices) >= 4 or score > 0.95 else "MEDIUM"
         label = " → ".join(devices[:4]) + ("…" if len(devices) > 4 else "")
         state.emit_alert(
             f"CHAIN_EXFIL_{chain_type}", label, severity,
