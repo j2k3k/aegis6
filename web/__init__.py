@@ -137,6 +137,15 @@ def create_app() -> Flask:
 
     logger.info("CSRF/Origin protection enabled for state-changing requests")
 
+    # ── Security headers ──────────────────────────────────────────
+    @app.after_request
+    def set_security_headers(response):
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        response.headers['X-Frame-Options'] = 'DENY'
+        response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'"
+        response.headers['Server'] = 'Aegis-6'
+        return response
+
     # ── JSON body size limit (separate from PCAP upload limit) ────
     _json_max_bytes = CONFIG.get("api_json_max_kb", 256) * 1024  # 256 KB default
 
