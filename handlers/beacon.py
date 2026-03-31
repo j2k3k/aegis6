@@ -566,8 +566,12 @@ def handle_beacon(pkt):
     except Exception as e:
         logger.warning(f"[DIAG] _run_mesh_detections crashed: {e}")
 
-    learn_device(bssid, ssid, vendor, meta["security"], meta["he_capable"], channel, timestamp,
-                 signal_dbm=signal_dbm, frequency=meta["frequency"])
+    try:
+        learn_device(bssid, ssid, vendor, meta["security"], meta["he_capable"], channel, timestamp,
+                     signal_dbm=signal_dbm, frequency=meta["frequency"])
+    except Exception as e:
+        logger.warning(f"[DIAG] learn_device crashed: {type(e).__name__}: {e}")
+        import traceback; logger.warning(f"[DIAG] traceback: {traceback.format_exc()}")
 
     _record_engines(bssid, meta, timestamp, signal_dbm, channel, pkt, is_new, vendor)
 

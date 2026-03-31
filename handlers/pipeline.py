@@ -89,7 +89,7 @@ def packet_handler(pkt):
                 logger.debug(f"Hunt mode address matching error: {e}")
 
     except Exception as e:
-        logger.debug(f"Packet error: {e}")
+        logger.warning(f"[DIAG] Packet error: {type(e).__name__}: {e}")
 
 
 # ── Auth Filter Controls ─────────────────────────────────────────
