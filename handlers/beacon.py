@@ -543,16 +543,28 @@ def handle_beacon(pkt):
     if he_op.get("bss_color") is not None:
         track_bss_color(bssid, he_op["bss_color"])
 
-    _queue_mesh_beacon_alert(bssid, pkt, timestamp)
+    try:
+        _queue_mesh_beacon_alert(bssid, pkt, timestamp)
+    except Exception as e:
+        logger.warning(f"[DIAG] _queue_mesh_beacon_alert crashed: {e}")
 
-    track_vendor_cluster(bssid, timestamp)
-    track_periodic_frame(bssid, timestamp, len(pkt))
-    track_dual_role(bssid, timestamp, "ap")
+    try:
+        track_vendor_cluster(bssid, timestamp)
+        track_periodic_frame(bssid, timestamp, len(pkt))
+        track_dual_role(bssid, timestamp, "ap")
+    except Exception as e:
+        logger.warning(f"[DIAG] tracking funcs crashed: {e}")
 
-    is_hidden_ssid = ssid in ("", "<HIDDEN>")
-    track_new_ap(bssid, channel, timestamp, is_hidden_ssid, meta["he_capable"])
+    try:
+        is_hidden_ssid = ssid in ("", "<HIDDEN>")
+        track_new_ap(bssid, channel, timestamp, is_hidden_ssid, meta["he_capable"])
+    except Exception as e:
+        logger.warning(f"[DIAG] track_new_ap crashed: {e}")
 
-    _run_mesh_detections(bssid, pkt, timestamp, meta.get("phy_caps"))
+    try:
+        _run_mesh_detections(bssid, pkt, timestamp, meta.get("phy_caps"))
+    except Exception as e:
+        logger.warning(f"[DIAG] _run_mesh_detections crashed: {e}")
 
     learn_device(bssid, ssid, vendor, meta["security"], meta["he_capable"], channel, timestamp,
                  signal_dbm=signal_dbm, frequency=meta["frequency"])
