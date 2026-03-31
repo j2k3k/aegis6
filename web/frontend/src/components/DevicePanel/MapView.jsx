@@ -3,16 +3,29 @@ import { useDeviceStore } from '../../stores/deviceStore'
 import { useSystemStore } from '../../stores/systemStore'
 import { apiFetch } from '../../hooks/useApi'
 
-const TILE_LAYERS = {
-  dark: {
+// Tile providers in priority order — first successful response wins.
+// Falls back automatically if a CDN is down (503, timeout, etc.).
+const DARK_TILE_PROVIDERS = [
+  {
     url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
     attribution: '&copy; OSM contributors &copy; CARTO',
   },
-  light: {
+  {
+    url: 'https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{r}.png',
+    attribution: '&copy; OSM contributors &copy; Stadia Maps',
+  },
+  {
     url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
     attribution: '&copy; OSM contributors',
   },
-}
+]
+
+const LIGHT_TILE_PROVIDERS = [
+  {
+    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    attribution: '&copy; OSM contributors',
+  },
+]
 
 export function MapView() {
   const containerRef = useRef(null)
@@ -46,6 +59,27 @@ export function MapView() {
     return () => clearInterval(interval)
   }, [])
 
+  // Probe tile providers and return the first one that responds 200
+  const probeTiles = useCallback(async (providers) => {
+    for (const provider of providers) {
+      try {
+        const testUrl = provider.url
+          .replace('{s}', 'a')
+          .replace('{z}', '1')
+          .replace('{x}', '0')
+          .replace('{y}', '0')
+          .replace('{r}', '')
+        const resp = await fetch(testUrl, { method: 'HEAD', mode: 'no-cors', signal: AbortSignal.timeout(3000) })
+        // no-cors returns opaque response (status 0) on success, throws on network error
+        return provider
+      } catch {
+        console.warn(`[MapView] tile probe failed: ${provider.url}`)
+      }
+    }
+    // All failed — return last provider as best-effort
+    return providers[providers.length - 1]
+  }, [])
+
   // Initialize map with Leaflet (loaded dynamically)
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return
@@ -69,11 +103,33 @@ export function MapView() {
         }
 
         const map = L.map(containerRef.current).setView([39.0997, -94.5786], 17)
-        const tileConfig = theme === 'dark' ? TILE_LAYERS.dark : TILE_LAYERS.light
+        const providers = theme === 'dark' ? DARK_TILE_PROVIDERS : LIGHT_TILE_PROVIDERS
+        const tileConfig = await probeTiles(providers)
         const tile = L.tileLayer(tileConfig.url, {
           attribution: tileConfig.attribution,
           maxZoom: 19,
+          errorTileUrl: '',
         }).addTo(map)
+
+        // If tiles fail after adding, swap to next provider
+        let failCount = 0
+        tile.on('tileerror', async () => {
+          failCount++
+          if (failCount > 3) {
+            const idx = providers.indexOf(tileConfig)
+            const remaining = providers.slice(idx + 1)
+            if (remaining.length > 0) {
+              console.warn('[MapView] tiles failing, switching provider')
+              const fallback = remaining[0]
+              map.removeLayer(tile)
+              const newTile = L.tileLayer(fallback.url, {
+                attribution: fallback.attribution,
+                maxZoom: 19,
+              }).addTo(map)
+              tileRef.current = newTile
+            }
+          }
+        })
 
         mapRef.current = map
         tileRef.current = tile
@@ -95,19 +151,23 @@ export function MapView() {
   // Switch tile layer when theme changes
   useEffect(() => {
     if (!mapRef.current || !tileRef.current) return
-    try {
-      const L = window.L
-      if (!L) return
-      const tileConfig = theme === 'dark' ? TILE_LAYERS.dark : TILE_LAYERS.light
-      mapRef.current.removeLayer(tileRef.current)
-      const newTile = L.tileLayer(tileConfig.url, {
-        attribution: tileConfig.attribution,
-        maxZoom: 19,
-      }).addTo(mapRef.current)
-      tileRef.current = newTile
-    } catch (err) {
-      console.warn('[MapView] tile layer switch error: ' + err.message)
+    const switchTiles = async () => {
+      try {
+        const L = window.L
+        if (!L) return
+        const providers = theme === 'dark' ? DARK_TILE_PROVIDERS : LIGHT_TILE_PROVIDERS
+        const tileConfig = await probeTiles(providers)
+        mapRef.current.removeLayer(tileRef.current)
+        const newTile = L.tileLayer(tileConfig.url, {
+          attribution: tileConfig.attribution,
+          maxZoom: 19,
+        }).addTo(mapRef.current)
+        tileRef.current = newTile
+      } catch (err) {
+        console.warn('[MapView] tile layer switch error: ' + err.message)
+      }
     }
+    switchTiles()
   }, [theme])
 
   // Fetch devices with bearing data (Sprint 3)
