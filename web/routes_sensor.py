@@ -76,11 +76,14 @@ def api_pcap_upload():
 
 
 def api_pcap_list():
-    """List uploaded PCAP files in the upload directory."""
+    """List uploaded PCAP files in the upload directory.
+    Caps at 200 files to prevent DoS via directory flooding.
+    """
     upload_dir = os.path.abspath(CONFIG.get("pcap_upload_dir", "uploads"))
     if not os.path.isdir(upload_dir):
         return jsonify({"files": []})
     VALID_EXT = ('.pcap', '.pcapng', '.cap')
+    MAX_FILES = 200
     files = []
     for name in sorted(os.listdir(upload_dir)):
         if not name.lower().endswith(VALID_EXT):
@@ -88,13 +91,15 @@ def api_pcap_list():
         path = os.path.join(upload_dir, name)
         if not os.path.isfile(path):
             continue
-        traffic_info = _sniff_pcap_traffic_type(path)
+        traffic_info = _sniff_pcap_traffic_type(path) if len(files) < 50 else {}
         files.append({
             "filename": name,
             "size_kb": round(os.path.getsize(path) / 1024, 1),
             **traffic_info,
         })
-    return jsonify({"files": files})
+        if len(files) >= MAX_FILES:
+            break
+    return jsonify({"files": files, "truncated": len(files) >= MAX_FILES})
 
 
 @require_confirmation
@@ -265,7 +270,7 @@ def export_csv_route():
             "frequency", "frame_type", "he_capable", "security", "device_type",
             "mfp_capable", "is_randomized_mac",
         ]
-        limit = _clamp_int(request.args.get('limit', 50000), 1, 100000, 50000)
+        limit = _clamp_int(request.args.get('limit', 10000), 1, 50000, 10000)
         rows = db_read(f"SELECT {','.join(cols)} FROM signals ORDER BY timestamp DESC LIMIT ?", [limit])
         if not rows:
             return json_error("No signal data yet", 404)
@@ -306,7 +311,7 @@ def export_pcap():
 def export_alerts():
     """Export alerts as CSV or JSON. Supports time-range filtering for post-replay tuning."""
     fmt = request.args.get('format', 'csv').lower()
-    limit = _clamp_int(request.args.get('limit', 100000), 1, 500000, 100000)
+    limit = _clamp_int(request.args.get('limit', 10000), 1, 50000, 10000)
 
     # Optional time range filter (unix timestamps)
     after = request.args.get('after')    # e.g. replay start_time

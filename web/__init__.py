@@ -137,6 +137,19 @@ def create_app() -> Flask:
 
     logger.info("CSRF/Origin protection enabled for state-changing requests")
 
+    # ── JSON body size limit (separate from PCAP upload limit) ────
+    _json_max_bytes = CONFIG.get("api_json_max_kb", 256) * 1024  # 256 KB default
+
+    @app.before_request
+    def check_json_body_size():
+        """Reject oversized JSON bodies to prevent memory-exhaustion DoS.
+        PCAP upload uses multipart/form-data so this doesn't affect it."""
+        ct = flask_request.content_type or ""
+        if "application/json" in ct:
+            cl = flask_request.content_length
+            if cl and cl > _json_max_bytes:
+                return jsonify({"error": "Request body too large"}), 413
+
     # ── Rate limiting ──────────────────────────────────────────────
     rate_limit = CONFIG.get("api_rate_limit", 10)  # requests/sec per IP
     rate_burst = CONFIG.get("api_rate_burst", 30)   # burst allowance

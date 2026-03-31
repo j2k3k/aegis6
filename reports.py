@@ -12,6 +12,7 @@ import os
 import time
 import logging
 from datetime import datetime
+from html import escape as _esc
 from typing import List, Dict, Optional
 
 from config import CONFIG
@@ -176,16 +177,18 @@ def _build_device_tags(device: Dict) -> str:
 
 
 def _build_devices_section(devices: List[Dict]) -> str:
-    """Build device table HTML rows."""
+    """Build device table HTML rows. All fields are HTML-escaped
+    because SSIDs and vendor strings come from the wire and could
+    contain attacker-controlled content (e.g. SSID='<script>...')."""
     dev_rows = ""
     for d in devices:
         tags = _build_device_tags(d)
         dev_rows += f"""<tr>
-            <td class="mono">{d['bssid']}</td>
-            <td>{d['ssid'] or '—'}</td>
-            <td>{d['vendor']}</td>
-            <td>{d['security']}</td>
-            <td>{','.join(str(c) for c in d['channels'])}</td>
+            <td class="mono">{_esc(str(d['bssid']))}</td>
+            <td>{_esc(str(d['ssid'])) if d['ssid'] else '—'}</td>
+            <td>{_esc(str(d['vendor']))}</td>
+            <td>{_esc(str(d['security']))}</td>
+            <td>{_esc(','.join(str(c) for c in d['channels']))}</td>
             <td>{tags}</td>
             <td>{d['frame_count']}</td>
         </tr>"""
@@ -193,27 +196,27 @@ def _build_devices_section(devices: List[Dict]) -> str:
 
 
 def _build_alerts_section(alerts: List[Dict]) -> str:
-    """Build alert table HTML rows."""
+    """Build alert table HTML rows. All fields are HTML-escaped."""
     alert_rows = ""
     for a in alerts[:100]:
-        sev_class = f"sev-{a['severity'].lower()}"
+        sev_class = f"sev-{_esc(a['severity'].lower())}"
         alert_rows += f"""<tr class="{sev_class}">
-            <td>{a['icon']}</td>
-            <td>{a['severity']}</td>
-            <td>{a['title']}</td>
-            <td class="mono">{a['bssid']}</td>
-            <td>{a['details']}</td>
-            <td>{a['timestamp']}</td>
+            <td>{_esc(str(a['icon']))}</td>
+            <td>{_esc(str(a['severity']))}</td>
+            <td>{_esc(str(a['title']))}</td>
+            <td class="mono">{_esc(str(a['bssid']))}</td>
+            <td>{_esc(str(a['details']))}</td>
+            <td>{_esc(str(a['timestamp']))}</td>
         </tr>"""
     return alert_rows
 
 
 def _build_notes_section(mission_notes: List[Dict]) -> str:
-    """Build operator notes list HTML."""
+    """Build operator notes list HTML. All fields are HTML-escaped."""
     note_items = ""
     for n in mission_notes:
-        operator_tag = f" ({n['operator']})" if n.get('operator') else ""
-        note_items += f"<li><strong>{n['timestamp']}</strong>{operator_tag}: {n['note']}</li>"
+        operator_tag = f" ({_esc(n['operator'])})" if n.get('operator') else ""
+        note_items += f"<li><strong>{_esc(str(n['timestamp']))}</strong>{operator_tag}: {_esc(str(n['note']))}</li>"
     return note_items
 
 
@@ -277,24 +280,28 @@ def _build_report_html(**kw) -> str:
         else '<p style="color:#64748b">No notes recorded.</p>'
     )
 
-    # Build additional notes section
+    # Build additional notes section — HTML-escape user-supplied notes
     additional_notes_html = (
-        f'<h2>Additional Notes</h2><div class="summary-box">{kw["notes"]}</div>'
+        f'<h2>Additional Notes</h2><div class="summary-box">{_esc(kw["notes"])}</div>'
         if kw.get('notes')
         else ''
     )
 
+    # HTML-escape user-supplied title and mission name
+    safe_title = _esc(kw['title'])
+    safe_mission = _esc(kw['mission_name']) if kw['mission_name'] else ""
+
     return f"""{_build_html_header()}
-<title>{kw['title']} — Aegis-6 Report</title>
+<title>{safe_title} — Aegis-6 Report</title>
 
 <div class="no-print">
     <button class="print-btn" onclick="window.print()">Print / Save as PDF</button>
 </div>
 
-<h1>{kw['title']}</h1>
+<h1>{safe_title}</h1>
 <div class="subtitle">
     Generated: {kw['generated_at']} | Duration: {kw['duration']}
-    {f" | Mission: {kw['mission_name']}" if kw['mission_name'] else ""}
+    {f" | Mission: {safe_mission}" if safe_mission else ""}
 </div>
 
 <h2>Executive Summary</h2>
