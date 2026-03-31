@@ -258,10 +258,14 @@ export function SetupWizard({ onClose, onComplete }) {
     let cancelled = false
     apiFetch(`/api/thresholds/preview?env=${envProfile}`).then(d => {
       if (!cancelled && d?.thresholds) {
-        const changed = d.thresholds.filter(t => t.effective !== t.default)
+        // API returns {key: {value, default, source, changed}} dict — convert to array
+        const arr = Array.isArray(d.thresholds)
+          ? d.thresholds
+          : Object.entries(d.thresholds).map(([k, v]) => ({ key: k, effective: v.value, default: v.default, ...v }))
+        const changed = arr.filter(t => t.effective !== t.default)
         const lowered = changed.filter(t => t.effective < t.default)
         const raised = changed.filter(t => t.effective > t.default)
-        setEnvPreview({ total: d.thresholds.length, changed: changed.length, lowered: lowered.length, raised: raised.length })
+        setEnvPreview({ total: arr.length, changed: changed.length, lowered: lowered.length, raised: raised.length })
       }
     })
     return () => { cancelled = true }

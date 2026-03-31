@@ -33,8 +33,13 @@ export function MapView() {
   useEffect(() => {
     const fetchTrack = async () => {
       const data = await apiFetch('/api/gps_track', {}, { retries: 1 })
-      if (data) setTrack(data)
-      else setError('GPS data unavailable')
+      if (data) {
+        // API returns paginated {data: [...], pagination: {...}}
+        const points = Array.isArray(data) ? data : (data.data || [])
+        setTrack(points)
+      } else {
+        setError('GPS data unavailable')
+      }
     }
     fetchTrack()
     const interval = setInterval(fetchTrack, 30000)
