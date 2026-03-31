@@ -720,11 +720,14 @@ def api_learn_diagnostic():
                 'domain_keys': list(d.learned_devices.keys())[:5],
             }
             break
+    import handlers.beacon as _bh
     return jsonify({
         'learning_mode_on_state': learning,
         'learning_mode_in_dict': state.__dict__.get('learning_mode', '<not set>'),
         'learned_count_via_state': dev_count,
         'learned_keys_via_state': dev_keys,
+        'beacon_call_count': _bh._beacon_call_count,
+        'beacon_early_return_count': _bh._beacon_early_return_count,
         'learn_entry_count': analysis._learn_entry_count,
         'learn_call_count': analysis._learn_call_count,
         'learn_add_count': analysis._learn_add_count,
