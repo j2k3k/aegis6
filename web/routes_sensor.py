@@ -124,13 +124,22 @@ def api_pcap_delete():
             return json_status("ok", deleted=0)
         VALID_EXT = ('.pcap', '.pcapng', '.cap')
         count = 0
+        failed = []
         for name in os.listdir(upload_dir):
             if name.lower().endswith(VALID_EXT):
                 path = os.path.join(upload_dir, name)
                 if os.path.isfile(path):
-                    os.remove(path)
-                    count += 1
-        logger.info(f"Deleted all uploaded PCAPs ({count} files)")
+                    try:
+                        os.remove(path)
+                        count += 1
+                    except PermissionError:
+                        failed.append(name)
+                        logger.warning(f"Cannot delete {name} — file is locked by another process")
+        logger.info(f"Deleted {count} uploaded PCAPs, {len(failed)} locked")
+        if failed:
+            return jsonify({"status": "partial", "deleted": count,
+                            "failed": failed,
+                            "error": f"{len(failed)} file(s) locked by another process"}), 207
         return json_status("ok", deleted=count)
 
     # Delete single file
@@ -147,7 +156,11 @@ def api_pcap_delete():
         return json_error("File not in upload directory", 403)
     if not os.path.isfile(path):
         return json_error("File not found", 404)
-    os.remove(path)
+    try:
+        os.remove(path)
+    except PermissionError:
+        logger.warning(f"Cannot delete {safe} — file is locked by another process")
+        return json_error(f"File '{safe}' is locked by another process. Try again after stopping replay.", 409)
     logger.info(f"Deleted uploaded PCAP: {safe}")
     return json_status("ok", filename=safe)
 
