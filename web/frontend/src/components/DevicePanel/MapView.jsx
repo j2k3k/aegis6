@@ -59,24 +59,28 @@ export function MapView() {
     return () => clearInterval(interval)
   }, [])
 
-  // Probe tile providers and return the first one that responds 200
+  // Probe tile providers by actually loading a tile image
   const probeTiles = useCallback(async (providers) => {
     for (const provider of providers) {
       try {
-        const testUrl = provider.url
-          .replace('{s}', 'a')
-          .replace('{z}', '1')
-          .replace('{x}', '0')
-          .replace('{y}', '0')
-          .replace('{r}', '')
-        const resp = await fetch(testUrl, { method: 'HEAD', mode: 'no-cors', signal: AbortSignal.timeout(3000) })
-        // no-cors returns opaque response (status 0) on success, throws on network error
-        return provider
-      } catch {
+        const ok = await new Promise((resolve) => {
+          const img = new Image()
+          const timer = setTimeout(() => { img.src = ''; resolve(false) }, 4000)
+          img.onload = () => { clearTimeout(timer); resolve(true) }
+          img.onerror = () => { clearTimeout(timer); resolve(false) }
+          img.src = provider.url
+            .replace('{s}', 'a')
+            .replace('{z}', '1')
+            .replace('{x}', '0')
+            .replace('{y}', '0')
+            .replace('{r}', '')
+        })
+        if (ok) return provider
         console.warn(`[MapView] tile probe failed: ${provider.url}`)
+      } catch {
+        console.warn(`[MapView] tile probe error: ${provider.url}`)
       }
     }
-    // All failed — return last provider as best-effort
     return providers[providers.length - 1]
   }, [])
 
