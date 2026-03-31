@@ -62,7 +62,7 @@ def api_notes_list():
 
 def api_notes_create():
     data = get_json_body()
-    note = data.get('note', '').strip()
+    note = data.get('note', '').strip()[:2000]
     if not note:
         return json_error("note is required", 400)
     note_id = uuid.uuid4().hex[:8]
@@ -107,7 +107,7 @@ def api_whoami():
 @require_confirmation
 def api_set_operator():
     data = get_json_body()
-    name = data.get('name', '').strip()
+    name = data.get('name', '').strip()[:64]
     state.operator_name = name
     return jsonify({"operator": name})
 
@@ -937,7 +937,7 @@ def api_device_names():
 def api_set_device_name():
     data = get_json_body()
     mac = data.get('mac', '').upper()
-    name = data.get('name', '').strip()
+    name = data.get('name', '').strip()[:128]
     if not mac or not _valid_mac(mac):
         return json_error("Valid MAC address required", 400)
     if not hasattr(state, 'custom_device_names'):

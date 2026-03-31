@@ -29,7 +29,8 @@ logger = logging.getLogger(__name__)
 # ── PCAP Upload & List ─────────────────────────────────────────
 
 def api_pcap_upload():
-    """Accept a PCAP file upload for replay mode."""
+    """Accept a PCAP file upload for replay mode.
+    Limits total file count to prevent inode/disk exhaustion."""
     from werkzeug.utils import secure_filename
 
     if 'file' not in request.files:
@@ -37,6 +38,15 @@ def api_pcap_upload():
     f = request.files['file']
     if not f.filename:
         return json_error("Empty filename", 400)
+
+    # Cap total uploads to prevent inode exhaustion
+    upload_dir = os.path.abspath(CONFIG.get("pcap_upload_dir", "uploads"))
+    max_files = CONFIG.get("pcap_max_files", 100)
+    if os.path.isdir(upload_dir):
+        existing = sum(1 for n in os.listdir(upload_dir)
+                       if n.lower().endswith(('.pcap', '.pcapng', '.cap')))
+        if existing >= max_files:
+            return json_error(f"Upload limit reached ({max_files} files). Delete old captures first.", 400)
 
     # Sanitize filename first (werkzeug handles unicode, path separators, dot-files)
     safe_name = secure_filename(f.filename)
@@ -48,7 +58,6 @@ def api_pcap_upload():
     if not any(name_lower.endswith(ext) for ext in ('.pcap', '.pcapng', '.cap')):
         return json_error("File must be .pcap, .pcapng, or .cap", 400)
 
-    upload_dir = os.path.abspath(CONFIG.get("pcap_upload_dir", "uploads"))
     os.makedirs(upload_dir, exist_ok=True)
 
     # Avoid overwriting existing files
