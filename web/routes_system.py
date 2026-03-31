@@ -725,6 +725,7 @@ def api_learn_diagnostic():
         'learning_mode_in_dict': state.__dict__.get('learning_mode', '<not set>'),
         'learned_count_via_state': dev_count,
         'learned_keys_via_state': dev_keys,
+        'learn_entry_count': analysis._learn_entry_count,
         'learn_call_count': analysis._learn_call_count,
         'learn_add_count': analysis._learn_add_count,
         'operator_domain': op,
