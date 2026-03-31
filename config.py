@@ -115,7 +115,7 @@ DEFAULTS = {
     "map_default_zoom": 17,
 
     # Web
-    "web_host": "127.0.0.1",
+    "web_host": "0.0.0.0",
     "web_port": 5000,
     "api_key": "",              # set to require X-API-Key header on all API requests
     "log_json": False,          # set to true for structured JSON log output
