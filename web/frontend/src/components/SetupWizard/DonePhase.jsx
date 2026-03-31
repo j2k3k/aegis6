@@ -51,8 +51,8 @@ export function DonePhase({
                   }}>
                     <div style={{
                       height: '100%', borderRadius: 4, background: 'var(--aegis-accent)',
-                      animation: 'pulse 1.5s infinite',
-                      width: '60%',
+                      transition: 'width 0.3s ease',
+                      width: `${Math.round((replayStatus.packets_replayed / replayStatus.total_packets) * 100)}%`,
                     }} />
                   </div>
                 </div>

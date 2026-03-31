@@ -491,33 +491,16 @@ def start_learning_mode(duration: float = 300.0):
     logger.info(f"Learning mode started ({duration}s)")
 
 
-_learn_call_count = 0
-_learn_add_count = 0
-_learn_entry_count = 0
-
-
 def learn_device(bssid: str, ssid: str, vendor: str,
                  security: str, he_capable: bool, channel: int,
                  timestamp: float, signal_dbm: int = -100,
                  frequency: int = 2437):
     """Record a device observation during learning mode.
     Tracks RSSI samples + frequency for distance estimation."""
-    global _learn_call_count, _learn_add_count, _learn_entry_count
-    # [DIAG] Log BEFORE the guard to confirm this function is reached
-    _learn_entry_count += 1
-    if _learn_entry_count <= 3:
-        logger.warning(f"[DIAG] learn_device ENTERED #{_learn_entry_count}: learning_mode={state._operator.learning_mode} "
-                       f"id(state)={id(state)} id(operator)={id(state._operator)} bssid={bssid}")
     # Fast path: skip lock acquisition if not learning
     # Read directly from domain to avoid instance-dict shadowing issues
     if not state._operator.learning_mode:
-        if _learn_entry_count <= 3:
-            logger.warning(f"[DIAG] learn_device SKIPPED #{_learn_entry_count}: learning_mode is False")
         return
-    _learn_call_count += 1
-    if _learn_call_count <= 3:
-        logger.info(f"learn_device called: bssid={bssid} learning_mode={state._operator.learning_mode} "
-                    f"learned_count={len(state._operator.learned_devices)}")
     with state.lock:
         if not state._operator.learning_mode:
             return

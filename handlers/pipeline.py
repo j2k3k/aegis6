@@ -60,8 +60,14 @@ def packet_handler(pkt):
             handle_deauth(pkt)
         elif pkt.haslayer(Dot11):
             if pkt.type == 0:  # Management
-                if pkt.subtype in (0, 1, 2, 3):
+                if pkt.subtype == 8:
+                    # Beacon without Dot11Beacon layer (driver/scapy compat)
+                    handle_beacon(pkt)
+                elif pkt.subtype in (0, 1, 2, 3):
                     handle_association(pkt)
+                elif pkt.subtype == 5:
+                    # Probe response without Dot11ProbeResp layer
+                    handle_probe_response(pkt)
                 elif pkt.subtype == 11:
                     handle_auth(pkt)
                 elif pkt.subtype == 13:
@@ -89,7 +95,7 @@ def packet_handler(pkt):
                 logger.debug(f"Hunt mode address matching error: {e}")
 
     except Exception as e:
-        logger.warning(f"[DIAG] Packet error: {type(e).__name__}: {e}")
+        logger.warning(f"Packet handler error: {type(e).__name__}: {e}")
 
 
 # ── Auth Filter Controls ─────────────────────────────────────────

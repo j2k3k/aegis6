@@ -41,10 +41,6 @@ logger = logging.getLogger(__name__)
 # Shared with wifi_handler — set via set_ignore_authorized()
 IGNORE_AUTHORIZED = False
 
-# [DIAG] counters for handle_beacon debugging
-_beacon_call_count = 0
-_beacon_early_return_count = 0
-
 # Throttle mesh cluster rebuilds to once per 5s
 _MESH_CLUSTER_INTERVAL = CONFIG.get("mesh_cluster_rebuild_interval", 5.0)
 _mesh_cluster_last_build = 0.0
@@ -523,11 +519,7 @@ def _queue_signal_record(bssid, meta, timestamp, signal_dbm, channel, frequency,
 
 def handle_beacon(pkt):
     """Main beacon handler — orchestrates all sub-operations."""
-    global IGNORE_AUTHORIZED, _beacon_call_count, _beacon_early_return_count
-
-    _beacon_call_count += 1
-    if _beacon_call_count <= 3:
-        logger.warning(f"[DIAG] handle_beacon called #{_beacon_call_count}, addr3={pkt.addr3}")
+    global IGNORE_AUTHORIZED
 
     bssid = pkt.addr3
     if not bssid or bssid == "ff:ff:ff:ff:ff:ff":
@@ -546,47 +538,25 @@ def handle_beacon(pkt):
     is_new, vendor = _update_device_state(bssid, meta, timestamp,
                                           skip_authorized=IGNORE_AUTHORIZED)
     if is_new is None:
-        _beacon_early_return_count += 1
-        if _beacon_early_return_count <= 3:
-            logger.warning(f"[DIAG] handle_beacon early return (is_new=None) for bssid={bssid}, IGNORE_AUTHORIZED={IGNORE_AUTHORIZED}")
         return
 
-    # ── Infrastructure learning (moved FIRST to guarantee execution) ──
-    try:
-        learn_device(bssid, ssid, vendor, meta["security"], meta["he_capable"], channel, timestamp,
-                     signal_dbm=signal_dbm, frequency=meta["frequency"])
-    except Exception as e:
-        logger.warning(f"[DIAG] learn_device crashed: {type(e).__name__}: {e}")
-        import traceback; logger.warning(f"[DIAG] traceback: {traceback.format_exc()}")
+    # ── Infrastructure learning (first to guarantee execution) ──
+    learn_device(bssid, ssid, vendor, meta["security"], meta["he_capable"], channel, timestamp,
+                 signal_dbm=signal_dbm, frequency=meta["frequency"])
 
-    try:
-        if he_op.get("bss_color") is not None:
-            track_bss_color(bssid, he_op["bss_color"])
-    except Exception as e:
-        logger.warning(f"[DIAG] track_bss_color crashed: {e}")
+    if he_op.get("bss_color") is not None:
+        track_bss_color(bssid, he_op["bss_color"])
 
-    try:
-        _queue_mesh_beacon_alert(bssid, pkt, timestamp)
-    except Exception as e:
-        logger.warning(f"[DIAG] _queue_mesh_beacon_alert crashed: {e}")
+    _queue_mesh_beacon_alert(bssid, pkt, timestamp)
 
-    try:
-        track_vendor_cluster(bssid, timestamp)
-        track_periodic_frame(bssid, timestamp, len(pkt))
-        track_dual_role(bssid, timestamp, "ap")
-    except Exception as e:
-        logger.warning(f"[DIAG] tracking funcs crashed: {e}")
+    track_vendor_cluster(bssid, timestamp)
+    track_periodic_frame(bssid, timestamp, len(pkt))
+    track_dual_role(bssid, timestamp, "ap")
 
-    try:
-        is_hidden_ssid = ssid in ("", "<HIDDEN>")
-        track_new_ap(bssid, channel, timestamp, is_hidden_ssid, meta["he_capable"])
-    except Exception as e:
-        logger.warning(f"[DIAG] track_new_ap crashed: {e}")
+    is_hidden_ssid = ssid in ("", "<HIDDEN>")
+    track_new_ap(bssid, channel, timestamp, is_hidden_ssid, meta["he_capable"])
 
-    try:
-        _run_mesh_detections(bssid, pkt, timestamp, meta.get("phy_caps"))
-    except Exception as e:
-        logger.warning(f"[DIAG] _run_mesh_detections crashed: {e}")
+    _run_mesh_detections(bssid, pkt, timestamp, meta.get("phy_caps"))
 
     _record_engines(bssid, meta, timestamp, signal_dbm, channel, pkt, is_new, vendor)
 

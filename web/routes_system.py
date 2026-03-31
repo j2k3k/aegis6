@@ -721,44 +721,10 @@ def api_infra_save_mission():
     return json_error("Failed to save mission", 500)
 
 
-def api_learn_diagnostic():
-    """Temporary diagnostic endpoint for debugging learn_device."""
-    import analysis
-    with state.lock:
-        learning = state._operator.learning_mode
-        dev_count = len(state._operator.learned_devices)
-        dev_keys = list(state._operator.learned_devices.keys())[:5]
-    # Also check the _operator domain directly
-    op = None
-    for d in state._domain_instances:
-        if hasattr(d, 'learned_devices'):
-            op = {
-                'domain_learning_mode': d.learning_mode,
-                'domain_learned_count': len(d.learned_devices),
-                'domain_keys': list(d.learned_devices.keys())[:5],
-            }
-            break
-    import handlers.beacon as _bh
-    return jsonify({
-        'learning_mode_on_state': learning,
-        'learning_mode_in_dict': state.__dict__.get('learning_mode', '<not set>'),
-        'learned_count_via_state': dev_count,
-        'learned_keys_via_state': dev_keys,
-        'beacon_call_count': _bh._beacon_call_count,
-        'beacon_early_return_count': _bh._beacon_early_return_count,
-        'learn_entry_count': analysis._learn_entry_count,
-        'learn_call_count': analysis._learn_call_count,
-        'learn_add_count': analysis._learn_add_count,
-        'operator_domain': op,
-    })
-
-
 # ── Route Registration ─────────────────────────────────────────
 
 def register_system_routes(app):
     """Wiring function: register all system route handlers with the Flask app."""
-    # Diagnostic (temporary)
-    app.add_url_rule('/api/infrastructure/learn/diagnostic', 'api_learn_diagnostic', api_learn_diagnostic)
     # Infrastructure Setup Wizard
     app.add_url_rule('/api/infrastructure/learn/start', 'api_infra_learn_start', api_infra_learn_start, methods=['POST'])
     app.add_url_rule('/api/infrastructure/learn/stop', 'api_infra_learn_stop', api_infra_learn_stop, methods=['POST'])
