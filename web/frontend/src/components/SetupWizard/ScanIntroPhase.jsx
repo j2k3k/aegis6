@@ -48,33 +48,41 @@ export function ScanIntroPhase({
           <p style={{ fontSize: 10, color: 'var(--aegis-muted)', lineHeight: 1.4, margin: '0 0 12px' }}>
             Longer scans help distinguish your infrastructure from temporary neighbor networks.
           </p>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
-            <input
-              type="range"
-              min="30"
-              max="300"
-              step="10"
-              value={duration}
-              onChange={e => onDurationChange(parseInt(e.target.value))}
-              style={{ flex: 1 }}
-            />
-            <div style={{
-              fontSize: 14, fontWeight: 700, color: 'var(--aegis-accent)',
-              width: 60, textAlign: 'right', fontVariantNumeric: 'tabular-nums',
-            }}>
-              {duration}s
-            </div>
-          </div>
-          <div style={{ display: 'flex', gap: 6, fontSize: 10 }}>
-            {[30, 60, 120, 180, 300].map(v => (
-              <button key={v} onClick={() => onDurationChange(v)} style={{
-                flex: 1, padding: '6px 0', borderRadius: 4, fontSize: 10, fontWeight: 600,
-                cursor: 'pointer', transition: 'all 0.15s', border: 'none',
-                background: duration === v ? 'var(--aegis-accent)' : 'var(--aegis-bg)',
-                color: duration === v ? '#fff' : 'var(--aegis-muted)',
-              }}>{v}s</button>
-            ))}
-          </div>
+          {(() => {
+            const STEPS = [30, 60, 120, 180, 300]
+            const idx = STEPS.indexOf(duration) >= 0 ? STEPS.indexOf(duration) : 1
+            return (
+              <>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+                  <input
+                    type="range"
+                    min="0"
+                    max={STEPS.length - 1}
+                    step="1"
+                    value={idx}
+                    onChange={e => onDurationChange(STEPS[parseInt(e.target.value)])}
+                    style={{ flex: 1 }}
+                  />
+                  <div style={{
+                    fontSize: 14, fontWeight: 700, color: 'var(--aegis-accent)',
+                    width: 60, textAlign: 'right', fontVariantNumeric: 'tabular-nums',
+                  }}>
+                    {duration}s
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 6, fontSize: 10 }}>
+                  {STEPS.map(v => (
+                    <button key={v} onClick={() => onDurationChange(v)} style={{
+                      flex: 1, padding: '6px 0', borderRadius: 4, fontSize: 10, fontWeight: 600,
+                      cursor: 'pointer', transition: 'all 0.15s', border: 'none',
+                      background: duration === v ? 'var(--aegis-accent)' : 'var(--aegis-bg)',
+                      color: duration === v ? '#fff' : 'var(--aegis-muted)',
+                    }}>{v}s</button>
+                  ))}
+                </div>
+              </>
+            )
+          })()}
         </div>
       </div>
 
