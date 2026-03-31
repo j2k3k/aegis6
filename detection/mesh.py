@@ -368,7 +368,7 @@ def check_mesh_vendor_ie(bssid: str, pkt) -> Optional[str]:
                 if other_bssid != bssid and sig in ie_set
                 and not _is_authorized_inline(other_bssid)
             )
-            if sharing_count >= 1:  # Same IE on 2+ APs (this + 1 other)
+            if sharing_count >= 3:  # Same IE on 4+ APs (this + 3 others)
                 return (
                     f"Shared vendor IE across {sharing_count + 1} APs "
                     f"(OUI={oui_hex} sub={subtype}) from {bssid} — "

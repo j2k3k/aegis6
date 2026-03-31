@@ -48,7 +48,7 @@ class GlobalState:
         # ── Write / signal queues ─────────────────────────────
         self.write_queue: Queue = Queue(maxsize=10000)
         self.signal_queue: Queue = Queue(maxsize=5000)
-        self.alert_queue: Queue = Queue(maxsize=1000)
+        self.alert_queue: Queue = Queue(maxsize=5000)
 
         # ── PCAP replay packet timestamp ────────────────────
         # Set by pcap_replay._replay_loop() before each packet_handler() call.
