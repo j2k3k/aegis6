@@ -484,10 +484,10 @@ def start_learning_mode(duration: float = 300.0):
     false positives.
     """
     with state.lock:
-        state.learning_mode = True
-        state.learning_start = time.time()
-        state.learning_duration = duration
-        state.learned_devices.clear()
+        state._operator.learning_mode = True
+        state._operator.learning_start = time.time()
+        state._operator.learning_duration = duration
+        state._operator.learned_devices.clear()
     logger.info(f"Learning mode started ({duration}s)")
 
 
@@ -503,18 +503,19 @@ def learn_device(bssid: str, ssid: str, vendor: str,
     Tracks RSSI samples + frequency for distance estimation."""
     global _learn_call_count, _learn_add_count
     # Fast path: skip lock acquisition if not learning
-    if not state.learning_mode:
+    # Read directly from domain to avoid instance-dict shadowing issues
+    if not state._operator.learning_mode:
         return
     _learn_call_count += 1
     if _learn_call_count <= 3:
-        logger.info(f"learn_device called: bssid={bssid} learning_mode={state.learning_mode} "
-                    f"learned_count={len(state.learned_devices)}")
+        logger.info(f"learn_device called: bssid={bssid} learning_mode={state._operator.learning_mode} "
+                    f"learned_count={len(state._operator.learned_devices)}")
     with state.lock:
-        if not state.learning_mode:
+        if not state._operator.learning_mode:
             return
-        if bssid not in state.learned_devices:
+        if bssid not in state._operator.learned_devices:
             _learn_add_count += 1
-            state.learned_devices[bssid] = {
+            state._operator.learned_devices[bssid] = {
                 "ssid": ssid,
                 "vendor": vendor,
                 "security": security,
@@ -527,7 +528,7 @@ def learn_device(bssid: str, ssid: str, vendor: str,
                 "frequency": frequency,
             }
         else:
-            dev = state.learned_devices[bssid]
+            dev = state._operator.learned_devices[bssid]
             dev["last_seen"] = timestamp
             dev["beacon_count"] += 1
             dev["channels"].add(channel)
@@ -552,8 +553,8 @@ def finish_learning() -> List[str]:
     recommendations = []
 
     with state.lock:
-        state.learning_mode = False
-        for bssid, profile in state.learned_devices.items():
+        state._operator.learning_mode = False
+        for bssid, profile in state._operator.learned_devices.items():
             if bssid in state.authorized_devices:
                 continue
             if profile["beacon_count"] >= stable_threshold:
@@ -570,7 +571,7 @@ def finish_learning() -> List[str]:
 def is_learned_device(bssid: str) -> bool:
     """Check if a device was seen during learning phase."""
     with state.lock:
-        return bssid in state.learned_devices
+        return bssid in state._operator.learned_devices
 
 
 # ═══════════════════════════════════════════════════════════════════

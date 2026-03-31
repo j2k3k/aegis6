@@ -78,7 +78,7 @@ def api_infra_learn_start():
     data = request.get_json(silent=True) or {}
     duration = _clamp_int(data.get("duration", 120), 30, 600, 120)
     with state.lock:
-        if state.learning_mode:
+        if state._operator.learning_mode:
             return json_error("Learning already in progress", 409)
 
     # Ensure monitor mode + sniffer are active before learning
@@ -92,26 +92,26 @@ def api_infra_learn_start():
 def api_infra_learn_stop():
     """Force-stop learning early."""
     with state.lock:
-        if not state.learning_mode:
+        if not state._operator.learning_mode:
             return json_error("Not in learning mode", 409)
-        state.learning_mode = False
+        state._operator.learning_mode = False
     return json_status("stopped")
 
 
 def api_infra_learn_status():
     """Return learning progress. Auto-stops when duration expires."""
     with state.lock:
-        active = state.learning_mode
-        start_t = getattr(state, "learning_start", 0)
-        duration = getattr(state, "learning_duration", 120)
-        device_count = len(state.learned_devices)
+        active = state._operator.learning_mode
+        start_t = state._operator.learning_start
+        duration = state._operator.learning_duration
+        device_count = len(state._operator.learned_devices)
 
     elapsed = time.time() - start_t if start_t else 0
 
     # Auto-stop when timer expires
     if active and elapsed >= duration:
         with state.lock:
-            state.learning_mode = False
+            state._operator.learning_mode = False
         active = False
         logger.info(f"Learning mode auto-stopped after {duration}s ({device_count} devices)")
 
@@ -259,9 +259,9 @@ def api_infra_learn_results():
     Includes distance estimation and attacker tool OUI flagging.
     """
     with state.lock:
-        if state.learning_mode:
-            state.learning_mode = False
-        devices = dict(state.learned_devices)
+        if state._operator.learning_mode:
+            state._operator.learning_mode = False
+        devices = dict(state._operator.learned_devices)
 
     results = _compile_infra_results(devices)
     return jsonify(results)
@@ -282,7 +282,7 @@ def api_infra_approve():
     approved = 0
     skipped = 0
     with state.lock:
-        learned = set(state.learned_devices.keys())
+        learned = set(state._operator.learned_devices.keys())
 
     for bssid in bssids:
         bssid = bssid.strip().upper()
@@ -293,7 +293,7 @@ def api_infra_approve():
             skipped += 1
             continue
 
-        profile = state.learned_devices.get(bssid, {})
+        profile = state._operator.learned_devices.get(bssid, {})
         state.write_queue.put(("authorize", {
             "bssid": bssid,
             "vendor": profile.get("vendor", ""),
@@ -705,11 +705,11 @@ def api_infra_save_mission():
 
 def api_learn_diagnostic():
     """Temporary diagnostic endpoint for debugging learn_device."""
-    from analysis import _learn_call_count, _learn_add_count
+    import analysis
     with state.lock:
-        learning = state.learning_mode
-        dev_count = len(state.learned_devices)
-        dev_keys = list(state.learned_devices.keys())[:5]
+        learning = state._operator.learning_mode
+        dev_count = len(state._operator.learned_devices)
+        dev_keys = list(state._operator.learned_devices.keys())[:5]
     # Also check the _operator domain directly
     op = None
     for d in state._domain_instances:
@@ -722,11 +722,11 @@ def api_learn_diagnostic():
             break
     return jsonify({
         'learning_mode_on_state': learning,
-        'learning_mode_in_dict': 'learning_mode' in state.__dict__,
+        'learning_mode_in_dict': state.__dict__.get('learning_mode', '<not set>'),
         'learned_count_via_state': dev_count,
         'learned_keys_via_state': dev_keys,
-        'learn_call_count': _learn_call_count,
-        'learn_add_count': _learn_add_count,
+        'learn_call_count': analysis._learn_call_count,
+        'learn_add_count': analysis._learn_add_count,
         'operator_domain': op,
     })
 

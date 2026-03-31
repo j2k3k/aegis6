@@ -226,7 +226,7 @@ def build_engine_threads():
                     from pcap_replay import should_engines_run
                     if not should_engines_run():
                         continue
-                    if state.learning_mode:
+                    if state._operator.learning_mode:
                         state.autoencoder_engine.collect_sample()
                     else:
                         result = state.autoencoder_engine.check()
