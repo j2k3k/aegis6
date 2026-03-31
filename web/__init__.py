@@ -137,6 +137,23 @@ def create_app() -> Flask:
 
     logger.info("CSRF/Origin protection enabled for state-changing requests")
 
+    # ── Request ID for log correlation ────────────────────────────
+    import uuid as _uuid
+
+    @app.before_request
+    def attach_request_id():
+        """Generate a short request ID for log correlation.
+        Available as flask_request.request_id in handlers."""
+        flask_request.request_id = _uuid.uuid4().hex[:8]
+
+    @app.after_request
+    def add_request_id_header(response):
+        """Echo request ID in response header for client-side debugging."""
+        rid = getattr(flask_request, 'request_id', None)
+        if rid:
+            response.headers['X-Request-Id'] = rid
+        return response
+
     # ── Security headers ──────────────────────────────────────────
     @app.after_request
     def set_security_headers(response):

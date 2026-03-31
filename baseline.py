@@ -132,7 +132,7 @@ def activate_baseline(name: str) -> bool:
     data = load_baseline(name)
     if not data:
         return False
-    state.active_baseline = data
+    state._operator.active_baseline = data
     logger.info(f"Baseline activated: {name}")
 
     # Recompute detection thresholds with baseline context
@@ -154,7 +154,7 @@ def activate_baseline(name: str) -> bool:
 
 def deactivate_baseline():
     """Stop baseline comparison and recompute thresholds without baseline."""
-    state.active_baseline = None
+    state._operator.active_baseline = None
     logger.info("Baseline deactivated")
 
     # Recompute thresholds without baseline context

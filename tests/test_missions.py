@@ -278,6 +278,9 @@ class TestMissionProfiles(unittest.TestCase):
         mock_state.lock = MagicMock()
         mock_state.lock.__enter__ = MagicMock(return_value=None)
         mock_state.lock.__exit__ = MagicMock(return_value=None)
+        # Provide real sets/objects for domain-direct writes
+        mock_state._devices.authorized_devices = set()
+        mock_state._operator.active_mission = None
 
         from missions import save_mission, activate_mission
 
@@ -289,11 +292,11 @@ class TestMissionProfiles(unittest.TestCase):
 
         activate_mission("StateTest")
 
-        # Verify state.authorized_devices was set
-        self.assertEqual(mock_state.authorized_devices, {"aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"})
-        # Verify state.active_mission was set
-        self.assertIsNotNone(mock_state.active_mission)
-        self.assertEqual(mock_state.active_mission.name, "StateTest")
+        # Verify state._devices.authorized_devices was set (domain-direct write)
+        self.assertEqual(mock_state._devices.authorized_devices, {"aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"})
+        # Verify state._operator.active_mission was set
+        self.assertIsNotNone(mock_state._operator.active_mission)
+        self.assertEqual(mock_state._operator.active_mission.name, "StateTest")
 
     @patch("missions.CONFIG")
     @patch("missions.state")

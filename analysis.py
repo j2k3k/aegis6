@@ -483,12 +483,40 @@ def start_learning_mode(duration: float = 300.0):
     devices that remained stable are auto-whitelisted for reduced
     false positives.
     """
+    global _learn_calls_total, _learn_calls_skipped, _learn_calls_recorded, _learn_last_bssids
+    # Reset diagnostic counters at start
+    _learn_calls_total = 0
+    _learn_calls_skipped = 0
+    _learn_calls_recorded = 0
+    _learn_last_bssids.clear()
     with state.lock:
         state._operator.learning_mode = True
         state._operator.learning_start = time.time()
         state._operator.learning_duration = duration
         state._operator.learned_devices.clear()
-    logger.info(f"Learning mode started ({duration}s)")
+    logger.info(f"Learning mode started ({duration}s), "
+                f"monitor={getattr(state, 'monitor_mode_active', 'unknown')}, "
+                f"device_history={len(state.device_history)}")
+
+
+# Diagnostic counters for learning mode debugging (thread-safe via GIL for ints)
+_learn_calls_total = 0
+_learn_calls_skipped = 0
+_learn_calls_recorded = 0
+_learn_last_bssids = []  # last 5 BSSIDs seen (guarded by state.lock)
+
+
+def get_learn_diagnostics() -> dict:
+    """Return learning mode diagnostic counters."""
+    with state.lock:
+        return {
+            "calls_total": _learn_calls_total,
+            "calls_skipped": _learn_calls_skipped,
+            "calls_recorded": _learn_calls_recorded,
+            "learning_mode": state._operator.learning_mode,
+            "learned_count": len(state._operator.learned_devices),
+            "last_bssids": list(_learn_last_bssids),
+        }
 
 
 def learn_device(bssid: str, ssid: str, vendor: str,
@@ -497,13 +525,22 @@ def learn_device(bssid: str, ssid: str, vendor: str,
                  frequency: int = 2437):
     """Record a device observation during learning mode.
     Tracks RSSI samples + frequency for distance estimation."""
+    global _learn_calls_total, _learn_calls_skipped, _learn_calls_recorded
+    _learn_calls_total += 1
     # Fast path: skip lock acquisition if not learning
     # Read directly from domain to avoid instance-dict shadowing issues
     if not state._operator.learning_mode:
+        _learn_calls_skipped += 1
         return
     with state.lock:
         if not state._operator.learning_mode:
+            _learn_calls_skipped += 1
             return
+        _learn_calls_recorded += 1
+        # Track last 5 BSSIDs for debugging
+        _learn_last_bssids.append(bssid)
+        if len(_learn_last_bssids) > 5:
+            del _learn_last_bssids[0]
         if bssid not in state._operator.learned_devices:
             state._operator.learned_devices[bssid] = {
                 "ssid": ssid,
@@ -550,11 +587,13 @@ def finish_learning() -> List[str]:
             if profile["beacon_count"] >= stable_threshold:
                 recommendations.append(bssid)
 
-    if recommendations:
-        logger.info(
-            f"Learning complete: {len(recommendations)} stable devices "
-            f"recommended for whitelist"
-        )
+    total_learned = len(state._operator.learned_devices)
+    logger.info(
+        f"Learning complete: {total_learned} devices seen, "
+        f"{len(recommendations)} stable (>={stable_threshold} beacons), "
+        f"learn_device called {_learn_calls_total}x "
+        f"(recorded={_learn_calls_recorded}, skipped={_learn_calls_skipped})"
+    )
     return recommendations
 
 

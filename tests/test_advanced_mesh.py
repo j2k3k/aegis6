@@ -54,7 +54,7 @@ class AdvancedMeshTestBase(unittest.TestCase):
             state.suspicion_tracker.clear()
             state.detection_hits.clear()
             state.learned_devices.clear()
-            state.learning_mode = False
+            state._operator.learning_mode = False
 
     def tearDown(self):
         with state.lock:
@@ -62,7 +62,7 @@ class AdvancedMeshTestBase(unittest.TestCase):
                 attr = getattr(state, key)
                 attr.clear()
                 attr.update(val)
-            state.learning_mode = False
+            state._operator.learning_mode = False
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -401,9 +401,9 @@ class TestBaselineLearning(AdvancedMeshTestBase):
 
     def test_finish_disables_learning(self):
         start_learning_mode(300)
-        self.assertTrue(state.learning_mode)
+        self.assertTrue(state._operator.learning_mode)
         finish_learning()
-        self.assertFalse(state.learning_mode)
+        self.assertFalse(state._operator.learning_mode)
 
     def test_channel_tracking_during_learning(self):
         start_learning_mode(300)

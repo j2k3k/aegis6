@@ -110,7 +110,7 @@ def _extract_beacon_metadata(pkt):
             if rsn_elt and hasattr(rsn_elt, 'info') and rsn_elt.info:
                 state.rsn_compare_engine.record_rsn(bssid, bytes(rsn_elt.info))
         except Exception as e:
-            logger.debug(f"RSN compare error for {bssid}: {e}")
+            logger.warning(f"RSN compare error for {bssid}: {e}")
 
     return {
         "bssid": bssid,

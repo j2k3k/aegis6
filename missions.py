@@ -150,10 +150,13 @@ def activate_mission(name: str) -> bool:
     CONFIG["burst_threshold"] = profile.burst_threshold
     CONFIG["jitter_threshold"] = profile.jitter_threshold
 
-    # Load authorized devices
+    # Load authorized devices — use domain objects directly to avoid
+    # proxy shadowing (state.X = val writes to instance __dict__,
+    # diverging from domain reads via __getattr__)
     with state.lock:
-        state.authorized_devices = set(profile.authorized_devices)
-        state.active_mission = profile
+        state._devices.authorized_devices.clear()
+        state._devices.authorized_devices.update(profile.authorized_devices)
+        state._operator.active_mission = profile
         state.mission_start_time = time.time()
 
     logger.info(f"Mission activated: {profile.name}")

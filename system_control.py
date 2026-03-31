@@ -58,10 +58,11 @@ def stop_monitor_mode(iface=None, phy=None, is_6g=False):
                     ["iw", iface, "set", "type", "managed"],
                     ["ip", "link", "set", iface, "up"]]:
             subprocess.run(cmd, capture_output=True, timeout=5)
-        if is_6g:
-            state.monitor_mode_6g_active = False
-        else:
-            state.monitor_mode_active = False
+        with state.lock:
+            if is_6g:
+                state._sensor.monitor_mode_6g_active = False
+            else:
+                state._sensor.monitor_mode_active = False
         return True, f"Managed mode restored on {iface}"
     except subprocess.TimeoutExpired:
         return False, "Command timed out"

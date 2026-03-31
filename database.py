@@ -256,8 +256,10 @@ def init_db():
     _apply_schema_migrations(con)
 
     rows = con.execute("SELECT bssid FROM authorized_devices").fetchall()
-    state.authorized_devices = {r[0] for r in rows}
-    logger.info(f"Loaded {len(state.authorized_devices)} authorized devices")
+    # Use domain object directly to avoid proxy shadowing
+    state._devices.authorized_devices.clear()
+    state._devices.authorized_devices.update(r[0] for r in rows)
+    logger.info(f"Loaded {len(state._devices.authorized_devices)} authorized devices")
 
     con.close()
     logger.info("Database initialized")

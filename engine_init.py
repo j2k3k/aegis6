@@ -440,4 +440,5 @@ def init_replay_environment():
     start_rules_engine_thread()
 
     # Mark monitor mode active so handlers don't skip packets
-    state.monitor_mode_active = True
+    with state.lock:
+        state._sensor.monitor_mode_active = True

@@ -123,10 +123,12 @@ def channel_hopper():
             jitter = phase2_dwell * random.uniform(0.8, 1.2)
             state.shutdown.wait(jitter)
 
-        active_channels = []
-        for ch, activity in state.channel_activity.items():
-            if activity > 0.5:
-                active_channels.append((ch, activity))
+        with state.lock:
+            active_channels = [
+                (ch, activity)
+                for ch, activity in state.channel_activity.items()
+                if activity > 0.5
+            ]
         active_channels.sort(key=lambda x: x[1], reverse=True)
 
         for ch, activity in active_channels[:20]:
@@ -136,7 +138,8 @@ def channel_hopper():
             weighted_dwell = phase3_dwell * min(1 + activity, 3)
             jitter = weighted_dwell * random.uniform(0.8, 1.2)
             state.shutdown.wait(jitter)
-            state.channel_activity[ch] *= 0.9
+            with state.lock:
+                state.channel_activity[ch] *= 0.9
 
 
 def _channel_hopper_mab(iface: str):
@@ -159,9 +162,8 @@ def _channel_hopper_mab(iface: str):
             # Count new devices on previous channel
             with state.lock:
                 current_devices = set(state.device_history.keys())
+                current_alerts = len(state.recent_alerts)
             new_devs = len(current_devices - prev_device_snapshot)
-            # Count alerts
-            current_alerts = len(state.recent_alerts)
             new_alerts = max(0, current_alerts - prev_alert_count)
 
             scheduler.record_reward(
@@ -175,7 +177,7 @@ def _channel_hopper_mab(iface: str):
         # Snapshot state before this dwell
         with state.lock:
             prev_device_snapshot = set(state.device_history.keys())
-        prev_alert_count = len(state.recent_alerts)
+            prev_alert_count = len(state.recent_alerts)
         prev_channel = ch
         prev_dwell_start = time.time()
 
@@ -280,10 +282,11 @@ def _ensure_monitor_mode(iface: str, is_6g: bool = False) -> tuple:
         except Exception as e:
             logger.debug(f"rfkill check failed: {e}")
         # Mark monitor mode active in state so dashboard reflects reality
-        if is_6g:
-            state.monitor_mode_6g_active = True
-        else:
-            state.monitor_mode_active = True
+        with state.lock:
+            if is_6g:
+                state._sensor.monitor_mode_6g_active = True
+            else:
+                state._sensor.monitor_mode_active = True
         return True, f"{iface} already in monitor mode", diagnostics
 
     # Get driver info for diagnostics

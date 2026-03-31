@@ -609,10 +609,11 @@ def start_monitor_mode(iface=None, phy=None, is_6g=False) -> tuple:
                                capture_output=True, timeout=5)
             except Exception:
                 pass
-            if is_6g:
-                state.monitor_mode_6g_active = True
-            else:
-                state.monitor_mode_active = True
+            with state.lock:
+                if is_6g:
+                    state._sensor.monitor_mode_6g_active = True
+                else:
+                    state._sensor.monitor_mode_active = True
             msg = f"{iface} already in monitor mode"
             if rfkill_was_blocked:
                 msg += " (rfkill unblocked)"
@@ -631,10 +632,11 @@ def start_monitor_mode(iface=None, phy=None, is_6g=False) -> tuple:
             if r.returncode != 0:
                 raise RuntimeError(f"{' '.join(cmd)}: {r.stderr.strip()}")
 
-        if is_6g:
-            state.monitor_mode_6g_active = True
-        else:
-            state.monitor_mode_active = True
+        with state.lock:
+            if is_6g:
+                state._sensor.monitor_mode_6g_active = True
+            else:
+                state._sensor.monitor_mode_active = True
         return True, f"Monitor mode active on {iface} (iw)"
 
     except Exception as iw_err:
@@ -648,18 +650,20 @@ def start_monitor_mode(iface=None, phy=None, is_6g=False) -> tuple:
         if r.returncode == 0:
             new_iface = iface + "mon"
             if os.path.exists(f"/sys/class/net/{new_iface}"):
-                if is_6g:
-                    CONFIG["wifi_interface_6g"] = new_iface
-                    state.monitor_mode_6g_active = True
-                else:
-                    CONFIG["wifi_interface"] = new_iface
-                    state.monitor_mode_active = True
+                with state.lock:
+                    if is_6g:
+                        CONFIG["wifi_interface_6g"] = new_iface
+                        state._sensor.monitor_mode_6g_active = True
+                    else:
+                        CONFIG["wifi_interface"] = new_iface
+                        state._sensor.monitor_mode_active = True
                 return True, f"Monitor mode active on {new_iface} (airmon-ng)"
             else:
-                if is_6g:
-                    state.monitor_mode_6g_active = True
-                else:
-                    state.monitor_mode_active = True
+                with state.lock:
+                    if is_6g:
+                        state._sensor.monitor_mode_6g_active = True
+                    else:
+                        state._sensor.monitor_mode_active = True
                 return True, f"Monitor mode active on {iface} (airmon-ng)"
         return False, f"airmon-ng failed: {r.stderr.strip()}"
     except FileNotFoundError:

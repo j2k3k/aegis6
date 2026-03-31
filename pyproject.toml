@@ -32,8 +32,11 @@ hardware = [
 agent = ["openai>=1.0,<2.0"]
 # Audio alerting (hunt mode proximity tones)
 audio = ["simpleaudio>=1.0"]
-# Testing
-test = ["pytest>=7.0"]
+# Testing — includes scapy + flask so hardware-dependent tests aren't skipped
+test = [
+    "pytest>=7.0",
+    "scapy>=2.5,<3.0",
+]
 # Full development install
 dev = [
     "aegis6[hardware]",

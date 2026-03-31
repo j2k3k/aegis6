@@ -176,7 +176,7 @@ class GlobalState:
                     )
                     return
             except Exception as e:
-                logger.debug(f"Zone suppress check error: {e}")
+                logger.warning(f"Zone suppress check error: {e}")
 
         key = f"{anomaly_type}:{bssid}"
         now = time.time()
@@ -216,7 +216,7 @@ class GlobalState:
                 self.alert_lifecycle.create_alert(
                     anomaly_type, bssid, severity, details, identity_id)
             except Exception as e:
-                logger.debug(f"Alert lifecycle error: {e}")
+                logger.warning(f"Alert lifecycle error: {e}")
 
         # Fire registered callbacks
         for cb in self._alert_callbacks:

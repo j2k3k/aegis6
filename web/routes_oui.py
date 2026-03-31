@@ -72,7 +72,7 @@ def api_oui_search():
 # ── OUI Muting ────────────────────────────────────────────────
 
 def api_oui_muted():
-    return jsonify(sorted(getattr(state, 'muted_ouis', set())))
+    return jsonify(sorted(state._operator.muted_ouis))
 
 
 @require_confirmation
@@ -82,10 +82,8 @@ def api_oui_mute():
     if len(prefix) < 6:
         return json_error("OUI prefix must be 6 hex chars", 400)
     with state.lock:
-        if not hasattr(state, 'muted_ouis'):
-            state.muted_ouis = set()
-        state.muted_ouis.add(prefix)
-        count = len(state.muted_ouis)
+        state._operator.muted_ouis.add(prefix)
+        count = len(state._operator.muted_ouis)
     return json_status("muted", prefix=prefix, count=count)
 
 
@@ -94,7 +92,7 @@ def api_oui_unmute():
     data = request.get_json(silent=True) or {}
     prefix = normalize_oui_prefix(data.get('prefix', ''))
     with state.lock:
-        getattr(state, 'muted_ouis', set()).discard(prefix)
+        state._operator.muted_ouis.discard(prefix)
     return json_status("unmuted", prefix=prefix)
 
 
@@ -156,7 +154,7 @@ def api_oui_tag_remove():
 # ── SSID Muting ────────────────────────────────────────────────
 
 def api_ssid_muted():
-    return jsonify(sorted(state.muted_ssids))
+    return jsonify(sorted(state._operator.muted_ssids))
 
 
 @require_confirmation
@@ -167,13 +165,13 @@ def api_ssid_mute():
         return json_error("ssid required", 400)
     authorized_count = 0
     with state.lock:
-        state.muted_ssids.add(ssid)
+        state._operator.muted_ssids.add(ssid)
         bssid_set = state.ssid_bssid_map.get(ssid, set())
         for bssid, _sec in bssid_set:
             if bssid not in state.authorized_devices:
                 state.authorized_devices.add(bssid)
                 authorized_count += 1
-        muted_count = len(state.muted_ssids)
+        muted_count = len(state._operator.muted_ssids)
     return json_status("muted", ssid=ssid, muted_count=muted_count, authorized_bssids=authorized_count)
 
 
@@ -182,7 +180,7 @@ def api_ssid_unmute():
     data = request.get_json(silent=True) or {}
     ssid = data.get('ssid', '').strip()
     with state.lock:
-        state.muted_ssids.discard(ssid)
+        state._operator.muted_ssids.discard(ssid)
     return json_status("unmuted", ssid=ssid)
 
 

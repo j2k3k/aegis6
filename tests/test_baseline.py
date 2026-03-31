@@ -40,7 +40,7 @@ class BaselineTestBase(unittest.TestCase):
             state.device_history.clear()
             state.gps_cache = {"lat": 0.0, "lon": 0.0, "alt": 0.0,
                                "speed": 0.0, "heading": 0.0, "mode": 0, "timestamp": 0}
-            state.active_baseline = None
+            state._operator.active_baseline = None
             state.recent_alerts.clear()
             state._alert_cooldowns.clear()
 
@@ -202,7 +202,7 @@ class TestActivateDeactivateBaseline(BaselineTestBase):
         self.assertFalse(result)
 
     def test_deactivate(self):
-        state.active_baseline = {"name": "test"}
+        state._operator.active_baseline = {"name": "test"}
         deactivate_baseline()
         self.assertIsNone(state.active_baseline)
 

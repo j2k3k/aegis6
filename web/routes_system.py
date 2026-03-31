@@ -15,7 +15,7 @@ from flask import jsonify, request
 
 from config import CONFIG
 from state import state
-from analysis import start_learning_mode, finish_learning, get_frequency_from_channel
+from analysis import start_learning_mode, finish_learning, get_frequency_from_channel, get_learn_diagnostics
 from utils.distance import calculate_distance
 from rules.eval_tools import HAK5_OUIS, ESPRESSIF_ALL, REALTEK_OUIS
 from web.responses import json_ok, json_error, json_status
@@ -122,6 +122,17 @@ def api_infra_learn_status():
         "devices_found": device_count,
         "authorized_count": len(state.authorized_devices),
     })
+
+
+def api_infra_learn_debug():
+    """Diagnostic endpoint for debugging learning mode issues.
+    Returns call counters, learning_mode state, and last BSSIDs processed."""
+    diag = get_learn_diagnostics()
+    # Also include what handle_beacon sees
+    diag["authorized_count"] = len(state.authorized_devices)
+    diag["device_history_count"] = len(state.device_history)
+    diag["monitor_mode_active"] = getattr(state, 'monitor_mode_active', False)
+    return jsonify(diag)
 
 
 def _classify_threat_oui(oui_lower: str):
@@ -729,6 +740,7 @@ def register_system_routes(app):
     app.add_url_rule('/api/infrastructure/learn/start', 'api_infra_learn_start', api_infra_learn_start, methods=['POST'])
     app.add_url_rule('/api/infrastructure/learn/stop', 'api_infra_learn_stop', api_infra_learn_stop, methods=['POST'])
     app.add_url_rule('/api/infrastructure/learn/status', 'api_infra_learn_status', api_infra_learn_status)
+    app.add_url_rule('/api/infrastructure/learn/debug', 'api_infra_learn_debug', api_infra_learn_debug)
     app.add_url_rule('/api/infrastructure/learn/results', 'api_infra_learn_results', api_infra_learn_results)
     app.add_url_rule('/api/infrastructure/approve', 'api_infra_approve', api_infra_approve, methods=['POST'])
     app.add_url_rule('/api/infrastructure/needs-setup', 'api_infra_needs_setup', api_infra_needs_setup)

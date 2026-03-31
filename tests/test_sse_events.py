@@ -331,18 +331,18 @@ class TestEmitAgentFindings(EmitterTestBase):
         mock_agent = MagicMock()
         mock_agent.available = True
         mock_agent.get_findings.return_value = [{"finding": "rogue AP detected"}]
-        state.agent = mock_agent
+        state._operator.agent = mock_agent
         try:
             _emit_agent_findings()
             event, data = self.get_broadcast()
             self.assertEqual(event, "agent_findings")
             self.assertEqual(data[0]["finding"], "rogue AP detected")
         finally:
-            state.agent = None
+            state._operator.agent = None
 
     def test_no_agent_no_broadcast(self):
         from web.events import _emit_agent_findings
-        state.agent = None
+        state._operator.agent = None
         _emit_agent_findings()
         self.assertTrue(self.q.empty())
 

@@ -391,4 +391,4 @@ def lifecycle_timeout_checker():
             try:
                 state.alert_lifecycle.check_timeouts()
             except Exception as e:
-                logger.debug(f"Lifecycle timeout check error: {e}")
+                logger.warning(f"Lifecycle timeout check error: {e}")

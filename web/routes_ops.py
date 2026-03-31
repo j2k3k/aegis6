@@ -434,8 +434,8 @@ def system_reset():
 @require_live_mode
 def toggle_countermeasures():
     with state.lock:
-        state.countermeasures_active = not state.countermeasures_active
-        active = state.countermeasures_active
+        state._operator.countermeasures_active = not state._operator.countermeasures_active
+        active = state._operator.countermeasures_active
     return jsonify({"active": active})
 
 
