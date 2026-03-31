@@ -603,18 +603,33 @@ def start_monitor_mode(iface=None, phy=None, is_6g=False) -> tuple:
             ["iw", "dev", iface, "info"], capture_output=True, text=True, timeout=5
         )
         if "monitor" in r.stdout.lower():
-            # Verify interface is actually UP after rfkill unblock
+            # Re-apply monitor flags to ensure 'control otherbss' is set
+            # (adapter may have been put in monitor without these flags)
             try:
+                subprocess.run(["ip", "link", "set", iface, "down"],
+                               capture_output=True, timeout=5)
+                r2 = subprocess.run(
+                    ["iw", iface, "set", "monitor", "control", "otherbss"],
+                    capture_output=True, text=True, timeout=5,
+                )
+                if r2.returncode != 0:
+                    logger.debug(f"Re-apply 'control otherbss' failed: {r2.stderr.strip()}")
                 subprocess.run(["ip", "link", "set", iface, "up"],
                                capture_output=True, timeout=5)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug(f"Re-apply monitor flags: {e}")
+                # Ensure interface is UP even if flag re-apply failed
+                try:
+                    subprocess.run(["ip", "link", "set", iface, "up"],
+                                   capture_output=True, timeout=5)
+                except Exception:
+                    pass
             with state.lock:
                 if is_6g:
                     state._sensor.monitor_mode_6g_active = True
                 else:
                     state._sensor.monitor_mode_active = True
-            msg = f"{iface} already in monitor mode"
+            msg = f"{iface} already in monitor mode (flags refreshed)"
             if rfkill_was_blocked:
                 msg += " (rfkill unblocked)"
             return True, msg
@@ -622,15 +637,32 @@ def start_monitor_mode(iface=None, phy=None, is_6g=False) -> tuple:
         logger.error(f"Failed to check monitor mode status for {iface}: {e}")
 
     # Method 1: iw (preferred)
+    # Use 'control otherbss' flags so the firmware delivers ALL frames
+    # including beacons from non-associated APs. Without these flags,
+    # MediaTek/mt76 drivers silently filter beacon frames.
     try:
-        for cmd in [
-            ["ip", "link", "set", iface, "down"],
-            ["iw", iface, "set", "monitor", "none"],
-            ["ip", "link", "set", iface, "up"],
-        ]:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+        subprocess.run(["ip", "link", "set", iface, "down"],
+                       capture_output=True, text=True, timeout=5)
+
+        # Try with 'control otherbss' first (needed for beacon capture)
+        r = subprocess.run(
+            ["iw", iface, "set", "monitor", "control", "otherbss"],
+            capture_output=True, text=True, timeout=5,
+        )
+        if r.returncode != 0:
+            # Fallback: some drivers don't support these flags
+            logger.debug(f"'control otherbss' failed ({r.stderr.strip()}), trying 'none'")
+            r = subprocess.run(
+                ["iw", iface, "set", "monitor", "none"],
+                capture_output=True, text=True, timeout=5,
+            )
             if r.returncode != 0:
-                raise RuntimeError(f"{' '.join(cmd)}: {r.stderr.strip()}")
+                raise RuntimeError(f"iw set monitor: {r.stderr.strip()}")
+
+        r = subprocess.run(["ip", "link", "set", iface, "up"],
+                           capture_output=True, text=True, timeout=5)
+        if r.returncode != 0:
+            raise RuntimeError(f"ip link set up: {r.stderr.strip()}")
 
         with state.lock:
             if is_6g:
