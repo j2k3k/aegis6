@@ -32,11 +32,24 @@ _pcap_pkt_count = 0
 
 IGNORE_AUTHORIZED = False
 
+# DEBUG: frame type counters (remove post-KERNELCON)
+_pkt_total = 0
+_pkt_beacon = 0
+_pkt_probe_req = 0
+_pkt_probe_resp = 0
+_pkt_deauth = 0
+_pkt_data = 0
+_pkt_other = 0
+_pkt_no_dot11 = 0
+_pkt_last_type = ""
+
 
 # ── Main Packet Dispatcher ───────────────────────────────────────
 
 def packet_handler(pkt):
-    global _pcap_pkt_count
+    global _pcap_pkt_count, _pkt_total, _pkt_beacon, _pkt_probe_req, _pkt_probe_resp
+    global _pkt_deauth, _pkt_data, _pkt_other, _pkt_no_dot11, _pkt_last_type
+    _pkt_total += 1
     try:
         if state.pcap_active:
             writer = state.pcap_writer  # snapshot ref
@@ -51,17 +64,22 @@ def packet_handler(pkt):
                     check_pcap_rotation()
 
         if pkt.haslayer(Dot11Beacon):
+            _pkt_beacon += 1
             handle_beacon(pkt)
         elif pkt.haslayer(Dot11ProbeReq):
+            _pkt_probe_req += 1
             handle_probe_request(pkt)
         elif pkt.haslayer(Dot11ProbeResp):
+            _pkt_probe_resp += 1
             handle_probe_response(pkt)
         elif pkt.haslayer(Dot11Deauth) or pkt.haslayer(Dot11Disas):
+            _pkt_deauth += 1
             handle_deauth(pkt)
         elif pkt.haslayer(Dot11):
             if pkt.type == 0:  # Management
                 if pkt.subtype == 8:
                     # Beacon without Dot11Beacon layer (driver/scapy compat)
+                    _pkt_beacon += 1
                     handle_beacon(pkt)
                 elif pkt.subtype in (0, 1, 2, 3):
                     handle_association(pkt)
@@ -72,14 +90,24 @@ def packet_handler(pkt):
                     handle_auth(pkt)
                 elif pkt.subtype == 13:
                     handle_action_frame(pkt)
+                else:
+                    _pkt_other += 1
             elif pkt.type == 1:  # Control
                 # Phase 3B: Trigger frame detection (subtype 2)
                 if pkt.subtype == 2:
                     handle_trigger_frame(pkt)
+                else:
+                    _pkt_other += 1
             elif pkt.type == 2:  # Data
+                _pkt_data += 1
                 handle_data_frame(pkt)
                 if pkt.haslayer(EAPOL):
                     handle_eapol(pkt)
+            else:
+                _pkt_other += 1
+        else:
+            _pkt_no_dot11 += 1
+            _pkt_last_type = pkt.summary()[:100] if hasattr(pkt, 'summary') else str(type(pkt))
         # ── Hunt Mode: feed RSSI for any frame matching target ──────
         if state.hunt_mode and state.hunt_mode.active:
             try:

@@ -140,11 +140,30 @@ def api_infra_learn_debug():
         diag["beacon_last_error"] = _beacon_last_error
     except ImportError:
         diag["beacon_calls"] = "import_error"
+    # DEBUG: pipeline frame type counters (remove post-KERNELCON)
+    try:
+        from handlers.pipeline import (
+            _pkt_total, _pkt_beacon, _pkt_probe_req, _pkt_probe_resp,
+            _pkt_deauth, _pkt_data, _pkt_other, _pkt_no_dot11, _pkt_last_type,
+        )
+        diag["pkt_total"] = _pkt_total
+        diag["pkt_beacon"] = _pkt_beacon
+        diag["pkt_probe_req"] = _pkt_probe_req
+        diag["pkt_probe_resp"] = _pkt_probe_resp
+        diag["pkt_deauth"] = _pkt_deauth
+        diag["pkt_data"] = _pkt_data
+        diag["pkt_other"] = _pkt_other
+        diag["pkt_no_dot11"] = _pkt_no_dot11
+        diag["pkt_last_non_dot11"] = _pkt_last_type
+    except ImportError:
+        diag["pkt_total"] = "import_error"
     # Count devices with beacon_seen flag
     with state.lock:
         beacon_devs = sum(1 for d in state.device_history.values()
                          if getattr(d, 'beacon_seen', False))
     diag["beacon_seen_devices"] = beacon_devs
+    # Configured interface
+    diag["wifi_interface"] = CONFIG.get("wifi_interface", "unknown")
     return jsonify(diag)
 
 
