@@ -173,6 +173,19 @@ _KNOWN_MESH_IE_OUIS = {
     b'\xcc\x50\xe3',  # Espressif
 }
 
+# Standard vendor IEs that appear on virtually all APs — NOT mesh indicators.
+# These must be excluded from the "shared vendor IE" heuristic (Check 2).
+_STANDARD_VENDOR_IE_OUIS = {
+    b'\x00\x50\xf2',  # Microsoft: WMM/WME (sub=2), WPS (sub=4), OWE (sub=8)
+    b'\x00\x10\x18',  # Broadcom: common in consumer routers
+    b'\x00\x90\x4c',  # Broadcom (alt): HT/VHT capabilities
+    b'\x50\x6f\x9a',  # Wi-Fi Alliance: P2P, NAN, MBO, OCE, Wi-Fi Direct
+    b'\x00\x17\xf2',  # Apple: Airplay, AWDL
+    b'\x00\x03\x7f',  # Atheros/Qualcomm: common in enterprise APs
+    b'\x00\x40\x96',  # Cisco/Aironet: CCX, Aironet IEs
+    b'\x8c\xfd\xf0',  # Qualcomm: QCA vendor IEs
+}
+
 
 def _get_oui_prefix(mac: str) -> str:
     """Extract the OUI prefix (first 3 octets) from a MAC address."""
@@ -331,6 +344,10 @@ def check_mesh_vendor_ie(bssid: str, pkt) -> Optional[str]:
             oui = bytes(info[:3])
             subtype = info[3] if len(info) > 3 else 0
             is_known_mesh = oui in _KNOWN_MESH_IE_OUIS
+            # Skip standard vendor IEs (WMM, WPS, Broadcom, etc.) — every AP has these
+            if not is_known_mesh and oui in _STANDARD_VENDOR_IE_OUIS:
+                elt = elt.payload.getlayer(Dot11Elt) if hasattr(elt.payload, 'getlayer') else None
+                continue
             vendor_ies_found.append((oui.hex(), subtype, is_known_mesh))
 
         next_elt = elt.payload
