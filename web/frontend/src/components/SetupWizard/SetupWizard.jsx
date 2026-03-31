@@ -275,13 +275,14 @@ export function SetupWizard({ onClose, onComplete }) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ profile: envProfile }),
     }, { confirm: true })
+    setEnvApplying(false)
     if (data?.status === 'ok') {
       setEnvApplied(true)
       showToast(`${envProfile.replace('_', ' ')} profile applied`)
-    } else {
-      showToast(data?.error || 'Failed to apply profile', 'error')
+      return true
     }
-    setEnvApplying(false)
+    showToast(data?.error || 'Failed to apply profile', 'error')
+    return false
   }
 
   // ── Channels ──
@@ -649,7 +650,7 @@ export function SetupWizard({ onClose, onComplete }) {
                     opacity: envApplying ? 0.6 : 1,
                   }}>{envApplying ? 'Applying...' : 'Apply Profile'}</button>
                 )}
-                <button onClick={async () => { const next = isPcap ? PHASE.CHANNELS : PHASE.SCAN_INTRO; if (!envApplied) { await applyEnvironment(); setPhase(next) } else { setPhase(next) } }} style={PS.btnPrimary}>
+                <button onClick={async () => { const next = isPcap ? PHASE.CHANNELS : PHASE.SCAN_INTRO; if (!envApplied) { const ok = await applyEnvironment(); if (ok) setPhase(next) } else { setPhase(next) } }} style={PS.btnPrimary}>
                   {isPcap ? 'Next — Upload PCAP' : 'Next'}
                 </button>
               </div>

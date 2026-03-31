@@ -541,23 +541,27 @@ def handle_beacon(pkt):
         return
 
     # ── Infrastructure learning (first to guarantee execution) ──
-    learn_device(bssid, ssid, vendor, meta["security"], meta["he_capable"], channel, timestamp,
-                 signal_dbm=signal_dbm, frequency=meta["frequency"])
+    try:
+        learn_device(bssid, ssid, vendor, meta["security"], meta["he_capable"], channel, timestamp,
+                     signal_dbm=signal_dbm, frequency=meta["frequency"])
+    except Exception as e:
+        logger.warning(f"learn_device error for {bssid}: {e}")
 
-    if he_op.get("bss_color") is not None:
-        track_bss_color(bssid, he_op["bss_color"])
+    # ── Analysis functions (isolated — failures must not block core path) ──
+    try:
+        if he_op.get("bss_color") is not None:
+            track_bss_color(bssid, he_op["bss_color"])
+        _queue_mesh_beacon_alert(bssid, pkt, timestamp)
+        track_vendor_cluster(bssid, timestamp)
+        track_periodic_frame(bssid, timestamp, len(pkt))
+        track_dual_role(bssid, timestamp, "ap")
+        is_hidden_ssid = ssid in ("", "<HIDDEN>")
+        track_new_ap(bssid, channel, timestamp, is_hidden_ssid, meta["he_capable"])
+        _run_mesh_detections(bssid, pkt, timestamp, meta.get("phy_caps"))
+    except Exception as e:
+        logger.warning(f"Beacon analysis error for {bssid}: {e}")
 
-    _queue_mesh_beacon_alert(bssid, pkt, timestamp)
-
-    track_vendor_cluster(bssid, timestamp)
-    track_periodic_frame(bssid, timestamp, len(pkt))
-    track_dual_role(bssid, timestamp, "ap")
-
-    is_hidden_ssid = ssid in ("", "<HIDDEN>")
-    track_new_ap(bssid, channel, timestamp, is_hidden_ssid, meta["he_capable"])
-
-    _run_mesh_detections(bssid, pkt, timestamp, meta.get("phy_caps"))
-
+    # ── Core path (engines + signal record + rules — always runs) ──
     _record_engines(bssid, meta, timestamp, signal_dbm, channel, pkt, is_new, vendor)
 
     _queue_signal_record(bssid, meta, timestamp, signal_dbm, channel, frequency, dist_ft, pkt, vendor)
