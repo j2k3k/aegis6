@@ -9,6 +9,7 @@ Endpoints:
   - Save mission: save current setup as profile
 """
 import logging
+import os
 import time
 from flask import jsonify, request
 
@@ -24,18 +25,67 @@ from web.middleware import require_confirmation
 logger = logging.getLogger(__name__)
 
 
+def _ensure_scan_services():
+    """Ensure monitor mode is active and WiFi sniffer is running.
+
+    Called before infrastructure learning so the scan can actually capture
+    beacon frames. Without this, learning mode sets flags but nothing
+    captures packets (sniffer threads normally start after setup completes).
+    """
+    import platform
+    IS_WINDOWS = platform.system() == "Windows"
+    IS_ROOT = not IS_WINDOWS and (os.getuid() == 0 if hasattr(os, 'getuid') else False)
+
+    if IS_WINDOWS or not IS_ROOT:
+        return "skipped (not root or Windows)"
+
+    # 1. Enable monitor mode on the configured WiFi interface
+    mon_msg = "already active"
+    if not state.monitor_mode_active:
+        try:
+            from hardware_detect import start_monitor_mode
+            ok, msg, _diag = start_monitor_mode()
+            mon_msg = msg if ok else f"failed: {msg}"
+            if ok:
+                logger.info(f"Monitor mode enabled for infrastructure scan: {msg}")
+            else:
+                logger.warning(f"Monitor mode failed for infrastructure scan: {msg}")
+        except Exception as e:
+            mon_msg = f"error: {e}"
+            logger.warning(f"Could not enable monitor mode: {e}")
+
+    # 2. Start sniffer + channel hopper if not already running
+    try:
+        from main import start_deferred_services
+        svc = start_deferred_services()
+        if svc.get("started"):
+            logger.info(f"Started scan services: {svc['started']}")
+    except Exception as e:
+        logger.warning(f"Could not start scan services: {e}")
+
+    return mon_msg
+
+
 # ── Infrastructure Learning (Setup Wizard) ────────────────────
 
 @require_confirmation
 def api_infra_learn_start():
-    """Start learning mode: observe environment for N seconds, record all APs."""
+    """Start learning mode: observe environment for N seconds, record all APs.
+
+    Ensures monitor mode and WiFi sniffer are running before starting the
+    learning phase so that beacon frames are actually captured.
+    """
     data = request.get_json(silent=True) or {}
     duration = _clamp_int(data.get("duration", 120), 30, 600, 120)
     with state.lock:
         if state.learning_mode:
             return json_error("Learning already in progress", 409)
+
+    # Ensure monitor mode + sniffer are active before learning
+    mon_msg = _ensure_scan_services()
+
     start_learning_mode(float(duration))
-    return json_status("learning", duration=duration)
+    return json_status("learning", duration=duration, monitor=mon_msg)
 
 
 @require_confirmation

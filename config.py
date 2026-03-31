@@ -350,7 +350,7 @@ DEFAULTS = {
     "antenna_profile": "omnidirectional",
 
     # ── Auto monitor mode on startup ──────────────────────────
-    "auto_monitor": False,
+    "auto_monitor": True,
 
     # ── 6 GHz channel dwell ───────────────────────────────────
     "channel_dwell_6g": 0.5,

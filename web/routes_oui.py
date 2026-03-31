@@ -36,10 +36,13 @@ def api_oui_status():
         return jsonify({
             "found": True, "path": path,
             "size_kb": round(stat.st_size / 1024, 1),
+            "size_bytes": stat.st_size,
             "modified": datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M"),
+            "last_updated": datetime.fromtimestamp(stat.st_mtime).isoformat(),
             "loaded": len(state.oui_db),
+            "entries": len(state.oui_db),
         })
-    return jsonify({"found": False, "loaded": len(state.oui_db)})
+    return jsonify({"found": False, "loaded": 0, "entries": 0})
 
 
 @require_confirmation
