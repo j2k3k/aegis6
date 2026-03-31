@@ -38,69 +38,65 @@ def sys_path_setup():
 @pytest.fixture(autouse=True)
 def reset_state():
     """
-    Autouse fixture that resets commonly mutated global state fields
-    after each test to ensure test isolation.
+    Autouse fixture that fully resets global state after each test.
 
-    Resets these mutable state fields with thread safety:
-      - device_history (dict)
-      - ble_devices (dict)
-      - authorized_devices (set)
-      - muted_ouis (set)
-      - muted_ssids (set)
-      - recent_alerts (deque)
-      - _alert_cooldowns (dict)
-      - detected_chains (deque)
-      - reported_chains (set)
-      - p2p_sessions (dict)
-      - p2p_graph (defaultdict)
-
-    Uses hasattr() to gracefully handle missing attributes on test
-    fixtures that use mocked state objects.
+    Replaces all six domain instances with fresh objects, guaranteeing
+    complete isolation. Also clears any instance-dict shadows that
+    tests may have written directly onto the state singleton, and
+    drains the queues.
     """
-    # Yield to run test first
     yield
 
-    # After test: reset state under lock for thread safety
     try:
         from state import state
+        from state_domains import (
+            _DeviceTracking, _EngineRegistry, _SensorHardware,
+            _AlertState, _DetectionState, _OperatorConfig,
+        )
     except ImportError:
-        # State not imported, skip reset
         return
 
+    # Replace all domain instances with fresh objects
     with state.lock:
-        # Device tracking
-        if hasattr(state, 'device_history'):
-            state.device_history.clear()
-        if hasattr(state, 'ble_devices'):
-            state.ble_devices.clear()
+        state._devices = _DeviceTracking()
+        state._engines = _EngineRegistry()
+        state._sensor = _SensorHardware()
+        state._detection = _DetectionState()
+        state._operator = _OperatorConfig()
 
-        # Authorization / muting
-        if hasattr(state, 'authorized_devices'):
-            state.authorized_devices.clear()
-        if hasattr(state, 'muted_ouis'):
-            state.muted_ouis.clear()
-        if hasattr(state, 'muted_ssids'):
-            state.muted_ssids.clear()
+    with state.alert_lock:
+        state._alerts = _AlertState()
 
-        # Chains (detection)
-        if hasattr(state, 'detected_chains'):
-            state.detected_chains.clear()
-        if hasattr(state, 'reported_chains'):
-            state.reported_chains.clear()
+    # Update domain tuple
+    state._domain_instances = (
+        state._devices, state._engines, state._sensor,
+        state._alerts, state._detection, state._operator,
+    )
 
-        # P2P / correlation
-        if hasattr(state, 'p2p_sessions'):
-            state.p2p_sessions.clear()
-        if hasattr(state, 'p2p_graph'):
-            state.p2p_graph.clear()
+    # Clear any instance-dict shadows (e.g. state.foo = val bypassing domains)
+    _KEEP_KEYS = frozenset({
+        'lock', 'alert_lock', 'shutdown', 'start_time',
+        'write_queue', 'signal_queue', 'alert_queue',
+        'replay_packet_time',
+        '_devices', '_engines', '_sensor', '_alerts',
+        '_detection', '_operator', '_domain_instances',
+    })
+    shadow_keys = [k for k in list(state.__dict__.keys()) if k not in _KEEP_KEYS]
+    for k in shadow_keys:
+        del state.__dict__[k]
 
-    # Alert cooldowns use alert_lock (different lock)
-    if hasattr(state, 'alert_lock'):
-        with state.alert_lock:
-            if hasattr(state, '_alert_cooldowns'):
-                state._alert_cooldowns.clear()
-            if hasattr(state, 'recent_alerts'):
-                state.recent_alerts.clear()
+    # Drain queues
+    import queue as _q
+    for q in (state.write_queue, state.signal_queue, state.alert_queue):
+        while True:
+            try:
+                q.get_nowait()
+            except _q.Empty:
+                break
+
+    # Reset shutdown event and replay timestamp
+    state.shutdown.clear()
+    state.replay_packet_time = 0.0
 
 
 # ═══════════════════════════════════════════════════════════════════

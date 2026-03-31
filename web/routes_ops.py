@@ -29,6 +29,9 @@ RECENT_ACTIVITY_WINDOW_60S = 60
 SIGNAL_HISTORY_DISPLAY_LIMIT = 50
 BEACON_HISTORY_DISPLAY_LIMIT = 100
 SOFTWARE_AP_JITTER_THRESHOLD = 2.0
+MAX_PAGINATION_LIMIT = 1000
+PWNAGOTCHI_OUI_PREFIXES = ('DEADBE', 'DAD00D')
+WIFI_PINEAPPLE_OUI_PREFIXES = ('00C0CA', '1CBFCE')
 FLIPPER_ZERO_OUI_PREFIXES = (
     'ACDD6F', 'DC5475', '240AC4', '3CE90E', 'BCDDC2',
     '7CDFA1', 'A4CF12', 'ECFABC', 'C8F09E', 'CC50E3'
@@ -125,9 +128,7 @@ def api_generate_report():
         logger.warning(f"Invalid report request: {e}")
         return json_error("Invalid report parameters", 400)
     except Exception as e:
-        # Catch-all for unexpected errors — log traceback
-        logger.error(f"Report generation failed: {e}", exc_info=True)
-        return json_error("Report generation failed", 500)
+        return json_error("Report generation failed", 500, exc=e)
 
 
 def api_list_reports():
@@ -446,8 +447,7 @@ def api_baselines_list():
         from baseline import list_baselines
         return jsonify(list_baselines())
     except Exception as e:
-        logger.error(f"Baseline list error: {e}")
-        return json_error("Baseline module not available", 503)
+        return json_error("Baseline module not available", 503, exc=e)
 
 
 @require_confirmation
@@ -507,8 +507,7 @@ def api_list_missions():
         from missions import list_missions
         return jsonify(list_missions())
     except Exception as e:
-        logger.error(f"Missions list error: {e}")
-        return json_error("Missions module not available", 503)
+        return json_error("Missions module not available", 503, exc=e)
 
 
 @require_confirmation
@@ -603,8 +602,7 @@ def api_irk_resolve_log():
     limit = request.args.get('limit', 100, type=int)
     offset = request.args.get('offset', 0, type=int)
 
-    # Clamp limit to reasonable bounds (1-1000)
-    limit = max(1, min(limit, 1000))
+    limit = max(1, min(limit, MAX_PAGINATION_LIMIT))
     offset = max(0, offset)
 
     with state.lock:
@@ -709,8 +707,7 @@ def api_airsnitch_seq_tracker():
     limit = request.args.get('limit', 50, type=int)
     offset = request.args.get('offset', 0, type=int)
 
-    # Clamp limit to reasonable bounds (1-1000)
-    limit = max(1, min(limit, 1000))
+    limit = max(1, min(limit, MAX_PAGINATION_LIMIT))
     offset = max(0, offset)
 
     with state.lock:
@@ -814,7 +811,6 @@ def _build_device_detail(mac, device_data):
         logger.warning(f"Could not fetch alerts from DB for {mac}")
         result["alerts"] = []
     except Exception as e:
-        # Unexpected errors — log traceback
         logger.error(f"Unexpected error fetching alerts for {mac}: {e}", exc_info=True)
         result["alerts"] = []
 
@@ -873,9 +869,9 @@ def _build_device_detail(mac, device_data):
             oui6 = mac.replace(':', '').replace('-', '')[:6]
             ssid = getattr(device_data, 'last_ssid', '') or ''
             ssid_lower = ssid.lower()
-            if oui6 in ('DEADBE', 'DAD00D') or 'pwn' in ssid_lower:
+            if oui6 in PWNAGOTCHI_OUI_PREFIXES or 'pwn' in ssid_lower:
                 result["bandit"] = {"type": "pwnagotchi", "confidence": 0.9}
-            elif oui6 in ('00C0CA', '1CBFCE'):
+            elif oui6 in WIFI_PINEAPPLE_OUI_PREFIXES:
                 result["bandit"] = {"type": "wifi_pineapple", "confidence": 0.9}
             elif oui6 in FLIPPER_ZERO_OUI_PREFIXES:
                 result["bandit"] = {"type": "flipper_zero", "confidence": 0.5}
@@ -894,7 +890,6 @@ def _build_device_detail(mac, device_data):
         logger.warning(f"Could not fetch deauth statistics for {mac}")
         result["deauth_stats"] = None
     except Exception as e:
-        # Unexpected errors — log traceback
         logger.error(f"Unexpected error fetching deauth stats for {mac}: {e}", exc_info=True)
         result["deauth_stats"] = None
 
@@ -910,7 +905,6 @@ def _build_device_detail(mac, device_data):
         logger.warning(f"Could not fetch cross-protocol cluster for {mac}")
         result["cross_protocol"] = None
     except Exception as e:
-        # Unexpected errors — log traceback
         logger.error(f"Unexpected error fetching cross-protocol data for {mac}: {e}", exc_info=True)
         result["cross_protocol"] = None
 

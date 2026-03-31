@@ -413,8 +413,8 @@ def api_infra_environment_apply():
         ctx = compute_baseline_context(baseline)
         from config import DEFAULTS
         log_resolution_snapshot(CONFIG, DEFAULTS, profile_key, ctx, trigger="environment_change")
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug(f"Resolution snapshot failed: {e}", exc_info=True)
 
     logger.info(f"Environment profile applied: {profile_key} "
                 f"({sum(1 for s in provenance.values() if s != 'default')} thresholds adjusted)")

@@ -236,7 +236,7 @@ def api_gps_track():
         ]
         return json_page(data, limit, offset, total)
     except Exception as e:
-        logger.error(f"gps_track query failed: {e}")
+        logger.error(f"gps_track query failed: {e}", exc_info=True)
         return json_page([], limit, offset, 0)
 
 

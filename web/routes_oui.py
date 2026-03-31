@@ -52,8 +52,7 @@ def api_oui_reload():
         load_oui_database()
         return json_status("ok", message=f"Loaded {len(state.oui_db)} vendors")
     except Exception as e:
-        logger.error(f"OUI reload failed: {e}", exc_info=True)
-        return json_error("Internal server error", 500)
+        return json_error("OUI reload failed", 500, exc=e)
 
 
 def api_oui_search():

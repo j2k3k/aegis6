@@ -297,8 +297,7 @@ def export_csv_route():
         if not rows:
             return json_error("No signal data yet", 404)
     except Exception as e:
-        logger.error(f"Export CSV query failed: {e}")
-        return json_error("Database query failed", 500)
+        return json_error("Database query failed", 500, exc=e)
 
     capture_dir = os.path.abspath(CONFIG["pcap_dir"])
     os.makedirs(capture_dir, exist_ok=True)
@@ -361,8 +360,7 @@ def export_alerts():
         if not rows:
             return json_error("No alerts found", 404)
     except Exception as e:
-        logger.error(f"Export alerts query failed: {e}")
-        return json_error("Database query failed", 500)
+        return json_error("Database query failed", 500, exc=e)
 
     if fmt == 'json':
         data = [dict(zip(cols, r)) for r in rows]

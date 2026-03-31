@@ -390,53 +390,88 @@ DEFAULTS = {
 
 
 def _validate_config(cfg: dict[str, object]) -> dict[str, object]:
-    """Validate and coerce config values. Logs errors for invalid values and falls back to defaults."""
-    # Type-check numeric fields: must be int or float, positive where appropriate
-    _positive_numbers = [
-        "hop_interval", "ble_scan_duration", "deauth_threshold", "deauth_window",
-        "burst_threshold", "jitter_threshold", "correlation_window", "correlation_threshold",
-        "alert_cooldown", "db_batch_interval", "db_batch_size", "pcap_max_size_mb",
-        "pcap_max_duration_sec", "gps_track_interval", "web_port",
-    ]
-    for key in _positive_numbers:
-        val = cfg.get(key)
-        if val is not None and (not isinstance(val, (int, float)) or val <= 0):
-            logger.error(f"Config '{key}' must be a positive number, got {val!r} — using default")
-            cfg[key] = DEFAULTS[key]
+    """Validate and coerce config values. Logs errors for invalid values and falls back to defaults.
 
-    # Port range
+    Validates every DEFAULTS key by inferring expected type from the default value.
+    Specific rules for ports, channel lists, MAC lists, and nested dicts.
+    """
+    # ── Auto-validate by type inference from DEFAULTS ─────────────
+    # Build type expectations from DEFAULTS (skip None and complex types handled below)
+    _SKIP_KEYS = {
+        "channels_2g", "channels_5g", "channels_6g", "psc_channels_6g",
+        "known_gateway_macs", "btrpa_extra_args", "agent",
+        "active_mission", "alert_webhook",
+        "wifi_interface_6g", "wifi_phy_6g",
+    }
+    errors = 0
+    for key, default_val in DEFAULTS.items():
+        if key in _SKIP_KEYS or default_val is None:
+            continue
+        val = cfg.get(key)
+        if val is None:
+            continue  # Not set, will use default
+        if isinstance(default_val, bool):
+            if not isinstance(val, bool):
+                logger.error(f"Config '{key}' must be boolean, got {val!r} — using default")
+                cfg[key] = default_val
+                errors += 1
+        elif isinstance(default_val, int) and not isinstance(default_val, bool):
+            if not isinstance(val, (int, float)):
+                logger.error(f"Config '{key}' must be numeric, got {val!r} — using default")
+                cfg[key] = default_val
+                errors += 1
+            elif default_val > 0 and val <= 0:
+                logger.error(f"Config '{key}' must be positive, got {val!r} — using default")
+                cfg[key] = default_val
+                errors += 1
+        elif isinstance(default_val, float):
+            if not isinstance(val, (int, float)):
+                logger.error(f"Config '{key}' must be numeric, got {val!r} — using default")
+                cfg[key] = default_val
+                errors += 1
+            elif default_val > 0 and val <= 0:
+                logger.error(f"Config '{key}' must be positive, got {val!r} — using default")
+                cfg[key] = default_val
+                errors += 1
+        elif isinstance(default_val, str):
+            if not isinstance(val, str):
+                logger.error(f"Config '{key}' must be string, got {val!r} — using default")
+                cfg[key] = default_val
+                errors += 1
+
+    if errors:
+        logger.warning(f"Config validation: {errors} field(s) reset to defaults")
+
+    # ── Port range ────────────────────────────────────────────────
     port = cfg.get("web_port")
     if port is not None and (not isinstance(port, int) or port < 1 or port > 65535):
         logger.error(f"Config 'web_port' out of range (1-65535), got {port} — using default")
         cfg["web_port"] = DEFAULTS["web_port"]
 
-    # Channel lists must be list/tuple of ints — convert to tuple for immutability
+    # ── Channel lists: list/tuple of ints → tuple ─────────────────
     for key in ("channels_2g", "channels_5g", "channels_6g", "psc_channels_6g"):
         val = cfg.get(key)
         if val is not None:
             if not isinstance(val, (list, tuple)) or not all(isinstance(c, int) for c in val):
                 logger.error(f"Config '{key}' must be a list/tuple of ints — using default")
                 cfg[key] = DEFAULTS[key]
-            else:
-                # Convert lists to tuples for immutability
-                if isinstance(val, list):
-                    cfg[key] = tuple(val)
+            elif isinstance(val, list):
+                cfg[key] = tuple(val)
 
-    # known_gateway_macs must be list/tuple of strings — convert to tuple
+    # ── known_gateway_macs: list/tuple of MAC strings → tuple ─────
     gw = cfg.get("known_gateway_macs")
     if gw is not None:
         if not isinstance(gw, (list, tuple)) or not all(isinstance(m, str) for m in gw):
             logger.error("Config 'known_gateway_macs' must be a list/tuple of MAC strings — using default")
             cfg["known_gateway_macs"] = DEFAULTS["known_gateway_macs"]
         else:
-            # Validate each MAC format and convert to tuple
             invalid = [m for m in gw if not _MAC_RE.match(m)]
             if invalid:
                 logger.error(f"Config 'known_gateway_macs' contains invalid MACs: {invalid} — dropping them")
                 gw = [m for m in gw if _MAC_RE.match(m)]
             cfg["known_gateway_macs"] = tuple(gw)
 
-    # btrpa_extra_args must be list/tuple — convert to tuple
+    # ── btrpa_extra_args: list/tuple → tuple ──────────────────────
     btrpa = cfg.get("btrpa_extra_args")
     if btrpa is not None:
         if isinstance(btrpa, list):
@@ -445,17 +480,11 @@ def _validate_config(cfg: dict[str, object]) -> dict[str, object]:
             logger.error("Config 'btrpa_extra_args' must be a list/tuple — using default")
             cfg["btrpa_extra_args"] = DEFAULTS["btrpa_extra_args"]
 
-    # Boolean fields
-    _booleans = [
-        "ble_enabled", "gps_enabled", "audio_alerts", "enable_6g", "adaptive_dwell",
-        "ble_rpa_enabled", "mab_enabled", "auto_monitor", "setup_complete",
-        "alert_pcap_enabled", "mesh_viz_enabled", "oui_auto_update",
-    ]
-    for key in _booleans:
-        val = cfg.get(key)
-        if val is not None and not isinstance(val, bool):
-            logger.error(f"Config '{key}' must be boolean, got {val!r} — using default")
-            cfg[key] = DEFAULTS[key]
+    # ── Agent sub-dict ────────────────────────────────────────────
+    agent = cfg.get("agent")
+    if agent is not None and not isinstance(agent, dict):
+        logger.error(f"Config 'agent' must be a dict, got {type(agent).__name__} — using default")
+        cfg["agent"] = deepcopy(DEFAULTS["agent"])
 
     return cfg
 

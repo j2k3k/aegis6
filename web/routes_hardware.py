@@ -91,8 +91,7 @@ def toggle_auth_filter():
         set_ignore_authorized(not current)
         return jsonify({"ignore_authorized": not current})
     except Exception as e:
-        logger.error(f"Auth filter toggle error: {e}")
-        return json_error("WiFi handler not available", 503)
+        return json_error("WiFi handler not available", 503, exc=e)
 
 
 # ── Hardware Detection ─────────────────────────────────────────
@@ -146,7 +145,7 @@ def api_setup_complete():
             svc_result = start_deferred_services()
             svc_result["mode"] = "live"
         except Exception as e:
-            logger.error(f"Failed to start deferred services: {e}")
+            logger.error(f"Failed to start deferred services: {e}", exc_info=True)
             svc_result = {"status": "error", "message": _sanitize_error(e), "mode": "live"}
 
     return jsonify({
