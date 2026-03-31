@@ -201,6 +201,7 @@ def _compile_infra_results(devices):
         dist = _estimate_distance(profile)
         groups[key]["devices"].append({
             "bssid": bssid,
+            "vendor": vendor,
             "security": profile.get("security", ""),
             "channels": sorted(profile.get("channels", set())),
             "beacon_count": profile["beacon_count"],
@@ -209,6 +210,7 @@ def _compile_infra_results(devices):
             "rssi_avg": dist["rssi_avg"],
             "rssi_min": dist["rssi_min"],
             "rssi_max": dist["rssi_max"],
+            "signal_strength": dist["rssi_avg"],
             "threat_level": threat_level,
             "threat_tool": tool_name,
         })
@@ -225,6 +227,22 @@ def _compile_infra_results(devices):
         return (t, -len(g["devices"]))
 
     result = sorted(groups.values(), key=_sort_key)
+
+    # Compute per-group summary fields for frontend display
+    for g in result:
+        sec_set = set()
+        wpa3 = 0
+        dist_estimates = []
+        for d in g["devices"]:
+            sec = d.get("security", "OPEN") or "OPEN"
+            sec_set.add(sec)
+            if "WPA3" in sec or "SAE" in sec:
+                wpa3 += 1
+            if d.get("dist_ft") and d["dist_ft"] > 0:
+                dist_estimates.append(round(d["dist_ft"] * 0.3048, 1))  # ft → meters
+        g["security_types"] = sorted(sec_set)
+        g["wpa3_count"] = wpa3
+        g["distance_estimate"] = round(sum(dist_estimates) / len(dist_estimates), 1) if dist_estimates else None
 
     # Security posture summary from scanned devices
     sec_counts = {}
