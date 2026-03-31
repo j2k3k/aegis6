@@ -124,7 +124,11 @@ sudo pip install -e ".[agent]" --break-system-packages
 # Hunt Mode audio proximity tones
 sudo pip install -e ".[audio]" --break-system-packages
 
-# Everything
+# btrpa-scan — BLE radar, RPA resolution, proximity alerts
+git clone https://github.com/HackingDave/btrpa-scan.git
+pip install -r btrpa-scan/requirements.txt --break-system-packages
+
+# Everything (Python packages)
 sudo pip install -e ".[dev]" --break-system-packages
 ```
 

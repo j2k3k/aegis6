@@ -160,6 +160,34 @@ if [[ "$REPLY" == "y" ]]; then
 else
     skip "Audio alerts skipped"
 fi
+echo ""
+
+# btrpa-scan: BLE RPA resolution + radar GUI
+INSTALL_BTRPA=false
+echo -e "  ${CYAN}btrpa-scan (BLE Radar)${NC}"
+echo -e "  ${DIM}Advanced Bluetooth tracking by HackingDave. Resolves BLE Resolvable"
+echo -e "  Private Addresses (RPA) using Identity Resolving Keys (IRKs), provides"
+echo -e "  a live BLE radar/map GUI, and enables proximity-based alerts."
+echo -e "  Repo: https://github.com/HackingDave/btrpa-scan${NC}"
+# Check if already installed
+BTRPA_FOUND=""
+for p in "$SCRIPT_DIR/btrpa-scan" "$SCRIPT_DIR/../btrpa-scan" "/opt/btrpa-scan" "$HOME/btrpa-scan"; do
+    if [[ -f "$p/btrpa-scan.py" ]]; then
+        BTRPA_FOUND="$p"
+        break
+    fi
+done
+if [[ -n "$BTRPA_FOUND" ]]; then
+    skip "Already installed at $BTRPA_FOUND"
+else
+    ask "Install btrpa-scan?" default_yes
+    if [[ "$REPLY" == "y" ]]; then
+        INSTALL_BTRPA=true
+        info "btrpa-scan selected"
+    else
+        skip "btrpa-scan skipped"
+    fi
+fi
 
 # ── Python packages ─────────────────────────────────────────────
 step "Python packages"
@@ -173,6 +201,23 @@ fi
 info "Installing: pip install -e \"$INSTALL_SPEC\""
 pip install -e "$INSTALL_SPEC" $PIP_FLAGS 2>&1 | tail -5
 info "Python packages installed"
+
+# ── btrpa-scan ──────────────────────────────────────────────────
+if [[ "$INSTALL_BTRPA" == "true" ]]; then
+    step "btrpa-scan"
+    BTRPA_DIR="$SCRIPT_DIR/btrpa-scan"
+    info "Cloning into $BTRPA_DIR..."
+    if git clone --depth 1 https://github.com/HackingDave/btrpa-scan.git "$BTRPA_DIR" 2>&1 | tail -2; then
+        if [[ -f "$BTRPA_DIR/requirements.txt" ]]; then
+            pip install -r "$BTRPA_DIR/requirements.txt" $PIP_FLAGS 2>&1 | tail -3
+        fi
+        info "btrpa-scan installed"
+        info "Aegis-6 will auto-detect it at $BTRPA_DIR"
+    else
+        warn "btrpa-scan clone failed — install manually later:"
+        warn "  git clone https://github.com/HackingDave/btrpa-scan.git"
+    fi
+fi
 
 # ── Permissions ─────────────────────────────────────────────────
 step "Permissions"
