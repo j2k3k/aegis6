@@ -15,10 +15,11 @@ import { ReviewPhase } from './ReviewPhase'
 import { DonePhase } from './DonePhase'
 import { IconCheck } from '../Icons'
 
-const STEPS_LIVE = ['Hardware', 'OUI', 'Profile', 'Channels', 'Scan', 'Review', 'Done']
+const STEPS_LIVE = ['Hardware', 'OUI', 'Profile', 'Scan', 'Review', 'Done']
 const STEPS_PCAP = ['Mode', 'OUI', 'Profile', 'Upload', 'Done']
 const PHASE = { HARDWARE: 0, OUI: 1, ENVIRONMENT: 2, CHANNELS: 3, SCAN_INTRO: 4, SCANNING: 5, REVIEW: 6, DONE: 7 }
-const phaseToStep = (p) => p <= 2 ? p : p === 3 ? 3 : p <= 5 ? 4 : p === 6 ? 5 : 6
+// Channels removed from live steps — channel data folded into Review
+const phaseToStep = (p) => p <= 2 ? p : p <= 5 ? 3 : p === 6 ? 4 : 5
 const phaseToStepPcap = (p) => {
   if (p === 0) return 0
   if (p === 1) return 1
@@ -345,7 +346,11 @@ export function SetupWizard({ onClose, onComplete }) {
   }
 
   const fetchResults = async () => {
-    const data = await apiFetch('/api/infrastructure/learn/results')
+    const [data, chData] = await Promise.all([
+      apiFetch('/api/infrastructure/learn/results'),
+      apiFetch('/api/infrastructure/channels'),
+    ])
+    if (chData) setChannelData(chData)
     if (data) {
       setGroups(data.groups || [])
       setTotalSeen(data.total_seen || 0)
@@ -574,6 +579,7 @@ export function SetupWizard({ onClose, onComplete }) {
                 threatFlags={threatFlags}
                 postureSummary={postureSummary}
                 totalSeen={totalSeen}
+                channelData={channelData}
                 onToggleGroup={toggleGroup}
                 onToggleDevice={toggleDevice}
                 onToggleExpand={toggleExpand}
@@ -640,7 +646,7 @@ export function SetupWizard({ onClose, onComplete }) {
                     opacity: envApplying ? 0.6 : 1,
                   }}>{envApplying ? 'Applying...' : 'Apply Profile'}</button>
                 )}
-                <button onClick={() => { if (!envApplied) applyEnvironment().then(() => setPhase(PHASE.CHANNELS)); else setPhase(PHASE.CHANNELS) }} style={PS.btnPrimary}>
+                <button onClick={() => { const next = isPcap ? PHASE.CHANNELS : PHASE.SCAN_INTRO; if (!envApplied) applyEnvironment().then(() => setPhase(next)); else setPhase(next) }} style={PS.btnPrimary}>
                   {isPcap ? 'Next — Upload PCAP' : 'Next'}
                 </button>
               </div>
@@ -671,7 +677,7 @@ export function SetupWizard({ onClose, onComplete }) {
           )}
           {phase === PHASE.SCAN_INTRO && (
             <>
-              <button onClick={() => setPhase(PHASE.CHANNELS)} style={PS.btnGhost}>Back</button>
+              <button onClick={() => setPhase(PHASE.ENVIRONMENT)} style={PS.btnGhost}>Back</button>
               <div style={{ display: 'flex', gap: 8 }}>
                 <button onClick={skipSetup} style={PS.btnGhost}>Skip</button>
                 <button onClick={startLearning} style={PS.btnPrimary}>Start Scanning</button>
