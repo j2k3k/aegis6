@@ -308,14 +308,17 @@ export function SetupWizard({ onClose, onComplete }) {
   }, [phase, isPcap])
 
   // ── Scanning polling ──
+  const fetchingResultsRef = useRef(false)
   useEffect(() => {
     if (phase !== PHASE.SCANNING) return
+    fetchingResultsRef.current = false
     const poll = async () => {
       const data = await apiFetch('/api/infrastructure/learn/status')
       if (!data) return
       setProgress(data)
       if (data.duration) setDuration(data.duration)
-      if (!data.active) {
+      if (!data.active && !fetchingResultsRef.current) {
+        fetchingResultsRef.current = true
         clearInterval(pollRef.current)
         await fetchResults()
       }
@@ -646,7 +649,7 @@ export function SetupWizard({ onClose, onComplete }) {
                     opacity: envApplying ? 0.6 : 1,
                   }}>{envApplying ? 'Applying...' : 'Apply Profile'}</button>
                 )}
-                <button onClick={() => { const next = isPcap ? PHASE.CHANNELS : PHASE.SCAN_INTRO; if (!envApplied) applyEnvironment().then(() => setPhase(next)); else setPhase(next) }} style={PS.btnPrimary}>
+                <button onClick={async () => { const next = isPcap ? PHASE.CHANNELS : PHASE.SCAN_INTRO; if (!envApplied) { await applyEnvironment(); setPhase(next) } else { setPhase(next) } }} style={PS.btnPrimary}>
                   {isPcap ? 'Next — Upload PCAP' : 'Next'}
                 </button>
               </div>

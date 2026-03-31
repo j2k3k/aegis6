@@ -38,8 +38,8 @@ export function ReviewPhase({
               {threatFlags.length} device{threatFlags.length !== 1 ? 's' : ''} matched known attack tool signatures
             </div>
             <p style={{ fontSize: 10, color: 'var(--aegis-muted)', lineHeight: 1.5, margin: 0 }}>
-              These devices have been deselected. OUI alone is not proof of malice (ESP32 is used in legitimate IoT),
-              but exercise caution before authorizing.
+              These devices have been deselected but you can still select them manually.
+              OUI alone is not proof of malice (ESP32 is used in legitimate IoT).
             </p>
           </div>
         </div>
@@ -166,8 +166,16 @@ export function ReviewPhase({
       )}
 
       {groups.length === 0 ? (
-        <div style={{ textAlign: 'center', padding: '40px 0', color: 'var(--aegis-muted)', fontSize: 12 }}>
-          No stable access points found. Try a longer scan or move closer to your infrastructure.
+        <div style={{ textAlign: 'center', padding: '40px 0' }}>
+          <div style={{ fontSize: 28, marginBottom: 8 }}>0</div>
+          <div style={{ fontSize: 12, color: 'var(--aegis-muted)', marginBottom: 4 }}>
+            No stable access points found
+          </div>
+          <div style={{ fontSize: 10, color: 'var(--aegis-muted)', lineHeight: 1.6, maxWidth: 320, margin: '0 auto' }}>
+            {totalSeen > 0
+              ? `${totalSeen} device${totalSeen !== 1 ? 's were' : ' was'} seen but didn't meet the stability threshold. Try a longer scan duration.`
+              : 'No beacons were captured. Check that the adapter is in monitor mode and positioned near your infrastructure.'}
+          </div>
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
