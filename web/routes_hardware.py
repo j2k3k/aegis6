@@ -40,7 +40,13 @@ logger = logging.getLogger(__name__)
 # ── System Status ──────────────────────────────────────────────
 
 def api_system_status():
-    return jsonify(get_system_status())
+    try:
+        return jsonify(get_system_status())
+    except Exception as e:
+        import traceback
+        tb = traceback.format_exc()
+        logger.error(f"system_status crashed: {tb}")
+        return jsonify({"error": str(e), "traceback": tb}), 500
 
 
 # ── Monitor Mode ───────────────────────────────────────────────
