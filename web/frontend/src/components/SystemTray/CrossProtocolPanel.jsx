@@ -1,4 +1,19 @@
 import { useEventStore } from '../../stores/eventStore'
+import { useDeviceStore } from '../../stores/deviceStore'
+
+function useVendorLookup() {
+  const devices = useDeviceStore(s => s.wifiDevices)
+  const history = useDeviceStore(s => s.historyDevices)
+  return (mac) => {
+    if (!mac) return null
+    const upper = mac.toUpperCase()
+    const lower = mac.toLowerCase()
+    const d = devices.find(d => d.bssid === upper || d.bssid === lower)
+      || history.find(d => d.bssid === upper || d.bssid === lower)
+    const v = d?.vendor
+    return v && v !== 'Unknown' ? v : null
+  }
+}
 
 const CONF_COLORS = {
   high: 'var(--aegis-danger)',
@@ -12,8 +27,9 @@ function confLevel(c) {
   return 'low'
 }
 
-function LinkRow({ link }) {
+function LinkRow({ link, lookupVendor }) {
   const level = confLevel(link.confidence ?? 0)
+  const wifiVendor = lookupVendor(link.wifi_mac)
   return (
     <div className="flex items-center gap-2 px-3 py-1.5 border-b"
          style={{ borderColor: 'var(--aegis-border)' }}>
@@ -23,7 +39,7 @@ function LinkRow({ link }) {
           {link.wifi_mac || '—'}
         </div>
         <div className="text-[10px] truncate" style={{ color: 'var(--aegis-muted)' }}>
-          {link.wifi_ssid || 'WiFi'}
+          {wifiVendor || link.wifi_ssid || 'WiFi'}
         </div>
       </div>
 
@@ -58,6 +74,7 @@ export function CrossProtocolPanel() {
   const data = useEventStore(s => s.crossProtocol)
   const links = data?.links ?? []
   const stats = data?.stats ?? {}
+  const lookupVendor = useVendorLookup()
 
   return (
     <div className="flex flex-col h-full">
@@ -96,7 +113,7 @@ export function CrossProtocolPanel() {
             No cross-protocol links detected yet
           </div>
         ) : (
-          links.map((link, i) => <LinkRow key={link.wifi_mac + link.ble_mac + i} link={link} />)
+          links.map((link, i) => <LinkRow key={link.wifi_mac + link.ble_mac + i} link={link} lookupVendor={lookupVendor} />)
         )}
       </div>
     </div>

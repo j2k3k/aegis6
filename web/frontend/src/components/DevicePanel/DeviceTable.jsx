@@ -310,6 +310,11 @@ export function DeviceTable() {
          tabIndex={0} onKeyDown={handleKeyDown}
          style={{ outline: 'none', maxHeight: '100%' }}>
       <table className="w-full" role="grid" style={{ tableLayout: 'fixed' }}>
+        <colgroup>
+          {table.getAllColumns().map(col => (
+            <col key={col.id} style={{ width: col.getSize() }} />
+          ))}
+        </colgroup>
         <thead className="sticky top-0" style={{ background: 'var(--aegis-bg3)', zIndex: 1 }}>
           {table.getHeaderGroups().map(hg => (
             <tr key={hg.id}>

@@ -259,7 +259,7 @@ export function ThresholdsPanel() {
         </div>
         <div style={{ flex: 1 }} />
         <div style={{ fontSize: 9, color: 'var(--aegis-muted)' }}>
-          {changedCount} adjusted · {userCount} user overrides · {data?.thresholds?.length || 0} total
+          {changedCount} adjusted · {data?.thresholds?.length || 0} total
         </div>
       </div>
 

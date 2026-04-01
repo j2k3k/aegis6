@@ -1,4 +1,5 @@
 import { useEventStore } from '../../stores/eventStore'
+import { useDeviceStore } from '../../stores/deviceStore'
 
 const SEVERITY_COLORS = {
   critical: 'var(--aegis-danger)',
@@ -40,13 +41,29 @@ function StepDot({ step, total, index }) {
   )
 }
 
-function ChainCard({ chain }) {
+function useVendorLookup() {
+  const devices = useDeviceStore(s => s.wifiDevices)
+  const history = useDeviceStore(s => s.historyDevices)
+  return (mac) => {
+    if (!mac) return null
+    const upper = mac.toUpperCase()
+    const lower = mac.toLowerCase()
+    const d = devices.find(d => d.bssid === upper || d.bssid === lower)
+      || history.find(d => d.bssid === upper || d.bssid === lower)
+    const v = d?.vendor
+    return v && v !== 'Unknown' ? v : null
+  }
+}
+
+function ChainCard({ chain, lookupVendor }) {
   const templateLabel = TEMPLATE_LABELS[chain.template] || chain.template || 'Unknown'
   const severity = chain.severity || 'medium'
   const progress = chain.steps_matched != null && chain.steps_total
     ? Math.round((chain.steps_matched / chain.steps_total) * 100)
     : 0
   const steps = chain.steps || []
+  const mac = chain.target_bssid || chain.bssid || ''
+  const vendor = lookupVendor(mac)
 
   return (
     <div className="border-b px-3 py-2" style={{ borderColor: 'var(--aegis-border)' }}>
@@ -62,9 +79,10 @@ function ChainCard({ chain }) {
         <span className="text-[11px] font-medium" style={{ color: 'var(--aegis-text)' }}>
           {templateLabel}
         </span>
-        <span className="ml-auto text-[10px] font-mono" style={{ color: 'var(--aegis-muted)' }}>
-          {chain.target_bssid || chain.bssid || ''}
-        </span>
+        <div className="ml-auto text-right">
+          <div className="text-[10px] font-mono" style={{ color: 'var(--aegis-muted)' }}>{mac}</div>
+          {vendor && <div className="text-[9px]" style={{ color: 'var(--aegis-text)' }}>{vendor}</div>}
+        </div>
       </div>
 
       {/* Progress bar */}
@@ -108,6 +126,7 @@ export function AttackChainPanel() {
   const data = useEventStore(s => s.attackChains)
   const chains = data?.chains ?? []
   const stats = data?.stats ?? {}
+  const lookupVendor = useVendorLookup()
 
   return (
     <div className="flex flex-col h-full">
@@ -139,7 +158,7 @@ export function AttackChainPanel() {
           </div>
         ) : (
           chains.map((chain, i) => (
-            <ChainCard key={chain.chain_id || chain.template + i} chain={chain} />
+            <ChainCard key={chain.chain_id || chain.template + i} chain={chain} lookupVendor={lookupVendor} />
           ))
         )}
       </div>

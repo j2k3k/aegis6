@@ -166,7 +166,6 @@ export default function App() {
         </div>
       )}
       <ReplayCompleteBanner />
-      <HealthCheckBanner />
       <div className="flex flex-1 overflow-hidden" id="main-panels" role="main" aria-live="polite">
         <div style={{ width: leftWidth, transition: deviceCollapsed || timelineCollapsed ? 'width 0.2s' : 'none' }}
              className="overflow-hidden flex flex-col">

@@ -146,7 +146,7 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, onSetupWiz
 
   return (
     <div className="flex items-center gap-2 px-3 py-1.5 border-b" role="toolbar"
-         style={{ background: 'var(--aegis-bg2)', borderColor: 'var(--aegis-border)', overflowX: 'auto', overflowY: 'hidden', scrollbarWidth: 'thin' }}>
+         style={{ background: 'var(--aegis-bg2)', borderColor: 'var(--aegis-border)', overflowX: 'auto', overflowY: 'hidden', scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
       {/* Branding */}
       <div className="flex items-center gap-2 mr-3 shrink-0">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--aegis-accent)"
