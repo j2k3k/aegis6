@@ -324,7 +324,7 @@ export function DeviceTable() {
                 return (
                   <th key={header.id}
                       className="px-2 py-1.5 text-left font-medium cursor-pointer select-none"
-                      style={{ color: 'var(--aegis-muted)', width: header.getSize() }}
+                      style={{ color: 'var(--aegis-muted)' }}
                       onClick={header.column.getToggleSortingHandler()}
                       aria-sort={ariaSortValue}>
                     {flexRender(header.column.columnDef.header, header.getContext())}
