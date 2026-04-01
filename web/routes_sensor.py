@@ -422,6 +422,14 @@ def api_clear_events():
             logger.debug(f"Alert queue drain failed: {e}", exc_info=True)
             break
     logger.info("Cleared in-memory event state")
+    # Also clear tile cache if requested (or if full reset)
+    if flask_request.args.get("clear_tiles") == "1":
+        try:
+            from tile_cache import clear_cache
+            clear_cache()
+            logger.info("Cleared tile cache")
+        except Exception as e:
+            logger.debug(f"Tile cache clear failed: {e}")
     return json_ok()
 
 

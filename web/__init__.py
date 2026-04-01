@@ -251,5 +251,75 @@ def create_app() -> Flask:
             return _jf({"installed": False, "available": False,
                          "reason": f"Module failed to load: {_mesh_viz_err}"})
 
+    # ── Tile cache routes (offline map support) ─────────────────────
+    from flask import Response as _Resp, request as _req
+    from tile_cache import (serve_tile, start_download, cancel_download,
+                            get_download_progress, cache_stats, clear_cache,
+                            estimate_tile_count)
+
+    @app.route("/api/tiles/<int:z>/<int:x>/<int:y>.png")
+    def api_tile(z, x, y):
+        """Serve map tile — cached first, online fallback."""
+        # z/x/y are already validated as ints by Flask routing
+        if z < 0 or z > 20 or x < 0 or y < 0:
+            return _Resp(b"", status=400)
+        data = serve_tile(z, x, y)
+        if data:
+            return _Resp(data, content_type="image/png",
+                         headers={"Cache-Control": "public, max-age=86400"})
+        return _Resp(b"", status=503)
+
+    @app.route("/api/tiles/download", methods=["POST"])
+    def api_tile_download():
+        """Start downloading tiles for an area. Body: {lat, lon, radius_km?}"""
+        body = _req.get_json(silent=True) or {}
+        lat = body.get("lat")
+        lon = body.get("lon")
+        if lat is None or lon is None:
+            return jsonify({"error": "lat and lon required"}), 400
+        try:
+            lat, lon = float(lat), float(lon)
+        except (TypeError, ValueError):
+            return jsonify({"error": "lat/lon must be numbers"}), 400
+        radius = min(float(body.get("radius_km", 1.0)), 5.0)
+        result = start_download(lat, lon, radius)
+        status = 409 if "error" in result else 200
+        return jsonify(result), status
+
+    @app.route("/api/tiles/download", methods=["DELETE"])
+    def api_tile_download_cancel():
+        """Cancel in-progress tile download."""
+        return jsonify(cancel_download())
+
+    @app.route("/api/tiles/progress")
+    def api_tile_progress():
+        """Get tile download progress."""
+        return jsonify(get_download_progress())
+
+    @app.route("/api/tiles/stats")
+    def api_tile_stats():
+        """Get tile cache statistics."""
+        return jsonify(cache_stats())
+
+    @app.route("/api/tiles/estimate", methods=["POST"])
+    def api_tile_estimate():
+        """Estimate download size. Body: {lat, lon, radius_km?}"""
+        body = _req.get_json(silent=True) or {}
+        lat = body.get("lat")
+        lon = body.get("lon")
+        if lat is None or lon is None:
+            return jsonify({"error": "lat and lon required"}), 400
+        try:
+            lat, lon = float(lat), float(lon)
+        except (TypeError, ValueError):
+            return jsonify({"error": "lat/lon must be numbers"}), 400
+        radius = min(float(body.get("radius_km", 1.0)), 5.0)
+        return jsonify(estimate_tile_count(lat, lon, radius))
+
+    @app.route("/api/tiles/cache", methods=["DELETE"])
+    def api_tile_clear():
+        """Clear the tile cache."""
+        return jsonify(clear_cache())
+
     logger.info("Web app created with SSE support")
     return app

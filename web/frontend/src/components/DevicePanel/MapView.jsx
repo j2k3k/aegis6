@@ -3,9 +3,16 @@ import { useDeviceStore } from '../../stores/deviceStore'
 import { useSystemStore } from '../../stores/systemStore'
 import { apiFetch } from '../../hooks/useApi'
 
-// Tile providers in priority order — first successful response wins.
-// Falls back automatically if a CDN is down (503, timeout, etc.).
+// Local tile proxy — serves from disk cache, falls back to CDN server-side.
+// Avoids CORS issues and works when CDN hosts are blocked by the network.
+const LOCAL_TILE_PROVIDER = {
+  url: '/api/tiles/{z}/{x}/{y}.png',
+  attribution: '&copy; OSM contributors',
+}
+
+// Direct CDN fallbacks (only used if local proxy is unreachable)
 const DARK_TILE_PROVIDERS = [
+  LOCAL_TILE_PROVIDER,
   {
     url: 'https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{r}.png',
     attribution: '&copy; OSM contributors &copy; Stadia Maps',
@@ -21,6 +28,7 @@ const DARK_TILE_PROVIDERS = [
 ]
 
 const LIGHT_TILE_PROVIDERS = [
+  LOCAL_TILE_PROVIDER,
   {
     url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
     attribution: '&copy; OSM contributors',
