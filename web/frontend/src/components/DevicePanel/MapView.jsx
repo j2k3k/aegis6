@@ -67,9 +67,12 @@ export function MapView() {
     return () => clearInterval(interval)
   }, [])
 
-  // Probe tile providers by actually loading a tile image
+  // Probe tile providers by actually loading a tile image.
+  // Local provider (same origin) is always trusted — no probe needed.
   const probeTiles = useCallback(async (providers) => {
     for (const provider of providers) {
+      // Local tile proxy is always reachable (same server) — skip probe
+      if (provider.url.startsWith('/')) return provider
       try {
         const ok = await new Promise((resolve) => {
           const img = new Image()

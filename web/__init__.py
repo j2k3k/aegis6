@@ -257,9 +257,19 @@ def create_app() -> Flask:
                             get_download_progress, cache_stats, clear_cache,
                             estimate_tile_count)
 
+    # 1x1 transparent PNG — returned for missing tiles so Leaflet
+    # renders them as transparent (dark bg shows through) instead of
+    # triggering tileerror events that cause provider-switching loops.
+    _EMPTY_TILE = (
+        b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01'
+        b'\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89'
+        b'\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01'
+        b'\r\n\xb4\x00\x00\x00\x00IEND\xaeB`\x82'
+    )
+
     @app.route("/api/tiles/<int:z>/<int:x>/<int:y>.png")
     def api_tile(z, x, y):
-        """Serve map tile — cached first, online fallback."""
+        """Serve map tile — cached first, online fallback, transparent placeholder."""
         # z/x/y are already validated as ints by Flask routing
         if z < 0 or z > 20 or x < 0 or y < 0:
             return _Resp(b"", status=400)
@@ -267,7 +277,9 @@ def create_app() -> Flask:
         if data:
             return _Resp(data, content_type="image/png",
                          headers={"Cache-Control": "public, max-age=86400"})
-        return _Resp(b"", status=503)
+        # Return transparent tile so Leaflet doesn't fire tileerror
+        return _Resp(_EMPTY_TILE, content_type="image/png",
+                     headers={"Cache-Control": "public, max-age=300"})
 
     @app.route("/api/tiles/download", methods=["POST"])
     def api_tile_download():
