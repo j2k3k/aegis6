@@ -36,7 +36,7 @@ export async function updateNote(id, text) {
 export async function deleteNote(id) {
   const result = await apiFetch(`/api/notes/${id}`, {
     method: 'DELETE',
-  }, { retries: 1 })
+  }, { retries: 1, confirm: true })
   if (result !== null) {
     showToast('Note deleted — click Undo to restore', 'warning')
     return true

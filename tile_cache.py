@@ -56,6 +56,12 @@ _download_lock = threading.Lock()
 _download_thread: Optional[threading.Thread] = None
 _download_progress = {"status": "idle", "total": 0, "done": 0, "error": None}
 
+# Circuit breaker: after N consecutive online failures, stop trying for a cooldown period
+_online_failures = 0
+_ONLINE_FAILURE_THRESHOLD = 3        # failures before tripping
+_online_tripped_until = 0.0          # time.time() when circuit resets
+_ONLINE_COOLDOWN_SEC = 300           # 5 minutes before retrying online
+
 _session = requests.Session()
 _session.headers["User-Agent"] = "Aegis6/1.0 (wireless security monitor, https://github.com/jknowlton/aegis6)"
 
@@ -128,12 +134,26 @@ def fetch_and_cache_tile(z: int, x: int, y: int) -> Optional[bytes]:
     """
     Try to fetch a tile from allowlisted CDNs and cache it.
     Returns tile bytes or None.
+
+    Uses a circuit breaker: after 3 consecutive failures, stops trying
+    online for 5 minutes to avoid 5-second timeouts per tile on blocked networks.
     """
+    global _online_failures, _online_tripped_until
+
+    # Circuit breaker tripped — skip online entirely
+    if _online_failures >= _ONLINE_FAILURE_THRESHOLD:
+        if time.time() < _online_tripped_until:
+            return None
+        # Cooldown expired — reset and retry
+        logger.info("[tile_cache] Circuit breaker reset, retrying online tiles")
+        _online_failures = 0
+
     for source in _TILE_SOURCES:
         url = source["url"].format(z=z, x=x, y=y)
         try:
-            r = _session.get(url, timeout=5)
+            r = _session.get(url, timeout=3)
             if r.status_code == 200 and len(r.content) > 100:  # valid PNG > 100 bytes
+                _online_failures = 0  # success — reset counter
                 # Check cache size before writing
                 if _cache_size_mb() < MAX_CACHE_SIZE_MB:
                     path = _tile_path(z, x, y)
@@ -143,6 +163,12 @@ def fetch_and_cache_tile(z: int, x: int, y: int) -> Optional[bytes]:
                 return r.content
         except Exception:
             continue
+
+    # All sources failed
+    _online_failures += 1
+    if _online_failures >= _ONLINE_FAILURE_THRESHOLD:
+        _online_tripped_until = time.time() + _ONLINE_COOLDOWN_SEC
+        logger.warning("[tile_cache] Circuit breaker tripped — cache-only mode for %ds", _ONLINE_COOLDOWN_SEC)
     return None
 
 

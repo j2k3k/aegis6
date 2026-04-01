@@ -73,7 +73,7 @@ export function DeviceHistoryTable() {
     {
       accessorKey: 'bssid',
       header: 'MAC',
-      size: 150,
+      size: 140,
       cell: ({ getValue }) => (
         <span className="font-mono text-[11px] cursor-pointer hover:underline whitespace-nowrap"
               onClick={(e) => handleCopyMac(e, getValue())}
@@ -107,7 +107,7 @@ export function DeviceHistoryTable() {
     {
       accessorKey: 'vendor',
       header: 'Vendor',
-      size: 120,
+      size: 100,
       cell: ({ getValue }) => (
         <span className="text-[11px] truncate block" style={{ color: 'var(--aegis-muted)' }}>
           {getValue() || '-'}
@@ -117,7 +117,7 @@ export function DeviceHistoryTable() {
     {
       id: 'status_badges',
       header: 'Status',
-      size: 100,
+      size: 70,
       cell: ({ row }) => {
         const d = row.original
         return (
@@ -143,8 +143,8 @@ export function DeviceHistoryTable() {
     },
     {
       accessorKey: 'first_seen',
-      header: 'First Seen',
-      size: 90,
+      header: 'First',
+      size: 65,
       cell: ({ getValue }) => {
         const v = getValue()
         return (
@@ -157,8 +157,8 @@ export function DeviceHistoryTable() {
     },
     {
       accessorKey: 'last_seen',
-      header: 'Last Seen',
-      size: 90,
+      header: 'Last',
+      size: 65,
       cell: ({ getValue }) => {
         const v = getValue()
         return (
@@ -195,8 +195,8 @@ export function DeviceHistoryTable() {
   })
 
   return (
-    <div className="text-xs">
-      <table className="w-full" role="grid">
+    <div className="text-xs overflow-x-auto" style={{ maxHeight: '100%' }}>
+      <table role="grid" style={{ tableLayout: 'fixed', width: '100%' }}>
         <thead className="sticky top-0" style={{ background: 'var(--aegis-bg3)' }}>
           {table.getHeaderGroups().map(hg => (
             <tr key={hg.id}>
@@ -206,7 +206,7 @@ export function DeviceHistoryTable() {
                 return (
                   <th key={header.id}
                       className="px-2 py-1.5 text-left font-medium cursor-pointer select-none"
-                      style={{ color: 'var(--aegis-muted)', width: header.getSize() }}
+                      style={{ color: 'var(--aegis-muted)', width: header.getSize(), whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
                       onClick={header.column.getToggleSortingHandler()}
                       aria-sort={ariaSortValue}>
                     {flexRender(header.column.columnDef.header, header.getContext())}
@@ -231,7 +231,8 @@ export function DeviceHistoryTable() {
                 onMouseEnter={e => e.currentTarget.style.background = 'var(--aegis-bg3)'}
                 onMouseLeave={e => e.currentTarget.style.background = row.original.bssid === selectedBssid ? 'var(--aegis-bg3)' : 'transparent'}>
               {row.getVisibleCells().map(cell => (
-                <td key={cell.id} className="px-2 py-1.5" style={{ width: cell.column.getSize() }}>
+                <td key={cell.id} className="px-2 py-1.5 overflow-hidden text-ellipsis whitespace-nowrap"
+                    style={{ width: cell.column.getSize() }}>
                   {flexRender(cell.column.columnDef.cell, cell.getContext())}
                 </td>
               ))}

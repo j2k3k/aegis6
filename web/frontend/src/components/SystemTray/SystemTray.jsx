@@ -105,38 +105,41 @@ export function SystemTray() {
   const trayContent = (
     <>
       {/* Tab bar */}
-      <div className="flex items-center border-b px-2" style={{ borderColor: 'var(--aegis-border)', background: 'var(--aegis-bg3)' }}>
-        {TABS.map(t => (
-          <button key={t.key}
-                  onClick={() => setActiveTab(t.key)}
-                  className="px-3 py-1.5 text-[11px] font-medium border-b-2"
-                  style={{
-                    borderColor: activeTab === t.key ? 'var(--aegis-accent)' : 'transparent',
-                    color: activeTab === t.key ? 'var(--aegis-accent)' : 'var(--aegis-muted)',
-                  }}>
-            {t.label}
+      <div className="flex items-center border-b" style={{ borderColor: 'var(--aegis-border)', background: 'var(--aegis-bg3)' }}>
+        <div className="flex items-center overflow-x-auto px-2" style={{ scrollbarWidth: 'none' }}>
+          {TABS.map(t => (
+            <button key={t.key}
+                    onClick={() => setActiveTab(t.key)}
+                    className="px-3 py-1.5 text-[11px] font-medium border-b-2 whitespace-nowrap shrink-0"
+                    style={{
+                      borderColor: activeTab === t.key ? 'var(--aegis-accent)' : 'transparent',
+                      color: activeTab === t.key ? 'var(--aegis-accent)' : 'var(--aegis-muted)',
+                    }}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center shrink-0 px-1 gap-1">
+          {!poppedOut && (
+            <button onClick={popOut} title="Pop out"
+                    className="px-1.5 py-0.5 text-[10px] rounded"
+                    style={{ color: 'var(--aegis-muted)', border: '1px solid var(--aegis-border)' }}>
+              ↗
+            </button>
+          )}
+          {poppedOut && (
+            <button onClick={popIn} title="Dock back"
+                    className="px-1.5 py-0.5 text-[10px] rounded"
+                    style={{ color: 'var(--aegis-accent)', border: '1px solid var(--aegis-accent)' }}>
+              ↙
+            </button>
+          )}
+          <button onClick={toggleSystemTray}
+                  className="px-2 py-1 text-xs flex items-center"
+                  style={{ color: 'var(--aegis-muted)' }}>
+            <IconX size={14} />
           </button>
-        ))}
-        <div className="flex-1" />
-        {!poppedOut && (
-          <button onClick={popOut} title="Pop out"
-                  className="px-1.5 py-0.5 text-[10px] rounded mr-1"
-                  style={{ color: 'var(--aegis-muted)', border: '1px solid var(--aegis-border)' }}>
-            ↗
-          </button>
-        )}
-        {poppedOut && (
-          <button onClick={popIn} title="Dock"
-                  className="px-1.5 py-0.5 text-[10px] rounded mr-1"
-                  style={{ color: 'var(--aegis-muted)', border: '1px solid var(--aegis-border)' }}>
-            ↙
-          </button>
-        )}
-        <button onClick={toggleSystemTray}
-                className="px-2 py-1 text-xs flex items-center"
-                style={{ color: 'var(--aegis-muted)' }}>
-          <IconX size={14} />
-        </button>
+        </div>
       </div>
 
       {/* Panel content */}

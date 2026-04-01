@@ -136,9 +136,17 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, onSetupWiz
   const gpsFixType = status?.gps?.fix_type ?? 'none'
   const currentChannel = status?.channel ?? '-'
 
+  const [searchExpanded, setSearchExpanded] = useState(false)
+  const searchInputRef = useRef(null)
+
+  // Focus search input when expanded
+  useEffect(() => {
+    if (searchExpanded && searchInputRef.current) searchInputRef.current.focus()
+  }, [searchExpanded])
+
   return (
     <div className="flex items-center gap-2 px-3 py-1.5 border-b" role="toolbar"
-         style={{ background: 'var(--aegis-bg2)', borderColor: 'var(--aegis-border)' }}>
+         style={{ background: 'var(--aegis-bg2)', borderColor: 'var(--aegis-border)', overflowX: 'auto', overflowY: 'hidden', scrollbarWidth: 'thin' }}>
       {/* Branding */}
       <div className="flex items-center gap-2 mr-3 shrink-0">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--aegis-accent)"
@@ -199,57 +207,75 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, onSetupWiz
         </button>
       )}
 
-      {/* Omni-search */}
-      <div className="relative flex-1 max-w-md" ref={searchContainerRef}>
-        <input
-          id="omni-search"
-          type="text"
-          placeholder="Search devices, alerts, notes... (Cmd+K)"
-          aria-label="Search devices, alerts, and notes"
-          aria-expanded={showResults}
-          aria-controls={showResults ? 'search-results-list' : undefined}
-          aria-activedescendant={activeResultIdx >= 0 ? `search-result-${activeResultIdx}` : undefined}
-          role="combobox"
-          aria-autocomplete="list"
-          value={searchQuery}
-          onChange={e => handleSearch(e.target.value)}
-          onFocus={() => searchResults.length > 0 && setShowResults(true)}
-          onKeyDown={handleSearchKeyDown}
-          className="w-full px-3 py-1 text-xs rounded border outline-none"
-          style={{
-            background: 'var(--aegis-bg)',
-            borderColor: 'var(--aegis-border)',
-            color: 'var(--aegis-text)',
-          }}
-        />
-        {showResults && (
-          <div id="search-results-list" role="listbox"
-               className="absolute top-full left-0 right-0 mt-1 rounded border shadow-lg z-50 max-h-64 overflow-auto"
-               style={{ background: 'var(--aegis-bg2)', borderColor: 'var(--aegis-border)' }}>
-            {searchResults.map((r, i) => (
-              <div key={i} id={`search-result-${i}`} role="option"
-                   aria-selected={i === activeResultIdx}
-                   className="px-3 py-1.5 text-xs cursor-pointer hover:opacity-80 flex items-center gap-2"
-                   style={{
-                     borderBottom: '1px solid var(--aegis-border)',
-                     background: i === activeResultIdx ? 'var(--aegis-bg3)' : 'transparent',
-                   }}
-                   onClick={() => handleResultClick(r)}>
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase"
-                      style={{
-                        background: r.type === 'alert' ? 'var(--aegis-danger)' :
-                                    r.type === 'device' ? 'var(--aegis-accent)' : 'var(--aegis-success)',
-                        color: '#fff',
-                      }}>
-                  {r.type}
-                </span>
-                <span className="truncate">{r.label}</span>
-                <span style={{ color: 'var(--aegis-muted)' }} className="text-[10px] truncate">{r.sub}</span>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+      {/* Omni-search — icon toggle that expands to input */}
+      {searchExpanded ? (
+        <div className="relative shrink-0" style={{ width: 260 }} ref={searchContainerRef}>
+          <input
+            ref={searchInputRef}
+            id="omni-search"
+            type="text"
+            placeholder="Search... (Esc to close)"
+            aria-label="Search devices, alerts, and notes"
+            aria-expanded={showResults}
+            aria-controls={showResults ? 'search-results-list' : undefined}
+            aria-activedescendant={activeResultIdx >= 0 ? `search-result-${activeResultIdx}` : undefined}
+            role="combobox"
+            aria-autocomplete="list"
+            value={searchQuery}
+            onChange={e => handleSearch(e.target.value)}
+            onFocus={() => searchResults.length > 0 && setShowResults(true)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && !showResults) { setSearchExpanded(false); handleSearch(''); return }
+              handleSearchKeyDown(e)
+            }}
+            onBlur={() => { if (!searchQuery) setTimeout(() => setSearchExpanded(false), 200) }}
+            className="w-full px-3 py-1 text-xs rounded border outline-none"
+            style={{
+              background: 'var(--aegis-bg)',
+              borderColor: 'var(--aegis-border)',
+              color: 'var(--aegis-text)',
+            }}
+          />
+          {showResults && (
+            <div id="search-results-list" role="listbox"
+                 className="absolute top-full left-0 right-0 mt-1 rounded border shadow-lg z-50 max-h-64 overflow-auto"
+                 style={{ background: 'var(--aegis-bg2)', borderColor: 'var(--aegis-border)' }}>
+              {searchResults.map((r, i) => (
+                <div key={i} id={`search-result-${i}`} role="option"
+                     aria-selected={i === activeResultIdx}
+                     className="px-3 py-1.5 text-xs cursor-pointer hover:opacity-80 flex items-center gap-2"
+                     style={{
+                       borderBottom: '1px solid var(--aegis-border)',
+                       background: i === activeResultIdx ? 'var(--aegis-bg3)' : 'transparent',
+                     }}
+                     onClick={() => handleResultClick(r)}>
+                  <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase"
+                        style={{
+                          background: r.type === 'alert' ? 'var(--aegis-danger)' :
+                                      r.type === 'device' ? 'var(--aegis-accent)' : 'var(--aegis-success)',
+                          color: '#fff',
+                        }}>
+                    {r.type}
+                  </span>
+                  <span className="truncate">{r.label}</span>
+                  <span style={{ color: 'var(--aegis-muted)' }} className="text-[10px] truncate">{r.sub}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <button className="flex items-center px-2 py-1.5 rounded border text-[11px] font-medium shrink-0"
+                onClick={() => setSearchExpanded(true)}
+                title="Search devices, alerts, notes (Cmd+K)"
+                style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-text)' }}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="11" cy="11" r="8" />
+            <line x1="21" y1="21" x2="16.65" y2="16.65" />
+          </svg>
+        </button>
+      )}
 
       {/* ── Capture group ── */}
       <div className="flex items-center gap-1 shrink-0">
