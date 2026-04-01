@@ -60,7 +60,7 @@ _download_progress = {"status": "idle", "total": 0, "done": 0, "error": None}
 _online_failures = 0
 _ONLINE_FAILURE_THRESHOLD = 3        # failures before tripping
 _online_tripped_until = 0.0          # time.time() when circuit resets
-_ONLINE_COOLDOWN_SEC = 300           # 5 minutes before retrying online
+_ONLINE_COOLDOWN_SEC = 1800          # 30 minutes before retrying online
 
 _session = requests.Session()
 _session.headers["User-Agent"] = "Aegis6/1.0 (wireless security monitor, https://github.com/jknowlton/aegis6)"

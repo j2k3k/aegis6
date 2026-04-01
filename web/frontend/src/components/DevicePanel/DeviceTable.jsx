@@ -336,7 +336,7 @@ export function DeviceTable() {
             </tr>
           ))}
         </thead>
-        <tbody style={{ height: `${virtualizer.getTotalSize()}px`, position: 'relative' }}>
+        <tbody>
           {rows.length === 0 ? (
             <tr>
               <td colSpan={columns.length} className="px-4 py-10 text-center">
@@ -344,39 +344,44 @@ export function DeviceTable() {
               </td>
             </tr>
           ) : (
-            virtualizer.getVirtualItems().map((virtualRow) => {
-              const row = rows[virtualRow.index]
-              const rowIdx = virtualRow.index
-              const isSelected = row.original.bssid === selectedBssid
-              const isFocused = rowIdx === focusedIdx
-              const isHovered = rowIdx === hoveredIdx
-              return (
-                <tr key={row.id}
-                    className={`cursor-pointer${isFocused ? ' device-row-active' : ''}`}
-                    onClick={() => handleRowClick(row.original.bssid)}
-                    onContextMenu={(e) => handleContextMenu(e, row.original)}
-                    aria-selected={isSelected}
-                    style={{
-                      position: 'absolute',
-                      top: 0,
-                      left: 0,
-                      width: '100%',
-                      height: `${virtualRow.size}px`,
-                      transform: `translateY(${virtualRow.start}px)`,
-                      display: 'table-row',
-                      background: isSelected || isFocused || isHovered ? 'var(--aegis-bg3)' : 'transparent',
-                      borderBottom: '1px solid var(--aegis-border)',
-                    }}
-                    onMouseEnter={() => setHoveredIdx(rowIdx)}
-                    onMouseLeave={() => setHoveredIdx(-1)}>
-                  {row.getVisibleCells().map(cell => (
-                    <td key={cell.id} className="px-2 py-1.5" style={{ width: cell.column.getSize() }}>
-                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                    </td>
-                  ))}
-                </tr>
-              )
-            })
+            <>
+              {virtualizer.getVirtualItems()[0]?.start > 0 && (
+                <tr><td colSpan={columns.length} style={{ height: virtualizer.getVirtualItems()[0].start, padding: 0, border: 'none' }} /></tr>
+              )}
+              {virtualizer.getVirtualItems().map((virtualRow) => {
+                const row = rows[virtualRow.index]
+                const rowIdx = virtualRow.index
+                const isSelected = row.original.bssid === selectedBssid
+                const isFocused = rowIdx === focusedIdx
+                const isHovered = rowIdx === hoveredIdx
+                return (
+                  <tr key={row.id}
+                      className={`cursor-pointer${isFocused ? ' device-row-active' : ''}`}
+                      onClick={() => handleRowClick(row.original.bssid)}
+                      onContextMenu={(e) => handleContextMenu(e, row.original)}
+                      aria-selected={isSelected}
+                      style={{
+                        height: `${virtualRow.size}px`,
+                        background: isSelected || isFocused || isHovered ? 'var(--aegis-bg3)' : 'transparent',
+                        borderBottom: '1px solid var(--aegis-border)',
+                      }}
+                      onMouseEnter={() => setHoveredIdx(rowIdx)}
+                      onMouseLeave={() => setHoveredIdx(-1)}>
+                    {row.getVisibleCells().map(cell => (
+                      <td key={cell.id} className="px-2 py-1.5">
+                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                      </td>
+                    ))}
+                  </tr>
+                )
+              })}
+              {(() => {
+                const items = virtualizer.getVirtualItems()
+                const lastItem = items[items.length - 1]
+                const bottomPad = lastItem ? virtualizer.getTotalSize() - lastItem.end : 0
+                return bottomPad > 0 ? <tr><td colSpan={columns.length} style={{ height: bottomPad, padding: 0, border: 'none' }} /></tr> : null
+              })()}
+            </>
           )}
         </tbody>
       </table>

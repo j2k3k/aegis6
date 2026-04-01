@@ -117,7 +117,12 @@ export function MapView() {
           document.head.appendChild(link)
         }
 
-        const map = L.map(containerRef.current).setView([39.0997, -94.5786], 17)
+        const map = L.map(containerRef.current, {
+          background: false,
+        }).setView([39.0997, -94.5786], 17)
+        // Match Leaflet container background to empty tile color so loading/missing tiles blend
+        containerRef.current.querySelector('.leaflet-container')?.style?.setProperty('background', '#1a1b2e')
+        containerRef.current.style.background = '#1a1b2e'
         const providers = theme === 'dark' ? DARK_TILE_PROVIDERS : LIGHT_TILE_PROVIDERS
         const tileConfig = await probeTiles(providers)
         const tile = L.tileLayer(tileConfig.url, {
@@ -332,5 +337,5 @@ export function MapView() {
     )
   }
 
-  return <div ref={containerRef} className="w-full h-full" style={{ background: 'var(--aegis-bg)' }} />
+  return <div ref={containerRef} className="w-full h-full" style={{ background: '#1a1b2e' }} />
 }
