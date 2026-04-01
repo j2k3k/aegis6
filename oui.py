@@ -257,6 +257,7 @@ def load_oui_database():
         return
 
     count = 0
+    parsed = {}
     with open(path, "r", errors="ignore") as f:
         for line in f:
             if "(hex)" in line:
@@ -264,8 +265,11 @@ def load_oui_database():
                 if len(parts) == 2:
                     oui = parts[0].strip().replace("-", ":").upper()
                     vendor = parts[1].strip()
-                    state.oui_db[oui] = vendor
+                    parsed[oui] = vendor
                     count += 1
+    # Batch-update under lock so concurrent readers see a consistent view
+    with state.lock:
+        state.oui_db.update(parsed)
     logger.info(f"Loaded {count} OUI entries")
 
     # Load custom tags after OUI DB

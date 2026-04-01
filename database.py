@@ -868,6 +868,10 @@ def memory_pruner():
                 pruned += state.prune_core(now)
                 pruned += state.prune_airsnitch(now)
                 pruned += state.prune_unbounded()
+                # Prune zone engine (device_zones + _rssi_ema for stale MACs)
+                if state.zone_engine:
+                    active = set(state.device_history.keys())
+                    state.zone_engine.prune(active)
             pruned += _prune_external(now)
             if pruned:
                 logger.debug(f"Memory pruner: removed {pruned} stale entries")

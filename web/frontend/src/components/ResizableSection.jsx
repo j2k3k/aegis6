@@ -118,9 +118,9 @@ export function ResizableSection({ title, open, onToggle, defaultHeight = 200, m
     <div className="border-t shrink-0" style={{ borderColor: 'var(--aegis-border)' }}>
       {headerBar(false)}
 
-      {open && (
-        <div style={{ height: `${height}px`, position: 'relative' }}>
-          {/* Resize handle at top of content area */}
+      {/* Always render children to preserve state; hide with CSS when collapsed */}
+      <div style={{ height: open ? `${height}px` : '0px', position: 'relative', overflow: 'hidden' }}>
+        {open && (
           <div onMouseDown={onMouseDown}
                style={{
                  position: 'absolute', top: 0, left: 0, right: 0,
@@ -129,11 +129,11 @@ export function ResizableSection({ title, open, onToggle, defaultHeight = 200, m
                onMouseEnter={(e) => e.currentTarget.style.background = 'var(--aegis-accent)'}
                onMouseLeave={(e) => { if (!dragging.current) e.currentTarget.style.background = 'transparent' }}
           />
-          <div className="overflow-auto" style={{ height: '100%' }}>
-            {children}
-          </div>
+        )}
+        <div className="overflow-auto" style={{ height: '100%' }}>
+          {children}
         </div>
-      )}
+      </div>
     </div>
   )
 }

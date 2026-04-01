@@ -42,6 +42,7 @@ def estimate_zone_distance_ft(
 
     For frequency-based FSPL (dashboard display), use utils.distance.estimate_distance_ft.
     """
+    rssi_dbm = max(-120, min(0, rssi_dbm))
     if rssi_dbm >= tx_power:
         return 1.0  # Can't be closer than 1 foot
     ratio = (tx_power - rssi_dbm) / (10 * path_loss_exp)
@@ -165,7 +166,7 @@ class ZoneEngine:
 
     def check_geofence(
         self, mac: str, identity_id: Optional[str] = None
-    ) -> Optional[Dict[str, any]]:
+    ) -> Optional[dict]:
         """
         Check if device's current zone violates any geofence.
         Returns {"fence": Geofence.to_dict(), "violation": str} or None.
@@ -245,14 +246,14 @@ class ZoneEngine:
                 return True
             return False
 
-    def get_geofences(self) -> List[Dict[str, any]]:
+    def get_geofences(self) -> List[dict]:
         """Return all geofences as dicts."""
         with self._lock:
             return [f.to_dict() for f in self.geofences.values()]
 
     # ── Queries ───────────────────────────────────────────────────
 
-    def get_zone_summary(self) -> Dict[str, any]:
+    def get_zone_summary(self) -> dict:
         """Return device count per zone."""
         with self._lock:
             counts = defaultdict(int)

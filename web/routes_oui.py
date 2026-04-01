@@ -59,8 +59,10 @@ def api_oui_search():
     q = request.args.get('q', '').strip().upper()
     if len(q) < 2:
         return jsonify([])
+    with state.lock:
+        snapshot = list(state.oui_db.items())
     results = []
-    for prefix, vendor in list(state.oui_db.items()):
+    for prefix, vendor in snapshot:
         if q in prefix or q in vendor.upper():
             results.append({"prefix": prefix, "vendor": vendor})
             if len(results) >= 25:
@@ -71,7 +73,8 @@ def api_oui_search():
 # ── OUI Muting ────────────────────────────────────────────────
 
 def api_oui_muted():
-    return jsonify(sorted(state._operator.muted_ouis))
+    with state.lock:
+        return jsonify(sorted(state._operator.muted_ouis))
 
 
 @require_confirmation
@@ -153,7 +156,8 @@ def api_oui_tag_remove():
 # ── SSID Muting ────────────────────────────────────────────────
 
 def api_ssid_muted():
-    return jsonify(sorted(state._operator.muted_ssids))
+    with state.lock:
+        return jsonify(sorted(state._operator.muted_ssids))
 
 
 @require_confirmation

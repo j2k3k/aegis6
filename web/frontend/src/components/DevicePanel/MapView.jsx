@@ -4,13 +4,11 @@ import { useSystemStore } from '../../stores/systemStore'
 import { apiFetch } from '../../hooks/useApi'
 
 // Local tile proxy — serves from disk cache, falls back to CDN server-side.
-// Avoids CORS issues and works when CDN hosts are blocked by the network.
 const LOCAL_TILE_PROVIDER = {
   url: '/api/tiles/{z}/{x}/{y}.png',
   attribution: '&copy; OSM contributors',
 }
 
-// Direct CDN fallbacks (only used if local proxy is unreachable)
 const DARK_TILE_PROVIDERS = [
   LOCAL_TILE_PROVIDER,
   {
@@ -35,10 +33,22 @@ const LIGHT_TILE_PROVIDERS = [
   },
 ]
 
+/** Escape HTML to prevent XSS in Leaflet tooltips (rendered as HTML by default). */
+function esc(s) {
+  if (!s) return ''
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+}
+
+// Leaflet module ref — set once by initMap, used by all effects.
+// Only one MapView instance exists at a time (enforced by DevicePanel).
+let _L = null
+
 export function MapView() {
   const containerRef = useRef(null)
   const mapRef = useRef(null)
   const tileRef = useRef(null)
+  const trackLayerRef = useRef(null)
+  const hasFittedRef = useRef(false)
   const selectDevice = useDeviceStore(s => s.selectDevice)
   const theme = useSystemStore(s => s.theme)
   const [track, setTrack] = useState([])
@@ -55,7 +65,6 @@ export function MapView() {
     const fetchTrack = async () => {
       const data = await apiFetch('/api/gps_track', {}, { retries: 1 })
       if (data) {
-        // API returns paginated {data: [...], pagination: {...}}
         const points = Array.isArray(data) ? data : (data.data || [])
         setTrack(points)
       } else {
@@ -67,62 +76,55 @@ export function MapView() {
     return () => clearInterval(interval)
   }, [])
 
-  // Probe tile providers by actually loading a tile image.
-  // Local provider (same origin) is always trusted — no probe needed.
+  // Probe tile providers by loading a test tile image.
   const probeTiles = useCallback(async (providers) => {
     for (const provider of providers) {
-      // Local tile proxy is always reachable (same server) — skip probe
       if (provider.url.startsWith('/')) return provider
       try {
         const ok = await new Promise((resolve) => {
           const img = new Image()
-          const timer = setTimeout(() => { img.src = ''; resolve(false) }, 4000)
+          const timer = setTimeout(() => { img.onload = null; img.onerror = null; img.src = ''; resolve(false) }, 4000)
           img.onload = () => { clearTimeout(timer); resolve(true) }
           img.onerror = () => { clearTimeout(timer); resolve(false) }
           img.src = provider.url
-            .replace('{s}', 'a')
-            .replace('{z}', '1')
-            .replace('{x}', '0')
-            .replace('{y}', '0')
-            .replace('{r}', '')
+            .replace('{s}', 'a').replace('{z}', '1')
+            .replace('{x}', '0').replace('{y}', '0').replace('{r}', '')
         })
         if (ok) return provider
-        console.warn(`[MapView] tile probe failed: ${provider.url}`)
-      } catch {
-        console.warn(`[MapView] tile probe error: ${provider.url}`)
-      }
+      } catch { /* next provider */ }
     }
     return providers[providers.length - 1]
   }, [])
 
-  // Initialize map with Leaflet (loaded dynamically)
+  // Initialize map
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return
 
     const initMap = async () => {
       try {
         const L = await import('leaflet')
+        _L = L
 
-        delete L.Icon.Default.prototype._getIconUrl
-        L.Icon.Default.mergeOptions({
-          iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
-          iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
-          shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
-        })
-
-        if (!document.querySelector('link[href*="leaflet.css"]')) {
+        // Inject Leaflet CSS from local assets (CSP blocks external CDNs)
+        if (!document.querySelector('link[href*="leaflet"]')) {
           const link = document.createElement('link')
           link.rel = 'stylesheet'
-          link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'
+          link.href = '/assets/leaflet.css'
           document.head.appendChild(link)
         }
 
-        const map = L.map(containerRef.current, {
-          background: false,
-        }).setView([39.0997, -94.5786], 17)
-        // Match Leaflet container background to empty tile color so loading/missing tiles blend
-        containerRef.current.querySelector('.leaflet-container')?.style?.setProperty('background', '#1a1b2e')
+        // Use local marker images (CSP blocks unpkg CDN for img-src)
+        delete L.Icon.Default.prototype._getIconUrl
+        L.Icon.Default.mergeOptions({
+          iconUrl: '/assets/marker-icon.png',
+          iconRetinaUrl: '/assets/marker-icon-2x.png',
+          shadowUrl: '/assets/marker-shadow.png',
+        })
+
+        const map = L.map(containerRef.current, { background: false })
+          .setView([39.0997, -94.5786], 17)
         containerRef.current.style.background = '#1a1b2e'
+
         const providers = theme === 'dark' ? DARK_TILE_PROVIDERS : LIGHT_TILE_PROVIDERS
         const tileConfig = await probeTiles(providers)
         const tile = L.tileLayer(tileConfig.url, {
@@ -134,6 +136,7 @@ export function MapView() {
         mapRef.current = map
         tileRef.current = tile
       } catch (err) {
+        console.error('[MapView] init error:', err)
         setError('Map library unavailable')
       }
     }
@@ -144,33 +147,32 @@ export function MapView() {
         mapRef.current.remove()
         mapRef.current = null
         tileRef.current = null
+        hasFittedRef.current = false
       }
     }
   }, [])
 
   // Switch tile layer when theme changes
   useEffect(() => {
-    if (!mapRef.current || !tileRef.current) return
+    if (!mapRef.current || !tileRef.current || !_L) return
     const switchTiles = async () => {
       try {
-        const L = window.L
-        if (!L) return
         const providers = theme === 'dark' ? DARK_TILE_PROVIDERS : LIGHT_TILE_PROVIDERS
         const tileConfig = await probeTiles(providers)
         mapRef.current.removeLayer(tileRef.current)
-        const newTile = L.tileLayer(tileConfig.url, {
+        const newTile = _L.tileLayer(tileConfig.url, {
           attribution: tileConfig.attribution,
           maxZoom: 19,
         }).addTo(mapRef.current)
         tileRef.current = newTile
       } catch (err) {
-        console.warn('[MapView] tile layer switch error: ' + err.message)
+        console.warn('[MapView] tile switch error:', err.message)
       }
     }
     switchTiles()
   }, [theme])
 
-  // Fetch devices with bearing data (Sprint 3)
+  // Fetch bearing devices
   useEffect(() => {
     const fetchBearings = async () => {
       const data = await apiFetch('/api/bearing/devices', {}, { retries: 1 })
@@ -181,7 +183,7 @@ export function MapView() {
     return () => clearInterval(interval)
   }, [])
 
-  // Fetch trilaterated devices + sensors (Sprint 9)
+  // Fetch trilaterated devices + sensors
   useEffect(() => {
     const fetchTrilat = async () => {
       const [devs, sens] = await Promise.all([
@@ -196,57 +198,66 @@ export function MapView() {
     return () => clearInterval(interval)
   }, [])
 
-  // Draw bearing lines from sensor position (Sprint 3)
+  // Draw GPS track — only touches its own layer ref, fitBounds only on first load
   useEffect(() => {
-    if (!mapRef.current || !track.length || !bearingDevices.length) return
-    const L = window.L
-    if (!L || !L.polyline) return
+    if (!mapRef.current || track.length === 0 || !_L) return
+    try {
+      if (trackLayerRef.current) {
+        try { mapRef.current.removeLayer(trackLayerRef.current) } catch {}
+        trackLayerRef.current = null
+      }
+      const points = track.filter(p => p.lat && p.lon).map(p => [p.lat, p.lon])
+      if (points.length > 0) {
+        const line = _L.polyline(points, { color: '#6366f1', weight: 3, opacity: 0.7 }).addTo(mapRef.current)
+        trackLayerRef.current = line
+        if (!hasFittedRef.current) {
+          mapRef.current.fitBounds(_L.latLngBounds(points).pad(0.1))
+          hasFittedRef.current = true
+        }
+      }
+    } catch (err) {
+      console.warn('[MapView] track update error:', err.message)
+    }
+  }, [track])
 
-    // Remove old bearing layers
+  // Draw bearing lines
+  useEffect(() => {
+    if (!mapRef.current || !track.length || !bearingDevices.length || !_L) return
     bearingLayersRef.current.forEach(layer => {
       try { mapRef.current.removeLayer(layer) } catch {}
     })
     bearingLayersRef.current = []
 
-    // Use last GPS position as sensor position
     const lastPos = track.filter(p => p.lat && p.lon).pop()
     if (!lastPos) return
 
     bearingDevices.forEach(dev => {
       if (dev.bearing_deg == null) return
       const conf = dev.bearing_confidence || 0
-      const bearingRad = (dev.bearing_deg) * Math.PI / 180
-      // Draw bearing line ~200m from sensor position
+      const bearingRad = dev.bearing_deg * Math.PI / 180
       const lineLenM = 200
       const cosLat = Math.cos(Math.max(-85, Math.min(85, lastPos.lat)) * Math.PI / 180)
       if (Math.abs(cosLat) < 0.01) return
       const dLat = (lineLenM / 111320) * Math.cos(bearingRad)
       const dLon = (lineLenM / (111320 * cosLat)) * Math.sin(bearingRad)
-      const endLat = lastPos.lat + dLat
-      const endLon = lastPos.lon + dLon
 
       const color = conf >= 0.7 ? '#22c55e' : conf >= 0.4 ? '#f59e0b' : '#ef4444'
-      const line = L.polyline(
-        [[lastPos.lat, lastPos.lon], [endLat, endLon]],
+      const line = _L.polyline(
+        [[lastPos.lat, lastPos.lon], [lastPos.lat + dLat, lastPos.lon + dLon]],
         { color, weight: 2, opacity: 0.7, dashArray: '6,4' }
       ).addTo(mapRef.current)
 
       line.bindTooltip(
-        `${dev.vendor || dev.bssid} — ${Math.round(dev.bearing_deg)}° (${Math.round(conf * 100)}%)`,
+        `${esc(dev.vendor || dev.bssid)} — ${Math.round(dev.bearing_deg)}° (${Math.round(conf * 100)}%)`,
         { permanent: false, direction: 'top' }
       )
-
       bearingLayersRef.current.push(line)
     })
   }, [track, bearingDevices])
 
-  // Draw trilaterated device positions (Sprint 9)
+  // Draw trilaterated device positions
   useEffect(() => {
-    if (!mapRef.current) return
-    const L = window.L
-    if (!L || !L.circleMarker) return
-
-    // Remove old trilat layers
+    if (!mapRef.current || !_L) return
     trilatLayersRef.current.forEach(layer => {
       try { mapRef.current.removeLayer(layer) } catch {}
     })
@@ -254,39 +265,32 @@ export function MapView() {
 
     trilateratedDevices.forEach(dev => {
       if (!dev.lat || !dev.lon) return
-
-      // Accuracy circle
-      const accCircle = L.circle([dev.lat, dev.lon], {
+      const accCircle = _L.circle([dev.lat, dev.lon], {
         radius: Math.max(dev.accuracy_m || 10, 5),
         color: '#f59e0b', fillColor: '#f59e0b', fillOpacity: 0.1,
         weight: 1, dashArray: '4,4',
       }).addTo(mapRef.current)
       trilatLayersRef.current.push(accCircle)
 
-      // Device marker
-      const marker = L.circleMarker([dev.lat, dev.lon], {
+      const marker = _L.circleMarker([dev.lat, dev.lon], {
         radius: 6, color: '#ef4444', fillColor: '#ef4444',
         fillOpacity: 0.8, weight: 2,
       }).addTo(mapRef.current)
 
       marker.bindTooltip(
-        `${dev.vendor || dev.bssid}` +
+        `${esc(dev.vendor || dev.bssid)}` +
         (dev.signal_dbm != null ? ` (${dev.signal_dbm} dBm)` : '') +
         `<br>Accuracy: ${Math.round(dev.accuracy_m || 0)}m`,
         { permanent: false, direction: 'top' }
       )
-
       marker.on('click', () => selectDevice(dev.bssid))
       trilatLayersRef.current.push(marker)
     })
   }, [trilateratedDevices, selectDevice])
 
-  // Draw sensor position markers (Sprint 9)
+  // Draw sensor position markers
   useEffect(() => {
-    if (!mapRef.current) return
-    const L = window.L
-    if (!L || !L.circleMarker) return
-
+    if (!mapRef.current || !_L) return
     sensorLayersRef.current.forEach(layer => {
       try { mapRef.current.removeLayer(layer) } catch {}
     })
@@ -294,39 +298,17 @@ export function MapView() {
 
     Object.entries(sensors).forEach(([id, pos]) => {
       if (!pos.lat || !pos.lon) return
-      const marker = L.circleMarker([pos.lat, pos.lon], {
+      const marker = _L.circleMarker([pos.lat, pos.lon], {
         radius: 8, color: '#3b82f6', fillColor: '#3b82f6',
         fillOpacity: 0.9, weight: 2,
       }).addTo(mapRef.current)
-
       marker.bindTooltip(
-        `Sensor: ${pos.label || id}`,
+        `Sensor: ${esc(pos.label || id)}`,
         { permanent: true, direction: 'right', className: 'sensor-label' }
       )
       sensorLayersRef.current.push(marker)
     })
   }, [sensors])
-
-  // Update track on map
-  useEffect(() => {
-    if (!mapRef.current || track.length === 0) return
-    const L = window.L || {}
-    if (!L.polyline) return
-
-    try {
-      const points = track.filter(p => p.lat && p.lon).map(p => [p.lat, p.lon])
-      if (points.length > 0) {
-        mapRef.current.eachLayer(layer => {
-          if (layer._path) mapRef.current.removeLayer(layer)
-        })
-
-        L.polyline(points, { color: '#6366f1', weight: 3, opacity: 0.7 }).addTo(mapRef.current)
-        mapRef.current.fitBounds(L.latLngBounds(points).pad(0.1))
-      }
-    } catch (err) {
-      console.warn('[MapView] track update error: ' + err.message)
-    }
-  }, [track])
 
   if (error) {
     return (

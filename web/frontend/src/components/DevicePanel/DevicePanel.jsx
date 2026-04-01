@@ -22,7 +22,7 @@ export function DevicePanel() {
   const historySearchQuery = useDeviceStore(s => s.historySearchQuery)
   const setHistorySearchQuery = useDeviceStore(s => s.setHistorySearchQuery)
   const [meshOpen, setMeshOpen] = useState(false)
-  const [mapOpen, setMapOpen] = useState(false)
+  const [mapOpen, setMapOpen] = useState(true)
 
   const handleTabSwitch = useCallback((mode) => {
     setViewMode(mode)

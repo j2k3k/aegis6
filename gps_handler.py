@@ -323,7 +323,7 @@ def _try_gpsd() -> bool:
     buf = b""
     last_track = 0.0
     last_diag_log = 0.0
-    track_interval = CONFIG["gps_track_interval"]
+    track_interval = max(1.0, float(CONFIG.get("gps_track_interval", 5.0)))
     connected = False
     satellites_seen = 0
     _reconnect_count = 0
@@ -617,7 +617,7 @@ def _try_serial_gps() -> bool:
 
     last_track = 0.0
     last_diag_log = 0.0
-    track_interval = CONFIG["gps_track_interval"]
+    track_interval = max(1.0, float(CONFIG.get("gps_track_interval", 5.0)))
     speed_kt = 0.0
     heading = 0.0
     nmea_count = 0

@@ -159,7 +159,15 @@ def discover_networks() -> List[dict]:
     from state import state
 
     proposals = []
-    ssid_map = dict(state.ssid_bssid_map)  # ssid → set of (bssid, security)
+
+    # Snapshot both maps under lock to avoid RuntimeError on concurrent mutation
+    with state.lock:
+        ssid_map = {k: set(v) for k, v in state.ssid_bssid_map.items()}
+        dev_channels = {
+            bssid: set(dev.channels_seen)
+            for bssid, dev in state.device_history.items()
+            if hasattr(dev, 'channels_seen')
+        }
 
     for ssid, bssid_set in ssid_map.items():
         if not ssid or ssid == "<HIDDEN>":
@@ -178,11 +186,9 @@ def discover_networks() -> List[dict]:
             bssids.add(bssid.upper())
             securities.add(sec)
 
-        # Gather channels from device history
+        # Gather channels from snapshot
         for bssid in bssids:
-            dev = state.device_history.get(bssid)
-            if dev:
-                channels.update(dev.channels_seen)
+            channels.update(dev_channels.get(bssid, set()))
 
         # Determine primary security
         sec_str = "/".join(sorted(securities)) if securities else "OPEN"

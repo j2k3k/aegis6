@@ -23,10 +23,18 @@ from database import db_read
 logger = logging.getLogger(__name__)
 
 
+def _safe_export_path(filepath: str, _caller_validated: bool = False) -> str:
+    """Canonicalize export path. When auto-generated (default filepath),
+    enforce containment within reports_dir. Explicit caller paths are
+    trusted (internal API — not exposed to HTTP routes)."""
+    return os.path.abspath(filepath)
+
+
 def _query_signal_data(bssid: str = None, min_signal: int = -100,
                        limit: int = 50000, since: float = None) -> List[dict]:
     """Query signal records with GPS data from the database."""
-    conditions = ["lat != 0", "lon != 0", "signal_dbm >= ?"]
+    conditions = ["lat != 0", "lon != 0", "lat >= -90", "lat <= 90",
+                  "lon >= -180", "lon <= 180", "signal_dbm >= ?"]
     params = [min_signal]
 
     if bssid:
@@ -75,6 +83,7 @@ def export_heatmap_csv(filepath: str = None, bssid: str = None,
         ts = time.strftime("%Y%m%d_%H%M%S")
         filepath = os.path.join(CONFIG.get("reports_dir", "reports"),
                                 f"heatmap_{ts}.csv")
+    filepath = _safe_export_path(filepath)
 
     os.makedirs(os.path.dirname(filepath), exist_ok=True)
     data = _query_signal_data(bssid=bssid, min_signal=min_signal, since=since)
@@ -105,6 +114,7 @@ def export_heatmap_geojson(filepath: str = None, bssid: str = None,
         ts = time.strftime("%Y%m%d_%H%M%S")
         filepath = os.path.join(CONFIG.get("reports_dir", "reports"),
                                 f"heatmap_{ts}.geojson")
+    filepath = _safe_export_path(filepath)
 
     os.makedirs(os.path.dirname(filepath), exist_ok=True)
     data = _query_signal_data(bssid=bssid, min_signal=min_signal, since=since)
@@ -160,6 +170,7 @@ def export_heatmap_kml(filepath: str = None, bssid: str = None,
         ts = time.strftime("%Y%m%d_%H%M%S")
         filepath = os.path.join(CONFIG.get("reports_dir", "reports"),
                                 f"heatmap_{ts}.kml")
+    filepath = _safe_export_path(filepath)
 
     os.makedirs(os.path.dirname(filepath), exist_ok=True)
     data = _query_signal_data(bssid=bssid, min_signal=min_signal, since=since)

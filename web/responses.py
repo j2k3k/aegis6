@@ -28,7 +28,7 @@ def json_ok(data=None, status_code=200):
 def json_error(message, status_code=400, exc=None):
     """Return an error response with consistent format."""
     if exc is not None:
-        logger.error(message, exc_info=True)
+        logger.error(message, exc_info=exc)
     elif status_code >= 500:
         logger.error(message)
     else:

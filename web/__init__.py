@@ -181,15 +181,23 @@ def create_app() -> Flask:
     rate_burst = CONFIG.get("api_rate_burst", 30)   # burst allowance
     if rate_limit > 0:
         _limiter = _RateLimiter(rate=rate_limit, burst=rate_burst)
+        _prune_counter = [0]  # mutable counter for periodic pruning
 
         @app.before_request
         def check_rate_limit():
-            # Don't rate-limit SSE stream or static assets
-            if (flask_request.path == "/api/stream"
-                    or flask_request.path == "/"
-                    or flask_request.path.startswith("/assets/")):
+            # Don't rate-limit SSE stream, static assets, or tile requests
+            p = flask_request.path
+            if (p == "/api/stream"
+                    or p == "/"
+                    or p.startswith("/assets/")
+                    or p.startswith("/api/tiles/")):
                 return None
             ip = flask_request.remote_addr or "unknown"
+            # Prune stale buckets every ~500 requests to bound memory
+            _prune_counter[0] += 1
+            if _prune_counter[0] >= 500:
+                _prune_counter[0] = 0
+                _limiter.prune(max_age=300)
             if not _limiter.allow(ip):
                 return jsonify({"error": "Rate limit exceeded"}), 429
 

@@ -43,10 +43,8 @@ def api_system_status():
     try:
         return jsonify(get_system_status())
     except Exception as e:
-        import traceback
-        tb = traceback.format_exc()
-        logger.error(f"system_status crashed: {tb}")
-        return jsonify({"error": str(e), "traceback": tb}), 500
+        logger.error("system_status crashed", exc_info=e)
+        return jsonify({"error": "Internal server error"}), 500
 
 
 # ── Monitor Mode ───────────────────────────────────────────────
