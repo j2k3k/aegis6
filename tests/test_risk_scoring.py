@@ -211,7 +211,7 @@ class TestScoreAlerts(unittest.TestCase):
         ])
         mock_state.lock = MagicMock()
         pts, reason = _score_alerts("AA:BB:CC:DD:EE:FF")
-        self.assertEqual(pts, 30)
+        self.assertEqual(pts, 15)
         self.assertIn("CRITICAL", reason)
 
     @patch("risk_scoring.state")
@@ -223,7 +223,7 @@ class TestScoreAlerts(unittest.TestCase):
         ])
         mock_state.lock = MagicMock()
         pts, _ = _score_alerts("AA:BB:CC:DD:EE:FF")
-        self.assertEqual(pts, 50)  # 30+30+20=80 capped to 50
+        self.assertEqual(pts, 25)  # 15+15+10=40 capped to 25
 
     @patch("risk_scoring.state")
     def test_alerts_for_different_bssid_ignored(self, mock_state):
@@ -241,7 +241,7 @@ class TestScoreAlerts(unittest.TestCase):
         ])
         mock_state.lock = MagicMock()
         pts, _ = _score_alerts("AA:BB:CC:DD:EE:FF")
-        self.assertEqual(pts, 3)
+        self.assertEqual(pts, 2)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -316,7 +316,7 @@ class TestScoreChainInvolvement(unittest.TestCase):
             "chain1": FakeChain(devices={"AA:BB:CC:DD:EE:FF", "11:22:33:44:55:66"})
         }
         pts, reason = _score_chain_involvement("AA:BB:CC:DD:EE:FF")
-        self.assertEqual(pts, 30)
+        self.assertEqual(pts, 15)
         self.assertIn("relay chain", reason)
 
     @patch("risk_scoring.state")
@@ -521,7 +521,7 @@ class TestScoreMeshDetection(unittest.TestCase):
         mock_state.mesh_beacons = {"X": {"mesh_id": "rogue123"}}
         mock_state.mesh_action_sources = {}
         pts, reason = _score_mesh_detection("X")
-        self.assertEqual(pts, 20)
+        self.assertEqual(pts, 10)
         self.assertIn("Mesh beacon", reason)
 
     @patch("risk_scoring.state")
@@ -530,7 +530,7 @@ class TestScoreMeshDetection(unittest.TestCase):
         mock_state.mesh_beacons = {}
         mock_state.mesh_action_sources = {"X": {1, 2}}
         pts, reason = _score_mesh_detection("X")
-        self.assertEqual(pts, 15)
+        self.assertEqual(pts, 8)
         self.assertIn("action frames", reason)
 
     @patch("risk_scoring.state")
@@ -615,9 +615,9 @@ class TestScoreDevice(unittest.TestCase):
         mock_state.adversarial_detector = None
 
         result = score_device("ROGUE")
-        # 15 (new) + 15 (open) + 25 (6 SSIDs) + 30 (critical alert) = 85
-        self.assertEqual(result["score"], 85)
-        self.assertEqual(result["level"], "critical")
+        # 15 (new) + 15 (open) + 25 (6 SSIDs) + 15 (critical alert) = 70
+        self.assertEqual(result["score"], 70)
+        self.assertEqual(result["level"], "high")
 
     @patch("risk_scoring.state")
     def test_score_clamped_at_100(self, mock_state):

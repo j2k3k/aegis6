@@ -32,12 +32,13 @@ def _eval_signal_anomaly(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool,
     normal indoor propagation while catching the bimodal RSSI distribution
     characteristic of two physical transmitters sharing one BSSID.
     """
-    if not dev or len(dev.signal_history) < 20:
+    min_samples = CONFIG.get("signal_anomaly_min_samples", 10)
+    if not dev or len(dev.signal_history) < min_samples:
         return False, ""
 
     window = CONFIG.get("signal_history_window", 30)
     recent = list(dev.signal_history)[-window:]
-    if len(recent) < 20:
+    if len(recent) < min_samples:
         return False, ""
 
     variance = float(np.var(recent))

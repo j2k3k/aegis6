@@ -188,10 +188,14 @@ def _dampener_both_established(bssid: str, peer_bssid: str) -> Tuple[int, str]:
     if not dev_a or not dev_b:
         return 0, ""
     now = time.time()
-    age_a = now - dev_a.first_seen
-    age_b = now - dev_b.first_seen
+    try:
+        age_a = now - dev_a.first_seen
+        age_b = now - dev_b.first_seen
+        both_old = age_a > 600 and age_b > 600
+    except (TypeError, AttributeError):
+        return 0, ""
     # Both present 10+ minutes with stable signal
-    if age_a > 600 and age_b > 600:
+    if both_old:
         sigs_a = list(dev_a.signal_history)
         sigs_b = list(dev_b.signal_history)
         std_a = float(np.std(sigs_a[-20:])) if len(sigs_a) >= 5 else 99

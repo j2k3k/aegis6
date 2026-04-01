@@ -271,13 +271,14 @@ class TestMeshVendorIE(unittest.TestCase):
         self.assertIsNone(result)
 
     def test_shared_unknown_ie_across_aps_triggers(self):
-        """Same unknown vendor IE on 2 different APs = coordinated infra."""
-        pkt1 = self._make_pkt_with_vendor_ie(b'\xDE\xAD\x01', subtype=0x05)
-        pkt2 = self._make_pkt_with_vendor_ie(b'\xDE\xAD\x01', subtype=0x05)
-        # First AP
-        check_mesh_vendor_ie("AA:BB:CC:DD:EE:01", pkt1)
-        # Second AP — should detect shared IE
-        result = check_mesh_vendor_ie("AA:BB:CC:DD:EE:02", pkt2)
+        """Same unknown vendor IE on 4 different APs = coordinated infra."""
+        # Threshold requires sharing_count >= 3 (i.e., 4+ APs with same IE)
+        for i in range(1, 4):
+            pkt = self._make_pkt_with_vendor_ie(b'\xDE\xAD\x01', subtype=0x05)
+            check_mesh_vendor_ie(f"AA:BB:CC:DD:EE:0{i}", pkt)
+        # Fourth AP — should detect shared IE (3 others already seen)
+        pkt4 = self._make_pkt_with_vendor_ie(b'\xDE\xAD\x01', subtype=0x05)
+        result = check_mesh_vendor_ie("AA:BB:CC:DD:EE:04", pkt4)
         self.assertIsNotNone(result)
         self.assertIn("Shared vendor IE", result)
 

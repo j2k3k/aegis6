@@ -603,11 +603,13 @@ class TestStartMonitorMode(unittest.TestCase):
                 return MagicMock(stdout="", returncode=0)
             elif "iw" in cmd and "info" in cmd:
                 return MagicMock(stdout="type managed", returncode=0)
-            elif "ip" in cmd and "link" in cmd and "down" in cmd:
-                # First iw attempt, ip link down should fail to trigger airmon
-                return MagicMock(stdout="", returncode=1)
+            elif "iw" in cmd and "set" in cmd and "monitor" in cmd:
+                # iw set monitor fails → should fall back to airmon-ng
+                return MagicMock(stdout="", stderr="Device busy", returncode=1)
             elif "airmon-ng" in cmd:
                 return MagicMock(stdout="success", returncode=0)
+            elif "ip" in cmd:
+                return MagicMock(stdout="", returncode=0)
             else:
                 return MagicMock(stdout="", returncode=0)
 

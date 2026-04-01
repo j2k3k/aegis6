@@ -80,9 +80,9 @@ class TestAlertEmissionBasics:
         assert gs.recent_alerts[-1].anomaly_type == "TEST_ALERT"
 
     def test_alert_queue_maxlen(self, alert_state):
-        """Verify alert_queue respects maxsize=1000."""
+        """Verify alert_queue respects maxsize=5000."""
         gs = alert_state
-        assert gs.alert_queue.maxsize == 1000
+        assert gs.alert_queue.maxsize == 5000
 
     def test_recent_alerts_maxlen(self, alert_state):
         """Verify recent_alerts respects maxlen=500."""
@@ -284,7 +284,7 @@ class TestMultipleAlerts:
             gs.emit_alert(f"ALERT_{i}", bssid, "LOW", cooldown=0.0)
 
         # Queue size should never exceed maxsize
-        assert gs.alert_queue.qsize() <= 1000
+        assert gs.alert_queue.qsize() <= 5000
 
 
 class TestAlertQueueOverflow:
@@ -307,7 +307,7 @@ class TestAlertQueueOverflow:
             gs.emit_alert(f"ALERT_{i}", f"aa:bb:cc:dd:ff:{i % 256:02x}", "LOW", cooldown=0.0)
 
         # Queue should still be within bounds
-        assert gs.alert_queue.qsize() <= 1000
+        assert gs.alert_queue.qsize() <= 5000
 
     def test_emit_alert_uses_put_nowait(self, alert_state):
         """Verify emit_alert uses non-blocking put_nowait."""

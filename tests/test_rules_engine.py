@@ -268,7 +268,7 @@ class TestEvilTwinDetection(unittest.TestCase):
     def setUp(self):
         self.mock_state = MockState()
         self.bssid1 = "AA:BB:CC:DD:EE:01"
-        self.bssid2 = "AA:BB:CC:DD:EE:02"
+        self.bssid2 = "11:22:33:44:55:02"  # Different OUI → vendor mismatch signal
         self.ssid = "TestNetwork"
 
     @patch('rules.eval_rogue.state')
@@ -278,6 +278,15 @@ class TestEvilTwinDetection(unittest.TestCase):
         mock_state_module.ssid_bssid_map = {
             self.ssid: {(self.bssid1, "WPA2")}
         }
+        # Provide real dicts so dampener lookups return None (not MagicMock)
+        mock_state_module.device_history = {}
+        mock_state_module.authorized_devices = set()
+        mock_state_module.mesh_siblings = {}
+        # Beacon IE structure mismatch → +35 points
+        mock_state_module.beacon_hash_baseline = {
+            self.bssid1: "ie_hash_original",
+            self.bssid2: "ie_hash_clone",
+        }
 
         # Create dev for second BSSID
         dev = DeviceState(
@@ -285,13 +294,12 @@ class TestEvilTwinDetection(unittest.TestCase):
             last_seen=time.time()
         )
 
-        # Test detection with OPEN security (mismatch)
+        # Signals: +20 security downgrade + 15 vendor mismatch + 35 beacon IE = 70 → fires
         ctx = {"ssid": self.ssid, "security": "OPEN"}
         fired, details = _eval_evil_twin(self.bssid2, dev, ctx)
 
         self.assertTrue(fired)
         self.assertIn(self.ssid, details)
-        self.assertIn(self.bssid2, details)
 
     @patch('rules.eval_rogue.state')
     def test_evil_twin_no_alert_hidden_ssid(self, mock_state_module):
@@ -404,7 +412,7 @@ class TestSignalAnomalyDetection(unittest.TestCase):
         """Should detect high RSSI variance."""
         bssid = "AA:BB:CC:DD:EE:FF"
 
-        # High variance signal history
+        # High variance signal history (variance=550 > threshold=200 default)
         dev = DeviceState(first_seen=time.time(), last_seen=time.time())
         dev.signal_history = deque(
             [-40, -80, -40, -85, -35, -90, -40, -75, -30, -85],

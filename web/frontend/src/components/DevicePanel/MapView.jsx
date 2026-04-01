@@ -7,12 +7,12 @@ import { apiFetch } from '../../hooks/useApi'
 // Falls back automatically if a CDN is down (503, timeout, etc.).
 const DARK_TILE_PROVIDERS = [
   {
-    url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-    attribution: '&copy; OSM contributors &copy; CARTO',
-  },
-  {
     url: 'https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{r}.png',
     attribution: '&copy; OSM contributors &copy; Stadia Maps',
+  },
+  {
+    url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+    attribution: '&copy; OSM contributors &copy; CARTO',
   },
   {
     url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',

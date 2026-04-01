@@ -76,12 +76,14 @@ class TestEvalPineapple(EvalToolsTestBase):
         triggered, _ = _eval_pineapple("00:0C:43:11:22:33", None, {})
         self.assertFalse(triggered)
 
-    def test_hak5_oui_with_frames_triggers(self):
-        """Pineapple OUI (Ralink 00:0c:43) + any beacon activity = immediate flag."""
+    def test_hak5_oui_with_ssids_triggers(self):
+        """Pineapple OUI (Ralink 00:0c:43) + SSID pool activity = flag."""
         dev = self._make_dev(frame_count=5)
+        # Hak5 OUI lowers behavioral threshold to 5 SSIDs
+        dev.ssids_probed = {"Net1", "Net2", "Net3", "Net4", "Net5", "Net6"}
         triggered, details = _eval_pineapple("00:0C:43:11:22:33", dev, {})
         self.assertTrue(triggered)
-        self.assertIn("Hak5 OUI", details)
+        self.assertIn("SSID pool", details)
 
     def test_hak5_oui_zero_frames_no_trigger(self):
         """Pineapple OUI but frame_count=0 should not trigger."""
