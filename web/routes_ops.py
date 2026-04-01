@@ -783,7 +783,7 @@ def _build_device_detail(mac, device_data):
         sigs = list(getattr(device_data, 'signal_history', []))
         result["signal_dbm"] = sigs[-1] if sigs else -100
     else:
-        result["vendor"] = ''
+        result["vendor"] = resolve_vendor('', mac)  # OUI fallback even without device data
         result["last_ssid"] = ''
         result["security"] = 'OPEN'
         result["he_capable"] = False
@@ -915,9 +915,13 @@ def api_device_detail(bssid):
     if not _valid_mac(bssid):
         return json_error("Invalid MAC address format", 400)
     bssid_upper = bssid.upper()
+    bssid_lower = bssid.lower()
 
     with state.lock:
-        dev = state.device_history.get(bssid_upper)
+        # Scapy stores MACs lowercase; try both cases for robustness
+        dev = (state.device_history.get(bssid_upper)
+               or state.device_history.get(bssid_lower)
+               or state.device_history.get(bssid))
 
     detail = _build_device_detail(bssid_upper, dev)
     return jsonify(detail)
