@@ -257,14 +257,21 @@ def create_app() -> Flask:
                             get_download_progress, cache_stats, clear_cache,
                             estimate_tile_count)
 
-    # 1x1 transparent PNG — returned for missing tiles so Leaflet
-    # renders them as transparent (dark bg shows through) instead of
-    # triggering tileerror events that cause provider-switching loops.
-    _EMPTY_TILE = (
-        b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01'
-        b'\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89'
-        b'\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01'
-        b'\r\n\xb4\x00\x00\x00\x00IEND\xaeB`\x82'
+    # 256x256 dark tile (#1a1b2e) — returned for uncached tiles so the map
+    # looks uniform dark instead of showing a patchwork of loaded/missing tiles.
+    import base64 as _b64
+    _EMPTY_TILE = _b64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAIAAADTED8xAAACAElEQVR42u3TQQ0AAAjE"
+        "sNMBHvAvjzcaaFIFS5bqgbciAQYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYA"
+        "A4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABg"
+        "ADAAGIAKGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAA"
+        "GAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAYAA4ABwABgADAAGAAMAAbA"
+        "AGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAY"
+        "AAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAGUAEDgAHA"
+        "AGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAY"
+        "AAwABgADgAHAAGAAMAAYAAwABgADgAHAAGAAMAAYAAwABgADgAHAABgADAAGAAOAAcAA"
+        "YAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwABgAD"
+        "AAGAAOAAcAAYAAwABgADAAGAAOAAcAAYAAwAFwL6SsFzinR9FYAAAAASUVORK5CYII="
     )
 
     @app.route("/api/tiles/<int:z>/<int:x>/<int:y>.png")

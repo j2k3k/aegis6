@@ -23,20 +23,22 @@ export const AnalyticsCharts = memo(function AnalyticsCharts() {
   const [alertTimeframe, setAlertTimeframe] = useState(900)
 
   // Signal + jitter data with timeframe filter
+  // Auto-expands to "All" if selected window is empty but data exists
   const signalData = useMemo(() => {
     const now = Date.now() / 1000
-    let filtered = signals
-    if (signalTimeframe !== Infinity) {
-      filtered = signals.filter(s => {
-        const t = new Date(s.timestamp).getTime() / 1000
-        return !isNaN(t) && now - t < signalTimeframe
-      })
-    }
-    return filtered.slice(0, 100).reverse().map(s => ({
+    const toChart = (list) => list.slice(0, 100).reverse().map(s => ({
       signal: s.signal_dbm,
       jitter: s.jitter_ms,
       time: String(s.timestamp).slice(11, 19),
     }))
+    if (signalTimeframe === Infinity) return toChart(signals)
+    const filtered = signals.filter(s => {
+      const t = new Date(s.timestamp).getTime() / 1000
+      return !isNaN(t) && now - t < signalTimeframe
+    })
+    // If nothing in window but raw data exists, show all available
+    if (filtered.length === 0 && signals.length > 0) return toChart(signals)
+    return toChart(filtered)
   }, [signals, signalTimeframe])
 
   // Risk distribution with device names

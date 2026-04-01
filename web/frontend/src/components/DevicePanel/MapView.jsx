@@ -126,26 +126,6 @@ export function MapView() {
           errorTileUrl: '',
         }).addTo(map)
 
-        // If tiles fail after adding, swap to next provider
-        let failCount = 0
-        tile.on('tileerror', async () => {
-          failCount++
-          if (failCount > 3) {
-            const idx = providers.indexOf(tileConfig)
-            const remaining = providers.slice(idx + 1)
-            if (remaining.length > 0) {
-              console.warn('[MapView] tiles failing, switching provider')
-              const fallback = remaining[0]
-              map.removeLayer(tile)
-              const newTile = L.tileLayer(fallback.url, {
-                attribution: fallback.attribution,
-                maxZoom: 19,
-              }).addTo(map)
-              tileRef.current = newTile
-            }
-          }
-        })
-
         mapRef.current = map
         tileRef.current = tile
       } catch (err) {

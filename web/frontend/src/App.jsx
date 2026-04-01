@@ -166,6 +166,7 @@ export default function App() {
         </div>
       )}
       <ReplayCompleteBanner />
+      <HealthCheckBanner />
       <div className="flex flex-1 overflow-hidden" id="main-panels" role="main" aria-live="polite">
         <div style={{ width: leftWidth, transition: deviceCollapsed || timelineCollapsed ? 'width 0.2s' : 'none' }}
              className="overflow-hidden flex flex-col">
@@ -278,7 +279,54 @@ export default function App() {
   )
 }
 
-/** Replay completion summary banner */
+function HealthCheckBanner() {
+  const status = useSystemStore(s => s.status)
+  const signals = useEventStore(s => s.signals)
+  const [dismissed, setDismissed] = useState(false)
+  // Re-check on every render (signals update via SSE every 5s)
+  const issues = []
+  if (status && signals.length > 0) {
+    const now = Date.now() / 1000
+    let latestTs = 0
+    for (const s of signals) {
+      const t = new Date(s.timestamp).getTime() / 1000
+      if (!isNaN(t) && t > latestTs) latestTs = t
+    }
+    const ageSec = now - latestTs
+    if (ageSec > 120) {
+      issues.push(`Signal data is ${Math.round(ageSec / 60)}m stale`)
+    }
+  }
+  const hasIssues = issues.length > 0
+
+  if (!hasIssues || dismissed) return null
+
+  return (
+    <div className="flex items-center justify-between gap-3 px-4 py-2 text-xs"
+         style={{ background: 'rgba(234, 179, 8, 0.15)', borderBottom: '1px solid var(--aegis-warning)' }}>
+      <div className="flex items-center gap-3">
+        <span className="font-bold" style={{ color: 'var(--aegis-warning)' }}>
+          Backend Issue Detected
+        </span>
+        <span style={{ color: 'var(--aegis-muted)' }}>{issues.join(' · ')}</span>
+        <span style={{ color: 'var(--aegis-muted)' }}>—</span>
+        <span style={{ color: 'var(--aegis-text)' }}>Try restarting the application</span>
+        <a href={window.location.origin}
+           onClick={(e) => { e.preventDefault(); window.location.reload() }}
+           className="px-2 py-0.5 rounded text-[10px] font-bold"
+           style={{ background: 'var(--aegis-warning)', color: '#000', cursor: 'pointer' }}>
+          Reload UI
+        </a>
+      </div>
+      <button onClick={() => setDismissed(true)}
+              className="px-2 py-0.5 rounded text-[10px] font-medium flex items-center"
+              style={{ color: 'var(--aegis-muted)', border: '1px solid var(--aegis-border)' }}>
+        <IconX size={12} />
+      </button>
+    </div>
+  )
+}
+
 function ReplayCompleteBanner() {
   const replayComplete = useSystemStore(s => s.replayComplete)
   const replayStatus = useSystemStore(s => s.replayStatus)
