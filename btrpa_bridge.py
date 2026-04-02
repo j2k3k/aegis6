@@ -36,9 +36,8 @@ import logging
 import subprocess
 import threading
 import signal
-from typing import Optional, List, Dict, Tuple
-from dataclasses import dataclass, field
-from collections import deque
+from typing import Optional, List, Dict
+from dataclasses import dataclass
 
 from config import CONFIG
 

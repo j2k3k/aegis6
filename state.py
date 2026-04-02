@@ -159,24 +159,26 @@ class GlobalState:
                 return
 
         # SSID-based suppression
-        if self.muted_ssids:
-            with self.lock:
+        with self.lock:
+            if self.muted_ssids:
                 dev = self.device_history.get(bssid)
                 if dev:
                     dev_ssid = getattr(dev, 'last_ssid', '')
                     if dev_ssid and dev_ssid in self.muted_ssids:
                         return
+            # Snapshot zone_engine reference under lock to avoid holding lock during call
+            ze = self.zone_engine
 
-        # Zone-based suppression
-        if self.zone_engine:
+        # Zone-based suppression (outside lock to avoid holding it during potentially slow call)
+        if ze:
             try:
-                if self.zone_engine.should_suppress_alert(bssid, anomaly_type):
+                if ze.should_suppress_alert(bssid, anomaly_type):
                     logger.debug(
                         f"Alert suppressed by zone policy: {anomaly_type} for {bssid}"
                     )
                     return
-            except Exception as e:
-                logger.warning(f"Zone suppress check error: {e}")
+            except Exception:
+                pass
 
         key = f"{anomaly_type}:{bssid}"
         now = time.time()

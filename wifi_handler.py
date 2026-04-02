@@ -86,7 +86,6 @@ def channel_hopper():
         return
 
     # ── Fallback: 3-phase heuristic ───────────────────────────────
-    channels_2g = CONFIG.get("channels_2g", [1, 6, 11])
     channels_5g = CONFIG.get("channels_5g", CHANNELS_5GHZ)
     psc_channels = CONFIG.get("psc_channels_6g",
                                [5, 21, 37, 53, 69, 85, 101, 117, 133, 149, 165, 181, 197, 213, 229])
@@ -337,7 +336,7 @@ def _dump_sniffer_diagnostics(iface: str, diagnostics: dict):
         r = subprocess.run(["rfkill", "list", "wifi"],
                            capture_output=True, text=True, timeout=5)
         if "Soft blocked: yes" in r.stdout or "Hard blocked: yes" in r.stdout:
-            logger.error(f"  rfkill: WiFi is blocked! Run: rfkill unblock wifi")
+            logger.error("  rfkill: WiFi is blocked! Run: rfkill unblock wifi")
     except Exception as e:
         logger.error(f"Failed to check rfkill status: {e}")
 

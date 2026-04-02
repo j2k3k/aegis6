@@ -13,7 +13,6 @@ Run: python -m pytest tests/test_alerts_package.py -v
 import time
 import pytest
 from unittest.mock import patch, MagicMock
-from collections import deque, defaultdict
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -641,7 +640,7 @@ class TestAlertLifecycleManager:
 
     def test_check_timeouts_prune_old_resolved(self):
         """Test that old resolved alerts are pruned."""
-        from alerts.lifecycle import AlertLifecycleManager, AlertState
+        from alerts.lifecycle import AlertLifecycleManager
         manager = AlertLifecycleManager()
 
         alert = manager.create_alert(
@@ -688,7 +687,7 @@ class TestAlertLifecycleManager:
 
     def test_get_active_alerts(self):
         """Test getting all active alerts."""
-        from alerts.lifecycle import AlertLifecycleManager, AlertState
+        from alerts.lifecycle import AlertLifecycleManager
         manager = AlertLifecycleManager()
 
         alert1 = manager.create_alert(
@@ -713,7 +712,7 @@ class TestAlertLifecycleManager:
 
     def test_get_stats(self):
         """Test statistics computation."""
-        from alerts.lifecycle import AlertLifecycleManager, AlertState
+        from alerts.lifecycle import AlertLifecycleManager
         manager = AlertLifecycleManager()
 
         alert1 = manager.create_alert(
@@ -1108,9 +1107,7 @@ class TestAlertsIntegration:
 
     def test_full_alert_workflow(self):
         """Test complete alert workflow from creation to resolution."""
-        from alerts.lifecycle import AlertLifecycleManager, AlertState
-        from alerts.records import format_alert_plain
-        from unittest.mock import MagicMock
+        from alerts.lifecycle import AlertLifecycleManager
 
         lifecycle = AlertLifecycleManager()
 

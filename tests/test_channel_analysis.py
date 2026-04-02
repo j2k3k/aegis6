@@ -3,14 +3,11 @@ Tests for channel_analysis.py — WiFi Channel State Analysis
 Run: python -m pytest tests/test_channel_analysis.py -v --tb=short
 """
 
-import time
-import pytest
-import numpy as np
 from unittest.mock import Mock, patch, MagicMock
 from collections import deque, defaultdict
 
 from channel_analysis import (
-    ChannelAnalyzer, channel_band, is_dfs, CHANNEL_FREQ, DFS_CHANNELS
+    ChannelAnalyzer, channel_band, is_dfs
 )
 
 

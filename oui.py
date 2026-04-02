@@ -251,29 +251,32 @@ def get_all_oui_tags() -> dict:
 
 def load_oui_database():
     """Load IEEE OUI database from oui.txt."""
-    path = CONFIG["oui_path"]
-    if not os.path.exists(path):
+    path = CONFIG.get("oui_path")
+    if not path or not os.path.exists(path):
         logger.warning(f"OUI file not found: {path} — vendor lookup disabled")
         return
 
     count = 0
     parsed = {}
-    with open(path, "r", errors="ignore") as f:
-        for line in f:
-            if "(hex)" in line:
-                parts = line.split("(hex)")
-                if len(parts) == 2:
-                    oui = parts[0].strip().replace("-", ":").upper()
-                    vendor = parts[1].strip()
-                    parsed[oui] = vendor
-                    count += 1
-    # Batch-update under lock so concurrent readers see a consistent view
-    with state.lock:
-        state.oui_db.update(parsed)
-    logger.info(f"Loaded {count} OUI entries")
+    try:
+        with open(path, "r", errors="ignore") as f:
+            for line in f:
+                if "(hex)" in line:
+                    parts = line.split("(hex)")
+                    if len(parts) == 2:
+                        oui = parts[0].strip().replace("-", ":").upper()
+                        vendor = parts[1].strip()
+                        parsed[oui] = vendor
+                        count += 1
+        # Batch-update under lock so concurrent readers see a consistent view
+        with state.lock:
+            state.oui_db.update(parsed)
+        logger.info(f"Loaded {count} OUI entries")
 
-    # Load custom tags after OUI DB
-    load_custom_oui_tags()
+        # Load custom tags after OUI DB
+        load_custom_oui_tags()
+    except Exception as e:
+        logger.error(f"Failed to load OUI database: {e}")
 
 
 def get_vendor(mac: str) -> str:
@@ -473,15 +476,16 @@ def get_oui_stats() -> dict:
     ], key=lambda x: x["count"], reverse=True)
 
     # Build tagged OUIs list
-    tagged = [
-        {
-            "prefix": prefix,
-            "vendor": state.oui_db.get(prefix, "Unknown"),
-            "tag": tag_info["tag"],
-            "note": tag_info.get("note", ""),
-        }
-        for prefix, tag_info in _custom_oui_tags.items()
-    ]
+    with state.lock:
+        tagged = [
+            {
+                "prefix": prefix,
+                "vendor": state.oui_db.get(prefix, "Unknown"),
+                "tag": tag_info["tag"],
+                "note": tag_info.get("note", ""),
+            }
+            for prefix, tag_info in _custom_oui_tags.items()
+        ]
 
     return {
         "vendor_distribution": vendor_dist[:50],  # Top 50

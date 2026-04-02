@@ -7,11 +7,9 @@ and sustained data flows characteristic of mesh streaming.
 
 from __future__ import annotations
 
-import time
 import logging
 import numpy as np
-from typing import Optional, Dict
-from collections import defaultdict, deque
+from typing import Optional
 
 from config import CONFIG
 from state import state
@@ -172,7 +170,6 @@ def check_sustained_flow(src: str, timestamp: float) -> Optional[str]:
 
     src_upper = src.upper()
     cutoff = timestamp - flow_window
-    alerts_for_src = []
 
     from analysis import is_authorized_or_mesh_sibling
     if is_authorized_or_mesh_sibling(src_upper):

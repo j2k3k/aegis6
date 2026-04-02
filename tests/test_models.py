@@ -13,8 +13,6 @@ Tests cover:
 """
 
 import time
-from collections import deque
-import unittest
 from models import (
     DeviceState, AlertRecord, SignalRecord, MACFingerprint,
     BLEDevice, GPSTrackPoint, MissionProfile, BaselineDevice,

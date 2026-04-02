@@ -236,6 +236,11 @@ def _update_device_state(bssid, meta, timestamp, skip_authorized=False):
         # Populate ssid_bssid_map for rules engine evil twin detection
         if ssid and ssid != "<HIDDEN>":
             state.ssid_bssid_map[ssid].add((bssid, security))
+            # Cap SSID map growth to prevent unbounded memory use
+            if len(state.ssid_bssid_map) > 10000:
+                # Evict oldest entries
+                oldest_key = next(iter(state.ssid_bssid_map))
+                del state.ssid_bssid_map[oldest_key]
 
         # Track hidden SSIDs
         if ssid == "<HIDDEN>":

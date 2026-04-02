@@ -13,7 +13,7 @@ import time
 import logging
 from datetime import datetime
 from html import escape as _esc
-from typing import List, Dict, Optional
+from typing import List, Dict
 
 from config import CONFIG
 from state import state

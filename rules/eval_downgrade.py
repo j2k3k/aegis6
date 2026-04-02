@@ -6,12 +6,10 @@ Detects:
   SSID_CONFUSION — CVE-2023-52424 (Vanhoef, WiSec 2024)
 """
 
-import time
 import logging
 from typing import Tuple
 
 from state import state
-from config import CONFIG
 from models import DeviceState
 
 logger = logging.getLogger(__name__)

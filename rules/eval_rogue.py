@@ -356,7 +356,7 @@ def _eval_hidden_ssid(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, st
     timing_correlated = 0
 
     with state.lock:
-        for other_bssid, other_ssid in state.hidden_ssid_map.items():
+        for other_bssid, _other_ssid in state.hidden_ssid_map.items():
             if other_bssid == bssid:
                 continue
             other_dev = state.device_history.get(other_bssid)
@@ -471,8 +471,6 @@ def _eval_beacon_hash_change(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[b
             return False, ""
 
         # Track structural changes (not every hash — only when structure differs)
-        if not hasattr(state, '_beacon_hash_history'):
-            state._beacon_hash_history = {}
         history = state._beacon_hash_history.setdefault(bssid, [])
         history.append((now, ie_structure))
         # Prune old entries

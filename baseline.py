@@ -16,7 +16,6 @@ from typing import Dict, List, Optional
 
 from config import CONFIG
 from state import state
-from models import BaselineDevice
 
 logger = logging.getLogger(__name__)
 
@@ -138,7 +137,7 @@ def activate_baseline(name: str) -> bool:
     # Recompute detection thresholds with baseline context
     try:
         from config import resolve_thresholds, CONFIG, DEFAULTS
-        provenance = resolve_thresholds(data)
+        resolve_thresholds(data)
         logger.info(f"Thresholds recomputed with baseline context "
                     f"({len(data.get('devices', {}))} devices)")
         # Field validation snapshot

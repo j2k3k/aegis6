@@ -23,10 +23,9 @@ Requires: pip install openai  (used as Ollama's OpenAI-compatible client)
 
 import os
 import time
-import json
 import logging
 import threading
-from typing import List, Dict, Optional
+from typing import List
 from collections import deque
 from dataclasses import dataclass, field
 

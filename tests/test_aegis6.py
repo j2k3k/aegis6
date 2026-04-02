@@ -4,9 +4,7 @@ Run: python -m pytest tests/test_aegis6.py -v
 """
 
 import time
-import math
 import pytest
-import numpy as np
 from collections import deque
 from queue import Empty
 

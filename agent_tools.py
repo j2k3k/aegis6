@@ -10,9 +10,8 @@ import json
 import time
 import logging
 import statistics
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
-from config import CONFIG
 from state import state
 from database import db_read
 from oui import get_vendor, is_randomized_mac

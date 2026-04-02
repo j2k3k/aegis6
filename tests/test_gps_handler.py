@@ -8,11 +8,9 @@ Run: python -m pytest tests/test_gps_handler.py -v
 
 import sys
 import os
-import time
 import threading
 import unittest
-from unittest.mock import patch, MagicMock, Mock
-from collections import deque
+from unittest.mock import patch, MagicMock
 import json
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))

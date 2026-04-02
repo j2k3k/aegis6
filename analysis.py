@@ -20,13 +20,12 @@ from __future__ import annotations
 import time
 import logging
 import numpy as np
-from collections import defaultdict, deque
-from typing import Tuple, Optional, List, Dict
+from typing import Tuple, List, Dict, Any
 from scapy.layers.dot11 import Dot11Elt
 
 from config import CONFIG
 from state import state
-from models import DeviceState, AlertRecord, MACFingerprint
+from models import MACFingerprint
 
 logger = logging.getLogger(__name__)
 
@@ -142,7 +141,7 @@ def get_frequency_from_channel(ch: int) -> int:
 #  Device Serialization
 # ═══════════════════════════════════════════════════════════════════
 
-def serialize_device(bssid: str, dev, now: float, authorized_set: set) -> Dict[str, any]:
+def serialize_device(bssid: str, dev, now: float, authorized_set: set) -> Dict[str, Any]:
     """Build a device dict from a DeviceState for API/SSE output.
 
     Provides a single source of truth so routes.py and events.py
@@ -540,7 +539,7 @@ def learn_device(bssid: str, ssid: str, vendor: str,
         # Track last 5 BSSIDs for debugging
         _learn_last_bssids.append(bssid)
         if len(_learn_last_bssids) > 5:
-            del _learn_last_bssids[0]
+            _learn_last_bssids.pop(0)
         if bssid not in state._operator.learned_devices:
             state._operator.learned_devices[bssid] = {
                 "ssid": ssid,
@@ -675,16 +674,21 @@ def compute_clock_skew(bssid: str) -> dict:
     if len(dt) < 2 or np.ptp(dt) < 1.0:
         return {}
 
-    coeffs = np.polyfit(dt, dtsf, 1)
-    slope = coeffs[0]
-    intercept_sec = coeffs[1]
+    try:
+        coeffs = np.polyfit(dt, dtsf, 1)
+        slope = coeffs[0]
+        intercept_sec = coeffs[1]
+    except (np.linalg.LinAlgError, ValueError):
+        return {}
 
     # R² (goodness of fit)
     predicted = np.polyval(coeffs, dt)
     residuals = dtsf - predicted
     ss_res = np.sum(residuals ** 2)
     ss_tot = np.sum((dtsf - np.mean(dtsf)) ** 2)
-    r_squared = 1 - (ss_res / max(ss_tot, 1e-20))
+    if ss_tot <= 0:
+        return {}
+    r_squared = 1 - (ss_res / ss_tot)
 
     # Clock skew in PPM: (slope - 1.0) * 1e6
     skew_ppm = (slope - 1.0) * 1e6
@@ -704,10 +708,11 @@ def compute_clock_skew(bssid: str) -> dict:
     # periodic dips from the TSF sync process, producing elevated γ.
     # Convert offsets to microseconds for the jitter calculation.
     offsets_us = (dtsf - dt) * 1e6  # clock offset = TSF drift - real time
+    jitter = 0.0
     if len(offsets_us) >= 2:
-        jitter = float(np.mean(np.abs(np.diff(offsets_us))))
-    else:
-        jitter = 0.0
+        diffs = np.diff(offsets_us)
+        if len(diffs) > 0:
+            jitter = float(np.mean(np.abs(diffs)))
 
     result = {
         "skew_ppm": round(skew_ppm, 3),
@@ -786,13 +791,15 @@ def compare_clock_skew(bssid_a: str, bssid_b: str) -> float:
     jitter_b = skew_b.get("jitter_us", 0)
     jitter_penalty = 0.0
     if jitter_a > 0 and jitter_b > 0:
-        jitter_ratio = max(jitter_a, jitter_b) / max(min(jitter_a, jitter_b), 0.01)
-        # Same hardware: ratio ~1.0. Spoofed: ratio >> 3 (Table 6 shows
-        # γ-Fake/γ-Real ratios of 3-6x depending on beacon interval)
-        if jitter_ratio > 5:
-            jitter_penalty = 0.4
-        elif jitter_ratio > 2:
-            jitter_penalty = 0.15 * (jitter_ratio - 2) / 3  # Linear ramp
+        min_jitter = min(jitter_a, jitter_b)
+        if min_jitter > 0.001:  # Avoid division by near-zero
+            jitter_ratio = max(jitter_a, jitter_b) / min_jitter
+            # Same hardware: ratio ~1.0. Spoofed: ratio >> 3 (Table 6 shows
+            # γ-Fake/γ-Real ratios of 3-6x depending on beacon interval)
+            if jitter_ratio > 5:
+                jitter_penalty = 0.4
+            elif jitter_ratio > 2:
+                jitter_penalty = 0.15 * (jitter_ratio - 2) / 3  # Linear ramp
 
     # ── Combine ───────────────────────────────────────────────────
     similarity = max(0.0, ppm_score - intercept_penalty - jitter_penalty)

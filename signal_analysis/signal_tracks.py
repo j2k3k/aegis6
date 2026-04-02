@@ -15,8 +15,7 @@ Algorithm:
 """
 
 import logging
-import time
-from typing import List, Dict, Optional, Tuple
+from typing import List
 from collections import defaultdict
 
 logger = logging.getLogger(__name__)
@@ -120,7 +119,7 @@ def analyze_signal_tracks(rssi_history: list) -> dict:
     # Group by cluster
     cluster_map = defaultdict(list)
     noise_count = 0
-    for val, lbl in zip(values, labels):
+    for val, lbl in zip(values, labels, strict=True):
         if lbl == -1:
             noise_count += 1
         else:

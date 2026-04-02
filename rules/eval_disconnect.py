@@ -7,7 +7,6 @@ UNUSUAL_REASON_CODE — fires when >60% of reason codes are class 2/3 frame
                       codes (6/7), commonly injected by deauth attack tools
 """
 
-import time
 import logging
 from typing import Tuple
 

@@ -6,9 +6,8 @@ Processes 802.11 probe frames with MAC fingerprinting and detection engines.
 import logging
 from scapy.layers.dot11 import Dot11
 
-from config import CONFIG
 from state import state
-from models import SignalRecord, TransmitEvent, DeviceState
+from models import SignalRecord, TransmitEvent
 from oui import get_vendor
 from gps_handler import get_gps
 from analysis import (
@@ -120,7 +119,7 @@ def _track_probe_device(client_mac, meta, pkt):
                     )
                     # Link into existing cluster
                     with state.lock:
-                        for cid, members in state.mac_clusters.items():
+                        for _cid, members in state.mac_clusters.items():
                             if prev_mac in members:
                                 members.add(client_mac)
                                 break

@@ -16,7 +16,7 @@ Event protocol:
 import json
 import time
 import logging
-from typing import Iterator, Tuple, List
+from typing import Iterator, Tuple
 
 from config import CONFIG
 from agent_tools import TOOL_SCHEMAS, execute_tool, truncate_result
@@ -134,7 +134,13 @@ def parse_react_response(text: str) -> Tuple:
 
 def _execute_and_log(tool_name: str, args: dict, tool_log: list) -> str:
     """Execute a tool, log it, return the truncated result string."""
-    result = execute_tool(tool_name, args)
+    if not isinstance(args, dict):
+        args = {}
+    try:
+        result = execute_tool(tool_name, args)
+    except Exception as e:
+        logger.error(f"Tool execution failed for {tool_name}: {e}")
+        result = f"Error: {str(e)}"
     result_str = truncate_result(result)
     tool_log.append({
         "tool": tool_name,
@@ -230,7 +236,7 @@ def _reason_native(client, model: str, messages: list, cfg: dict,
     max_iter = cfg.get("max_iterations", MAX_ITERATIONS)
     ckw = _completion_kwargs(cfg)
 
-    for iteration in range(max_iter):
+    for _iteration in range(max_iter):
         # Attempt streaming or non-streaming based on caller preference
         if stream_tokens:
             result = yield from _native_iteration_streaming(
@@ -367,7 +373,7 @@ def _reason_react(client, model: str, messages: list, cfg: dict,
     max_iter = cfg.get("max_iterations", MAX_ITERATIONS)
     ckw = _completion_kwargs(cfg)
 
-    for iteration in range(max_iter):
+    for _iteration in range(max_iter):
         text = yield from _react_get_response(
             client, model, messages, ckw, stream_tokens)
         if text is None:
@@ -417,5 +423,6 @@ def _react_get_response(client, model, messages, ckw, stream_tokens):
             model=model, messages=messages, **ckw)
         return resp.choices[0].message.content or ""
     except Exception as e:
+        logger.error(f"LLM API error: {e}")
         yield ("error", {"error": str(e)})
         return None

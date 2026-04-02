@@ -8,12 +8,11 @@ Public API:
 """
 
 import logging
-from typing import List, Dict, Tuple
+from typing import List, Tuple
 
 from config import CONFIG
 from agent_core import (
-    reason, build_messages, build_tool_descriptions, parse_react_response,
-    REACT_TEMPLATE, MAX_ITERATIONS,
+    reason, build_tool_descriptions, parse_react_response,
 )
 
 logger = logging.getLogger(__name__)

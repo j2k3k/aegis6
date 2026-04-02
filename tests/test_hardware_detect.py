@@ -37,9 +37,6 @@ from hardware_detect import (
     set_antenna_profile,
     get_active_antenna,
     run_auto_setup,
-    KNOWN_WIFI_ADAPTERS,
-    KNOWN_GPS_DEVICES,
-    ANTENNA_PROFILES,
 )
 
 

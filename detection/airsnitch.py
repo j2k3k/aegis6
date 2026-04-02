@@ -15,7 +15,7 @@ import time
 import logging
 import numpy as np
 from typing import Optional, Dict, Tuple
-from collections import defaultdict, deque
+from collections import deque
 
 from state import state
 from config import CONFIG

@@ -61,10 +61,11 @@ class PcapReplayEngine:
 
             # Validate all files
             for p in pcap_paths:
-                if not os.path.exists(p):
+                abs_p = os.path.abspath(p)
+                if not os.path.exists(abs_p):
                     return False, f"PCAP file not found: {os.path.basename(p)}"
                 try:
-                    with open(p, "rb") as f:
+                    with open(abs_p, "rb") as f:
                         magic = f.read(4)
                     valid_magics = [b"\xa1\xb2\xc3\xd4", b"\xd4\xc3\xb2\xa1", b"\x0a\x0d\x0d\x0a"]
                     if magic not in valid_magics:
@@ -189,11 +190,13 @@ class PcapReplayEngine:
         """Replay a single PCAP file. Returns packets_in_file count."""
         prev_time = None
         file_packets = 0
+        total_count = 0
 
         with self._lock:
             self.pcap_path = pcap_path
             self.current_file_packets = 0
 
+        reader = None
         try:
             reader = PcapReader(pcap_path)
             for pkt in reader:
@@ -224,12 +227,16 @@ class PcapReplayEngine:
 
                 if total_count and total_count % 1000 == 0:
                     logger.info(f"  Replayed {total_count} packets total...")
-
-            reader.close()
         except Exception as e:
             logger.error(f"PCAP replay error on {os.path.basename(pcap_path)}: {e}")
             with self._lock:
                 self.errors += 1
+        finally:
+            if reader is not None:
+                try:
+                    reader.close()
+                except Exception:
+                    pass  # best-effort cleanup
 
         return file_packets
 

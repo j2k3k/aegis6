@@ -9,7 +9,6 @@ from typing import Optional, Dict, Generator
 from scapy.layers.dot11 import Dot11Elt
 
 from state import state
-from config import CONFIG
 
 logger = logging.getLogger(__name__)
 

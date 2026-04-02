@@ -105,7 +105,7 @@ def _score_alerts(bssid: str, alerts_by_device: Dict[str, list] = None) -> Tuple
 
 def _score_signal_anomaly(bssid: str, dev) -> Tuple[int, str]:
     """Sudden signal jumps indicate movement or spoofing."""
-    sigs = list(dev.signals)
+    sigs = list(getattr(dev, 'signals', []))
     if len(sigs) < 10:
         return 0, ""
     recent = sigs[-5:]
@@ -122,7 +122,8 @@ def _score_signal_anomaly(bssid: str, dev) -> Tuple[int, str]:
 
 def _score_ssid_count(bssid: str, dev) -> Tuple[int, str]:
     """Multiple SSIDs from one BSSID = Karma/MANA attack."""
-    count = len(dev.ssids)
+    ssids = getattr(dev, 'ssids', set())
+    count = len(ssids) if ssids else 0
     if count > 5:
         return 25, f"Responding to {count} different SSIDs — likely Karma/MANA"
     if count > 2:
@@ -133,7 +134,7 @@ def _score_ssid_count(bssid: str, dev) -> Tuple[int, str]:
 def _score_chain_involvement(bssid: str) -> Tuple[int, str]:
     """Part of a detected relay chain."""
     with state.lock:
-        for key, cand in state.chain_candidates.items():
+        for _key, cand in state.chain_candidates.items():
             if bssid in cand.devices:
                 return 15, f"Part of {len(cand.devices)}-hop relay chain (corr: {cand.correlation_score:.2f})"
     return 0, ""
@@ -165,7 +166,7 @@ def _score_longevity(bssid: str, dev) -> Tuple[int, str]:
     are almost certainly legitimate infrastructure, not attack tools.
     """
     age = time.time() - dev.first_seen
-    sigs = list(dev.signals)
+    sigs = list(getattr(dev, 'signals', []))
 
     # Need some history to judge stability
     if age < 60 or len(sigs) < 5:
@@ -436,7 +437,6 @@ def _score_bandit_device(bssid: str, dev=None) -> Tuple[int, str]:
     """
     if not dev:
         return 0, ""
-    vendor = (dev.vendor or "").lower()
     ssids = set(dev.ssids) if dev.ssids else set()
     he = dev.he_capable
     security = (dev.security or "").upper()
@@ -567,15 +567,20 @@ def _score_pmkid_sweep(bssid: str) -> Tuple[int, str]:
     """Score if this BSSID is targeted in a PMKID harvesting sweep."""
     with state.lock:
         for src_mac, targets in state.pmkid_sweep_tracker.items():
-            if bssid.upper() in targets:
-                recent = [t for t in targets[bssid.upper()] if time.time() - t < 120]
-                if len(recent) >= 2:
-                    total_targets = sum(
-                        1 for t_bssid, ts in targets.items()
-                        if any(time.time() - t < 120 for t in ts)
-                    )
-                    if total_targets >= 3:
-                        return 15, f"Target of PMKID sweep ({src_mac[:8]}… hitting {total_targets} BSSIDs)"
+            bssid_upper = bssid.upper()
+            if bssid_upper not in targets:
+                continue
+            target_list = targets.get(bssid_upper)
+            if not target_list:
+                continue
+            recent = [t for t in target_list if time.time() - t < 120]
+            if len(recent) >= 2:
+                total_targets = sum(
+                    1 for t_bssid, ts in targets.items()
+                    if ts and any(time.time() - t < 120 for t in ts)
+                )
+                if total_targets >= 3:
+                    return 15, f"Target of PMKID sweep ({src_mac[:8]}… hitting {total_targets} BSSIDs)"
     return 0, ""
 
 
@@ -599,7 +604,7 @@ def _score_vendor_risk(bssid: str, dev=None) -> Tuple[int, str]:
     if tag == "suspicious":
         return risk, f"Suspicious OUI (operator-tagged) — {label}"
     if dc == "attack-tool":
-        return risk, f"Attack tool vendor — elevated baseline risk"
+        return risk, "Attack tool vendor — elevated baseline risk"
     return risk, f"Vendor risk baseline ({label})"
 
 

@@ -10,7 +10,6 @@ import sys
 import os
 import time
 import unittest
-from collections import deque
 from unittest.mock import patch, MagicMock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))

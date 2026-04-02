@@ -3,11 +3,9 @@ Tests for system_control.py — System control operations (monitor mode, BLE, PC
 Run: python -m pytest tests/test_system_control.py -v
 """
 
-import os
 import time
 import pytest
 from unittest.mock import MagicMock, patch, call, mock_open
-from io import BytesIO
 import subprocess
 
 

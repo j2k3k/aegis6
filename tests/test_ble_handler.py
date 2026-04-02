@@ -752,7 +752,6 @@ class TestStateThreadSafety(TestCase):
 
     def test_concurrent_reads_and_writes(self):
         """Test concurrent device reads and writes."""
-        import random
 
         def reader_thread():
             for _ in range(10):

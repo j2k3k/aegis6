@@ -525,22 +525,26 @@ class P2PChainDetector:
             graph = dict(state.p2p_graph)
 
         chains = self._find_chains(graph)
-        # Report new chains under lock to avoid duplicate alerts
+        # Collect new chains under lock, emit alerts outside lock
+        # (emit_alert acquires state.lock internally — nesting would deadlock)
+        new_chains = []
         with state.lock:
             for chain in chains:
                 if len(chain) >= 3:
                     key = tuple(sorted(chain))
                     if key not in state.reported_chains:
                         state.reported_chains.add(key)
-                        state.emit_alert(
-                            "P2P_RELAY_CHAIN", " → ".join(chain), "CRITICAL",
-                            f"{len(chain)}-hop P2P chain", cooldown=120.0,
-                        )
                         state.detected_chains.append({
                             "devices": list(chain),
                             "correlation_score": 1.0,
                             "first_detected": time.time(),
                         })
+                        new_chains.append(chain)
+        for chain in new_chains:
+            state.emit_alert(
+                "P2P_RELAY_CHAIN", " → ".join(chain), "CRITICAL",
+                f"{len(chain)}-hop P2P chain", cooldown=120.0,
+            )
 
     def _find_chains(self, graph: Dict[str, Set[str]]) -> List[List[str]]:
         chains = []

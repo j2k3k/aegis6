@@ -1,6 +1,5 @@
 """Tests for ProbeIntelEngine — probe request intelligence."""
 import time
-import pytest
 from probe_intel import ProbeIntelEngine, _categorize_ssid
 
 

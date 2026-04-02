@@ -15,7 +15,7 @@ import csv
 import json
 import time
 import logging
-from typing import List, Dict, Optional
+from typing import List
 
 from config import CONFIG
 from database import db_read

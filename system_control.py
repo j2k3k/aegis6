@@ -16,11 +16,7 @@ from config import CONFIG
 from state import state
 from oui import load_oui_database
 from hardware_detect import (
-    detect_wifi_adapters,
-    detect_ble_interfaces,
-    detect_gps_device,
     get_hardware_status,
-    get_active_antenna,
 )
 
 logger = logging.getLogger(__name__)
@@ -77,7 +73,8 @@ def stop_monitor_mode(iface=None, phy=None, is_6g=False):
 def stop_ble(iface=None):
     """Deactivate BLE interface."""
     iface = iface or CONFIG.get("ble_interface", "hci0")
-    state.ble_active = False
+    with state.lock:
+        state.ble_active = False
     try:
         subprocess.run(["hciconfig", iface, "down"],
                        capture_output=True, timeout=5)
@@ -212,10 +209,17 @@ class ThreadSafePcapWriter:
 
     def __init__(self, filepath):
         self._lock = threading.Lock()
-        self._f = open(filepath, 'wb')
-        self._f.write(self.PCAP_GLOBAL_HEADER)
-        self._f.flush()
+        self._f = None
         self._closed = False
+        try:
+            self._f = open(filepath, 'wb')
+            self._f.write(self.PCAP_GLOBAL_HEADER)
+            self._f.flush()
+        except Exception:
+            self._closed = True
+            if self._f:
+                self._f.close()
+            raise
 
     def write(self, pkt):
         """Write a single packet (bytes or scapy packet) atomically."""
@@ -248,7 +252,10 @@ def start_pcap_capture(filename=None):
         filename = f"aegis6_{ts}.pcap"
 
     filepath = os.path.join(CONFIG.get("pcap_dir", "captures"), filename)
-    os.makedirs(os.path.dirname(filepath), exist_ok=True)
+    try:
+        os.makedirs(os.path.dirname(filepath), exist_ok=True)
+    except OSError as e:
+        return False, f"Failed to create pcap directory: {e}"
 
     try:
         writer = ThreadSafePcapWriter(filepath)

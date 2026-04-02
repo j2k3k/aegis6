@@ -14,7 +14,7 @@ import os
 import time
 import pytest
 from unittest.mock import MagicMock, patch
-from collections import deque, defaultdict
+from collections import deque
 from dataclasses import dataclass
 
 

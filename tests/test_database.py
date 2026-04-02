@@ -16,8 +16,7 @@ import uuid
 import threading
 import unittest
 import duckdb
-from queue import Queue, Empty
-from unittest.mock import patch, MagicMock
+from queue import Queue
 
 # Adjust sys.path to find aegis6 modules
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -27,7 +26,7 @@ from state import state
 from database import init_db, db_read, queue_ble, db_batch_writer, _read_local
 from correlation import CorrelationEngine
 from models import (
-    BLEDevice, TransmitEvent, SignalRecord, AlertRecord
+    BLEDevice, TransmitEvent
 )
 
 
@@ -94,7 +93,7 @@ class TestDatabase(unittest.TestCase):
 
         for table_name in tables:
             result = con.execute(
-                f"SELECT COUNT(*) FROM information_schema.tables WHERE table_name = ?",
+                "SELECT COUNT(*) FROM information_schema.tables WHERE table_name = ?",
                 [table_name]
             ).fetchone()
             self.assertGreater(result[0], 0, f"Table {table_name} not created")
@@ -105,8 +104,8 @@ class TestDatabase(unittest.TestCase):
 
         for idx_name in indexes:
             result = con.execute(
-                f"SELECT COUNT(*) FROM information_schema.schemata "
-                f"WHERE schema_name = 'information_schema'"
+                "SELECT COUNT(*) FROM information_schema.schemata "
+                "WHERE schema_name = 'information_schema'"
             ).fetchone()
             # Just verify query works; DuckDB indexes are implicit
             self.assertIsNotNone(result)

@@ -16,7 +16,6 @@ import time
 import logging
 import threading
 from collections import defaultdict, deque
-from typing import Optional
 
 from config import CONFIG
 from state import state

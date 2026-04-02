@@ -56,6 +56,8 @@ export function AgentChat() {
     apiFetch('/api/agent/status').then(d => {
       setAvailable(d?.available === true)
       setLoading(false)
+    }).catch(() => {
+      setLoading(false)
     })
   }
 
@@ -69,7 +71,9 @@ export function AgentChat() {
 
   useEffect(() => {
     if (!available) return
-    apiFetch('/api/agent/history').then(d => { if (d) setHistory(d) })
+    apiFetch('/api/agent/history').then(d => { if (d) setHistory(d) }).catch(() => {
+      // Silently ignore errors
+    })
   }, [available])
 
   // Auto-scroll on updates

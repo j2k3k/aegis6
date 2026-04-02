@@ -481,7 +481,7 @@ class CrossProtocolEngine:
         mean_w = sum(w_vals) / n
         mean_b = sum(b_vals) / n
 
-        cov = sum((w - mean_w) * (b - mean_b) for w, b in zip(w_vals, b_vals))
+        cov = sum((w - mean_w) * (b - mean_b) for w, b in zip(w_vals, b_vals, strict=True))
         var_w = sum((w - mean_w) ** 2 for w in w_vals)
         var_b = sum((b - mean_b) ** 2 for b in b_vals)
 

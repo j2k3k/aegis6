@@ -197,6 +197,8 @@ export function ThresholdsPanel() {
     let cancelled = false
     apiFetch(`/api/thresholds/preview?env=${previewEnv}`).then(d => {
       if (!cancelled && d) setPreview(d)
+    }).catch(() => {
+      // Ignore preview errors — optional feature
     })
     return () => { cancelled = true }
   }, [previewEnv, data?.environment])

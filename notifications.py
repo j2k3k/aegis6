@@ -9,7 +9,6 @@ import time
 import threading
 import logging
 from queue import Queue, Empty
-from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -200,7 +199,7 @@ def send_webhook(anomaly_type: str, bssid: str, severity: str,
         # Block common internal/private ranges
         host = parsed.hostname or ''
         if host in ('localhost', '127.0.0.1', '::1', '0.0.0.0') or host.startswith('169.254.'):
-            logger.warning(f"Webhook rejected: private/localhost URL")
+            logger.warning("Webhook rejected: private/localhost URL")
             return
     except Exception:
         logger.warning("Webhook rejected: malformed URL")

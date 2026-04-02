@@ -11,11 +11,8 @@ Run: python -m pytest tests/test_autoencoder.py -v --tb=short
 """
 
 import time
-import math
-import pytest
 import numpy as np
-from unittest.mock import MagicMock, patch, Mock
-from collections import deque
+from unittest.mock import MagicMock, patch
 import threading
 
 # Import the modules we're testing

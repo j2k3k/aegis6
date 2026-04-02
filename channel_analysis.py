@@ -9,15 +9,13 @@ a rich channel state picture for the dashboard.
 """
 
 import time
-import math
 import logging
 import threading
 import numpy as np
-from typing import Dict, List, Set, Tuple, Optional
+from typing import Dict, List, Set, Optional
 from collections import defaultdict
 
 from state import state
-from config import CONFIG
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +96,7 @@ class ChannelAnalyzer:
             return
         baseline_devs = state.active_baseline.get("devices", {})
         ssid_channels: Dict[str, Set[int]] = defaultdict(set)
-        for bssid, info in baseline_devs.items():
+        for _bssid, info in baseline_devs.items():
             ssid = info.get("ssid", "")
             if ssid:
                 for ch in info.get("channels", []):
@@ -286,7 +284,7 @@ class ChannelAnalyzer:
             band_summary[band]["channels_active"] += 1
             band_summary[band]["total_devices"] += ch_info["device_count"]
             band_summary[band]["congestion_sum"] += ch_info["congestion_score"]
-        for band, info in band_summary.items():
+        for _band, info in band_summary.items():
             info["avg_congestion"] = round(info["congestion_sum"] / max(info["channels_active"], 1), 1)
             del info["congestion_sum"]
 

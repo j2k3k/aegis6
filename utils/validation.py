@@ -57,7 +57,7 @@ def validate_mac(mac: str) -> str:
 
 # ── RSSI Validation ────────────────────────────────────────────────
 
-def validate_rssi(rssi) -> int:
+def validate_rssi(rssi: int) -> int:
     """
     Validate and clamp RSSI (signal strength) to [-120, 0] dBm range.
 
@@ -79,8 +79,8 @@ def validate_rssi(rssi) -> int:
     """
     try:
         rssi_int = int(rssi)
-    except (TypeError, ValueError):
-        raise ValueError(f"RSSI must be integer, got {type(rssi).__name__}: {rssi}")
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"RSSI must be integer, got {type(rssi).__name__}: {rssi}") from e
 
     # Clamp to valid range
     if rssi_int < -120:
@@ -97,6 +97,7 @@ def validate_rssi(rssi) -> int:
 
 _ts_warning_counts: dict[str, int] = {}
 _TS_WARN_INTERVAL = 500  # log every Nth invalid timestamp per caller
+_MAX_TRACKED_CALLERS = 100  # Prevent unbounded memory growth
 
 
 def validate_timestamp(ts, caller: str = "") -> float:
@@ -119,8 +120,8 @@ def validate_timestamp(ts, caller: str = "") -> float:
     """
     try:
         ts_float = float(ts)
-    except (TypeError, ValueError):
-        raise ValueError(f"Timestamp must be numeric, got {type(ts).__name__}: {ts}")
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"Timestamp must be numeric, got {type(ts).__name__}: {ts}") from e
 
     # Jan 1, 2000 00:00:00 UTC = 946684800  (accepts old PCAPs)
     min_ts = 946684800
@@ -129,13 +130,15 @@ def validate_timestamp(ts, caller: str = "") -> float:
 
     if ts_float < min_ts or ts_float > max_ts:
         key = caller or "unknown"
-        _ts_warning_counts[key] = _ts_warning_counts.get(key, 0) + 1
-        count = _ts_warning_counts[key]
-        if count == 1:
-            logger.warning(f"Invalid timestamp in {key}: {ts_float} "
-                           f"(outside 2000-2030 range) — further warnings suppressed")
-        elif count % _TS_WARN_INTERVAL == 0:
-            logger.warning(f"Invalid timestamp in {key}: {count} total invalid timestamps so far")
+        # Prevent unbounded growth of the tracking dict
+        if len(_ts_warning_counts) < _MAX_TRACKED_CALLERS:
+            _ts_warning_counts[key] = _ts_warning_counts.get(key, 0) + 1
+            count = _ts_warning_counts[key]
+            if count == 1:
+                logger.warning(f"Invalid timestamp in {key}: {ts_float} "
+                               f"(outside 2000-2030 range) — further warnings suppressed")
+            elif count % _TS_WARN_INTERVAL == 0:
+                logger.warning(f"Invalid timestamp in {key}: {count} total invalid timestamps so far")
         raise ValueError(f"Timestamp {ts_float} outside valid range")
 
     return ts_float
@@ -167,10 +170,11 @@ def sanitize_ssid(ssid: str) -> str:
     sanitized = ''.join(c for c in ssid if ord(c) >= 32 and ord(c) < 127)
 
     # Check length (max 32 bytes per 802.11 spec)
-    if len(sanitized.encode('utf-8')) > 32:
-        logger.warning(f"SSID too long ({len(sanitized.encode('utf-8'))} bytes), truncating")
+    encoded = sanitized.encode('utf-8')
+    if len(encoded) > 32:
+        logger.warning(f"SSID too long ({len(encoded)} bytes), truncating")
         # Truncate to 32 bytes carefully (don't split UTF-8)
-        encoded = sanitized.encode('utf-8')[:32]
+        encoded = encoded[:32]
         sanitized = encoded.decode('utf-8', errors='ignore')
 
     return sanitized

@@ -8,7 +8,6 @@ import sys
 from collections import namedtuple
 from datetime import datetime
 
-import pytest
 
 # Import the module to test
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

@@ -14,12 +14,9 @@ Tests cover:
 
 import sys
 import os
-import time
-import json
 import threading
 import unittest
-from unittest.mock import patch, MagicMock, Mock, call
-from collections import deque
+from unittest.mock import patch, MagicMock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 

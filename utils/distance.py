@@ -12,18 +12,18 @@ logger = logging.getLogger(__name__)
 def calculate_distance(signal_dbm, freq_mhz: int,
                        antenna_gain: float = None) -> float:
     """Free-space path loss → distance in feet, adjusted for antenna gain."""
-    if signal_dbm is None or freq_mhz is None:
-        return 0.0
-    if signal_dbm >= 0 or freq_mhz <= 0:
-        return 0.0
-    if antenna_gain is None:
-        antenna_gain = CONFIG.get("antenna_gain_dbi", 5.0)
     try:
+        if signal_dbm is None or freq_mhz is None:
+            return 0.0
+        if signal_dbm >= 0 or freq_mhz <= 0:
+            return 0.0
+        if antenna_gain is None:
+            antenna_gain = CONFIG.get("antenna_gain_dbi", 5.0)
         # Subtract antenna gain from the path loss equation
         adjusted_signal = signal_dbm + antenna_gain
         exp = (27.55 - (20 * math.log10(freq_mhz)) + abs(adjusted_signal)) / 20.0
         return round(10 ** exp * 3.281, 1)
-    except (ValueError, OverflowError):
+    except (ValueError, OverflowError, TypeError):
         return 0.0
 
 

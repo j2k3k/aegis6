@@ -409,7 +409,7 @@ def export_alerts():
         return json_error("Database query failed", 500, exc=e)
 
     if fmt == 'json':
-        data = [dict(zip(cols, r)) for r in rows]
+        data = [dict(zip(cols, r, strict=True)) for r in rows]
         for d in data:
             d["timestamp"] = _normalize_export_timestamp(d.get("timestamp"))
         return jsonify({"count": len(data), "alerts": data})
@@ -543,7 +543,7 @@ def api_infra_channel_survey():
     with state.lock:
         devices = dict(state.device_history)
 
-    for bssid, dev in devices.items():
+    for _bssid, dev in devices.items():
         channels = list(getattr(dev, 'channels', set()) or set())
         ssid = getattr(dev, 'last_ssid', '') or ''
         for ch in channels:

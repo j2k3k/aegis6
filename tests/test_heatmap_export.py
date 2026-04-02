@@ -5,7 +5,6 @@ Tests for aegis6.heatmap_export — Signal heatmap data export.
 import os
 import json
 import csv
-import time
 import tempfile
 import shutil
 import unittest

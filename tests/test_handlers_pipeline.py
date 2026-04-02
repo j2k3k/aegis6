@@ -11,8 +11,6 @@ from handlers.pipeline import (
     packet_handler,
     set_ignore_authorized,
     get_ignore_authorized,
-    _pcap_pkt_count,
-    IGNORE_AUTHORIZED,
 )
 
 
@@ -161,7 +159,6 @@ class TestPacketDispatch:
     @patch('handlers.pipeline.state')
     def test_probe_request_dispatch(self, mock_state, mock_handle_probe_req):
         """Probe request frames routed to handle_probe_request."""
-        from scapy.layers.dot11 import Dot11Beacon, Dot11ProbeReq
 
         pkt = MagicMock()
         pkt.haslayer = MagicMock(
@@ -179,7 +176,6 @@ class TestPacketDispatch:
     @patch('handlers.pipeline.state')
     def test_probe_response_dispatch(self, mock_state, mock_handle_probe_resp):
         """Probe response frames routed to handle_probe_response."""
-        from scapy.layers.dot11 import Dot11ProbeResp
 
         pkt = MagicMock()
         pkt.haslayer = MagicMock(
@@ -197,7 +193,6 @@ class TestPacketDispatch:
     @patch('handlers.pipeline.state')
     def test_deauth_dispatch(self, mock_state, mock_handle_deauth):
         """Deauth frames routed to handle_deauth."""
-        from scapy.layers.dot11 import Dot11Deauth
 
         pkt = MagicMock()
         pkt.haslayer = MagicMock(
@@ -305,7 +300,6 @@ class TestDataFrameDispatch:
     def test_data_frame_dispatch(self, mock_state, mock_handle_data, mock_handle_eapol):
         """Data frames routed to handle_data_frame."""
         from scapy.layers.dot11 import Dot11
-        from scapy.layers.eap import EAPOL
 
         pkt = MagicMock()
         pkt.haslayer = MagicMock(side_effect=lambda x: x == Dot11)

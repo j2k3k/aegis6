@@ -1,13 +1,9 @@
 """Tests for analysis.py — distance, timing, threat checks, clustering."""
 
-import math
 import threading
 from collections import defaultdict, deque
-from dataclasses import dataclass, field
 from unittest.mock import patch, MagicMock
 
-import numpy as np
-import pytest
 
 from models import DeviceState, MACFingerprint
 

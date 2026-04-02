@@ -20,7 +20,7 @@ import time
 import logging
 import threading
 from collections import defaultdict, deque
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Set
 
 from config import CONFIG
 from state import state

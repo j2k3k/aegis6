@@ -12,7 +12,7 @@ Tests cover:
 import sys
 import os
 import unittest
-from unittest.mock import patch, MagicMock, call
+from unittest.mock import patch
 from queue import Queue
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))

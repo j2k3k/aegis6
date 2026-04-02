@@ -5,7 +5,7 @@ Run: python -m pytest tests/test_parsers_rsn.py -v --tb=short
 
 import struct
 import pytest
-from unittest.mock import Mock, patch, MagicMock
+from unittest.mock import MagicMock
 
 from parsers.rsn import (
     parse_mfp,

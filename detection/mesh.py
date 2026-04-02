@@ -1,7 +1,6 @@
-import time
 import logging
 import numpy as np
-from collections import defaultdict, deque
+from collections import defaultdict
 from typing import Any, Optional, List, Dict, Set, Tuple
 from scapy.layers.dot11 import Dot11Elt
 from config import CONFIG
@@ -558,7 +557,7 @@ def check_ie_fingerprint_mesh(bssid: str, timestamp: float) -> Optional[str]:
     """
     with state.lock:
         # Find cluster containing this BSSID
-        for cluster_id, members in state.mac_clusters.items():
+        for _cluster_id, members in state.mac_clusters.items():
             if bssid not in members:
                 continue
             if len(members) < 2:
@@ -889,7 +888,7 @@ def _eval_cluster_by_classification(bssid: str, classification: str,
     with state.lock:
         clusters = getattr(state, 'mesh_clusters', {})
 
-    for cid, cluster in clusters.items():
+    for _cid, cluster in clusters.items():
         if cluster["classification"] != classification:
             continue
         if bssid not in cluster["bssids"]:

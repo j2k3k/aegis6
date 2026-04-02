@@ -13,7 +13,7 @@ See docs/ADR-001-adaptive-threshold-resolution.md for full architecture.
 
 import logging
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Dict, Optional, Set, Tuple
 
 logger = logging.getLogger(__name__)

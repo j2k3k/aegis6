@@ -12,7 +12,6 @@ Install for serial fallback:  pip install pyserial pynmea2
 """
 
 import json
-import os
 import subprocess
 import socket
 import sys

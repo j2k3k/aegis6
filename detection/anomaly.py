@@ -1,7 +1,5 @@
-import time
 import logging
 from typing import Dict, Optional
-from collections import defaultdict, deque
 from state import state
 from config import CONFIG
 from utils.validation import validate_mac, sanitize_ssid, validate_timestamp
@@ -108,9 +106,9 @@ def check_signal_anomaly(bssid: str, signal_dbm: int) -> bool:
 
     with state.lock:
         dev = state.device_history.get(bssid)
-        if not dev or len(dev.signals) < 5:
+        if not dev or len(dev.signal_history) < 5:
             return False
-        avg = np.mean(list(dev.signals)[-20:])
+        avg = np.mean(list(dev.signal_history)[-20:])
         return abs(signal_dbm - avg) > 20
 
 

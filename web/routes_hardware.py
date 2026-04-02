@@ -10,7 +10,6 @@ Endpoints:
   - Auth filter toggle
   - Auto setup
 """
-import os
 import logging
 import subprocess as _sp
 import time
@@ -21,7 +20,7 @@ from flask import jsonify, request
 from config import CONFIG
 from web.middleware import require_confirmation
 from state import state
-from web.responses import json_error, json_status
+from web.responses import json_error, json_status, json_ok
 from web.validators import _valid_iface, _sanitize_error, require_live_mode
 from system_control import (
     stop_monitor_mode, stop_ble, get_system_status,
@@ -54,13 +53,13 @@ def _save_config_or_rollback(snapshot, user_overrides, message):
 
 def api_system_status():
     try:
-        return jsonify(get_system_status())
+        return json_ok(get_system_status())
     except Exception:
         request_id = str(uuid.uuid4())
         logger.error("system_status crashed [request_id=%s]", request_id, exc_info=True)
-        response = jsonify({"error": "System status unavailable"})
-        response.headers["X-Request-Id"] = request_id
-        return response, 500
+        body = jsonify({"error": "System status unavailable"})
+        body.headers["X-Request-Id"] = request_id
+        return body, 500
 
 
 # ── Monitor Mode ───────────────────────────────────────────────
@@ -111,7 +110,7 @@ def toggle_auth_filter():
         from wifi_handler import set_ignore_authorized, get_ignore_authorized
         current = get_ignore_authorized()
         set_ignore_authorized(not current)
-        return jsonify({"ignore_authorized": not current})
+        return json_ok({"ignore_authorized": not current})
     except Exception as e:
         return json_error("WiFi handler not available", 503, exc=e)
 
@@ -119,30 +118,30 @@ def toggle_auth_filter():
 # ── Hardware Detection ─────────────────────────────────────────
 
 def api_hardware_status():
-    return jsonify(get_hardware_status())
+    return json_ok(get_hardware_status())
 
 
 def api_hardware_wifi():
-    return jsonify(detect_wifi_adapters())
+    return json_ok(detect_wifi_adapters())
 
 
 def api_hardware_ble():
-    return jsonify(detect_ble_interfaces())
+    return json_ok(detect_ble_interfaces())
 
 
 def api_hardware_gps():
-    return jsonify(detect_gps_device())
+    return json_ok(detect_gps_device())
 
 
 @require_confirmation
 def api_auto_setup():
-    return jsonify(run_auto_setup())
+    return json_ok(run_auto_setup())
 
 
 # ── Setup Wizard ───────────────────────────────────────────────
 
 def api_setup_detect():
-    return jsonify({
+    return json_ok({
         "wifi": detect_wifi_adapters(),
         "ble": detect_ble_interfaces(),
         "gps": detect_gps_device(),
@@ -177,7 +176,7 @@ def api_setup_complete():
             logger.error(f"Failed to start deferred services: {e}", exc_info=True)
             svc_result = {"status": "error", "message": _sanitize_error(e), "mode": "live"}
 
-    return jsonify({
+    return json_ok({
         "status": "ok",
         "message": "Setup complete — " + ("PCAP replay mode" if ingest_mode == "pcap" else "services starting"),
         "services": svc_result,
@@ -207,11 +206,11 @@ def api_ingest_mode_set():
 # ── Antenna Profiles ───────────────────────────────────────────
 
 def api_antenna_profiles():
-    return jsonify(get_antenna_profiles())
+    return json_ok(get_antenna_profiles())
 
 
 def api_antenna_active():
-    return jsonify(get_active_antenna())
+    return json_ok(get_active_antenna())
 
 
 @require_confirmation
@@ -224,14 +223,14 @@ def api_antenna_set():
     result = set_antenna_profile(profile_id, custom_gain)
     if "error" in result:
         return json_error(result["error"], result.get("status_code", 400))
-    return jsonify(result)
+    return json_ok(result)
 
 
 # ── Service Status ─────────────────────────────────────────────
 
 def api_service_status():
     with state.lock:
-        return jsonify(dict(state.service_status))
+        return json_ok(dict(state.service_status))
 
 
 # ── Diagnostics ────────────────────────────────────────────────
@@ -243,11 +242,11 @@ _DIAG_TTL = 5
 def api_system_diagnostics():
     now = time.time()
     if _diag_cache["data"] and (now - _diag_cache["ts"]) < _DIAG_TTL:
-        return jsonify(_diag_cache["data"])
+        return json_ok(_diag_cache["data"])
     diag = _build_diagnostics(_sp, now)
     _diag_cache["data"] = diag
     _diag_cache["ts"] = now
-    return jsonify(diag)
+    return json_ok(diag)
 
 
 def _diag_wifi_2g5g(_sp, now):

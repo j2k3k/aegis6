@@ -72,8 +72,8 @@ def _updater_loop():
     interval = CONFIG.get("oui_check_interval", DEFAULT_CHECK_INTERVAL)
 
     # Initial check on startup (with small delay to let other services start)
-    state.shutdown.wait(5.0)
-    if state.shutdown.is_set():
+    if state.shutdown.wait(5.0):
+        # shutdown signal received during initial wait
         return
 
     logger.info("OUI auto-updater started")
@@ -85,7 +85,9 @@ def _updater_loop():
             logger.error(f"OUI updater error: {e}")
 
         # Wait for next check
-        state.shutdown.wait(interval)
+        if state.shutdown.wait(interval):
+            # shutdown signal received, exit gracefully
+            break
 
     logger.info("OUI auto-updater stopped")
 

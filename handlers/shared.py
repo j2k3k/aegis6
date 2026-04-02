@@ -32,8 +32,10 @@ def airsnitch_throttled(detector: str, mac: str, timestamp: float) -> bool:
         _airsnitch_last_alert[key] = timestamp
         # Evict oldest entries if cache grows too large
         if len(_airsnitch_last_alert) > _AIRSNITCH_ALERT_MAX_SIZE:
-            oldest = sorted(_airsnitch_last_alert, key=_airsnitch_last_alert.get)[:500]
-            for k in oldest:
+            import time
+            cutoff = time.time() - 300  # 5 minute window
+            stale = [k for k, t in _airsnitch_last_alert.items() if t < cutoff]
+            for k in stale:
                 del _airsnitch_last_alert[k]
     return False
 

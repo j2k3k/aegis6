@@ -165,7 +165,7 @@ class AdversarialDetector:
             return None
         left = 0
         max_unique = 0
-        for right, (t_right, c_right) in enumerate(ch_times):
+        for right, (_t_right, _c_right) in enumerate(ch_times):
             while left < right and ch_times[right][0] - ch_times[left][0] > ch_window:
                 left += 1
             unique_in_window = {c for _, c in ch_times[left:right+1]}

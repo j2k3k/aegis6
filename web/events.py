@@ -15,7 +15,7 @@ from state import state
 from system_control import get_system_status
 from database import db_read
 from oui import get_vendor, resolve_vendor
-from analysis import estimate_distance_ft, normalize_oui_prefix, serialize_device
+from analysis import normalize_oui_prefix, serialize_device
 from risk_scoring import get_top_risks
 
 logger = logging.getLogger(__name__)

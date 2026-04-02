@@ -9,22 +9,18 @@ Run: python -m pytest tests/test_antenna_gps.py -v
 import sys
 import os
 import time
-import math
 import struct
 import unittest
 import numpy as np
-from collections import deque
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from config import CONFIG
-from state import GlobalState
 from analysis import (
     calculate_distance, get_frequency_from_channel, check_signal_anomaly,
     update_seq_tracker,
 )
-from models import DeviceState, TransmitEvent, SignalRecord
+from models import DeviceState, TransmitEvent
 
 
 # ═══════════════════════════════════════════════════════════════════

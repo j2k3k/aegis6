@@ -11,7 +11,7 @@ to the existing 3-phase heuristic.
 import math
 import logging
 import threading
-from typing import Dict, List, Tuple, Optional
+from typing import Dict, List, Tuple
 
 from config import CONFIG
 

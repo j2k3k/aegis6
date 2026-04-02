@@ -17,7 +17,7 @@ import os
 import time
 import unittest
 from unittest import mock
-from unittest.mock import MagicMock, patch, call
+from unittest.mock import patch
 from queue import Queue
 from collections import deque
 

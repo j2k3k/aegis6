@@ -15,6 +15,7 @@ from state import state
 from analysis import normalize_oui_prefix
 from web.responses import json_error, json_status
 from web.middleware import require_confirmation
+from web.validators import _valid_ssid
 
 
 # ── OUI Database Management ────────────────────────────────────
@@ -163,6 +164,8 @@ def api_ssid_mute():
     ssid = data.get('ssid', '').strip()
     if not ssid:
         return json_error("ssid required", 400)
+    if not _valid_ssid(ssid):
+        return json_error("Invalid SSID (1-32 UTF-8 chars, no control chars)", 400)
     authorized_count = 0
     with state.lock:
         state._operator.muted_ssids.add(ssid)
@@ -181,6 +184,10 @@ def api_ssid_mute():
 def api_ssid_unmute():
     data = request.get_json(silent=True) or {}
     ssid = data.get('ssid', '').strip()
+    if not ssid:
+        return json_error("ssid required", 400)
+    if not _valid_ssid(ssid):
+        return json_error("Invalid SSID (1-32 UTF-8 chars, no control chars)", 400)
     with state.lock:
         tracked_bssids = state._operator.muted_ssid_authorized_bssids.pop(ssid, set())
         state._operator.muted_ssids.discard(ssid)

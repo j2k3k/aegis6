@@ -16,14 +16,13 @@ References:
 """
 
 import time
-import math
 import logging
 import hashlib
 import struct
 import threading
 import numpy as np
 from collections import defaultdict, deque
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 
 from state import state
 from config import CONFIG
@@ -617,7 +616,7 @@ class DeauthBaseline:
 
             # Bin into 1-minute windows
             bins = defaultdict(int)
-            for t, c, b in relevant:
+            for t, c, _b in relevant:
                 minute_bin = int(t / 60)
                 bins[minute_bin] += c
 

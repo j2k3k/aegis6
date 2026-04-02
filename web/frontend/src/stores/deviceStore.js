@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { apiFetch } from '../hooks/useApi'
 import { useSystemStore } from './systemStore'
+import { showToast } from '../components/ActionToast'
 
 let _selectAbort = null
 
@@ -198,7 +199,6 @@ export const useDeviceStore = create((set, get) => ({
         next.delete(key)
       } else {
         next.add(key)
-        const { showToast } = useSystemStore.getState()
 
         // Auto-authorized siblings: verified by clock skew or RSSI correlation
         const autoSibs = result.auto_authorized_siblings || []

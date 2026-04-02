@@ -18,8 +18,8 @@ Usage:
 import time
 import logging
 import threading
-from collections import defaultdict, deque
-from typing import List, Dict, Optional
+from collections import deque
+from typing import List, Dict
 
 from config import CONFIG
 

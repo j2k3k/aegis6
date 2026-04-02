@@ -4,18 +4,13 @@ Tests the full cycle: environment changes, baseline activate/deactivate,
 user overrides, and provenance across state transitions.
 """
 
-import json
-import os
-import tempfile
 import unittest
 from copy import deepcopy
-from unittest.mock import patch, MagicMock
 
 from config import DEFAULTS, CONFIG, _user_overrides
-import config as config_mod
 from threshold_resolver import (
     THRESHOLD_REGISTRY, resolve_all, compute_baseline_context,
-    get_provenance, get_all_threshold_details, preview_environment,
+    get_all_threshold_details, preview_environment,
     resolution_snapshot, log_resolution_snapshot,
 )
 

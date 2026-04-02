@@ -25,11 +25,10 @@ from __future__ import annotations
 
 import logging
 import threading
-import time
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -357,7 +356,7 @@ class AttackChainEngine:
                 1 for s in tmpl.steps[1:] if not s.optional
             )
             if required_remaining == 0 and len(tmpl.steps) == 1:
-                result = self._complete_chain(chain)
+                self._complete_chain(chain)
                 # single-step templates should just be normal rules
                 continue
 

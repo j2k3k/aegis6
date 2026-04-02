@@ -12,13 +12,11 @@ Detection layers:
   5. Topology reconstruction (tree building + role classification)
 """
 
-import time
 import logging
 from collections import defaultdict, deque
-from typing import Any, Optional, List, Dict, Set, Tuple
+from typing import Any, Optional, List, Dict, Tuple
 from scapy.layers.dot11 import Dot11Elt
 
-from config import CONFIG
 from state import state
 
 logger = logging.getLogger(__name__)
@@ -604,7 +602,7 @@ def reconstruct_mesh_topology(timestamp: float) -> Optional[Dict[str, Any]]:
 
     # If rootless, reclassify: relays with no parent are tier-1
     if is_rootless:
-        for bssid, node in topology_nodes.items():
+        for _bssid, node in topology_nodes.items():
             if node["role"] == "relay" and node["parent"] is None:
                 node["layer"] = 1  # Top-tier relay
 
@@ -747,7 +745,7 @@ def get_mesh_lite_summary() -> Dict[str, Any]:
         return {"detected": False, "node_count": 0}
 
     roles = defaultdict(int)
-    for bssid, node in nodes.items():
+    for bssid, _node in nodes.items():
         if topology and bssid in topology.get("nodes", {}):
             roles[topology["nodes"][bssid]["role"]] += 1
         else:

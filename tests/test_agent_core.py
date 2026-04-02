@@ -5,7 +5,6 @@ Tests the core generator, parsing, tool helpers, and both native + ReAct paths.
 
 import sys
 import os
-import json
 import unittest
 from unittest.mock import patch, MagicMock
 
@@ -20,8 +19,6 @@ from agent_core import (
     _execute_and_log,
     build_messages,
     reason,
-    REACT_TEMPLATE,
-    MAX_ITERATIONS,
 )
 
 

@@ -5,8 +5,7 @@ Run: python -m pytest tests/test_adversarial_detect.py -v --tb=short
 
 import time
 import pytest
-from unittest.mock import Mock, patch, MagicMock
-from collections import deque
+from unittest.mock import patch, MagicMock
 
 from adversarial_detect import AdversarialDetector
 

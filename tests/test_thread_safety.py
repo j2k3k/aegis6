@@ -11,13 +11,12 @@ import time
 import threading
 import unittest
 from unittest.mock import patch, MagicMock
-from collections import deque
 
 import sys, os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from state import state
-from models import DeviceState, BLEDevice, AlertRecord
+from models import DeviceState, BLEDevice
 
 
 class TestStateLockSafety(unittest.TestCase):

@@ -5,7 +5,6 @@ End-to-end tests that feed realistic multi-device timing scenarios and verify al
 
 import time
 import unittest
-from collections import defaultdict, deque
 
 import sys, os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))

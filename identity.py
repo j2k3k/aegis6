@@ -19,8 +19,7 @@ import logging
 import hashlib
 import threading
 from dataclasses import dataclass, field
-from typing import Optional, Dict, List, Set, Tuple
-from datetime import datetime
+from typing import Optional, Dict, List, Set
 
 from models import MACFingerprint
 
@@ -178,7 +177,7 @@ class IdentityEngine:
                 if not matched_id:
                     best_score = 0.0
                     checked = 0
-                    for iid, ident in self._identities.items():
+                    for iid, _ident in self._identities.items():
                         if checked >= 200:
                             break
                         # Need a stored fingerprint to compare

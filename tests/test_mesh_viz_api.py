@@ -12,7 +12,7 @@ import sys, os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from state import state
-from models import DeviceState, AlertRecord
+from models import AlertRecord
 from config import CONFIG
 
 try:

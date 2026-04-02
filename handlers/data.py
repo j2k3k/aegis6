@@ -22,18 +22,13 @@ except ImportError:
 
 from state import state
 from detection.esp_mesh import track_mesh_association
-from models import SignalRecord, AlertRecord, DeviceState, TransmitEvent
+from models import AlertRecord, DeviceState, TransmitEvent
 from oui import get_vendor
 from analysis import (
     check_gtk_abuse, check_port_stealing, check_gateway_bounce,
     check_broadcast_reflection, check_mac_spoofing,
-    track_vendor_cluster, check_vendor_cluster,
-    track_broadcast_relay, check_broadcast_relay_pattern,
-    check_mesh_vendor_ie,
-    track_periodic_frame, check_coordinated_heartbeat,
-    track_dual_role, check_dual_role_device,
-    track_sustained_flow, check_sustained_flow,
-    check_ie_fingerprint_mesh,
+    track_vendor_cluster, track_broadcast_relay, check_broadcast_relay_pattern,
+    track_dual_role, track_sustained_flow, check_sustained_flow,
     check_exfil_pattern,
     update_seq_tracker, track_frame_size,
     parse_radiotap_he, is_mac_randomized,
@@ -358,11 +353,12 @@ def handle_data_frame(pkt):
     timestamp = float(pkt.time)
     frame_size = len(pkt)
     signal_dbm = pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else -100
+    signal_dbm = max(-120, min(-1, signal_dbm))  # Clamp to valid dBm range
 
     key_id = _extract_ccmp_key_id(pkt, dot11, is_protected, to_ds, from_ds, src, dst)
 
     # Phase 1B: Radiotap HE per-frame metadata on data frames
-    rt_he_data = parse_radiotap_he(pkt)
+    parse_radiotap_he(pkt)
 
     # Phase 2B: Flag randomized MAC on data frames
     if src and src != "ff:ff:ff:ff:ff:ff":
@@ -378,6 +374,9 @@ def handle_data_frame(pkt):
     nav_result = check_duration_nav_anomaly(pkt)
     if nav_result and bssid:
         with state.lock:
+            # Ensure nav_anomaly_hits is a defaultdict; if not, use setdefault()
+            if not isinstance(state.nav_anomaly_hits, dict) or bssid not in state.nav_anomaly_hits:
+                state.nav_anomaly_hits.setdefault(bssid, [])
             state.nav_anomaly_hits[bssid].append(timestamp)
 
     # Auto-detect gateways from traffic patterns

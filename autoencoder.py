@@ -17,12 +17,11 @@ One-Class Autoencoder" (MDPI Electronics, 2025)
 """
 
 import time
-import math
 import logging
 import threading
 import numpy as np
 from collections import deque
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 from state import state
 from config import CONFIG
@@ -66,7 +65,7 @@ def extract_features() -> np.ndarray:
         devices = list(state.device_history.values())
         ble = list(state.ble_devices.values())
         deauth_count = 0
-        for mac, tracker in state.deauth_tracker.items():
+        for _mac, tracker in state.deauth_tracker.items():
             count, ts = tracker
             if ts > cutoff:
                 deauth_count += count
@@ -79,8 +78,6 @@ def extract_features() -> np.ndarray:
     open_count = 0
     channels = set()
     probe_count = 0
-    mgmt_frames = 0
-    data_frames = 0
     total_frames = 0
 
     for d in devices:
@@ -103,7 +100,7 @@ def extract_features() -> np.ndarray:
 
     # Probe count from probe_tracker
     with state.lock:
-        for mac, ssids in state.probe_tracker.items():
+        for _mac, ssids in state.probe_tracker.items():
             probe_count += len(ssids)
 
     # Alert count from recent_alerts

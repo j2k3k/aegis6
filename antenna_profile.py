@@ -139,7 +139,7 @@ def _weighted_peak_bearing(angles: list, rssis: list) -> float:
     peak = max(rssis)
     threshold = peak - 6  # within 6dB of peak
     wx, wy = 0.0, 0.0
-    for ang, r in zip(angles, rssis):
+    for ang, r in zip(angles, rssis, strict=True):
         if r >= threshold:
             w = 10 ** ((r - threshold) / 10)  # linear weight
             rad = math.radians(ang)
@@ -152,7 +152,7 @@ def _weighted_dip_bearing(angles: list, rssis: list) -> float:
     """Compute bearing as inverse-RSSI-weighted centroid (dip direction)."""
     peak = max(rssis)
     wx, wy = 0.0, 0.0
-    for ang, r in zip(angles, rssis):
+    for ang, r in zip(angles, rssis, strict=True):
         w = 10 ** ((peak - r) / 10)  # stronger weight for lower RSSI
         rad = math.radians(ang)
         wx += w * math.cos(rad)

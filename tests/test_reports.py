@@ -13,12 +13,11 @@ import os
 import time
 import unittest
 import tempfile
-from unittest.mock import patch, MagicMock, call
-from collections import deque
+from unittest.mock import patch, MagicMock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from models import DeviceState, GPSTrackPoint
+from models import DeviceState
 
 
 class TestGenerateReport(unittest.TestCase):

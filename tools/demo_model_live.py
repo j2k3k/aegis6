@@ -30,7 +30,6 @@ import os
 import json
 import time
 import argparse
-import traceback
 from typing import List, Tuple
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -326,7 +325,7 @@ def main():
     base_url = args.base_url or cfg.get("base_url", "http://localhost:11434/v1")
 
     print(f"\n\033[1m{'='*60}\033[0m")
-    print(f"\033[1m  Aegis Agent — Live Model Test\033[0m")
+    print("\033[1m  Aegis Agent — Live Model Test\033[0m")
     print(f"\033[1m{'='*60}\033[0m")
     print(f"  Model:    {model}")
     print(f"  Base URL: {base_url}")
@@ -336,7 +335,7 @@ def main():
     ok, info = _check_ollama(base_url)
     if not ok:
         print(f"\n  \033[31mOllama not reachable: {info}\033[0m")
-        print(f"  Start Ollama with: ollama serve")
+        print("  Start Ollama with: ollama serve")
         print(f"  Pull model with:   ollama pull {model}")
         sys.exit(1)
     print(f"  Ollama:   connected ({info})")
@@ -357,7 +356,7 @@ def main():
         print(f"\n  \033[33mWarning: Could not verify model '{model}' — proceeding anyway\033[0m")
 
     # Seed test data
-    print(f"\n  Seeding test state...")
+    print("\n  Seeding test state...")
     _seed_state()
 
     # Get system prompt
@@ -388,7 +387,7 @@ def main():
 
     # Streaming test
     if args.verbose:
-        print(f"  → streaming: SSE end-to-end")
+        print("  → streaming: SSE end-to-end")
     stream_result = run_stream_test(client, model, system)
     results.append(stream_result)
     print(stream_result)

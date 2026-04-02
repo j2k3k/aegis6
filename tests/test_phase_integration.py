@@ -8,18 +8,15 @@ import sys
 import os
 import time
 import struct
-import hashlib
 import unittest
-import numpy as np
 from collections import deque
-from unittest.mock import MagicMock, patch, PropertyMock
 
 # Ensure project root is on path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from config import CONFIG
 from state import state
-from models import DeviceState, MACFingerprint, SignalRecord, TransmitEvent
+from models import DeviceState, MACFingerprint, TransmitEvent
 
 
 # ═══════════════════════════════════════════════════════════════════

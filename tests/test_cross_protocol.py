@@ -1,6 +1,5 @@
 """Tests for CrossProtocolEngine — WiFi×BLE correlation."""
 import time
-import pytest
 from cross_protocol import CrossProtocolEngine, CrossLink
 
 

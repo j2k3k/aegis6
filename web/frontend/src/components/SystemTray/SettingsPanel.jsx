@@ -25,6 +25,8 @@ export function SettingsPanel() {
     apiFetch('/api/agent/status').then(d => {
       if (d) setAgent(d)
       setAgentLoading(false)
+    }).catch(() => {
+      setAgentLoading(false)
     })
     return () => {
       if (flashTimerRef.current) clearTimeout(flashTimerRef.current)

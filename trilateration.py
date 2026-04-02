@@ -21,7 +21,6 @@ from typing import Dict, List, Optional, Tuple
 from collections import defaultdict
 
 from state import state
-from config import CONFIG
 
 logger = logging.getLogger(__name__)
 

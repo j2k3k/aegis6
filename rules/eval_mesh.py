@@ -53,7 +53,7 @@ def _mesh_standard_indicators(bssid: str, dev: DeviceState,
 
     # Fingerprint cluster with other hidden devices
     with state.lock:
-        for cluster_id, members in state.mac_clusters.items():
+        for _cluster_id, members in state.mac_clusters.items():
             if bssid in members:
                 hidden_in_cluster = sum(
                     1 for m in members
@@ -102,8 +102,7 @@ def _mesh_standard_indicators(bssid: str, dev: DeviceState,
 
 def _mesh_proprietary_indicators(bssid: str, oui: str) -> Tuple[int, list]:
     """Score proprietary mesh indicators (vendor-agnostic). Returns (points, evidence)."""
-    from analysis import (_get_oui_prefix, _MESH_PLATFORM_OUIS,
-                          is_known_mesh_oui, _KNOWN_MESH_IE_OUIS)
+    from analysis import (_get_oui_prefix, _KNOWN_MESH_IE_OUIS)
     score = 0
     evidence = []
 
@@ -144,7 +143,7 @@ def _mesh_proprietary_indicators(bssid: str, oui: str) -> Tuple[int, list]:
                 )
                 if shared:
                     score += 20
-                    evidence.append(f"shared vendor IEs across APs")
+                    evidence.append("shared vendor IEs across APs")
 
     # Broadcast relay pattern (mesh forwarding behavior)
     with state.lock:
@@ -219,7 +218,7 @@ def _mesh_advanced_indicators(bssid: str) -> Tuple[int, list]:
 
     # Feature 1: IE fingerprint cluster (MAC randomization evasion)
     with state.lock:
-        for cluster_id, members in state.mac_clusters.items():
+        for _cluster_id, members in state.mac_clusters.items():
             if bssid in members and len(members) >= 2:
                 from detection.mesh import _is_authorized_inline
                 unauth_members = [m for m in members

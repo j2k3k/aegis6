@@ -35,6 +35,8 @@ export function ChannelStatePanel({ onClose }) {
   useEffect(() => {
     apiFetch('/api/channels/expected').then(d => {
       if (d) setExpectedChannels(d)
+    }).catch(() => {
+      // Silently ignore errors — expected channels optional
     })
   }, [])
 

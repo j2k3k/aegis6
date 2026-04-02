@@ -21,8 +21,7 @@ from typing import Dict, List, Optional, Callable, Any, Tuple
 from enum import Enum
 from collections import defaultdict
 
-from config import CONFIG
-from models import AlertRecord, DeviceState
+from models import AlertRecord
 from state import state
 from alerts.dedup import alert_dedup
 

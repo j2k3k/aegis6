@@ -21,7 +21,6 @@ What it checks:
 
 import sys
 import time
-import os
 
 
 def find_serial_ports():
@@ -94,7 +93,7 @@ def auto_detect_baud(serial_mod, port):
                         nmea_count += 1
                         if nmea_count >= 2:
                             s.close()
-                            print(f"OK (NMEA detected)")
+                            print("OK (NMEA detected)")
                             return baud
                 except Exception:
                     pass
@@ -213,7 +212,7 @@ def main():
         sys.exit(1)
 
     ser.reset_input_buffer()
-    print(f"  Connected. Reading NMEA sentences for 60 seconds (Ctrl+C to stop)...\n")
+    print("  Connected. Reading NMEA sentences for 60 seconds (Ctrl+C to stop)...\n")
 
     # Step 4: Parse and display
     print("-" * 60)
@@ -301,7 +300,6 @@ def main():
                         pass
 
             # Print status every 10 seconds
-            elapsed_s = time.time() - start
             if sentence_count % 50 == 0:
                 status_str = (
                     f"  [{format_time_elapsed(start)}] STATUS: "

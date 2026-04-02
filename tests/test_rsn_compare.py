@@ -12,7 +12,6 @@ Covers:
 import time
 import struct
 import unittest
-import numpy as np
 from unittest.mock import patch, MagicMock
 from collections import deque
 
@@ -25,8 +24,6 @@ from rsn_compare import (
     RSNCompareEngine,
     DeauthBaseline,
     compare_rsn,
-    CIPHER_SUITES,
-    AKM_SUITES,
 )
 
 

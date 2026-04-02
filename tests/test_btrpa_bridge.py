@@ -12,16 +12,14 @@ Comprehensive test coverage for:
 
 import sys
 import os
-import json
 import time
 import unittest
-from unittest.mock import patch, MagicMock, mock_open
+from unittest.mock import patch, MagicMock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from btrpa_bridge import (
-    is_rpa, IRKEntry, ResolveResult,
-    BtrpaBridge, BtrpaLiveScanner,
+    is_rpa, IRKEntry, BtrpaBridge, BtrpaLiveScanner,
 )
 
 

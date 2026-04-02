@@ -20,10 +20,8 @@ import time
 import logging
 import threading
 from collections import deque
-from typing import Optional
 
 from config import CONFIG
-from state import state
 
 logger = logging.getLogger(__name__)
 

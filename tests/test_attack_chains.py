@@ -1,10 +1,7 @@
 """Tests for AttackChainEngine — multi-stage attack detection."""
 import time
-import pytest
 from attack_chains import (
-    AttackChainEngine, ChainEvent, EventType, AttackTemplate,
-    EVIL_TWIN_SETUP, PMKID_SWEEP, CRYPTO_DOWNGRADE, KROOK_EXPLOIT,
-    KARMA_DEPLOY, DEFAULT_TEMPLATES, _TemplateStep,
+    AttackChainEngine, ChainEvent, EventType,
 )
 
 

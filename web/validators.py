@@ -189,8 +189,8 @@ def validate_channel(channel: int) -> int:
     """
     try:
         ch = int(channel)
-    except (TypeError, ValueError):
-        raise ValueError(f"Channel must be an integer, got {type(channel).__name__}")
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"Channel must be an integer, got {type(channel).__name__}") from e
 
     if not _is_valid_channel(ch):
         raise ValueError(

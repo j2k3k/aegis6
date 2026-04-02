@@ -120,7 +120,7 @@ def mesh_viz_topology():
                         })
 
         # IE fingerprint cluster edges
-        for cluster_id, members in state.mac_clusters.items():
+        for _cluster_id, members in state.mac_clusters.items():
             if len(members) < 2:
                 continue
             member_list = sorted(members)
@@ -237,7 +237,7 @@ def mesh_viz_scores():
             candidates.add(mac)
         for mac in state.dual_role_tracker:
             candidates.add(mac)
-        for oui, cl in state.vendor_cluster_tracker.items():
+        for _oui, cl in state.vendor_cluster_tracker.items():
             if len(cl["macs"]) >= 2:
                 candidates.update(cl["macs"])
         for mac in state.broadcast_relay_tracker:
@@ -302,7 +302,7 @@ def mesh_viz_scores():
                     break
 
             # IE fingerprint cluster
-            for cid, members in state.mac_clusters.items():
+            for _cid, members in state.mac_clusters.items():
                 if mac in members and len(members) >= 2:
                     hidden = sum(1 for m in members
                                  if m in state.hidden_ssid_map)

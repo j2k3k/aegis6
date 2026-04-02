@@ -7,8 +7,7 @@ from config import DEFAULTS
 from threshold_resolver import (
     THRESHOLD_REGISTRY, ENV_MULTIPLIERS,
     BaselineContext, compute_baseline_context,
-    resolve_threshold, resolve_all, get_provenance,
-    preview_environment,
+    resolve_threshold, resolve_all, preview_environment,
 )
 
 

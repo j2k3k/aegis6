@@ -3,10 +3,7 @@ Tests for clock_skew.py — Clock Skew Fingerprinting Engine
 Run: python -m pytest tests/test_clock_skew.py -v --tb=short
 """
 
-import time
-import pytest
-from unittest.mock import Mock, patch, MagicMock
-from collections import defaultdict
+from unittest.mock import Mock, patch
 
 import clock_skew
 

@@ -8,7 +8,6 @@ import time
 import shutil
 import tempfile
 import unittest
-from unittest.mock import patch
 from collections import deque
 
 import sys

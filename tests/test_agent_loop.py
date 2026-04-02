@@ -5,7 +5,6 @@ Tests run_agent_loop, run_patrol_hypothesis, hypotheses, and backward-compat ali
 
 import sys
 import os
-import json
 import unittest
 from unittest.mock import patch, MagicMock
 
@@ -18,8 +17,8 @@ from agent_loop import (
     run_agent_loop,
     run_patrol_hypothesis,
     PATROL_HYPOTHESES,
-    REACT_TEMPLATE,
 )
+from agent_core import REACT_TEMPLATE
 
 
 # ═══════════════════════════════════════════════════════════════════

@@ -70,7 +70,11 @@ def list_missions() -> List[dict]:
                         "created_at": data.get("created_at", 0),
                         "filename": f,
                     })
-            except Exception:
+            except json.JSONDecodeError as e:
+                logger.warning(f"Malformed JSON in mission file {f}: {e}")
+                continue
+            except Exception as e:
+                logger.error(f"Error reading mission file {f}: {e}")
                 continue
     return profiles
 
@@ -111,6 +115,9 @@ def load_mission(name: str) -> Optional[MissionProfile]:
     try:
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
+        if not isinstance(data, dict) or "name" not in data:
+            logger.error(f"Invalid mission format in {name}")
+            return None
         return MissionProfile(
             name=data["name"],
             description=data.get("description", ""),
@@ -126,6 +133,9 @@ def load_mission(name: str) -> Optional[MissionProfile]:
             authorized_devices=data.get("authorized_devices", []),
             notes=data.get("notes", ""),
         )
+    except json.JSONDecodeError as e:
+        logger.error(f"Malformed JSON in mission {name}: {e}")
+        return None
     except Exception as e:
         logger.error(f"Failed to load mission: {e}")
         return None
@@ -135,29 +145,34 @@ def activate_mission(name: str) -> bool:
     """Load a mission profile and apply its settings."""
     profile = load_mission(name)
     if not profile:
+        logger.error(f"Mission not found or invalid: {name}")
         return False
 
-    # Apply thresholds to runtime config
-    CONFIG["channels_2g"] = profile.channels_2g
-    CONFIG["channels_5g"] = profile.channels_5g
-    CONFIG["channels_6g"] = profile.channels_6g
-    CONFIG["enable_6g"] = profile.enable_6g
-    CONFIG["ble_enabled"] = profile.ble_enabled
-    CONFIG["deauth_threshold"] = profile.deauth_threshold
-    CONFIG["burst_threshold"] = profile.burst_threshold
-    CONFIG["jitter_threshold"] = profile.jitter_threshold
+    try:
+        # Apply thresholds to runtime config
+        CONFIG["channels_2g"] = profile.channels_2g
+        CONFIG["channels_5g"] = profile.channels_5g
+        CONFIG["channels_6g"] = profile.channels_6g
+        CONFIG["enable_6g"] = profile.enable_6g
+        CONFIG["ble_enabled"] = profile.ble_enabled
+        CONFIG["deauth_threshold"] = profile.deauth_threshold
+        CONFIG["burst_threshold"] = profile.burst_threshold
+        CONFIG["jitter_threshold"] = profile.jitter_threshold
 
-    # Load authorized devices — use domain objects directly to avoid
-    # proxy shadowing (state.X = val writes to instance __dict__,
-    # diverging from domain reads via __getattr__)
-    with state.lock:
-        state._devices.authorized_devices.clear()
-        state._devices.authorized_devices.update(profile.authorized_devices)
-        state._operator.active_mission = profile
-        state.mission_start_time = time.time()
+        # Load authorized devices — use domain objects directly to avoid
+        # proxy shadowing (state.X = val writes to instance __dict__,
+        # diverging from domain reads via __getattr__)
+        with state.lock:
+            state._devices.authorized_devices.clear()
+            state._devices.authorized_devices.update(profile.authorized_devices)
+            state._operator.active_mission = profile
+            state.mission_start_time = time.time()
 
-    logger.info(f"Mission activated: {profile.name}")
-    return True
+        logger.info(f"Mission activated: {profile.name}")
+        return True
+    except Exception as e:
+        logger.error(f"Failed to activate mission {name}: {e}")
+        return False
 
 
 def delete_mission(name: str) -> bool:

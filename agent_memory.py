@@ -20,9 +20,8 @@ import json
 import logging
 import threading
 from typing import List, Dict, Optional
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass
 
-from config import CONFIG
 from database import db_read
 
 logger = logging.getLogger(__name__)

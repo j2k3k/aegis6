@@ -17,7 +17,7 @@ import logging
 import threading
 from enum import Enum
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Optional
 from collections import defaultdict
 
 logger = logging.getLogger(__name__)

@@ -13,14 +13,14 @@ Run: python -m pytest tests/test_api_sprint17.py -v
 import json
 import time
 import unittest
-from unittest.mock import patch, MagicMock, PropertyMock
+from unittest.mock import patch, MagicMock
 from collections import deque
 
 import sys, os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from state import state
-from models import DeviceState, AlertRecord
+from models import DeviceState
 
 try:
     from flask import Flask

@@ -320,8 +320,6 @@ class TestSaveConfigRoundTrip(unittest.TestCase):
         # Patch yaml import to raise ImportError
         with patch.dict("sys.modules", {"yaml": None}):
             # Clear the module so it gets re-imported
-            import importlib
-            import config
             # Test that ImportError is caught
             try:
                 # Directly test the ImportError path

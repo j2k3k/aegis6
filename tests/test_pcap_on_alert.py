@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from pcap_on_alert import AlertPcapCapture, DEFAULT_RING_SIZE
+from pcap_on_alert import AlertPcapCapture
 
 
 class TestAlertPcapCapture(unittest.TestCase):

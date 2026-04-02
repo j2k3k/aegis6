@@ -21,7 +21,7 @@ from collections import defaultdict, deque
 from typing import Any, Dict, Set, Tuple, Optional, List, Callable
 
 from models import (
-    DeviceState, BLEDevice, AlertRecord, P2PSession,
+    DeviceState, BLEDevice, P2PSession,
     ChainCandidate, MACFingerprint,
 )
 
@@ -224,7 +224,7 @@ class _DetectionState:
         "mac_to_identity", "ie_fingerprint_to_macs",
         "sn_continuity_candidates", "wps_uuid_to_macs",
         # Beacon / clock skew
-        "trigger_frame_stats", "beacon_hash_baseline",
+        "trigger_frame_stats", "beacon_hash_baseline", "_beacon_hash_history",
         "tsf_tracker", "clock_skew_cache",
         # PMKID
         "pmkid_sweep_tracker",
@@ -302,11 +302,13 @@ class _DetectionState:
         # ── Beacon / clock skew ──────────────────────────────────
         self.trigger_frame_stats: Dict[str, list] = defaultdict(list)
         self.beacon_hash_baseline: Dict[str, str] = {}
+        self._beacon_hash_history: Dict[str, list] = {}
         self.tsf_tracker: Dict[str, deque] = defaultdict(
             lambda: deque(maxlen=500))
         self.clock_skew_cache: Dict[str, dict] = {}
 
         # ── PMKID sweep tracker ──────────────────────────────────
+        # Note: nested defaultdicts require lock protection when accessing/modifying
         self.pmkid_sweep_tracker: Dict[str, Dict[str, deque]] = defaultdict(
             lambda: defaultdict(lambda: deque(maxlen=20)))
 

@@ -22,12 +22,9 @@ or reset between tests.
 """
 
 import pytest
-import sys
 import signal
-import threading
 import time
-from unittest.mock import Mock, MagicMock, patch, call
-from io import StringIO
+from unittest.mock import MagicMock, patch
 
 
 # ════════════════════════════════════════════════════════════════════

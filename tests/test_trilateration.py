@@ -4,10 +4,8 @@ Run: python -m pytest tests/test_trilateration.py -v --tb=short
 """
 
 import time
-import math
-import pytest
 from unittest.mock import Mock, patch, MagicMock
-from collections import defaultdict, deque
+from collections import deque
 
 import trilateration
 from trilateration import (

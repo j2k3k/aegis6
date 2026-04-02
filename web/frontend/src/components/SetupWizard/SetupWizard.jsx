@@ -331,6 +331,8 @@ export function SetupWizard({ onClose, onComplete }) {
         const raised = changed.filter(t => t.effective > t.default)
         setEnvPreview({ total: arr.length, changed: changed.length, lowered: lowered.length, raised: raised.length })
       }
+    }).catch(() => {
+      // Ignore errors on threshold preview — optional feature
     })
     return () => { cancelled = true }
   }, [envProfile, phase])

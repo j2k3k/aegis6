@@ -5,7 +5,6 @@ NEW_OUI_PREFIX — fires when a previously unseen OUI prefix appears,
                  indicating a new device vendor entering the environment.
 """
 
-import time
 import logging
 import threading
 from typing import Tuple

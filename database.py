@@ -239,7 +239,7 @@ def _apply_schema_migrations(con):
                 con.execute(f"ALTER TABLE {_safe_table(table)} ADD COLUMN {column} {col_type}")
                 logger.info(f"Migrated {table}: added {column} column")
         except Exception as e:
-            logger.debug(f"Migration check {table}.{column}: {e}")
+            logger.warning(f"Schema migration failed for {table}.{column}: {e}")
 
 
 def init_db():
@@ -279,6 +279,22 @@ def get_read_connection() -> duckdb.DuckDBPyConnection:
         con = duckdb.connect(CONFIG["db_path"])
         _read_local.con = con
     return con
+
+
+def close_read_connection():
+    """Close the thread-local read connection if it exists.
+
+    Should be called in cleanup paths (e.g., thread shutdown, main shutdown hooks).
+    Safe to call multiple times.
+    """
+    con = getattr(_read_local, "con", None)
+    if con is not None:
+        try:
+            con.close()
+        except Exception as e:
+            logger.warning(f"Error closing read connection: {e}")
+        finally:
+            _read_local.con = None
 
 
 def db_read(query: str, params: list = None) -> list:
@@ -324,7 +340,7 @@ def db_read_dict(query: str, params: list = None, columns: list = None) -> list:
             return []
         if columns is None:
             columns = [desc[0] for desc in result.description]
-        return [dict(zip(columns, row)) for row in rows]
+        return [dict(zip(columns, row, strict=True)) for row in rows]
     except Exception as e:
         logger.error(f"db_read_dict error: {e}")
         return []
@@ -888,6 +904,14 @@ def _get_persist_connection():
 
     These run on shutdown or periodic save — NOT through the batch writer.
     Uses a separate connection so we don't dirty the read pool.
+
+    IMPORTANT: Callers MUST close this connection when done to prevent resource leaks.
+    Pattern:
+        con = _get_persist_connection()
+        try:
+            con.execute(...)
+        finally:
+            con.close()
     """
     return duckdb.connect(CONFIG["db_path"])
 
@@ -898,9 +922,9 @@ def save_autoencoder_weights():
     engine = getattr(state, 'autoencoder_engine', None)
     if not engine or not engine._model.trained:
         return
+    con = _get_persist_connection()
     try:
         weights_json = json.dumps(engine._model.get_weights_dict())
-        con = _get_persist_connection()
         con.execute("""
             INSERT INTO autoencoder_state (id, weights, trained, threshold, train_samples, updated_at)
             VALUES (1, ?, true, ?, ?, now())
@@ -914,6 +938,8 @@ def save_autoencoder_weights():
         logger.info("[persistence] Autoencoder weights saved")
     except Exception as e:
         logger.error(f"Failed to save autoencoder weights: {e}")
+    finally:
+        con.close()
 
 
 def load_autoencoder_weights():
@@ -941,8 +967,8 @@ def save_rsn_baselines():
     engine = getattr(state, 'rsn_compare_engine', None)
     if not engine:
         return
+    con = _get_persist_connection()
     try:
-        con = _get_persist_connection()
         with engine._lock:
             for bssid, fp in engine._baseline.items():
                 con.execute("""
@@ -964,6 +990,8 @@ def save_rsn_baselines():
         logger.info("[persistence] RSN baselines saved")
     except Exception as e:
         logger.error(f"Failed to save RSN baselines: {e}")
+    finally:
+        con.close()
 
 
 def load_rsn_baselines():
@@ -978,7 +1006,7 @@ def load_rsn_baselines():
         from rsn_compare import RSNFingerprint
         restored = 0
         with engine._lock:
-            for bssid, rsn_hash, rsn_hex in rows:
+            for bssid, _rsn_hash, rsn_hex in rows:
                 try:
                     fp = RSNFingerprint.from_bytes(bytes.fromhex(rsn_hex))
                     if fp:
@@ -1000,8 +1028,8 @@ def save_deauth_baselines():
     engine = getattr(state, 'deauth_baseline', None)
     if not engine:
         return
+    con = _get_persist_connection()
     try:
-        con = _get_persist_connection()
         with engine._lock:
             for source, baseline in engine._baselines.items():
                 con.execute("""
@@ -1016,6 +1044,8 @@ def save_deauth_baselines():
         logger.info("[persistence] Deauth baselines saved")
     except Exception as e:
         logger.error(f"Failed to save deauth baselines: {e}")
+    finally:
+        con.close()
 
 
 def load_deauth_baselines():
@@ -1048,8 +1078,8 @@ def load_deauth_baselines():
 def save_adversarial_detection(detection: dict):
     """Persist a single adversarial detection to database."""
     import json
+    con = _get_persist_connection()
     try:
-        con = _get_persist_connection()
         con.execute("""
             INSERT INTO adversarial_detections (timestamp, mac, score, indicators, details)
             VALUES (?, ?, ?, ?, ?)
@@ -1062,6 +1092,8 @@ def save_adversarial_detection(detection: dict):
         ])
     except Exception as e:
         logger.debug(f"Failed to save adversarial detection: {e}")
+    finally:
+        con.close()
 
 
 def reset_all_data():
@@ -1088,7 +1120,7 @@ def reset_all_data():
 
     # Reset in-memory state across all domains
     from state_domains import (
-        _DeviceTracking, _AlertState, _DetectionState, _OperatorConfig,
+        _DeviceTracking, _AlertState, _DetectionState,
     )
     with state.lock:
         # Device tracking — re-init all mutable containers

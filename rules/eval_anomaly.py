@@ -75,7 +75,7 @@ def _eval_burst_exfil(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, st
         return False, ""
 
     now = time.time()
-    if not hasattr(dev, 'burst_bytes'):
+    if not hasattr(dev, 'burst_log'):
         return False, ""
 
     recent_bytes = sum(b for t, b in getattr(dev, 'burst_log', []) if now - t < 5)
@@ -413,7 +413,7 @@ def _eval_mac_derand_cluster(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[b
             if bssid in members and len(members) >= 4:
                 # Also check IE fingerprint linkage
                 linked_fps = 0
-                for fp_hash, macs in state.ie_fingerprint_to_macs.items():
+                for _fp_hash, macs in state.ie_fingerprint_to_macs.items():
                     if bssid in macs and len(macs) >= 2:
                         linked_fps += 1
                 return True, (

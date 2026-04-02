@@ -12,13 +12,12 @@ Tests cover:
 
 import time
 import threading
-import pytest
-from unittest.mock import patch, MagicMock, call
+from unittest.mock import patch, MagicMock
 from queue import Queue
 from collections import deque
 
 # Import locally since state.py creates singleton at module level
-from models import AlertRecord, DeviceState, BLEDevice
+from models import AlertRecord
 
 
 class TestGlobalStateInitialization:

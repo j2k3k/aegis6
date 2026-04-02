@@ -9,17 +9,13 @@ import sys
 import os
 import time
 import unittest
-from unittest.mock import patch, MagicMock
-from collections import deque, defaultdict
-from dataclasses import dataclass, field
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from rules.eval_tools import (
     _eval_pineapple, _eval_flipper, _eval_evil_twin_tool,
     _eval_rogue_adapter, _eval_deauth_tool,
-    HAK5_OUIS, ESP32_OUIS, ESP8266_OUIS, ESPRESSIF_ALL, REALTEK_OUIS,
-    _get_oui,
+    HAK5_OUIS, ESP32_OUIS, _get_oui,
 )
 from models import DeviceState
 from state import state

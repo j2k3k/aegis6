@@ -6,16 +6,13 @@ and the EXTERNAL_MESH rule evaluator.
 
 import time
 import pytest
-from unittest.mock import MagicMock, patch
-from collections import defaultdict
-from scapy.layers.dot11 import Dot11, Dot11Beacon, Dot11Elt
+from scapy.layers.dot11 import Dot11Beacon, Dot11Elt
 
 from state import state
 from detection.mesh import (
     detect_easymesh_ie, build_mesh_clusters, eval_external_mesh,
     eval_suspicious_mesh,
     _EASYMESH_OUI, _EASYMESH_MULTIAP_TYPE, _COMMERCIAL_MESH_VENDORS,
-    _get_oui_prefix,
 )
 from rules.eval_mesh import _eval_external_mesh, _eval_suspicious_mesh
 from models import DeviceState

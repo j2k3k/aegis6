@@ -268,6 +268,7 @@ class ZoneEngine:
 
     def prune(self, active_macs: Set[str]) -> None:
         """Remove zone tracking for MACs no longer active."""
+        active_macs = {mac.lower() for mac in active_macs}
         with self._lock:
             stale = [
                 mac for mac in self.device_zones
@@ -278,3 +279,12 @@ class ZoneEngine:
                 self._rssi_ema.pop(mac, None)
             if stale:
                 logger.debug(f"Zone engine pruned {len(stale)} stale MACs")
+
+    def get_state_size(self) -> dict:
+        """Return memory state metrics for monitoring unbounded growth."""
+        with self._lock:
+            return {
+                "tracked_devices": len(self.device_zones),
+                "rssi_samples": len(self._rssi_ema),
+                "geofences": len(self.geofences),
+            }

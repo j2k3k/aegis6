@@ -9,7 +9,7 @@ Or:  python -m unittest tests.test_handler_units -v
 
 import time
 import unittest
-from unittest.mock import MagicMock, patch, call
+from unittest.mock import MagicMock, patch
 from collections import deque, defaultdict
 
 # Must set sys.path before importing handlers
@@ -159,7 +159,6 @@ class TestUpdateDeviceState(unittest.TestCase):
     def test_update_device_state_new_device(self, mock_state, mock_get_vendor):
         """Test creating a new device in device_history."""
         from handlers.beacon import _update_device_state
-        from models import DeviceState
 
         mock_get_vendor.return_value = "AppleInc"
 
@@ -312,7 +311,7 @@ class TestPacketHandlerDispatch(unittest.TestCase):
     def test_packet_handler_data_dispatch(self, mock_state, mock_handle_data):
         """Test that data frames (type=2, Dot11) route to handle_data_frame."""
         from handlers.pipeline import packet_handler
-        from scapy.layers.dot11 import Dot11, Dot11Beacon, Dot11ProbeReq, Dot11ProbeResp, Dot11Deauth, Dot11Disas
+        from scapy.layers.dot11 import Dot11
 
         pkt = MagicMock()
         pkt.time = time.time()

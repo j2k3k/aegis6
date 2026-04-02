@@ -6,7 +6,6 @@ Extracted from main.py to keep the orchestrator thin and testable.
 """
 
 import logging
-import time
 
 from config import CONFIG
 from state import state

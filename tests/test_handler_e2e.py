@@ -6,14 +6,12 @@ actually populate state correctly with mock scapy packets.
 
 import time
 import unittest
-from unittest.mock import MagicMock, patch, PropertyMock
-from collections import deque
+from unittest.mock import MagicMock, patch
 
 import sys, os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from state import state
-from models import DeviceState
 
 try:
     from scapy.layers.dot11 import (

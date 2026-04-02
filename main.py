@@ -243,7 +243,7 @@ def start_web_server():
             _web_server.run()
         except OSError as e:
             if getattr(e, 'winerror', None) == 10038 or 'not a socket' in str(e).lower():
-                logger.debug(f"Waitress stopped (benign socket teardown)")
+                logger.debug("Waitress stopped (benign socket teardown)")
             else:
                 raise
     except ImportError:

@@ -13,8 +13,7 @@ import logging
 import threading
 import statistics
 from collections import defaultdict, deque
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 
 from config import CONFIG
 
@@ -185,7 +184,7 @@ class BehavioralEngine:
 
         # Count appearances per hour-of-day
         hour_counts: Dict[int, int] = defaultdict(int)
-        for first, last in windows:
+        for first, _last in windows:
             try:
                 import datetime
                 dt = datetime.datetime.fromtimestamp(first)

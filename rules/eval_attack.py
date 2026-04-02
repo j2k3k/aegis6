@@ -18,8 +18,8 @@ def _eval_deauth_flood(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, s
     """Detect deauthentication flood attacks."""
     key = f"deauth_{bssid}"
     now = time.time()
-    window = CONFIG["deauth_window"]
-    threshold = CONFIG["deauth_threshold"]
+    window = CONFIG.get("deauth_window", 60)
+    threshold = CONFIG.get("deauth_threshold", 10)
 
     with state.lock:
         deauth_dev = state.device_history.get(key)

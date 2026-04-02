@@ -16,10 +16,10 @@ from flask import jsonify, request
 
 from config import CONFIG
 from state import state
-from analysis import start_learning_mode, finish_learning, get_frequency_from_channel, get_learn_diagnostics
+from analysis import start_learning_mode, get_frequency_from_channel, get_learn_diagnostics
 from utils.distance import calculate_distance
 from rules.eval_tools import HAK5_OUIS, ESPRESSIF_ALL, REALTEK_OUIS
-from web.responses import json_error, json_status
+from web.responses import json_error, json_status, json_ok
 from web.validators import _clamp_int
 from web.middleware import require_confirmation
 
@@ -129,7 +129,7 @@ def api_infra_learn_status():
         active = False
         logger.info(f"Learning mode auto-stopped after {duration}s ({device_count} devices)")
 
-    return jsonify({
+    return json_ok({
         "active": active,
         "elapsed": round(min(elapsed, duration), 1),
         "duration": duration,
@@ -180,7 +180,7 @@ def api_infra_learn_debug():
     diag["beacon_seen_devices"] = beacon_devs
     # Configured interface
     diag["wifi_interface"] = CONFIG.get("wifi_interface", "unknown")
-    return jsonify(diag)
+    return json_ok(diag)
 
 
 def _classify_threat_oui(oui_lower: str):
@@ -341,7 +341,7 @@ def api_infra_learn_results():
         devices = dict(state._operator.learned_devices)
 
     results = _compile_infra_results(devices)
-    return jsonify(results)
+    return json_ok(results)
 
 
 @require_confirmation
@@ -378,7 +378,7 @@ def api_infra_approve():
         }))
         approved += 1
 
-    return jsonify({
+    return json_ok({
         "approved": approved,
         "skipped": skipped,
         "total_authorized": len(state.authorized_devices) + approved,
@@ -393,7 +393,7 @@ def api_infra_needs_setup():
     hw_done = CONFIG.get("setup_complete", False)
     needs_infra = auth_count < 3 and not infra_done
     needs_hw = not hw_done
-    return jsonify({
+    return json_ok({
         "needs_setup": needs_infra or needs_hw,
         "needs_hardware": needs_hw,
         "needs_infrastructure": needs_infra,
@@ -484,7 +484,7 @@ def api_infra_environment_apply():
     logger.info(f"Environment profile applied: {profile_key} "
                 f"({sum(1 for s in provenance.values() if s != 'default')} thresholds adjusted)")
 
-    return jsonify({
+    return json_ok({
         "status": "ok",
         "profile": profile_key,
         "description": _ENVIRONMENT_DESCRIPTIONS[profile_key],
@@ -500,9 +500,9 @@ def api_infra_environment_apply():
 def api_thresholds_list():
     """Return all detection thresholds with effective values and provenance."""
     from config import DEFAULTS
-    from threshold_resolver import get_all_threshold_details, get_provenance
+    from threshold_resolver import get_all_threshold_details
     details = get_all_threshold_details(CONFIG, DEFAULTS)
-    return jsonify({
+    return json_ok({
         "environment": CONFIG.get("deployment_environment", "corporate"),
         "baseline_active": getattr(state, 'active_baseline', None) is not None,
         "thresholds": details,
@@ -516,7 +516,7 @@ def api_thresholds_detail(key):
     if key not in THRESHOLD_REGISTRY:
         return json_error(f"Unknown threshold: {key}", 404)
     detail = get_threshold_detail(key, CONFIG, DEFAULTS)
-    return jsonify(detail)
+    return json_ok(detail)
 
 
 @require_confirmation
@@ -524,7 +524,7 @@ def api_thresholds_override(key):
     """Set a user override for a threshold.
     Body: {"value": <int|float>}
     """
-    from config import config_update, DEFAULTS
+    from config import config_update
     from threshold_resolver import THRESHOLD_REGISTRY
     if key not in THRESHOLD_REGISTRY:
         return json_error(f"Unknown threshold: {key}", 404)
@@ -540,6 +540,17 @@ def api_thresholds_override(key):
     except (ValueError, TypeError):
         return json_error(f"Invalid value type, expected {dtype.__name__}", 400)
 
+    # Apply numeric range validation (clamp to reasonable bounds)
+    if dtype in (int, float):
+        if isinstance(value, (int, float)):
+            # For count-based thresholds: 1-10000
+            # For time-based thresholds (typically seconds): 1-86400 (24 hours)
+            # Use a conservative range that covers most use cases
+            if value < 1:
+                value = 1
+            elif value > 86400:
+                value = 86400
+
     snapshot, user_overrides = _snapshot_config_state()
     config_update(key, value, is_user=True)
     persist_error = _save_config_or_rollback(
@@ -549,7 +560,7 @@ def api_thresholds_override(key):
     )
     if persist_error:
         return persist_error
-    return jsonify({"key": key, "value": value, "source": "user"})
+    return json_status("ok", key=key, value=value, source="user")
 
 
 @require_confirmation
@@ -590,7 +601,7 @@ def api_thresholds_preview():
     baseline = getattr(state, 'active_baseline', None)
     ctx = compute_baseline_context(baseline)
     preview = preview_environment(DEFAULTS, env, ctx)
-    return jsonify({
+    return json_ok({
         "environment": env,
         "baseline_active": baseline is not None,
         "thresholds": preview,
@@ -611,7 +622,7 @@ def api_thresholds_snapshot():
     env = CONFIG.get("deployment_environment", "corporate")
     snap = resolution_snapshot(CONFIG, DEFAULTS, env, ctx)
     snap["trigger"] = "api_request"
-    return jsonify(snap)
+    return json_ok(snap)
 
 
 # ── Security Posture ──────────────────────────────────────────
@@ -787,7 +798,7 @@ def api_security_posture():
         devices = dict(state.device_history)
 
     posture = _compute_security_posture(devices)
-    return jsonify(posture)
+    return json_ok(posture)
 
 
 # ── Save Mission ───────────────────────────────────────────────

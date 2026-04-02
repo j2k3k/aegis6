@@ -1,10 +1,9 @@
 import time
 import logging
 from typing import Dict
-from collections import deque
 from state import state
 from config import CONFIG
-from utils.validation import validate_mac, validate_rssi, validate_timestamp
+from utils.validation import validate_mac, validate_timestamp
 
 logger = logging.getLogger(__name__)
 

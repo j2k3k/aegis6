@@ -15,7 +15,6 @@ import threading
 import queue
 import pytest
 from unittest.mock import patch, MagicMock
-from collections import deque
 
 from models import AlertRecord, DeviceState
 from state import GlobalState

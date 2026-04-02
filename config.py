@@ -494,7 +494,10 @@ def _apply_secret_overrides(cfg: dict[str, object]) -> None:
     # api_key: env var → yaml value → empty string
     api_key_env = os.environ.get("AEGIS6_API_KEY")
     if api_key_env is not None:
-        cfg["api_key"] = api_key_env
+        if not isinstance(api_key_env, str):
+            logger.error("AEGIS6_API_KEY must be a string — ignoring")
+        else:
+            cfg["api_key"] = api_key_env
     elif cfg.get("api_key") == "":
         logger.warning("Security: api_key not set. Set AEGIS6_API_KEY environment variable or configure in aegis6.yaml")
     else:
@@ -503,7 +506,10 @@ def _apply_secret_overrides(cfg: dict[str, object]) -> None:
     # wifi_geo_api_key: env var → yaml value → empty string
     geo_key_env = os.environ.get("AEGIS6_GEO_API_KEY")
     if geo_key_env is not None:
-        cfg["wifi_geo_api_key"] = geo_key_env
+        if not isinstance(geo_key_env, str):
+            logger.error("AEGIS6_GEO_API_KEY must be a string — ignoring")
+        else:
+            cfg["wifi_geo_api_key"] = geo_key_env
     elif cfg.get("wifi_geo_api_key") == "":
         logger.warning("Security: wifi_geo_api_key not set. Set AEGIS6_GEO_API_KEY environment variable if using Google geolocation")
     else:

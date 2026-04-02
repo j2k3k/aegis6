@@ -3,9 +3,7 @@ Management frame handlers: deauth, EAPOL, action frames, association, auth, trig
 """
 
 import logging
-import queue
 import struct
-import threading
 from scapy.layers.dot11 import Dot11, Dot11Deauth, Dot11Disas
 from scapy.layers.eap import EAPOL
 
@@ -98,12 +96,12 @@ def handle_deauth(pkt):
     if state.attack_chain_engine:
         try:
             from attack_chains import ChainEvent, EventType
-            is_flood = check_deauth_flood(bssid, timestamp) if False else False
+            flood_detected = check_deauth_flood(bssid, timestamp)
             # Use DEAUTH_BURST if flood was detected, else DEAUTH_SINGLE
             with state.lock:
                 tracker = state.deauth_tracker.get(bssid, (0, 0))
                 count = tracker[0] if tracker else 0
-            evt_type = EventType.DEAUTH_BURST if count > CONFIG.get("deauth_threshold", 10) else EventType.DEAUTH_SINGLE
+            evt_type = EventType.DEAUTH_BURST if flood_detected else EventType.DEAUTH_SINGLE
             evt = ChainEvent(
                 event_type=evt_type, timestamp=timestamp,
                 mac=src_mac or bssid, bssid=bssid,
@@ -152,6 +150,9 @@ def handle_deauth(pkt):
             with state.lock:
                 state.kr00k_disassoc_tracker[victim.upper()].append(
                     (timestamp, reason, bssid))
+                # Cap tracker to prevent unbounded growth
+                if len(state.kr00k_disassoc_tracker[victim.upper()]) > 200:
+                    state.kr00k_disassoc_tracker[victim.upper()] = state.kr00k_disassoc_tracker[victim.upper()][-100:]
 
     gps = get_gps()
     from models import SignalRecord
@@ -525,7 +526,6 @@ def handle_trigger_frame(pkt):
     if not bssid:
         return
 
-    timestamp = float(pkt.time)
     trigger_info = parse_trigger_frame(pkt)
     if not trigger_info:
         return

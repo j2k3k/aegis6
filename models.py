@@ -19,7 +19,7 @@ TransmitEvent: added signal_dbm field (wifi_handler passes it).
 
 import hashlib
 from dataclasses import dataclass, field
-from typing import Optional, Set, List, Dict, Tuple
+from typing import Optional, Set, List, Tuple
 from collections import deque
 
 

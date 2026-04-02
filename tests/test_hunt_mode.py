@@ -21,8 +21,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from hunt_mode import (
     SimpleKalman2D, HuntModeEngine, HuntTarget, HuntState,
-    TrendDirection, ProximityZone, classify_proximity,
-    BearingScan, AntennaMode, HeatmapTrail, AudioClicker,
+    ProximityZone, classify_proximity,
+    BearingScan, HeatmapTrail, AudioClicker,
 )
 
 

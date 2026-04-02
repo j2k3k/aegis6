@@ -24,7 +24,6 @@ import hashlib
 import logging
 import argparse
 import threading
-from collections import defaultdict
 
 # Ensure project root on path
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -629,9 +628,9 @@ def main():
         print("\nAvailable scenarios:")
         for name, info in SCENARIOS.items():
             print(f"  {name:20s}  {info['desc']}")
-        print(f"\nUsage: python sim.py --scenario <name>")
-        print(f"       python sim.py --all")
-        print(f"       python sim.py --pcap <file.pcap>")
+        print("\nUsage: python sim.py --scenario <name>")
+        print("       python sim.py --all")
+        print("       python sim.py --pcap <file.pcap>")
         return
 
     # Initialize environment

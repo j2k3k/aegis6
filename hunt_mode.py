@@ -482,7 +482,7 @@ class HuntModeEngine:
             # GPS heatmap: record position + RSSI
             try:
                 gps = _get_gps_cache()
-                if gps and gps.get("lat") and gps.get("lon"):
+                if gps and gps.get("lat") is not None and gps.get("lon") is not None:
                     self._heatmap.record(gps["lat"], gps["lon"], filtered, timestamp)
             except Exception as e:
                 logger.error(f"Failed to record GPS heatmap position: {e}")
@@ -747,6 +747,9 @@ class BearingScan:
 
             angles = [s[0] for s in samples]
             rssis = [s[1] for s in samples]
+
+            if not rssis or not angles:
+                return {"error": "Empty rssis or angles list"}
 
             if self.antenna_mode == AntennaMode.DIRECTIONAL:
                 # Peak RSSI = target direction

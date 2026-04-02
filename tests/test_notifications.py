@@ -7,8 +7,7 @@ import os
 import time
 import threading
 import unittest
-from unittest.mock import patch, MagicMock, mock_open
-from urllib.parse import urlparse
+from unittest.mock import patch, MagicMock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 

@@ -10,7 +10,7 @@ from flask import jsonify, request, make_response
 from config import CONFIG
 from state import state
 from web.validators import _valid_mac, _clamp_int, _valid_iface, _is_valid_channel, require_live_mode
-from web.middleware import require_engine, require_bridge, get_json_body, require_confirmation
+from web.middleware import require_engine, get_json_body, require_confirmation
 from web.responses import json_ok, json_error
 
 logger = logging.getLogger(__name__)
@@ -793,7 +793,6 @@ def api_mesh_clusters():
 
     with state.lock:
         clusters = getattr(state, 'mesh_clusters', {})
-        cluster_ids = list(clusters.keys())
         result = []
         for cid, cluster in clusters.items():
             result.append({

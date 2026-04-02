@@ -19,7 +19,7 @@ from oui import get_vendor, resolve_vendor
 from risk_scoring import score_all_devices
 from web.validators import _valid_mac, _valid_baseline_name, _clamp_int, require_live_mode
 from web.middleware import require_engine, require_bridge, get_json_body, require_confirmation
-from web.responses import json_ok, json_error, json_page
+from web.responses import json_ok, json_error, json_page, json_status
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +57,7 @@ def api_notes_list():
             "ORDER BY timestamp DESC LIMIT ?",
             [limit]
         )
-    return jsonify([{
+    return json_ok([{
         "id": r[0], "timestamp": str(r[1]), "operator": r[2],
         "note": r[3], "mission": r[4], "is_deleted": r[5],
     } for r in rows])
@@ -75,7 +75,7 @@ def api_notes_create():
         "id": note_id, "timestamp": datetime.now(),
         "operator": operator, "note": note, "mission": mission,
     }))
-    return jsonify({"status": "created", "id": note_id})
+    return json_status("created", id=note_id)
 
 
 def api_notes_update(note_id):
@@ -102,7 +102,7 @@ def api_notes_restore(note_id):
 # ── Auth / Operator ───────────────────────────────────────────
 
 def api_whoami():
-    return jsonify({
+    return json_ok({
         "operator": getattr(state, 'operator_name', ''),
         "auth_provider": CONFIG.get("auth_provider", ""),
     })
@@ -113,7 +113,7 @@ def api_set_operator():
     data = get_json_body()
     name = data.get('name', '').strip()[:64]
     state.operator_name = name
-    return jsonify({"operator": name})
+    return json_ok({"operator": name})
 
 
 # ── Reports ───────────────────────────────────────────────────
@@ -123,7 +123,7 @@ def api_generate_report():
     try:
         data = get_json_body()
         path = generate_report(title=data.get("title"), notes=data.get("notes", ""))
-        return jsonify({"path": os.path.basename(path)})
+        return json_ok({"path": os.path.basename(path)})
     except (ValueError, TypeError) as e:
         # JSON parsing or type conversion errors
         logger.warning(f"Invalid report request: {e}")
@@ -134,7 +134,7 @@ def api_generate_report():
 
 def api_list_reports():
     from reports import list_reports
-    return jsonify(list_reports())
+    return json_ok(list_reports())
 
 
 def api_latest_report():
@@ -146,11 +146,13 @@ def api_latest_report():
     reports_dir = os.path.abspath(CONFIG["reports_dir"])
     safe_name = os.path.basename(latest["filename"])
     filepath = os.path.join(reports_dir, safe_name)
-    if not os.path.abspath(filepath).startswith(reports_dir):
+    real_path = os.path.realpath(filepath)
+    real_dir = os.path.realpath(reports_dir)
+    if not real_path.startswith(real_dir + os.sep) and real_path != real_dir:
         return json_error("Invalid filename", 400)
-    if not os.path.isfile(filepath) or os.path.islink(filepath):
+    if not os.path.isfile(real_path) or os.path.islink(filepath):
         return json_error("File not found", 404)
-    return send_file(filepath, mimetype="text/html")
+    return send_file(real_path, mimetype="text/html")
 
 
 # ── Actions (writes via queue) ────────────────────────────────
@@ -321,7 +323,7 @@ def _rssi_correlation(samples_a: list, samples_b: list) -> float | None:
     try:
         mean_a = sum(a_vals) / n
         mean_b = sum(b_vals) / n
-        cov = sum((a - mean_a) * (b - mean_b) for a, b in zip(a_vals, b_vals))
+        cov = sum((a - mean_a) * (b - mean_b) for a, b in zip(a_vals, b_vals, strict=True))
         var_a = sum((a - mean_a) ** 2 for a in a_vals)
         var_b = sum((b - mean_b) ** 2 for b in b_vals)
         denom = (var_a * var_b) ** 0.5

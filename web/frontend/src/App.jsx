@@ -133,7 +133,7 @@ export default function App() {
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [huntOpen, baselineOpen, exportOpen, missionOpen, setupWizardOpen, postureOpen, ouiStatsOpen, channelStateOpen, monitoredNetsOpen])
+  }, [huntOpen, baselineOpen, exportOpen, missionOpen, setupWizardOpen, postureOpen, ouiStatsOpen, channelStateOpen, monitoredNetsOpen, disconnectStatsOpen, assetInventoryOpen])
 
   const leftWidth = deviceCollapsed ? '48px' : timelineCollapsed ? 'calc(100% - 48px)' : `${splitPercent}%`
   const rightWidth = timelineCollapsed ? '48px' : deviceCollapsed ? 'calc(100% - 48px)' : `${100 - splitPercent}%`
