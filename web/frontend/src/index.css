@@ -31,6 +31,29 @@
   --aegis-risk-med-high: #f97316;
   --aegis-risk-high: #ef4444;
   --aegis-risk-critical: #dc2626;
+
+  /* v2: Card surfaces */
+  --aegis-card: #16162a;
+  --aegis-card-hover: #1e1e36;
+
+  /* v2: Interactive elements */
+  --aegis-clickable: var(--aegis-accent-text);
+  --aegis-clickable-hover: #a5b4fc;
+
+  /* v2: Breadcrumbs */
+  --aegis-breadcrumb: var(--aegis-muted);
+  --aegis-breadcrumb-current: var(--aegis-text);
+  --aegis-breadcrumb-sep: var(--aegis-border);
+
+  /* v2: Alert ticker */
+  --aegis-ticker-critical: #1a0505;
+  --aegis-ticker-high: #1a0d02;
+
+  /* v2: Tabs */
+  --aegis-tab-active: var(--aegis-accent);
+  --aegis-tab-inactive: transparent;
+  --aegis-tab-text: var(--aegis-muted);
+  --aegis-tab-text-active: var(--aegis-text);
 }
 
 [data-theme="light"] {
@@ -48,6 +71,18 @@
   --aegis-risk-med-high: #ea580c;
   --aegis-risk-high: #dc2626;
   --aegis-risk-critical: #b91c1c;
+
+  /* v2: Light mode card surfaces */
+  --aegis-card: #ffffff;
+  --aegis-card-hover: #f5f5ff;
+  --aegis-clickable: #4f46e5;
+  --aegis-clickable-hover: #3730a3;
+  --aegis-breadcrumb: #909090;
+  --aegis-breadcrumb-current: #1a1a2e;
+  --aegis-breadcrumb-sep: #d0d0da;
+  --aegis-ticker-critical: #fef2f2;
+  --aegis-ticker-high: #fffbeb;
+  --aegis-tab-active: #4f46e5;
 }
 
 body {
@@ -157,4 +192,248 @@ body {
   .resize-handle {
     display: none;
   }
+}
+
+/* ========================================
+   v2: Mode-Based UI Styles
+   ======================================== */
+
+/* Mode layouts (CSS grid) */
+.monitor-view {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  height: 100%;
+}
+.monitor-main {
+  display: grid;
+  grid-template-columns: 55fr 45fr;
+  gap: 1px;
+  min-height: 0;
+}
+.monitor-bottom {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 1px;
+  max-height: 240px;
+  overflow: hidden;
+  transition: max-height 0.2s;
+}
+.monitor-bottom.collapsed {
+  max-height: 0;
+}
+
+.investigate-view {
+  display: grid;
+  grid-template-rows: auto auto auto 1fr;
+  height: 100%;
+}
+
+.hunt-view {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  height: 100%;
+}
+.hunt-body {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  gap: 16px;
+  padding: 16px;
+  min-height: 0;
+}
+
+/* Settings drawer */
+.settings-drawer-enter {
+  transform: translateX(100%);
+}
+.settings-drawer-active {
+  transform: translateX(0);
+  transition: transform 0.2s ease-out;
+}
+
+/* Alert Ticker */
+.alert-ticker {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 16px;
+  font-size: var(--aegis-font-xs);
+  cursor: pointer;
+  border-top: 1px solid var(--aegis-border);
+  background: var(--aegis-bg2);
+  min-height: 24px;
+  transition: background 0.15s;
+}
+.alert-ticker.empty {
+  cursor: default;
+  min-height: 0;
+  padding: 0;
+  border-top: none;
+}
+.alert-ticker.critical {
+  background: var(--aegis-ticker-critical);
+  border-top-color: var(--aegis-danger);
+}
+.alert-ticker.high {
+  background: var(--aegis-ticker-high);
+  border-top-color: var(--aegis-warning);
+}
+.alert-ticker:hover:not(.empty) {
+  background: var(--aegis-bg3);
+}
+.ticker-severity {
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+.alert-ticker.critical .ticker-severity { color: var(--aegis-danger); }
+.alert-ticker.high .ticker-severity { color: var(--aegis-warning); }
+.ticker-type {
+  color: var(--aegis-text);
+  font-weight: 500;
+  text-transform: uppercase;
+  font-size: 10px;
+  letter-spacing: 0.3px;
+}
+.ticker-detail {
+  color: var(--aegis-muted);
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ticker-time {
+  color: var(--aegis-muted);
+  flex-shrink: 0;
+}
+
+/* MAC Address Component */
+.mac-link {
+  cursor: pointer;
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-size: var(--aegis-font-xs);
+  color: var(--aegis-clickable);
+  transition: color 0.1s;
+}
+.mac-link:hover {
+  color: var(--aegis-clickable-hover);
+  text-decoration: underline;
+}
+.mac-static {
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-size: var(--aegis-font-xs);
+  color: var(--aegis-text);
+}
+.mac-hex {
+  font-family: inherit;
+}
+.mac-label {
+  font-family: inherit;
+  font-size: var(--aegis-font-xs);
+  color: var(--aegis-muted);
+}
+.mac-block-link {
+  cursor: pointer;
+}
+.mac-block-link:hover .mac-hex-full {
+  color: var(--aegis-clickable-hover);
+}
+.mac-hex-full {
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-size: var(--aegis-font-sm);
+  color: var(--aegis-text);
+}
+.mac-sublabel {
+  font-size: var(--aegis-font-xs);
+  color: var(--aegis-muted);
+}
+
+/* Breadcrumbs */
+.breadcrumbs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 16px;
+  font-size: var(--aegis-font-xs);
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+}
+.breadcrumb-item {
+  background: none;
+  border: none;
+  padding: 2px 4px;
+  border-radius: 3px;
+  color: var(--aegis-breadcrumb);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: inherit;
+}
+.breadcrumb-item:hover:not(.current) {
+  color: var(--aegis-clickable);
+  background: var(--aegis-bg3);
+}
+.breadcrumb-item.current {
+  color: var(--aegis-breadcrumb-current);
+  font-weight: 600;
+  cursor: default;
+}
+.breadcrumb-sep {
+  color: var(--aegis-breadcrumb-sep);
+}
+
+/* Investigate Cards */
+.card {
+  background: var(--aegis-card);
+  border: 1px solid var(--aegis-border);
+  border-radius: 8px;
+  padding: 16px;
+  margin-bottom: 12px;
+}
+.card:hover {
+  background: var(--aegis-card-hover);
+}
+.card.quiet:hover {
+  background: var(--aegis-card);
+}
+.card-title {
+  font-size: var(--aegis-font-md);
+  font-weight: 600;
+  color: var(--aegis-text);
+  margin: 0 0 12px 0;
+}
+.empty-state {
+  color: var(--aegis-muted);
+  font-size: var(--aegis-font-sm);
+  font-style: italic;
+}
+
+/* Investigate Tabs */
+.investigate-tabs {
+  display: flex;
+  gap: 0;
+  border-bottom: 1px solid var(--aegis-border);
+  padding: 0 16px;
+}
+.investigate-tabs button {
+  background: none;
+  border: none;
+  border-bottom: 2px solid var(--aegis-tab-inactive);
+  padding: 8px 16px;
+  color: var(--aegis-tab-text);
+  font-size: var(--aegis-font-sm);
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+.investigate-tabs button:hover {
+  color: var(--aegis-text);
+}
+.investigate-tabs button.active {
+  color: var(--aegis-tab-text-active);
+  border-bottom-color: var(--aegis-tab-active);
+}
+
+/* Investigate Content */
+.investigate-content {
+  overflow-y: auto;
+  padding: 16px;
+  flex: 1;
 }

@@ -1,0 +1,117 @@
+import { IconMusicNote, IconMusicOff } from '../Icons'
+import { useHuntStore, HUNT_MAC_REGEX } from '../../stores/huntStore'
+import { showToast } from '../ActionToast'
+
+/**
+ * Hunt configuration form — MAC, channel, type, antenna, audio.
+ */
+export function HuntSetup() {
+  const targetMac = useHuntStore(s => s.targetMac)
+  const targetChannel = useHuntStore(s => s.targetChannel)
+  const targetType = useHuntStore(s => s.targetType)
+  const antennaMode = useHuntStore(s => s.antennaMode)
+  const audioOn = useHuntStore(s => s.audioOn)
+  const setMac = useHuntStore(s => s.setMac)
+  const setChannel = useHuntStore(s => s.setChannel)
+  const setTargetType = useHuntStore(s => s.setTargetType)
+  const setAntennaMode = useHuntStore(s => s.setAntennaMode)
+  const setAudioOn = useHuntStore(s => s.setAudioOn)
+  const start = useHuntStore(s => s.start)
+
+  const isValidMac = HUNT_MAC_REGEX.test(targetMac.trim())
+
+  const handleStart = async () => {
+    const result = await start()
+    if (!result.ok) {
+      showToast(result.message, result.kind === 'validation' ? 'warning' : 'error')
+      return
+    }
+    showToast('Hunt started')
+  }
+
+  return (
+    <div className="flex-1 flex items-center justify-center">
+      <div className="w-full max-w-md p-6 rounded-lg"
+           style={{ background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)' }}>
+        <h2 className="text-base font-bold mb-4" style={{ color: 'var(--aegis-text)' }}>
+          Configure Hunt Target
+        </h2>
+
+        <div className="space-y-3">
+          <div>
+            <label className="text-[10px] font-medium block mb-1" style={{ color: 'var(--aegis-muted)' }}>
+              Target MAC
+            </label>
+            <input type="text" value={targetMac} onChange={e => setMac(e.target.value)}
+                   placeholder="aa:bb:cc:dd:ee:ff"
+                   className="w-full px-3 py-2 rounded border text-sm font-mono outline-none"
+                   style={{
+                     background: 'var(--aegis-bg)',
+                     borderColor: targetMac.trim() && !isValidMac ? 'var(--aegis-danger)' : 'var(--aegis-border)',
+                     color: 'var(--aegis-text)',
+                   }} />
+          </div>
+
+          <div className="flex gap-3">
+            <div className="flex-1">
+              <label className="text-[10px] font-medium block mb-1" style={{ color: 'var(--aegis-muted)' }}>
+                Channel (optional)
+              </label>
+              <input type="text" value={targetChannel} onChange={e => setChannel(e.target.value)}
+                     placeholder="1-233"
+                     className="w-full px-3 py-2 rounded border text-sm outline-none"
+                     style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-text)' }} />
+            </div>
+            <div>
+              <label className="text-[10px] font-medium block mb-1" style={{ color: 'var(--aegis-muted)' }}>Type</label>
+              <div className="flex rounded border overflow-hidden" style={{ borderColor: 'var(--aegis-border)' }}>
+                {['WIFI', 'BLE'].map(t => (
+                  <button key={t} onClick={() => setTargetType(t)}
+                          className="px-3 py-2 text-xs font-medium"
+                          style={{
+                            background: targetType === t ? 'var(--aegis-accent)' : 'var(--aegis-bg)',
+                            color: targetType === t ? '#fff' : 'var(--aegis-muted)',
+                          }}>{t}</button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex gap-3">
+            <div>
+              <label className="text-[10px] font-medium block mb-1" style={{ color: 'var(--aegis-muted)' }}>Antenna</label>
+              <div className="flex rounded border overflow-hidden" style={{ borderColor: 'var(--aegis-border)' }}>
+                {['omni', 'directional'].map(m => (
+                  <button key={m} onClick={() => setAntennaMode(m)}
+                          className="px-3 py-2 text-xs font-medium capitalize"
+                          style={{
+                            background: antennaMode === m ? 'var(--aegis-accent)' : 'var(--aegis-bg)',
+                            color: antennaMode === m ? '#fff' : 'var(--aegis-muted)',
+                          }}>{m}</button>
+                ))}
+              </div>
+            </div>
+            <div className="flex items-end">
+              <button onClick={() => setAudioOn(!audioOn)}
+                      className="px-3 py-2 rounded border text-xs font-medium flex items-center gap-1"
+                      style={{
+                        background: audioOn ? 'var(--aegis-success)' : 'var(--aegis-bg)',
+                        borderColor: audioOn ? 'var(--aegis-success)' : 'var(--aegis-border)',
+                        color: audioOn ? '#fff' : 'var(--aegis-muted)',
+                      }}>
+                {audioOn ? <IconMusicNote size={14} /> : <IconMusicOff size={14} />}
+                {audioOn ? 'Audio ON' : 'Audio OFF'}
+              </button>
+            </div>
+          </div>
+
+          <button onClick={handleStart}
+                  className="w-full py-2.5 rounded text-sm font-bold mt-2"
+                  style={{ background: 'var(--aegis-accent)', color: '#fff' }}>
+            Start Hunt
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}

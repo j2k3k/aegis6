@@ -7,6 +7,7 @@ import { useCallback } from 'react'
 import { apiFetch } from './useApi'
 import { useDeviceStore } from '../stores/deviceStore'
 import { useEventStore } from '../stores/eventStore'
+import { useUIStore } from '../stores/uiStore'
 import { showToast } from '../components/ActionToast'
 
 /**
@@ -68,6 +69,7 @@ export function useDeviceRowClick() {
   const selectedBssid = useDeviceStore(s => s.selectedBssid)
   const selectDevice = useDeviceStore(s => s.selectDevice)
   const setSelectedMacFilter = useEventStore(s => s.setSelectedMacFilter)
+  const enterInvestigate = useUIStore(s => s.enterInvestigate)
 
   return useCallback((bssid) => {
     if (selectedBssid === bssid) {
@@ -76,6 +78,7 @@ export function useDeviceRowClick() {
     } else {
       selectDevice(bssid)
       setSelectedMacFilter(bssid)
+      enterInvestigate('device', bssid)
     }
-  }, [selectedBssid, selectDevice, setSelectedMacFilter])
+  }, [selectedBssid, selectDevice, setSelectedMacFilter, enterInvestigate])
 }

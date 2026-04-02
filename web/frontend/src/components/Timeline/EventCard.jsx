@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react'
 import { useDeviceStore } from '../../stores/deviceStore'
 import { useEventStore } from '../../stores/eventStore'
+import { useUIStore } from '../../stores/uiStore'
 import { ContextMenu } from '../ContextMenu'
 import { showToast } from '../ActionToast'
 import { IconCheck } from '../Icons'
@@ -33,10 +34,13 @@ export function EventCard({ event }) {
     ? TYPE_STYLES.whitelist_prompt
     : (TYPE_STYLES[event.eventType] || TYPE_STYLES.alert)
 
+  const enterInvestigate = useUIStore(s => s.enterInvestigate)
+
   const handleMacClick = (mac) => {
     if (!mac) return
     selectDevice(mac)
     setSelectedMacFilter(mac)
+    enterInvestigate('device', mac)
   }
 
   const handleContextMenu = useCallback((e) => {

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { IconCheck } from '../Icons'
 import { apiFetch } from '../../hooks/useApi'
-import { useSystemStore } from '../../stores/systemStore'
+import { useUIStore } from '../../stores/uiStore'
 import { withApiKeyHeaders } from '../../lib/apiAuth'
 
 /**
@@ -170,10 +170,7 @@ export function AgentChat() {
     return (
       <div className="px-3 py-4 text-center">
         <div className="text-xs" style={{ color: 'var(--aegis-muted)' }}>AI Analyst available</div>
-        <button onClick={() => {
-          const sys = useSystemStore.getState()
-          if (!sys.systemTrayOpen) sys.toggleSystemTray()
-        }}
+        <button onClick={() => useUIStore.getState().openSettings()}
                 className="mt-2 px-3 py-1.5 text-[11px] rounded border font-medium"
                 style={{
                   background: 'var(--aegis-bg)',

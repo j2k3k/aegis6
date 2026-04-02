@@ -1,5 +1,7 @@
 import { showToast } from '../ActionToast'
 import { setDeviceName, copyMac } from '../../hooks/useDeviceActions'
+import { useHuntStore } from '../../stores/huntStore'
+import { useUIStore } from '../../stores/uiStore'
 
 export function getContextMenuItems({
   device,
@@ -22,8 +24,8 @@ export function getContextMenuItems({
     {
       label: 'Hunt Mode',
       onClick: () => {
-        const event = new CustomEvent('aegis-hunt-open', { detail: { mac: device.bssid } })
-        window.dispatchEvent(event)
+        useHuntStore.getState().setMac(device.bssid)
+        useUIStore.getState().enterHunt(device.bssid)
       },
     },
     {

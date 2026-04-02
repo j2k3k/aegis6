@@ -1,0 +1,143 @@
+import { useState, useEffect, useRef } from 'react'
+import { apiFetch } from '../../hooks/useApi'
+
+export function HardwarePanel() {
+  const [wifiAdapters, setWifiAdapters] = useState([])
+  const [bleIfaces, setBleIfaces] = useState([])
+  const [gps, setGps] = useState(null)
+  const [antennaProfiles, setAntennaProfiles] = useState([])
+  const [activeAntenna, setActiveAntenna] = useState(null)
+  const [actionMsg, setActionMsg] = useState('')
+  const actionTimerRef = useRef(null)
+
+  const showActionMessage = (text, duration = 3000) => {
+    if (actionTimerRef.current) clearTimeout(actionTimerRef.current)
+    setActionMsg(text)
+    actionTimerRef.current = setTimeout(() => setActionMsg(''), duration)
+  }
+
+  const loadHardware = async () => {
+    const [wifi, ble, gpsData, ant, act] = await Promise.all([
+      apiFetch('/api/hardware/wifi'),
+      apiFetch('/api/hardware/ble'),
+      apiFetch('/api/hardware/gps'),
+      apiFetch('/api/antenna/profiles'),
+      apiFetch('/api/antenna/active'),
+    ])
+    if (wifi) setWifiAdapters(wifi)
+    if (ble) setBleIfaces(ble)
+    if (gpsData) setGps(gpsData)
+    if (ant) setAntennaProfiles(ant)
+    if (act) setActiveAntenna(act)
+  }
+
+  useEffect(() => {
+    loadHardware()
+    return () => {
+      if (actionTimerRef.current) clearTimeout(actionTimerRef.current)
+    }
+  }, [])
+
+  const action = async (url, body = {}) => {
+    const data = await apiFetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }, { retries: 1, confirm: true, allowHttpError: true })
+    if (data?.error) {
+      showActionMessage(`Error: ${data.error}`)
+    } else if (data) {
+      await loadHardware()
+      showActionMessage(data.message || data.status || 'Done')
+    } else {
+      showActionMessage('Error: Failed to execute action')
+    }
+  }
+
+  return (
+    <div className="p-3 text-xs space-y-3">
+      {actionMsg && (
+        <div className="px-2 py-1 rounded text-[10px]"
+             style={{ background: 'var(--aegis-accent)', color: '#fff' }}>{actionMsg}</div>
+      )}
+
+      {/* WiFi */}
+      <Section title="WiFi Monitor">
+        <div className="space-y-1">
+          {wifiAdapters.length > 0 ? wifiAdapters.map((a, i) => (
+            <div key={i} className="flex items-center justify-between">
+              <span className="font-mono">{a.interface || a.name || a}</span>
+              <span style={{ color: 'var(--aegis-muted)' }}>{a.mode || ''}</span>
+            </div>
+          )) : <span style={{ color: 'var(--aegis-muted)' }}>No adapters detected</span>}
+          <div className="flex gap-2 mt-1">
+            <SmallBtn label="Start Monitor" onClick={() => action('/api/system/monitor/start')} />
+            <SmallBtn label="Stop Monitor" onClick={() => action('/api/system/monitor/stop')} />
+          </div>
+        </div>
+      </Section>
+
+      {/* BLE */}
+      <Section title="BLE Scanner">
+        <div className="space-y-1">
+          {bleIfaces.length > 0 ? bleIfaces.map((b, i) => (
+            <div key={i} className="font-mono">{b.interface || b.name || b}</div>
+          )) : <span style={{ color: 'var(--aegis-muted)' }}>No BLE interfaces</span>}
+          <div className="flex gap-2 mt-1">
+            <SmallBtn label="Start BLE" onClick={() => action('/api/system/ble/start')} />
+            <SmallBtn label="Stop BLE" onClick={() => action('/api/system/ble/stop')} />
+          </div>
+        </div>
+      </Section>
+
+      {/* GPS */}
+      <Section title="GPS">
+        <div>
+          {gps ? (
+            <div className="space-y-0.5">
+              <div>Mode: <span className="font-medium">{
+                gps.mode >= 2 ? `${gps.mode}D Fix` :
+                gps.mode === 1 ? `WiFi (±${gps.accuracy?.toFixed(0) || '?'}m)` :
+                'No Fix'
+              }</span></div>
+              {gps.lat && <div>Lat: {gps.lat?.toFixed(6)}, Lon: {gps.lon?.toFixed(6)}</div>}
+              {gps.source === 'wifi' && <div style={{ color: 'var(--aegis-muted)', fontSize: '0.75rem' }}>WiFi geolocation (approximate)</div>}
+            </div>
+          ) : <span style={{ color: 'var(--aegis-muted)' }}>GPS data unavailable</span>}
+        </div>
+      </Section>
+
+      {/* Antenna */}
+      <Section title="Antenna Profile">
+        <div className="space-y-1">
+          {activeAntenna && <div>Active: <span className="font-medium">{activeAntenna.profile || activeAntenna.name || 'Default'}</span></div>}
+          <div className="flex flex-wrap gap-1">
+            {(Array.isArray(antennaProfiles) ? antennaProfiles : []).map((p, i) => (
+              <SmallBtn key={i} label={p.name || p.id || p}
+                        onClick={() => action('/api/antenna/set', { profile: p.id || p.name || p })} />
+            ))}
+          </div>
+        </div>
+      </Section>
+    </div>
+  )
+}
+
+function Section({ title, children }) {
+  return (
+    <div>
+      <div className="text-[10px] font-bold uppercase mb-1" style={{ color: 'var(--aegis-muted)' }}>{title}</div>
+      {children}
+    </div>
+  )
+}
+
+function SmallBtn({ label, onClick }) {
+  return (
+    <button onClick={onClick}
+            className="px-2 py-0.5 rounded border text-[10px] font-medium"
+            style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-text)' }}>
+      {label}
+    </button>
+  )
+}

@@ -13,8 +13,6 @@ describe('systemStore', () => {
       services: {},
       theme: 'dark',
       operator: '',
-      systemTrayOpen: false,
-      systemTrayTab: null,
       _setupPrompted: false,
     })
   })
@@ -29,16 +27,16 @@ describe('systemStore', () => {
     expect(useSystemStore.getState().status.wifi_count).toBe(5)
   })
 
-  it('setStatus auto-opens setup wizard on first run', () => {
+  it('setStatus marks _setupPrompted on first setup_complete: false', () => {
     useSystemStore.getState().setStatus({ setup_complete: false })
-    expect(useSystemStore.getState().systemTrayOpen).toBe(true)
-    expect(useSystemStore.getState().systemTrayTab).toBe('setup')
+    expect(useSystemStore.getState()._setupPrompted).toBe(true)
   })
 
   it('setStatus does not re-prompt setup', () => {
     useSystemStore.setState({ _setupPrompted: true })
     useSystemStore.getState().setStatus({ setup_complete: false })
-    expect(useSystemStore.getState().systemTrayOpen).toBe(false)
+    // _setupPrompted stays true, no change
+    expect(useSystemStore.getState()._setupPrompted).toBe(true)
   })
 
   it('setServices updates services', () => {
@@ -63,13 +61,5 @@ describe('systemStore', () => {
       expect.objectContaining({ method: 'POST' }),
       expect.any(Object),
     )
-  })
-
-  it('toggleSystemTray toggles open state', () => {
-    expect(useSystemStore.getState().systemTrayOpen).toBe(false)
-    useSystemStore.getState().toggleSystemTray()
-    expect(useSystemStore.getState().systemTrayOpen).toBe(true)
-    useSystemStore.getState().toggleSystemTray()
-    expect(useSystemStore.getState().systemTrayOpen).toBe(false)
   })
 })

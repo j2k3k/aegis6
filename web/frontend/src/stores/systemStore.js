@@ -8,9 +8,6 @@ export const useSystemStore = create((set, get) => ({
   theme: (() => { try { return localStorage.getItem('aegis-theme') || 'dark' } catch { return 'dark' } })(),
   operator: (() => { try { return localStorage.getItem('aegis-operator') || '' } catch { return '' } })(),
   signalDisplay: (() => { try { return localStorage.getItem('aegis-signal-display') || 'bars' } catch { return 'bars' } })(), // 'bars' | 'dbm'
-  systemTrayOpen: false,
-  systemTrayTab: null,
-
   _setupPrompted: false,
 
   // PCAP replay tracking
@@ -24,8 +21,6 @@ export const useSystemStore = create((set, get) => ({
     // Auto-open setup wizard on first status with setup_complete: false
     if (data?.setup_complete === false && !s._setupPrompted) {
       updates._setupPrompted = true
-      updates.systemTrayOpen = true
-      updates.systemTrayTab = 'setup'
     }
     return updates
   }),
@@ -77,8 +72,6 @@ export const useSystemStore = create((set, get) => ({
       console.warn('[systemStore] operator name saved locally but server sync failed')
     }
   },
-
-  toggleSystemTray: () => set((s) => ({ systemTrayOpen: !s.systemTrayOpen })),
 
   setSignalDisplay: (mode) => {
     try { localStorage.setItem('aegis-signal-display', mode) } catch { /* private browsing */ }

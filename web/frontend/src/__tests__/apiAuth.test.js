@@ -35,6 +35,6 @@ describe('apiAuth', () => {
     sessionStorage.setItem('aegis6.apiKey', 'abc123')
     await authFetch('/api/test', { method: 'POST' })
     const [, opts] = global.fetch.mock.calls[0]
-    expect(opts.headers['X-API-Key']).toBe('abc123')
+    expect(opts.headers['x-api-key']).toBe('abc123')
   })
 })

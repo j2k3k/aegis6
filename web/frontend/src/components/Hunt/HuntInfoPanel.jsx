@@ -1,0 +1,281 @@
+import { useState, useCallback } from 'react'
+import { useHuntStore } from '../../stores/huntStore'
+import { useUIStore } from '../../stores/uiStore'
+import { apiFetch } from '../../hooks/useApi'
+import { showToast } from '../ActionToast'
+
+/**
+ * Right-side info panel during active hunt: target, telemetry stats,
+ * RSSI bar, sparkline, bearing controls, AI advisor, view device button.
+ */
+export function HuntInfoPanel({ telemetry, rssiHistory, bearingDeg, bearingLock, lockActive }) {
+  const bearingAngle = useHuntStore(s => s.bearingAngle)
+  const startBearingScan = useHuntStore(s => s.startBearingScan)
+  const feedBearingSample = useHuntStore(s => s.feedBearingSample)
+  const stopBearingScan = useHuntStore(s => s.stopBearingScan)
+  const startBearingLock = useHuntStore(s => s.startBearingLock)
+  const stopBearingLock = useHuntStore(s => s.stopBearingLock)
+  const enterInvestigate = useUIStore(s => s.enterInvestigate)
+
+  const [brief, setBrief] = useState(null)
+  const [briefLoading, setBriefLoading] = useState(false)
+
+  const rssiPercent = Math.max(0, Math.min(100, ((telemetry.filtered_rssi + 100) / 80) * 100))
+
+  const handleAction = useCallback(async (fn, errorMsg) => {
+    const result = await fn()
+    if (!result.ok) showToast(result.message || errorMsg, 'error')
+  }, [])
+
+  const getBrief = async () => {
+    setBriefLoading(true)
+    const data = await apiFetch('/api/agent/hunt/brief', { method: 'POST' }, {
+      retries: 1, timeout: 30000, allowHttpError: true,
+    })
+    if (data?.brief) setBrief({ text: data.brief, ts: Date.now() })
+    else if (data?.error) setBrief({ text: `Error: ${data.error}`, ts: Date.now() })
+    else setBrief({ text: 'Brief unavailable -- is the agent running?', ts: Date.now() })
+    setBriefLoading(false)
+  }
+
+  return (
+    <div className="w-72 flex flex-col gap-3 shrink-0 overflow-y-auto">
+      {/* Target info */}
+      <div className="rounded p-3" style={{ background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)' }}>
+        <div className="text-[10px] font-medium mb-1" style={{ color: 'var(--aegis-muted)' }}>TARGET</div>
+        <div className="font-mono text-sm font-bold" style={{ color: 'var(--aegis-accent)' }}>{telemetry.target?.mac}</div>
+        {telemetry.target?.ssid && <div className="text-xs mt-0.5">{telemetry.target.ssid}</div>}
+        <div className="flex gap-3 mt-1 text-[10px]" style={{ color: 'var(--aegis-muted)' }}>
+          {telemetry.target?.channel > 0 && <span>Ch {telemetry.target.channel}</span>}
+          <span>{telemetry.antenna_mode}</span>
+        </div>
+      </div>
+
+      {/* Telemetry stats */}
+      <div className="rounded p-3" style={{ background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)' }}>
+        <div className="text-[10px] font-medium mb-2" style={{ color: 'var(--aegis-muted)' }}>TELEMETRY</div>
+        <div className="grid grid-cols-2 gap-2 text-[10px]">
+          {[
+            ['Duration', `${telemetry.duration_sec}s`],
+            ['Samples', telemetry.samples_total],
+            ['Rate', `${telemetry.sample_rate}/s`],
+            ['Peak', `${telemetry.peak_rssi} dBm`],
+            ['Raw RSSI', telemetry.raw_rssi],
+            ['Velocity', `${telemetry.rssi_velocity > 0 ? '+' : ''}${telemetry.rssi_velocity} dB/s`],
+          ].map(([label, val]) => (
+            <div key={label}>
+              <div style={{ color: 'var(--aegis-muted)' }}>{label}</div>
+              <div className="font-medium" style={{ color: 'var(--aegis-text)' }}>{val}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* RSSI bar */}
+      <div className="rounded p-3" style={{ background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)' }}>
+        <div className="text-[10px] font-medium mb-1" style={{ color: 'var(--aegis-muted)' }}>SIGNAL STRENGTH</div>
+        <div className="rounded overflow-hidden" style={{ background: 'var(--aegis-bg)', height: '16px' }}>
+          <div style={{
+            width: `${rssiPercent}%`, height: '100%',
+            background: 'linear-gradient(90deg, var(--aegis-danger), var(--aegis-warning), var(--aegis-success))',
+            transition: 'width 0.3s ease',
+          }} />
+        </div>
+      </div>
+
+      {/* RSSI sparkline */}
+      {rssiHistory.length > 1 && (
+        <div className="rounded p-3" style={{ background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)' }}>
+          <div className="text-[10px] font-medium mb-1" style={{ color: 'var(--aegis-muted)' }}>RSSI HISTORY</div>
+          <svg width="100%" height="50" viewBox={`0 0 ${rssiHistory.length - 1} 50`} preserveAspectRatio="none">
+            <polyline fill="none" stroke="var(--aegis-accent)" strokeWidth="1.5"
+              points={rssiHistory.map((v, i) => {
+                const y = 50 - ((v + 100) / 80) * 50
+                return `${i},${Math.max(0, Math.min(50, y))}`
+              }).join(' ')} />
+          </svg>
+        </div>
+      )}
+
+      {/* Bearing scan */}
+      <BearingScanCard
+        telemetry={telemetry}
+        bearingAngle={bearingAngle}
+        bearingDeg={bearingDeg}
+        onStart={() => handleAction(startBearingScan, 'Bearing scan failed')}
+        onFeed={() => handleAction(feedBearingSample, 'Bearing sample failed')}
+        onStop={() => handleAction(stopBearingScan, 'Stop bearing failed')}
+      />
+
+      {/* Bearing lock */}
+      {(bearingDeg != null || lockActive) && (
+        <BearingLockCard
+          bearingDeg={bearingDeg}
+          bearingLock={bearingLock}
+          lockActive={lockActive}
+          onStartLock={() => handleAction(startBearingLock, 'Lock failed')}
+          onStopLock={() => handleAction(stopBearingLock, 'Unlock failed')}
+        />
+      )}
+
+      {/* AI Advisor */}
+      <div className="rounded p-3" style={{ background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)' }}>
+        <div className="flex items-center justify-between mb-2">
+          <div className="text-[10px] font-medium" style={{ color: 'var(--aegis-muted)' }}>AI ADVISOR</div>
+          <button onClick={getBrief} disabled={briefLoading}
+                  className="px-2.5 py-1 rounded text-[10px] font-bold"
+                  style={{ background: 'var(--aegis-accent)', color: '#fff', opacity: briefLoading ? 0.6 : 1 }}>
+            {briefLoading ? 'Analyzing...' : 'Get Brief'}
+          </button>
+        </div>
+        {brief && (
+          <div className="text-xs leading-relaxed" style={{ color: 'var(--aegis-text)', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+            {brief.text}
+            <div className="text-[9px] mt-1" style={{ color: 'var(--aegis-muted)' }}>
+              {new Date(brief.ts).toLocaleTimeString()}
+            </div>
+          </div>
+        )}
+        {!brief && !briefLoading && (
+          <div className="text-[10px]" style={{ color: 'var(--aegis-muted)' }}>
+            Get tactical intel on the target
+          </div>
+        )}
+      </div>
+
+      {/* View device in Investigate */}
+      {telemetry.target?.mac && (
+        <button onClick={() => enterInvestigate('device', telemetry.target.mac)}
+                className="px-3 py-2 rounded text-xs font-medium w-full"
+                style={{ background: 'var(--aegis-bg3)', border: '1px solid var(--aegis-border)', color: 'var(--aegis-text)' }}>
+          View Device Detail
+        </button>
+      )}
+    </div>
+  )
+}
+
+
+function BearingScanCard({ telemetry, bearingAngle, bearingDeg, onStart, onFeed, onStop }) {
+  const scanning = telemetry.bearing?.scanning
+
+  return (
+    <div className="rounded p-3" style={{ background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)' }}>
+      <div className="text-[10px] font-medium mb-2" style={{ color: 'var(--aegis-muted)' }}>BEARING SCAN</div>
+      {scanning ? (
+        <div className="space-y-2">
+          <div className="text-xs" style={{ color: 'var(--aegis-warning)' }}>
+            Scanning... rotate to {bearingAngle} degrees
+          </div>
+          <div className="flex gap-2">
+            <button onClick={onFeed} className="px-3 py-1 rounded text-xs font-medium"
+                    style={{ background: 'var(--aegis-accent)', color: '#fff' }}>
+              Mark {bearingAngle} degrees
+            </button>
+            <button onClick={onStop} className="px-3 py-1 rounded text-xs font-medium"
+                    style={{ background: 'var(--aegis-warning)', color: '#fff' }}>
+              Done
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button onClick={onStart} className="px-3 py-1 rounded text-xs font-medium"
+                style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-accent)', color: 'var(--aegis-accent)' }}>
+          Start 360 Scan
+        </button>
+      )}
+      {bearingDeg != null && (
+        <div className="mt-2 text-xs font-bold" style={{ color: 'var(--aegis-accent)' }}>
+          Estimated bearing: {Math.round(bearingDeg)} degrees
+        </div>
+      )}
+    </div>
+  )
+}
+
+
+function BearingLockCard({ bearingDeg, bearingLock, lockActive, onStartLock, onStopLock }) {
+  const GUIDANCE = {
+    hold: { text: 'HOLD COURSE -- signal stable/improving', color: 'var(--aegis-success)', bg: 'rgba(34,197,94,0.15)' },
+    closing: { text: 'CLOSING IN -- signal strengthening', color: 'var(--aegis-success)', bg: 'rgba(34,197,94,0.15)' },
+    sweep: { text: 'SWEEP -- signal weakening, adjust heading', color: 'var(--aegis-warning)', bg: 'rgba(245,158,11,0.15)' },
+    reverse: { text: 'REVERSE -- signal dropping, wrong direction', color: 'var(--aegis-danger)', bg: 'rgba(239,68,68,0.15)' },
+  }
+
+  return (
+    <div className="rounded p-3" style={{ background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)' }}>
+      <div className="text-[10px] font-medium mb-2" style={{ color: 'var(--aegis-muted)' }}>BEARING LOCK</div>
+      {lockActive ? (
+        <div className="space-y-2">
+          {/* Mini compass */}
+          <div className="flex items-center gap-3">
+            <svg viewBox="0 0 60 60" width="60" height="60">
+              <circle cx="30" cy="30" r="28" fill="none" stroke="var(--aegis-border)" strokeWidth="1" />
+              {[0, 90, 180, 270].map(d => (
+                <text key={d}
+                      x={30 + 22 * Math.sin(d * Math.PI / 180)}
+                      y={30 - 22 * Math.cos(d * Math.PI / 180) + 3}
+                      textAnchor="middle" fill="var(--aegis-muted)" fontSize="7">
+                  {['N','E','S','W'][d / 90]}
+                </text>
+              ))}
+              <line x1="30" y1="30"
+                    x2={30 + 20 * Math.sin((bearingLock.bearing_deg || 0) * Math.PI / 180)}
+                    y2={30 - 20 * Math.cos((bearingLock.bearing_deg || 0) * Math.PI / 180)}
+                    stroke="var(--aegis-accent)" strokeWidth="2.5" strokeLinecap="round" />
+              <circle cx="30" cy="30" r="3" fill="var(--aegis-accent)" />
+            </svg>
+            <div>
+              <div className="text-sm font-bold font-mono" style={{ color: 'var(--aegis-accent)' }}>
+                {Math.round(bearingLock.bearing_deg || 0)} degrees
+              </div>
+              <div className="text-[10px]" style={{ color: 'var(--aegis-muted)' }}>
+                {Math.round((bearingLock.confidence || 0) * 100)}% conf
+              </div>
+            </div>
+          </div>
+
+          {/* Guidance */}
+          {(() => {
+            const g = GUIDANCE[bearingLock.guidance] || { text: 'Acquiring...', color: 'var(--aegis-muted)', bg: 'transparent' }
+            return (
+              <div className="rounded px-2 py-1.5" style={{ background: g.bg }}>
+                <div className="text-xs font-bold" style={{ color: g.color }}>{g.text}</div>
+              </div>
+            )
+          })()}
+
+          {/* Delta RSSI */}
+          <div className="flex gap-3 text-[10px]">
+            <div>
+              <div style={{ color: 'var(--aegis-muted)' }}>Lock RSSI</div>
+              <div className="font-mono font-medium" style={{ color: 'var(--aegis-text)' }}>{bearingLock.initial_rssi} dBm</div>
+            </div>
+            <div>
+              <div style={{ color: 'var(--aegis-muted)' }}>Current</div>
+              <div className="font-mono font-medium" style={{ color: 'var(--aegis-text)' }}>{bearingLock.current_rssi} dBm</div>
+            </div>
+            <div>
+              <div style={{ color: 'var(--aegis-muted)' }}>Delta</div>
+              <div className="font-mono font-medium" style={{
+                color: (bearingLock.delta_rssi || 0) >= 0 ? 'var(--aegis-success)' : 'var(--aegis-danger)',
+              }}>
+                {(bearingLock.delta_rssi || 0) >= 0 ? '+' : ''}{bearingLock.delta_rssi || 0} dB
+              </div>
+            </div>
+          </div>
+
+          <button onClick={onStopLock} className="w-full px-3 py-1 rounded text-xs font-medium"
+                  style={{ background: 'var(--aegis-danger)', color: '#fff' }}>
+            Release Lock
+          </button>
+        </div>
+      ) : (
+        <button onClick={onStartLock} className="px-3 py-1 rounded text-xs font-medium"
+                style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-accent)', color: 'var(--aegis-accent)' }}>
+          Lock Bearing ({Math.round(bearingDeg)} degrees)
+        </button>
+      )}
+    </div>
+  )
+}

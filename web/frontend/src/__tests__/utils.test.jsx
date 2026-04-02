@@ -9,8 +9,8 @@ import { TYPE_STYLES, formatTime, formatRelativeTime, MacLabel } from '../compon
 
 describe('DeviceTableUtils', () => {
   describe('ROW_HEIGHT', () => {
-    it('is 32px', () => {
-      expect(ROW_HEIGHT).toBe(32)
+    it('is 36px', () => {
+      expect(ROW_HEIGHT).toBe(36)
     })
   })
 
@@ -86,8 +86,8 @@ describe('DeviceTableUtils', () => {
 
 describe('EventCardUtils', () => {
   describe('TYPE_STYLES', () => {
-    it('has all 5 event types', () => {
-      expect(Object.keys(TYPE_STYLES)).toEqual(['alert', 'rule', 'ai', 'note', 'p2p'])
+    it('has all 6 event types', () => {
+      expect(Object.keys(TYPE_STYLES)).toEqual(['alert', 'rule', 'ai', 'note', 'p2p', 'whitelist_prompt'])
     })
 
     it('each style has border, icon, badge', () => {

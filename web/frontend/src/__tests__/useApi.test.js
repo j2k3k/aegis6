@@ -108,6 +108,6 @@ describe('apiFetch', () => {
     })
     await apiFetch('/api/test', {}, { retries: 0 })
     const [, opts] = fetchSpy.mock.calls[0]
-    expect(opts.headers['X-API-Key']).toBe('secret-key')
+    expect(opts.headers['x-api-key']).toBe('secret-key')
   })
 })
