@@ -324,21 +324,33 @@ class TestCoordinatedHeartbeat(HeartbeatTestBase):
         now = time.time()
         mac1 = "98:A3:16:8D:FC:08"
         mac2 = "98:A3:16:8D:EE:D4"
-        for i in range(10):
-            track_periodic_frame(mac1, now + i * 5.0, 28)
-            track_periodic_frame(mac2, now + i * 5.0 + 0.1, 28)
-        alerts = check_coordinated_heartbeat(now + 50)
-        self.assertGreater(len(alerts), 0)
-        self.assertIn("Coordinated heartbeat", alerts[0])
+        mock_config = {
+            "heartbeat_min_devices": 2,
+            "heartbeat_window": 60,
+            "heartbeat_tolerance": 0.15
+        }
+        with patch('detection.mesh.CONFIG', mock_config):
+            for i in range(10):
+                track_periodic_frame(mac1, now + i * 5.0, 28)
+                track_periodic_frame(mac2, now + i * 5.0 + 0.1, 28)
+            alerts = check_coordinated_heartbeat(now + 50)
+            self.assertGreater(len(alerts), 0)
+            self.assertIn("Coordinated heartbeat", alerts[0])
 
     def test_unknown_vendor_heartbeat_also_triggers(self):
         """Heartbeat detection now works for ANY OUI, not just known vendors."""
         now = time.time()
-        for i in range(10):
-            track_periodic_frame("AA:BB:CC:11:22:33", now + i * 5.0, 28)
-            track_periodic_frame("AA:BB:CC:44:55:66", now + i * 5.0 + 0.1, 28)
-        alerts = check_coordinated_heartbeat(now + 50)
-        self.assertGreater(len(alerts), 0)
+        mock_config = {
+            "heartbeat_min_devices": 2,
+            "heartbeat_window": 60,
+            "heartbeat_tolerance": 0.15
+        }
+        with patch('detection.mesh.CONFIG', mock_config):
+            for i in range(10):
+                track_periodic_frame("AA:BB:CC:11:22:33", now + i * 5.0, 28)
+                track_periodic_frame("AA:BB:CC:44:55:66", now + i * 5.0 + 0.1, 28)
+            alerts = check_coordinated_heartbeat(now + 50)
+            self.assertGreater(len(alerts), 0)
 
     def test_single_device_no_alert(self):
         now = time.time()

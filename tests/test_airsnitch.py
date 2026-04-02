@@ -15,6 +15,7 @@ import os
 import time
 import unittest
 from collections import deque, defaultdict
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -472,55 +473,76 @@ class TestCheckMACSpoofing(AirSnitchTestBase):
         now = time.time()
         mac = "AA:BB:CC:DD:EE:FF"
 
-        # Interleave SN backward jumps and RSSI oscillation
-        for i in range(20):
-            if i % 2 == 0:
-                update_seq_tracker(mac, 3000, -30, now + 0.01 * i)
-            else:
-                update_seq_tracker(mac, 500, -80, now + 0.01 * i)
+        mock_config = {
+            "mac_spoof_sn_threshold": 5,
+            "mac_spoof_rssi_threshold": 8,
+            "airsnitch_rssi_jump_threshold_dbm": 15,
+            "airsnitch_seq_anomaly_window_sec": 120
+        }
+        with patch('detection.airsnitch.CONFIG', mock_config):
+            # Interleave SN backward jumps and RSSI oscillation
+            for i in range(20):
+                if i % 2 == 0:
+                    update_seq_tracker(mac, 3000, -30, now + 0.01 * i)
+                else:
+                    update_seq_tracker(mac, 500, -80, now + 0.01 * i)
 
-        result = check_mac_spoofing(mac)
-        self.assertIsNotNone(result)
-        self.assertIn("MAC spoofing", result)
+            result = check_mac_spoofing(mac)
+            self.assertIsNotNone(result)
+            self.assertIn("MAC spoofing", result)
 
     def test_sn_plus_multi_bssid_triggers(self):
         """SN anomalies + present on multiple BSSIDs → trigger."""
         now = time.time()
         mac = "AA:BB:CC:DD:EE:FF"
 
-        # Create SN anomalies: alternate low→high to trigger backward detection
-        update_seq_tracker(mac, 100, -65, now)
-        for i in range(12):
-            sn = 3500 if i % 2 == 0 else 100
-            update_seq_tracker(mac, sn + i, -65, now + 0.01 * (i + 1))
+        mock_config = {
+            "mac_spoof_sn_threshold": 5,
+            "mac_spoof_rssi_threshold": 8,
+            "airsnitch_rssi_jump_threshold_dbm": 15,
+            "airsnitch_seq_anomaly_window_sec": 120
+        }
+        with patch('detection.airsnitch.CONFIG', mock_config):
+            # Create SN anomalies: alternate low→high to trigger backward detection
+            update_seq_tracker(mac, 100, -65, now)
+            for i in range(12):
+                sn = 3500 if i % 2 == 0 else 100
+                update_seq_tracker(mac, sn + i, -65, now + 0.01 * (i + 1))
 
-        # Put on multiple BSSIDs
-        with state.lock:
-            state.mac_bssid_map[mac].add("00:11:22:33:44:55")
-            state.mac_bssid_map[mac].add("66:77:88:99:AA:BB")
+            # Put on multiple BSSIDs
+            with state.lock:
+                state.mac_bssid_map[mac].add("00:11:22:33:44:55")
+                state.mac_bssid_map[mac].add("66:77:88:99:AA:BB")
 
-        result = check_mac_spoofing(mac)
-        self.assertIsNotNone(result)
-        self.assertIn("SN backward jumps", result)
-        self.assertIn("BSSIDs", result)
+            result = check_mac_spoofing(mac)
+            self.assertIsNotNone(result)
+            self.assertIn("SN backward jumps", result)
+            self.assertIn("BSSIDs", result)
 
     def test_rssi_plus_multi_bssid_triggers(self):
         """RSSI jumps + multi-BSSID → trigger."""
         now = time.time()
         mac = "AA:BB:CC:DD:EE:FF"
 
-        # Create RSSI oscillation
-        for i in range(20):
-            rssi = -30 if i % 2 == 0 else -80
-            update_seq_tracker(mac, 100 + i, rssi, now + 0.01 * i)
+        mock_config = {
+            "mac_spoof_sn_threshold": 5,
+            "mac_spoof_rssi_threshold": 8,
+            "airsnitch_rssi_jump_threshold_dbm": 15,
+            "airsnitch_seq_anomaly_window_sec": 120
+        }
+        with patch('detection.airsnitch.CONFIG', mock_config):
+            # Create RSSI oscillation
+            for i in range(20):
+                rssi = -30 if i % 2 == 0 else -80
+                update_seq_tracker(mac, 100 + i, rssi, now + 0.01 * i)
 
-        # Multi-BSSID
-        with state.lock:
-            state.mac_bssid_map[mac].add("00:11:22:33:44:55")
-            state.mac_bssid_map[mac].add("66:77:88:99:AA:BB")
+            # Multi-BSSID
+            with state.lock:
+                state.mac_bssid_map[mac].add("00:11:22:33:44:55")
+                state.mac_bssid_map[mac].add("66:77:88:99:AA:BB")
 
-        result = check_mac_spoofing(mac)
-        self.assertIsNotNone(result)
+            result = check_mac_spoofing(mac)
+            self.assertIsNotNone(result)
 
     def test_normal_traffic_no_alert(self):
         """Normal sequential traffic should not trigger."""

@@ -565,6 +565,7 @@ class TestPMKIDHarvestDetection(unittest.TestCase):
         self.bssid = "AA:BB:CC:DD:EE:FF"
 
     @patch('rules.eval_attack.state')
+    @patch('rules.eval_attack.CONFIG', {'pmkid_attempt_threshold': 5})
     def test_pmkid_harvest_triggered(self, mock_state_module):
         """Should detect PMKID harvest attempts (threshold >5)."""
         mock_state_module.lock = self.mock_state.lock

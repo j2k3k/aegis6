@@ -20,6 +20,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 # Mock heavy deps that gps_handler imports transitively (database → duckdb)
 sys.modules.setdefault('duckdb', MagicMock())
 
+try:
+    import pynmea2
+    HAS_PYNMEA2 = True
+except ImportError:
+    HAS_PYNMEA2 = False
+
 from state import GlobalState
 from models import GPSTrackPoint
 import gps_handler
@@ -314,6 +320,7 @@ class TestFindGpsPort(unittest.TestCase):
 #  6. Serial NMEA parsing
 # ═══════════════════════════════════════════════════════════════════
 
+@unittest.skipIf(not HAS_PYNMEA2, "pynmea2 not installed")
 class TestSerialNMEA(unittest.TestCase):
 
     def test_rmc_void_parsed(self):
@@ -477,6 +484,7 @@ class TestBaudDetection(unittest.TestCase):
 #  12. GSA fix mode
 # ═══════════════════════════════════════════════════════════════════
 
+@unittest.skipIf(not HAS_PYNMEA2, "pynmea2 not installed")
 class TestGSAFixMode(unittest.TestCase):
 
     def test_gsa_3d(self):

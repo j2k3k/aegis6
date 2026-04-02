@@ -771,7 +771,7 @@ class TestRepr:
         """Verify __repr__ includes recent alert count."""
         from state import GlobalState
         gs = GlobalState()
-        gs.start_time = time.time() - 100
+        gs.start_time = time.time() - 300
 
         # Add alerts
         gs.emit_alert("ANOMALY", "aa:bb:cc:dd:ee:ff", "HIGH")

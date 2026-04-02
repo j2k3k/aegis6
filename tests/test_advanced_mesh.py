@@ -247,10 +247,12 @@ class TestSlowBurn(AdvancedMeshTestBase):
     def test_old_misses_outside_window_no_trigger(self):
         mac = "AA:BB:CC:DD:EE:04"
         old = time.time() - 700
-        for i in range(5):
-            record_near_miss(mac, 35, 50, old + i)
-        result = check_slow_burn(mac, time.time())
-        self.assertIsNone(result)
+        mock_config = {"slow_burn_window": 600, "slow_burn_min_hits": 3}
+        with patch('detection.anomaly.CONFIG', mock_config):
+            for i in range(5):
+                record_near_miss(mac, 35, 50, old + i)
+            result = check_slow_burn(mac, time.time())
+            self.assertIsNone(result)
 
 
 # ═══════════════════════════════════════════════════════════════════

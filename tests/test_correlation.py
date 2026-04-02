@@ -31,7 +31,7 @@ class CorrelationTestBase(unittest.TestCase):
         while not state.alert_queue.empty():
             state.alert_queue.get_nowait()
         # Push start_time into the past so startup grace period doesn't suppress alerts
-        state.start_time = time.time() - 120
+        state.start_time = time.time() - 300
 
 
 class TestCorrelationEngineBasic(CorrelationTestBase):

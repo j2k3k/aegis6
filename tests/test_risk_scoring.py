@@ -477,6 +477,7 @@ class TestScoreIsolationBypass(unittest.TestCase):
         self.assertIn("GTK abuse", reason)
 
     @patch("risk_scoring.state")
+    @patch("risk_scoring.CONFIG", {"broadcast_reflection_threshold": 10})
     def test_broadcast_reflection(self, mock_state):
         mock_state.lock = MagicMock()
         now = time.time()

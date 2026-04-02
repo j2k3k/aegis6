@@ -803,7 +803,13 @@ class TestAlertEscalator:
 
         # Mock state to capture emitted alert
         mock_state = MagicMock()
-        with patch('alerts.escalation.state', mock_state):
+        mock_config = {
+            "escalation_threshold": 5,
+            "escalation_window": 60,
+            "escalation_cooldown": 300
+        }
+        with patch('alerts.escalation.state', mock_state), \
+             patch('alerts.escalation.CONFIG', mock_config):
             now = time.time()
             # Record 5 HIGH+ alerts within window
             for i in range(5):
@@ -824,7 +830,13 @@ class TestAlertEscalator:
         escalator = AlertEscalator()
 
         mock_state = MagicMock()
-        with patch('alerts.escalation.state', mock_state):
+        mock_config = {
+            "escalation_threshold": 5,
+            "escalation_window": 60,
+            "escalation_cooldown": 300
+        }
+        with patch('alerts.escalation.state', mock_state), \
+             patch('alerts.escalation.CONFIG', mock_config):
             # Trigger first escalation
             for i in range(5):
                 escalator.on_alert(
@@ -1065,8 +1077,14 @@ class TestAlertsIntegration:
         escalator = AlertEscalator()
         lifecycle = AlertLifecycleManager()
         mock_state = MagicMock()
+        mock_config = {
+            "escalation_threshold": 5,
+            "escalation_window": 60,
+            "escalation_cooldown": 300
+        }
 
-        with patch('alerts.escalation.state', mock_state):
+        with patch('alerts.escalation.state', mock_state), \
+             patch('alerts.escalation.CONFIG', mock_config):
             # Create multiple HIGH alerts for same BSSID
             bssid = "AA:BB:CC:DD:EE:FF"
             for i in range(5):
