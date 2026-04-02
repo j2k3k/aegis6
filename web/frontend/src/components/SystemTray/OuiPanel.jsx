@@ -7,47 +7,76 @@ export function OuiPanel() {
   const [searchResults, setSearchResults] = useState([])
   const [msg, setMsg] = useState('')
   const debounceRef = useRef(null)
+  const msgTimerRef = useRef(null)
+  const searchRequestRef = useRef(0)
+
+  const showMessage = (text, duration = 3000) => {
+    if (msgTimerRef.current) clearTimeout(msgTimerRef.current)
+    setMsg(text)
+    msgTimerRef.current = setTimeout(() => setMsg(''), duration)
+  }
 
   useEffect(() => {
     loadStatus()
+    return () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current)
+      if (msgTimerRef.current) clearTimeout(msgTimerRef.current)
+    }
   }, [])
 
   const loadStatus = async () => {
-    const data = await apiFetch('/api/system/oui/status')
+    const data = await apiFetch('/api/system/oui/status', {}, { allowHttpError: true })
+    if (data?.error) {
+      showMessage(`Error: ${data.error}`)
+      return
+    }
     if (data) setOuiStatus(data)
   }
 
   const downloadOui = async () => {
-    setMsg('Downloading...')
-    const data = await apiFetch('/api/system/oui/download', { method: 'POST' }, { retries: 1, confirm: true })
-    if (data) {
-      setMsg(data.message || 'Done')
+    showMessage('Downloading...', 10000)
+    const data = await apiFetch('/api/system/oui/download', { method: 'POST' }, { retries: 1, confirm: true, allowHttpError: true })
+    if (data?.error) {
+      showMessage(`Error: ${data.error}`, 5000)
+    } else if (data) {
+      showMessage(data.message || 'Done', 5000)
       loadStatus()
     } else {
-      setMsg('Error: Failed to download')
+      showMessage('Error: Failed to download', 5000)
     }
-    setTimeout(() => setMsg(''), 5000)
   }
 
   const reloadOui = async () => {
-    setMsg('Reloading...')
-    const data = await apiFetch('/api/system/oui/reload', { method: 'POST' }, { retries: 1, confirm: true })
-    if (data) {
-      setMsg(data.message || 'Done')
+    showMessage('Reloading...', 10000)
+    const data = await apiFetch('/api/system/oui/reload', { method: 'POST' }, { retries: 1, confirm: true, allowHttpError: true })
+    if (data?.error) {
+      showMessage(`Error: ${data.error}`)
+    } else if (data) {
+      showMessage(data.message || 'Done')
       loadStatus()
     } else {
-      setMsg('Error: Failed to reload')
+      showMessage('Error: Failed to reload')
     }
-    setTimeout(() => setMsg(''), 3000)
   }
 
   const handleSearch = (q) => {
     setSearchQuery(q)
     if (debounceRef.current) clearTimeout(debounceRef.current)
     debounceRef.current = setTimeout(async () => {
-      if (q.trim().length < 2) { setSearchResults([]); return }
-      const data = await apiFetch(`/api/oui/search?q=${encodeURIComponent(q)}`)
-      if (data) setSearchResults(data)
+      const query = q.trim()
+      if (query.length < 2) {
+        setSearchResults([])
+        return
+      }
+      const requestId = searchRequestRef.current + 1
+      searchRequestRef.current = requestId
+      const data = await apiFetch(`/api/oui/search?q=${encodeURIComponent(query)}`, {}, { allowHttpError: true })
+      if (requestId !== searchRequestRef.current) return
+      if (data?.error) {
+        setSearchResults([])
+        return
+      }
+      setSearchResults(Array.isArray(data) ? data : [])
     }, 300)
   }
 

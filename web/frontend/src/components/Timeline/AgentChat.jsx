@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { IconCheck } from '../Icons'
 import { apiFetch } from '../../hooks/useApi'
 import { useSystemStore } from '../../stores/systemStore'
+import { withApiKeyHeaders } from '../../lib/apiAuth'
 
 /**
  * Parse an SSE text stream chunk into events.
@@ -90,7 +91,7 @@ export function AgentChat() {
     try {
       const res = await fetch('/api/agent/chat/stream', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: withApiKeyHeaders({ 'Content-Type': 'application/json' }),
         credentials: 'same-origin',
         body: JSON.stringify({ message: msg }),
         signal: controller.signal,

@@ -340,7 +340,7 @@ class _OperatorConfig:
     """Operator preferences, missions, agent, and learning state."""
 
     __slots__ = (
-        "muted_ouis", "muted_ssids", "custom_device_names",
+        "muted_ouis", "muted_ssids", "muted_ssid_authorized_bssids", "custom_device_names",
         "gps_track",
         "operator_name", "agent", "situation_tracker",
         "active_baseline", "active_mission",
@@ -355,6 +355,7 @@ class _OperatorConfig:
         # OUI / SSID muting & custom device names
         self.muted_ouis: Set[str] = set()
         self.muted_ssids: Set[str] = set()
+        self.muted_ssid_authorized_bssids: Dict[str, Set[str]] = {}
         self.custom_device_names: Dict[str, str] = {}
 
         # GPS track log (24h at 5s intervals)

@@ -1,93 +1,63 @@
-import { useState, useEffect, useRef } from 'react'
 import { HuntSetup } from './HuntSetup'
 import { RadarDisplay } from './RadarDisplay'
-import { apiFetch } from '../../hooks/useApi'
+import { useHuntController } from '../../hooks/useHuntController'
+import { showToast } from '../ActionToast'
 
 const STATE_LABELS = { idle: 'Idle', acquiring: 'Acquiring...', tracking: 'Tracking', converging: 'CONVERGING', lost: 'Signal Lost' }
-const MAC_REGEX = /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/
 
 export function HuntMode() {
-  const [telemetry, setTelemetry] = useState(null)
-  const [targetMac, setTargetMac] = useState('')
-  const [targetChannel, setTargetChannel] = useState('')
-  const [targetType, setTargetType] = useState('WIFI')
-  const [antennaMode, setAntennaMode] = useState('omni')
-  const [audioOn, setAudioOn] = useState(true)
-  const [errors, setErrors] = useState({})
-  const [bearingAngle, setBearingAngle] = useState(0)
-  const rssiHistory = useRef([])
+  const {
+    telemetry,
+    targetMac,
+    targetChannel,
+    targetType,
+    antennaMode,
+    audioOn,
+    errors,
+    bearingAngle,
+    rssiHistory,
+    isActive,
+    bearingDeg,
+    compassData,
+    setMac,
+    setChannel,
+    setTargetType,
+    setAntennaMode,
+    setAudioOn,
+    startHunt,
+    stopHunt,
+    startBearingScan,
+    feedBearingSample,
+    stopBearingScan,
+  } = useHuntController()
 
-  useEffect(() => {
-    const es = new EventSource('/api/stream')
-    const handler = (e) => {
-      try {
-        const data = JSON.parse(e.data)
-        setTelemetry(data)
-        if (data.filtered_rssi > -100) {
-          rssiHistory.current = [...rssiHistory.current.slice(-59), data.filtered_rssi]
-        }
-      } catch (err) {
-        console.warn('[HuntMode] parse hunt telemetry failed:', err.message)
-      }
+  const handleStopHunt = async () => {
+    const result = await stopHunt()
+    if (!result.ok) {
+      showToast(result.message, 'error')
     }
-    es.addEventListener('hunt_telemetry', handler)
-    return () => { es.removeEventListener('hunt_telemetry', handler); es.close() }
-  }, [])
+  }
 
-  const validate = () => {
-    const errs = {}
-    if (!targetMac.trim()) errs.mac = 'MAC address is required'
-    else if (!MAC_REGEX.test(targetMac.trim())) errs.mac = 'Invalid format — use aa:bb:cc:dd:ee:ff'
-    if (targetType === 'WIFI' && targetChannel.trim()) {
-      const ch = parseInt(targetChannel)
-      if (isNaN(ch) || ch < 1 || ch > 233) errs.channel = 'Channel must be 1-233'
+  const handleStartBearingScan = async () => {
+    const result = await startBearingScan()
+    if (!result.ok) {
+      showToast(result.message, 'error')
     }
-    setErrors(errs)
-    return Object.keys(errs).length === 0
   }
 
-  const startHunt = async () => {
-    if (!validate()) return
-    const data = await apiFetch('/api/hunt/start', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        mac: targetMac.trim().toLowerCase(), channel: parseInt(targetChannel) || 0,
-        device_type: targetType, audio: audioOn, antenna_mode: antennaMode,
-      }),
-    }, { retries: 1, confirm: true })
-    if (data?.error) setErrors({ api: data.error })
-    else if (!data) setErrors({ api: 'Failed to start hunt' })
+  const handleFeedBearingSample = async () => {
+    const result = await feedBearingSample()
+    if (!result.ok) {
+      showToast(result.message, 'error')
+    }
   }
 
-  const stopHunt = async () => {
-    await apiFetch('/api/hunt/stop', { method: 'POST' }, { retries: 1, confirm: true })
-    rssiHistory.current = []
+  const handleStopBearingScan = async () => {
+    const result = await stopBearingScan()
+    if (!result.ok) {
+      showToast(result.message, 'error')
+    }
   }
-
-  const startBearingScan = async () => {
-    setBearingAngle(0)
-    await apiFetch('/api/hunt/bearing/start', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ antenna_mode: antennaMode }),
-    }, { retries: 1, confirm: true })
-  }
-
-  const feedBearingSample = async () => {
-    const data = await apiFetch('/api/hunt/bearing/sample', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ angle: bearingAngle }),
-    }, { retries: 1, confirm: true })
-    if (data) setBearingAngle((bearingAngle + 15) % 360)
-  }
-
-  const stopBearingScan = async () => {
-    await apiFetch('/api/hunt/bearing/stop', { method: 'POST' }, { retries: 1, confirm: true })
-  }
-
-  const setMac = (v) => { setTargetMac(v); setErrors(e => ({ ...e, mac: undefined, api: undefined })) }
-  const setCh = (v) => { setTargetChannel(v); setErrors(e => ({ ...e, channel: undefined })) }
-
-  const isActive = telemetry && telemetry.state !== 'idle'
 
   if (!isActive) {
     return (
@@ -95,7 +65,7 @@ export function HuntMode() {
         targetMac={targetMac}
         setMac={setMac}
         targetChannel={targetChannel}
-        setCh={setCh}
+        setCh={setChannel}
         targetType={targetType}
         setTargetType={setTargetType}
         antennaMode={antennaMode}
@@ -109,10 +79,6 @@ export function HuntMode() {
   }
 
   // ── Active Hunt Dashboard ──────────────────────────────────
-  const bearing = telemetry.bearing || {}
-  const bearingDeg = bearing.estimated_bearing
-  const compassData = bearing.scan_history?.slice(-1)[0]?.compass_data || []
-
   return (
     <div className="p-3 text-xs flex flex-col h-full">
       {/* Header */}
@@ -126,7 +92,7 @@ export function HuntMode() {
             {telemetry.antenna_mode === 'directional' ? 'Directional' : 'Omni'}
           </span>
         </div>
-        <button onClick={stopHunt} className="px-3 py-1 rounded text-xs font-bold" style={{ background: 'var(--aegis-danger)', color: '#fff' }}>Stop</button>
+        <button onClick={handleStopHunt} className="px-3 py-1 rounded text-xs font-bold" style={{ background: 'var(--aegis-danger)', color: '#fff' }}>Stop</button>
       </div>
 
       {/* Target info */}
@@ -142,11 +108,11 @@ export function HuntMode() {
         telemetry={telemetry}
         bearingDeg={bearingDeg}
         compassData={compassData}
-        startBearingScan={startBearingScan}
-        feedBearingSample={feedBearingSample}
-        stopBearingScan={stopBearingScan}
+        startBearingScan={handleStartBearingScan}
+        feedBearingSample={handleFeedBearingSample}
+        stopBearingScan={handleStopBearingScan}
         bearingAngle={bearingAngle}
-        rssiHistory={rssiHistory.current}
+        rssiHistory={rssiHistory}
       />
 
       {/* Footer */}

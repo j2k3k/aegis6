@@ -2,6 +2,7 @@ import { useState, useCallback } from 'react'
 import { useDeviceStore } from '../../stores/deviceStore'
 import { useEventStore } from '../../stores/eventStore'
 import { ContextMenu } from '../ContextMenu'
+import { showToast } from '../ActionToast'
 import { IconCheck } from '../Icons'
 import { TYPE_STYLES, SEVERITY_COLORS, formatTime, formatRelativeTime, MacLabel } from './EventCardUtils'
 import { NoteContent } from './NoteContent'
@@ -182,7 +183,10 @@ export function EventCard({ event }) {
             {isWhitelistPrompt && (
               <div className="flex items-center gap-1.5 mt-1">
                 <button
-                  onClick={() => { toggleAuthorize(event.bssid); }}
+                  onClick={async () => {
+                    const ok = await toggleAuthorize(event.bssid)
+                    showToast(ok ? 'Device authorized' : 'Authorization failed', ok ? 'success' : 'error')
+                  }}
                   className="px-2 py-0.5 rounded text-[10px] font-medium"
                   style={{ background: 'var(--aegis-success)', color: '#fff' }}>
                   Whitelist as Known

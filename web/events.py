@@ -27,6 +27,7 @@ _clients_lock = threading.Lock()
 # ── Per-IP connection tracking ────────────────────────────────────
 _ip_connection_count: dict = {}  # IP address → connection count
 MAX_CONNECTIONS_PER_IP = 10
+_last_hunt_telemetry_active = False
 
 # How often to push each data type (seconds)
 INTERVALS = {
@@ -566,12 +567,22 @@ def _emit_channel_stats():
 
 def _emit_hunt_telemetry():
     """Push hunt mode telemetry at high rate (0.5s) when active."""
+    global _last_hunt_telemetry_active
     try:
         hm = getattr(state, 'hunt_mode', None)
-        if not hm or not hm.active:
+        if not hm:
+            if _last_hunt_telemetry_active:
+                _broadcast("hunt_telemetry", {"state": "idle"})
+                _last_hunt_telemetry_active = False
             return
         data = hm.get_telemetry_dict()
+        if not hm.active:
+            if _last_hunt_telemetry_active:
+                _broadcast("hunt_telemetry", data)
+                _last_hunt_telemetry_active = False
+            return
         _broadcast("hunt_telemetry", data)
+        _last_hunt_telemetry_active = True
     except Exception as e:
         logger.debug(f"Hunt telemetry emit error: {e}")
 

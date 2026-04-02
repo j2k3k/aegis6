@@ -1,5 +1,4 @@
 import { create } from 'zustand'
-import { useEffect } from 'react'
 import { IconCheck, IconX, IconWarning, IconInfo } from './Icons'
 
 // Simple toast store — import showToast anywhere

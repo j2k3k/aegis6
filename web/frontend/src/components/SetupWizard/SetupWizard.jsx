@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { showToast } from '../ActionToast'
 import { apiFetch } from '../../hooks/useApi'
+import { downloadApiFile } from '../../lib/apiAuth'
 import { useEventStore } from '../../stores/eventStore'
 import * as PS from '../panelStyles'
 import { ErrorBoundary } from './ErrorBoundary'
@@ -26,6 +27,14 @@ const phaseToStepPcap = (p) => {
   if (p === 2) return 2
   if (p === 3) return 3
   return 4
+}
+
+function summarizeAutoSetup(data) {
+  if (data?.message) return data.message
+  const firstWarning = data?.steps?.find(step => step?.status === 'warn')?.message
+  if (firstWarning) return firstWarning
+  const firstStep = data?.steps?.find(step => step?.message)?.message
+  return firstStep || 'Hardware auto-setup completed'
 }
 
 export function SetupWizard({ onClose, onComplete }) {
@@ -84,12 +93,46 @@ export function SetupWizard({ onClose, onComplete }) {
 
   // ── Ingest mode selection ──
   const selectIngestMode = async (mode) => {
+    const previousMode = ingestMode
     setIngestMode(mode)
-    await apiFetch('/api/setup/ingest-mode', {
+    const result = await apiFetch('/api/setup/ingest-mode', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ mode }),
-    }, { confirm: true })
+    }, { confirm: true, allowHttpError: true })
+    if (!result || result.error || result.ingest_mode !== mode) {
+      setIngestMode(previousMode)
+      showToast(result?.error || 'Failed to update ingest mode', 'error')
+    }
+  }
+
+  const completeSetupStep = async (url, failureMessage) => {
+    const result = await apiFetch(url, { method: 'POST' }, { confirm: true, allowHttpError: true })
+    if (!result || result.error) {
+      showToast(result?.error || failureMessage, 'error')
+      return false
+    }
+    return true
+  }
+
+  const exportReplayAlerts = async () => {
+    if (!replayStatus?.finished) return
+    const after = replayStatus.start_time ? `&after=${replayStatus.start_time}` : ''
+    try {
+      await downloadApiFile(`/api/export/alerts?format=csv${after}`, 'aegis6_alerts.csv')
+    } catch {
+      showToast('Failed to export alerts CSV', 'error')
+    }
+  }
+
+  const exportReplaySignals = async () => {
+    if (!replayStatus?.finished) return
+    const after = replayStatus.start_time ? `?after=${replayStatus.start_time}` : ''
+    try {
+      await downloadApiFile(`/api/export/csv${after}`, 'aegis6_signals.csv')
+    } catch {
+      showToast('Failed to export signals CSV', 'error')
+    }
   }
 
   // ── PCAP file operations ──
@@ -111,7 +154,10 @@ export function SetupWizard({ onClose, onComplete }) {
     setPcapUploading(true)
     const formData = new FormData()
     formData.append('file', pcapFile)
-    const data = await apiFetch('/api/pcap/upload', { method: 'POST', body: formData }, { retries: 1 })
+    const data = await apiFetch('/api/pcap/upload', { method: 'POST', body: formData }, {
+      retries: 1,
+      allowHttpError: true,
+    })
     if (data?.status === 'ok') {
       const fileEntry = {
         filename: data.filename, size_kb: data.size_kb,
@@ -140,7 +186,7 @@ export function SetupWizard({ onClose, onComplete }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ filename }),
-    }, { confirm: true })
+    }, { confirm: true, allowHttpError: true })
     if (data?.status === 'ok') {
       setPcapFiles(prev => prev.filter(f => f.filename !== filename))
       setPcapSelected(prev => { const next = new Set(prev); next.delete(filename); return next })
@@ -155,13 +201,15 @@ export function SetupWizard({ onClose, onComplete }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ all: true }),
-    }, { confirm: true })
+    }, { confirm: true, allowHttpError: true })
     if (data?.status === 'ok') {
       setPcapFiles([])
       setPcapSelected(new Set())
       await apiFetch('/api/events/clear', { method: 'POST' }, { confirm: true })
       useEventStore.getState().clearAll()
       showToast(`Cleared ${data.deleted} file${data.deleted !== 1 ? 's' : ''}`)
+    } else {
+      showToast(data?.error || 'Failed to clear PCAP files', 'error')
     }
   }
 
@@ -188,7 +236,7 @@ export function SetupWizard({ onClose, onComplete }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ mode: 'pcap' }),
-    }, { confirm: true })
+    }, { confirm: true, allowHttpError: true })
     if (!modeRes || modeRes.error) {
       showToast(modeRes?.error || 'Failed to set ingest mode', 'error')
       return
@@ -197,12 +245,15 @@ export function SetupWizard({ onClose, onComplete }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ filenames: selectedFiles, speed: pcapReplaySpeed, loop: false }),
-    }, { confirm: true })
+    }, { confirm: true, allowHttpError: true })
     if (!replayRes || replayRes.status === 'error' || replayRes.error) {
       showToast(replayRes?.message || replayRes?.error || 'Failed to start replay', 'error')
       return
     }
-    await apiFetch('/api/setup/complete', { method: 'POST' }, { confirm: true })
+    const completed = await completeSetupStep('/api/setup/complete', 'Failed to finalize setup')
+    if (!completed) {
+      return
+    }
     setPhase(PHASE.DONE)
     onComplete?.()
   }
@@ -222,11 +273,20 @@ export function SetupWizard({ onClose, onComplete }) {
   const autoConfigureHw = async () => {
     setHwLoading(true)
     setHwMsg('Configuring hardware...')
-    const data = await apiFetch('/api/hardware/auto_setup', { method: 'POST' }, { retries: 1 })
-    if (data) {
-      setHwMsg(data.message || 'Hardware configured')
+    const data = await apiFetch('/api/hardware/auto_setup', { method: 'POST' }, {
+      retries: 1,
+      confirm: true,
+      allowHttpError: true,
+    })
+    if (data?.success) {
+      setHwMsg(summarizeAutoSetup(data))
       setHwConfigured(true)
+    } else if (data) {
+      setHwConfigured(false)
+      setHwMsg(summarizeAutoSetup(data))
+      showToast(summarizeAutoSetup(data), 'warning')
     } else {
+      setHwConfigured(false)
       setHwMsg('Auto-configure failed')
     }
     setHwLoading(false)
@@ -242,12 +302,16 @@ export function SetupWizard({ onClose, onComplete }) {
 
   const downloadOui = async () => {
     setOuiDownloading(true)
-    const data = await apiFetch('/api/system/oui/download', { method: 'POST' }, { retries: 1, confirm: true })
+    const data = await apiFetch('/api/system/oui/download', { method: 'POST' }, {
+      retries: 1,
+      confirm: true,
+      allowHttpError: true,
+    })
     if (data?.status === 'ok') {
       showToast(data.message || 'OUI database downloaded')
       await checkOui()
     } else {
-      showToast('OUI download failed', 'error')
+      showToast(data?.error || 'OUI download failed', 'error')
     }
     setOuiDownloading(false)
   }
@@ -278,7 +342,7 @@ export function SetupWizard({ onClose, onComplete }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ profile: envProfile }),
-    }, { confirm: true })
+    }, { confirm: true, allowHttpError: true })
     setEnvApplying(false)
     if (data?.status === 'ok') {
       setEnvApplied(true)
@@ -339,7 +403,7 @@ export function SetupWizard({ onClose, onComplete }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ duration }),
-    }, { confirm: true })
+    }, { confirm: true, allowHttpError: true })
     if (data?.status === 'learning') {
       setPhase(PHASE.SCANNING)
     } else {
@@ -349,7 +413,14 @@ export function SetupWizard({ onClose, onComplete }) {
 
   const stopEarly = async () => {
     clearInterval(pollRef.current)
-    await apiFetch('/api/infrastructure/learn/stop', { method: 'POST' }, { confirm: true })
+    const result = await apiFetch('/api/infrastructure/learn/stop', { method: 'POST' }, {
+      confirm: true,
+      allowHttpError: true,
+    })
+    if (!result || result.error) {
+      showToast(result?.error || 'Failed to stop learning scan', 'error')
+      return
+    }
     await fetchResults()
   }
 
@@ -410,15 +481,24 @@ export function SetupWizard({ onClose, onComplete }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ bssids: [...selected] }),
-    }, { confirm: true })
+    }, { confirm: true, allowHttpError: true })
+    if (data?.error) {
+      setApproving(false)
+      showToast(data.error, 'error')
+      return
+    }
     if (data) {
       showToast(`Authorized ${data.approved} device${data.approved !== 1 ? 's' : ''}`)
     } else {
+      setApproving(false)
       showToast('Approval failed', 'error')
+      return
     }
     setApproving(false)
-    await apiFetch('/api/setup/complete', { method: 'POST' }, { confirm: true })
-    await apiFetch('/api/infrastructure/complete-setup', { method: 'POST' }, { confirm: true })
+    const hardwareDone = await completeSetupStep('/api/setup/complete', 'Failed to finalize hardware setup')
+    if (!hardwareDone) return
+    const infraDone = await completeSetupStep('/api/infrastructure/complete-setup', 'Failed to finalize infrastructure setup')
+    if (!infraDone) return
     setPhase(PHASE.DONE)
     onComplete?.()
   }
@@ -426,8 +506,10 @@ export function SetupWizard({ onClose, onComplete }) {
   const skipSetup = () => onClose()
 
   const finishDone = async () => {
-    await apiFetch('/api/setup/complete', { method: 'POST' }, { confirm: true })
-    await apiFetch('/api/infrastructure/complete-setup', { method: 'POST' }, { confirm: true })
+    const hardwareDone = await completeSetupStep('/api/setup/complete', 'Failed to finalize hardware setup')
+    if (!hardwareDone) return
+    const infraDone = await completeSetupStep('/api/infrastructure/complete-setup', 'Failed to finalize infrastructure setup')
+    if (!infraDone) return
     onClose()
   }
 
@@ -438,7 +520,7 @@ export function SetupWizard({ onClose, onComplete }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: missionName.trim(), description: `Setup wizard — ${envProfile} profile` }),
-    }, { confirm: true })
+    }, { confirm: true, allowHttpError: true })
     if (data?.status === 'ok') {
       setMissionSaved(true)
       showToast(`Mission "${missionName}" saved`)
@@ -607,6 +689,8 @@ export function SetupWizard({ onClose, onComplete }) {
                 missionSaving={missionSaving}
                 missionSaved={missionSaved}
                 replayStatus={replayStatus}
+                onExportAlerts={exportReplayAlerts}
+                onExportSignals={exportReplaySignals}
                 onMissionNameChange={setMissionName}
                 onSaveMission={saveMission}
               />

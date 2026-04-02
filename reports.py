@@ -29,6 +29,11 @@ def _reports_dir() -> str:
     return d
 
 
+def _ascii_safe_html(html: str) -> str:
+    """Convert non-ASCII content into HTML character references."""
+    return html.encode("ascii", "xmlcharrefreplace").decode("ascii")
+
+
 def generate_report(title: str = None, notes: str = "") -> str:
     """
     Generate a full HTML mission report.
@@ -185,7 +190,7 @@ def _build_devices_section(devices: List[Dict]) -> str:
         tags = _build_device_tags(d)
         dev_rows += f"""<tr>
             <td class="mono">{_esc(str(d['bssid']))}</td>
-            <td>{_esc(str(d['ssid'])) if d['ssid'] else '—'}</td>
+            <td>{_esc(str(d['ssid'])) if d['ssid'] else '-'}</td>
             <td>{_esc(str(d['vendor']))}</td>
             <td>{_esc(str(d['security']))}</td>
             <td>{_esc(','.join(str(c) for c in d['channels']))}</td>
@@ -291,8 +296,8 @@ def _build_report_html(**kw) -> str:
     safe_title = _esc(kw['title'])
     safe_mission = _esc(kw['mission_name']) if kw['mission_name'] else ""
 
-    return f"""{_build_html_header()}
-<title>{safe_title} — Aegis-6 Report</title>
+    return _ascii_safe_html(f"""{_build_html_header()}
+<title>{safe_title} - Aegis-6 Report</title>
 
 <div class="no-print">
     <button class="print-btn" onclick="window.print()">Print / Save as PDF</button>
@@ -338,7 +343,7 @@ def _build_report_html(**kw) -> str:
 {additional_notes_html}
 
 <div class="footer">
-    Aegis-6 Enterprise — WiFi 6 + BLE Threat Detection<br>
+    Aegis-6 Enterprise - WiFi 6 + BLE Threat Detection<br>
     Report generated automatically. For internal use only.
 </div>
-</body></html>"""
+</body></html>""")

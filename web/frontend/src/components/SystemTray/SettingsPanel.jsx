@@ -1,5 +1,6 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { apiFetch } from '../../hooks/useApi'
+import { downloadApiFile, openApiDocument } from '../../lib/apiAuth'
 
 export function SettingsPanel() {
   const [msg, setMsg] = useState('')
@@ -9,8 +10,15 @@ export function SettingsPanel() {
   const [agent, setAgent] = useState({ enabled: false, available: false, provider: '', model: '', reason: '' })
   const [agentLoading, setAgentLoading] = useState(true)
   const [toggling, setToggling] = useState(false)
+  const flashTimerRef = useRef(null)
 
-  const flash = (text) => { setMsg(text); setTimeout(() => setMsg(''), 3000) }
+  const flash = (text, duration = 3000) => {
+    if (flashTimerRef.current) clearTimeout(flashTimerRef.current)
+    setMsg(text)
+    flashTimerRef.current = setTimeout(() => setMsg(''), duration)
+  }
+
+  const getErrorMessage = (data, fallback) => data?.error || data?.message || fallback
 
   // Fetch agent status on mount
   useEffect(() => {
@@ -18,6 +26,9 @@ export function SettingsPanel() {
       if (d) setAgent(d)
       setAgentLoading(false)
     })
+    return () => {
+      if (flashTimerRef.current) clearTimeout(flashTimerRef.current)
+    }
   }, [])
 
   const toggleAgent = async () => {
@@ -26,8 +37,10 @@ export function SettingsPanel() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ enabled: !agent.enabled }),
-    }, { retries: 1, confirm: true })
-    if (data) {
+    }, { retries: 1, confirm: true, allowHttpError: true })
+    if (data?.error) {
+      flash(`Error: ${getErrorMessage(data, 'Failed to toggle analyst')}`)
+    } else if (data) {
       setAgent(data)
       flash(data.enabled
         ? (data.available ? 'Aegis Analyst enabled' : `Analyst enabled but unavailable: ${data.reason || 'unknown'}`)
@@ -39,8 +52,10 @@ export function SettingsPanel() {
   }
 
   const toggleCountermeasures = async () => {
-    const data = await apiFetch('/api/countermeasures/toggle', { method: 'POST' }, { retries: 1, confirm: true })
-    if (data) {
+    const data = await apiFetch('/api/countermeasures/toggle', { method: 'POST' }, { retries: 1, confirm: true, allowHttpError: true })
+    if (data?.error) {
+      flash(`Error: ${getErrorMessage(data, 'Failed to toggle countermeasures')}`)
+    } else if (data) {
       flash(`Countermeasures: ${data.active ? 'ACTIVE' : 'INACTIVE'}`)
     } else {
       flash('Error: Failed to toggle countermeasures')
@@ -48,22 +63,38 @@ export function SettingsPanel() {
   }
 
   const generateReport = async () => {
-    flash('Generating report...')
+    flash('Generating report...', 10000)
     const data = await apiFetch('/api/reports/generate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ title: reportTitle || undefined }),
-    }, { retries: 1 })
-    if (data) {
+    }, { retries: 1, allowHttpError: true })
+    if (data?.error) {
+      flash(`Error: ${getErrorMessage(data, 'Failed to generate report')}`)
+    } else if (data) {
       flash(data.path ? `Report saved: ${data.path}` : data.error || 'Done')
     } else {
       flash('Error: Failed to generate report')
     }
   }
 
-  const exportCsv = () => { window.open('/api/export/csv', '_blank') }
-  const exportPcap = () => { window.open('/api/export/pcap', '_blank') }
-  const viewReport = () => { window.open('/api/reports/latest', '_blank') }
+  const exportCsv = async () => {
+    try {
+      await downloadApiFile('/api/export/csv', 'signals.csv')
+      flash('CSV download started')
+    } catch (err) {
+      flash(`Error: CSV download failed${err?.message ? ` (${err.message})` : ''}`)
+    }
+  }
+  const exportPcap = async () => {
+    try {
+      await downloadApiFile('/api/export/pcap', 'capture.pcap')
+      flash('PCAP download started')
+    } catch (err) {
+      flash(`Error: PCAP download failed${err?.message ? ` (${err.message})` : ''}`)
+    }
+  }
+  const viewReport = () => { openApiDocument('/api/reports/latest') }
 
   return (
     <div className="p-3 text-xs space-y-3">
@@ -156,8 +187,9 @@ export function SettingsPanel() {
         <div className="text-[10px] font-bold uppercase mb-1" style={{ color: 'var(--aegis-muted)' }}>Maintenance</div>
         <div className="flex gap-2 flex-wrap">
           <button onClick={async () => {
-                    const data = await apiFetch('/api/cleanup', { method: 'POST' }, { retries: 1, confirm: true })
-                    if (data) flash('Cleanup queued')
+                    const data = await apiFetch('/api/cleanup', { method: 'POST' }, { retries: 1, confirm: true, allowHttpError: true })
+                    if (data?.error) flash(`Error: ${getErrorMessage(data, 'Failed to queue cleanup')}`)
+                    else if (data) flash('Cleanup queued')
                     else flash('Error: Failed to queue cleanup')
                   }}
                   className="px-2 py-0.5 rounded border text-[10px] font-medium"
@@ -166,9 +198,11 @@ export function SettingsPanel() {
           </button>
           <button onClick={async () => {
                     if (!confirm('This will wipe ALL collected data, alerts, and trained models. Config and authorized devices are kept. Continue?')) return
-                    const data = await apiFetch('/api/system/reset', { method: 'POST' }, { retries: 1, confirm: true })
-                    if (data) {
-                      flash(`Reset complete — cleared ${data.cleared_tables} tables`)
+                    const data = await apiFetch('/api/system/reset', { method: 'POST' }, { retries: 1, confirm: true, allowHttpError: true })
+                    if (data?.error) {
+                      flash(`Error: ${getErrorMessage(data, 'Reset failed')}`)
+                    } else if (data) {
+                      flash(`Reset complete - cleared ${data.cleared_tables} tables`)
                       setTimeout(() => window.location.reload(), 1500)
                     } else flash('Error: Reset failed')
                   }}

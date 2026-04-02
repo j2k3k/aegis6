@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { useSystemStore } from '../stores/systemStore'
 import { useDeviceStore } from '../stores/deviceStore'
 import { useEventStore } from '../stores/eventStore'
+import { authFetch, buildEventStreamUrl } from '../lib/apiAuth'
 
 const BASE_DELAY = 1000
 const MAX_DELAY = 30000
@@ -55,7 +56,7 @@ export function useSSE() {
       await Promise.allSettled(
         fetches.map(async ([url, setter]) => {
           try {
-            const res = await fetch(url, { credentials: 'same-origin' })
+            const res = await authFetch(url)
             if (res.ok) {
               const json = await res.json()
               // Paginated endpoints wrap arrays in {data: [...], pagination: {...}}
@@ -95,7 +96,7 @@ export function useSSE() {
 
     // Then connect SSE for real-time updates
     function connect() {
-      const es = new EventSource('/api/stream')
+      const es = new EventSource(buildEventStreamUrl('/api/stream'))
       esRef.current = es
 
       es.onopen = () => {

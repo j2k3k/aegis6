@@ -128,7 +128,8 @@ class TestStatusAndEnableEndpoints(MeshVizTestBase):
         with patch("config.save_config"):
             resp = self.client.post("/api/mesh/viz/enable",
                 data=json.dumps({"enabled": True}),
-                content_type="application/json")
+                content_type="application/json",
+                headers={"X-Confirm": "yes"})
         data = json.loads(resp.data)
         self.assertTrue(data["mesh_viz_enabled"])
         self.assertTrue(CONFIG["mesh_viz_enabled"])
@@ -138,7 +139,8 @@ class TestStatusAndEnableEndpoints(MeshVizTestBase):
         with patch("config.save_config"):
             resp = self.client.post("/api/mesh/viz/enable",
                 data=json.dumps({"enabled": False}),
-                content_type="application/json")
+                content_type="application/json",
+                headers={"X-Confirm": "yes"})
         data = json.loads(resp.data)
         self.assertFalse(data["mesh_viz_enabled"])
         self.assertFalse(CONFIG["mesh_viz_enabled"])

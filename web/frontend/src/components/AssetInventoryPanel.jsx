@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback } from 'react'
 import { apiFetch } from '../hooks/useApi'
-import { overlay, modal, card, btnPrimary, btnGhost, sectionTitle } from './panelStyles'
+import { downloadApiFile } from '../lib/apiAuth'
+import { showToast } from './ActionToast'
+import { overlay, modal, card, btnPrimary, btnGhost } from './panelStyles'
 import { IconMonitor, IconDownload } from './Icons'
 
 const AUTH_STATES = [
@@ -33,21 +35,37 @@ export default function AssetInventoryPanel({ onClose }) {
   useEffect(() => { fetchAssets(); const iv = setInterval(fetchAssets, 15000); return () => clearInterval(iv) }, [fetchAssets])
 
   const setAuth = useCallback(async (identityId, status) => {
-    await apiFetch(`/api/identities/${identityId}/authorize`, {
+    const result = await apiFetch(`/api/identities/${identityId}/authorize`, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status }),
     }, { retries: 1, confirm: true })
-    fetchAssets()
+    if (result) {
+      fetchAssets()
+    } else {
+      showToast('Failed to update asset authorization', 'error')
+    }
   }, [fetchAssets])
 
   const saveNotes = useCallback(async (identityId, notes) => {
-    await apiFetch(`/api/identities/${identityId}/notes`, {
+    const result = await apiFetch(`/api/identities/${identityId}/notes`, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ notes }),
-    }, { retries: 1 })
+    }, { retries: 1, confirm: true })
+    if (!result) {
+      showToast('Failed to save asset notes', 'error')
+      return
+    }
     setEditingNotes(null)
     fetchAssets()
   }, [fetchAssets])
+
+  const exportAssets = useCallback(async () => {
+    try {
+      await downloadApiFile('/api/assets/export', 'aegis6_asset_inventory.csv')
+    } catch {
+      showToast('Failed to export asset inventory', 'error')
+    }
+  }, [])
 
   const filtered = assets.filter(a => {
     if (filter !== 'all' && a.authorization !== filter) return false
@@ -76,9 +94,9 @@ export default function AssetInventoryPanel({ onClose }) {
             <span style={{ fontSize: 11, color: 'var(--aegis-muted)' }}>{assets.length} identities</span>
           </div>
           <div style={{ display: 'flex', gap: 6 }}>
-            <a href="/api/assets/export" download style={{ ...btnGhost, padding: '4px 10px', textDecoration: 'none', display: 'flex', alignItems: 'center', gap: 4 }}>
+            <button onClick={exportAssets} style={{ ...btnGhost, padding: '4px 10px', display: 'flex', alignItems: 'center', gap: 4 }}>
               <IconDownload size={12} /> CSV
-            </a>
+            </button>
             <button onClick={onClose} style={{ ...btnGhost, padding: '4px 10px' }}>ESC</button>
           </div>
         </div>

@@ -10,7 +10,11 @@ export async function createNote({ note, operator, tag }) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ note: note.trim(), operator, tag }),
-  }, { retries: 1 })
+  }, { retries: 1, allowHttpError: true })
+  if (result?.error) {
+    showToast(result.error, 'error')
+    return false
+  }
   if (result !== null) {
     showToast('Note saved')
     return true
@@ -24,7 +28,11 @@ export async function updateNote(id, text) {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ note: text.trim() }),
-  }, { retries: 1 })
+  }, { retries: 1, allowHttpError: true })
+  if (result?.error) {
+    showToast(result.error, 'error')
+    return false
+  }
   if (result !== null) {
     showToast('Note updated')
     return true
@@ -36,7 +44,11 @@ export async function updateNote(id, text) {
 export async function deleteNote(id) {
   const result = await apiFetch(`/api/notes/${id}`, {
     method: 'DELETE',
-  }, { retries: 1, confirm: true })
+  }, { retries: 1, confirm: true, allowHttpError: true })
+  if (result?.error) {
+    showToast(result.error, 'error')
+    return false
+  }
   if (result !== null) {
     showToast('Note deleted — click Undo to restore', 'warning')
     return true
@@ -48,7 +60,11 @@ export async function deleteNote(id) {
 export async function restoreNote(id) {
   const result = await apiFetch(`/api/notes/${id}/restore`, {
     method: 'POST',
-  }, { retries: 1 })
+  }, { retries: 1, confirm: true, allowHttpError: true })
+  if (result?.error) {
+    showToast(result.error, 'error')
+    return false
+  }
   if (result !== null) {
     showToast('Note restored')
     return true

@@ -35,18 +35,18 @@ export function getContextMenuItems({
       label: isAuth ? 'Unauthorize' : 'Authorize',
       icon: isAuth ? 'x' : 'check',
       active: isAuth,
-      onClick: () => {
-        toggleAuthorize(device.bssid)
-        showToast(isAuth ? 'Device unauthorized' : 'Device authorized')
+      onClick: async () => {
+        const ok = await toggleAuthorize(device.bssid)
+        showToast(ok ? (isAuth ? 'Device unauthorized' : 'Device authorized') : 'Authorization failed', ok ? 'success' : 'error')
       },
     },
     {
       label: isMuted ? 'Unmute SSID' : 'Mute SSID',
       icon: isMuted ? 'music' : 'mute',
       hidden: !hasSsid,
-      onClick: () => {
-        toggleMuteSsid(ssid)
-        showToast(isMuted ? `Unmuted ${ssid}` : `Muted ${ssid}`)
+      onClick: async () => {
+        const ok = await toggleMuteSsid(ssid)
+        showToast(ok ? (isMuted ? `Unmuted ${ssid}` : `Muted ${ssid}`) : 'Mute failed', ok ? 'success' : 'error')
       },
     },
     {

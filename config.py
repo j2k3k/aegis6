@@ -539,6 +539,14 @@ def get_user_overrides() -> set[str]:
     return set(_user_overrides)
 
 
+def restore_config_state(snapshot: dict[str, object], user_overrides: set[str]) -> None:
+    """Restore CONFIG and override tracking after a failed persistence attempt."""
+    global _user_overrides
+    CONFIG.clear()
+    CONFIG.update(snapshot)
+    _user_overrides = set(user_overrides)
+
+
 def mark_user_override(key: str) -> None:
     """Mark a config key as explicitly set by the user."""
     _user_overrides.add(key)

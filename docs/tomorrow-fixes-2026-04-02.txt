@@ -1,0 +1,73 @@
+AEGIS-6 TOMORROW FIXES
+Date: 2026-04-02
+
+Completed in this pass
+- Restored the previously lost security and correctness fixes:
+  - API-key mode now works with dashboard fetches and SSE.
+  - Mission loading no longer falls back to unsanitized paths.
+  - Reports are ASCII-safe for Windows round-tripping.
+  - System status errors no longer leak tracebacks.
+  - PCAP replay resolves files from both upload and capture roots.
+  - CSV exports no longer leave residue files in captures.
+  - Threshold override/reset now roll back on save failure.
+- Extended the hunt-mode repair:
+  - Preserved selected antenna mode on hunt start.
+  - Fixed bearing lock so it can lock after a completed scan.
+  - Reset hunt telemetry cleanly on stop.
+  - Added idle hunt telemetry emission after active hunts stop.
+  - Routed BLE scan RSSI into hunt mode for BLE targets.
+  - Prevented WiFi packet pipeline from feeding BLE hunts.
+- Fixed more false-success config mutations:
+  - Infrastructure setup completion
+  - Environment profile apply
+  - Agent toggle
+  - Mesh visualization enable
+- Made SSID mute/unmute more symmetrical by tracking auto-authorized BSSIDs.
+- Cleaned a set of dead imports and unused hunt state.
+- Tightened the hardware setup workflow:
+  - Setup wizard no longer treats auto-setup warnings as success.
+  - Hardware auto-setup now saves config before starting monitor/BLE side effects.
+  - Antenna profile changes now roll back on save failure instead of lying about persistence.
+- Tightened the asset inventory workflow:
+  - Identity note edits now require confirmation like the other identity write routes.
+  - Asset export uses the API auth helper instead of a raw `/api` anchor.
+  - Asset authorization / note saves now keep the panel honest on request failure.
+
+Blocked verification
+- Focused pytest runs could not execute in this environment.
+- Both `py -3 -m pytest ...` and `venv\Scripts\pytest.exe ...` failed with Access Denied.
+- First action tomorrow should be rerunning:
+  - `venv\Scripts\pytest.exe -q tests\test_hunt_mode.py tests\test_api_endpoints.py tests\test_ble_handler.py tests\test_handlers_pipeline.py`
+  - `venv\Scripts\pytest.exe -q tests\test_reports.py tests\test_api_endpoints.py tests\test_pcap_replay.py tests\test_missions.py`
+
+Highest-value remaining debt
+1. Hunt UI duplication
+   - `web/frontend/src/components/HuntOverlay.jsx` and `web/frontend/src/components/SystemTray/HuntMode.jsx` still duplicate a lot of state and control flow.
+   - They should share a single hook/store-backed hunt controller to avoid future drift.
+
+2. Hunt audio duplication
+   - Backend hunt mode has audio click support and `HuntOverlay` also synthesizes local Geiger audio in the browser.
+   - Decide whether audio belongs on the sensor box, the dashboard, or both, then remove the duplicate path.
+
+3. More response-shape consistency
+   - Some routes still hand-roll JSON responses while adjacent routes use `json_ok/json_error/json_status`.
+   - Standardizing those would reduce edge-case drift and make tests smaller.
+
+4. Hardware route consistency
+   - `run_auto_setup()` now persists before starting services, but `/api/hardware/auto_setup` still returns a 200 with `success: false` for warning and persistence-failure cases.
+   - Decide whether the UI should continue relying on the JSON `success` flag or whether `apiFetch()` should learn how to preserve structured error bodies from non-2xx responses.
+
+5. Re-run import hygiene after tests are available
+   - This pass removed obvious dead imports in touched files only.
+   - A repo-wide lint pass is still needed once execution works again.
+
+Notes
+- The pre-existing platform-specific GPS test failure was not rechecked in this pass because test execution was blocked.
+- If tomorrow’s test run surfaces regressions, look first at:
+  - hardware auto-setup persistence / service-start ordering
+  - antenna profile rollback behavior
+  - asset inventory note confirmation and export download flow
+  - hunt-mode reset behavior
+  - BLE hunt feed helper
+  - SSID unmute bookkeeping
+  - new persistence rollback paths

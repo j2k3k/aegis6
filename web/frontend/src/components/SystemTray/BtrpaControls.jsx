@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { IconX } from '../Icons'
 import { apiFetch } from '../../hooks/useApi'
 
@@ -11,6 +11,13 @@ export function BtrpaControls() {
   const [newIrk, setNewIrk] = useState('')
   const [newLabel, setNewLabel] = useState('')
   const [msg, setMsg] = useState('')
+  const msgTimerRef = useRef(null)
+
+  const showMessage = (text, duration = 3000) => {
+    if (msgTimerRef.current) clearTimeout(msgTimerRef.current)
+    setMsg(text)
+    msgTimerRef.current = setTimeout(() => setMsg(''), duration)
+  }
 
   useEffect(() => {
     const checkStatus = async () => {
@@ -25,6 +32,9 @@ export function BtrpaControls() {
       setLoading(false)
     }
     checkStatus()
+    return () => {
+      if (msgTimerRef.current) clearTimeout(msgTimerRef.current)
+    }
   }, [])
 
   const loadIrks = async () => {
@@ -38,8 +48,12 @@ export function BtrpaControls() {
       setLiveStatus(data)
       if (data.running) {
         const guiData = await apiFetch('/api/btrpa/gui_url')
-        if (guiData) setGuiUrl(guiData.url)
+        setGuiUrl(guiData?.url || null)
+      } else {
+        setGuiUrl(null)
       }
+    } else {
+      setGuiUrl(null)
     }
   }
 
@@ -49,11 +63,14 @@ export function BtrpaControls() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ irk: newIrk.trim(), label: newLabel.trim() }),
-    }, { retries: 1, confirm: true })
-    if (data) {
+    }, { retries: 1, confirm: true, allowHttpError: true })
+    if (data?.error) {
+      showMessage(`Error: ${data.error}`)
+    } else if (data) {
       setNewIrk('')
       setNewLabel('')
       loadIrks()
+      showMessage('IRK added')
     }
   }
 
@@ -62,32 +79,39 @@ export function BtrpaControls() {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ irk }),
-    }, { retries: 1, confirm: true })
-    if (data) loadIrks()
+    }, { retries: 1, confirm: true, allowHttpError: true })
+    if (data?.error) {
+      showMessage(`Error: ${data.error}`)
+    } else if (data) {
+      loadIrks()
+      showMessage('IRK removed')
+    }
   }
 
   const startLive = async () => {
-    setMsg('Starting...')
-    const data = await apiFetch('/api/btrpa/live/start', { method: 'POST' }, { retries: 1, confirm: true })
-    if (data) {
-      setMsg(data.status || 'Started')
+    showMessage('Starting...', 10000)
+    const data = await apiFetch('/api/btrpa/live/start', { method: 'POST' }, { retries: 1, confirm: true, allowHttpError: true })
+    if (data?.error) {
+      showMessage(`Error: ${data.error}`)
+    } else if (data) {
+      showMessage(data.status || 'Started')
       loadLiveStatus()
     } else {
-      setMsg('Error: Failed to start')
+      showMessage('Error: Failed to start')
     }
-    setTimeout(() => setMsg(''), 3000)
   }
 
   const stopLive = async () => {
-    const data = await apiFetch('/api/btrpa/live/stop', { method: 'POST' }, { retries: 1, confirm: true })
-    if (data) {
-      setMsg('Stopped')
+    const data = await apiFetch('/api/btrpa/live/stop', { method: 'POST' }, { retries: 1, confirm: true, allowHttpError: true })
+    if (data?.error) {
+      showMessage(`Error: ${data.error}`)
+    } else if (data) {
+      showMessage('Stopped')
       setGuiUrl(null)
       loadLiveStatus()
     } else {
-      setMsg('Error: Failed to stop')
+      showMessage('Error: Failed to stop')
     }
-    setTimeout(() => setMsg(''), 3000)
   }
 
   if (loading) return <div className="p-4 text-xs text-center" style={{ color: 'var(--aegis-muted)' }}>Checking btrpa...</div>

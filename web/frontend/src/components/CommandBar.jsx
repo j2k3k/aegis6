@@ -111,11 +111,37 @@ export function CommandBar({ onHunt, onBaseline, onExport, onMission, onSetupWiz
 
   const togglePcap = async () => {
     if (pcapRecording) {
-      await apiFetch('/api/pcap/stop', { method: 'POST' }, { retries: 1, confirm: true })
+      const result = await apiFetch('/api/pcap/stop', { method: 'POST' }, {
+        retries: 1,
+        confirm: true,
+        allowHttpError: true,
+      })
+      if (result?.error) {
+        showToast(result.error, 'error')
+        return
+      }
+      if (!result) {
+        showToast('Failed to stop PCAP recording', 'error')
+        return
+      }
       setPcapRecording(false)
+      showToast('PCAP recording stopped')
     } else {
-      await apiFetch('/api/pcap/start', { method: 'POST' }, { retries: 1, confirm: true })
+      const result = await apiFetch('/api/pcap/start', { method: 'POST' }, {
+        retries: 1,
+        confirm: true,
+        allowHttpError: true,
+      })
+      if (result?.error) {
+        showToast(result.error, 'error')
+        return
+      }
+      if (!result) {
+        showToast('Failed to start PCAP recording', 'error')
+        return
+      }
       setPcapRecording(true)
+      showToast('PCAP recording started')
     }
   }
 

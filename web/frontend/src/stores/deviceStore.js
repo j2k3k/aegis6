@@ -184,13 +184,11 @@ export const useDeviceStore = create((set, get) => ({
     const isAuth = authorizedBssids.has(bssid?.toUpperCase())
     set({ mutationLoading: { ...get().mutationLoading, toggleAuthorize: true } })
 
-    const res = await fetch('/api/authorize', {
+    const result = await apiFetch('/api/authorize', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Confirm': 'yes' },
-      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ bssid, authorized: !isAuth }),
-    })
-    const result = res.ok ? await res.json().catch(() => null) : null
+    }, { retries: 1, confirm: true })
 
     set({ mutationLoading: { ...get().mutationLoading, toggleAuthorize: false } })
     if (result !== null) {

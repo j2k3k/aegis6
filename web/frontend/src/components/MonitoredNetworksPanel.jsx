@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { apiFetch } from '../hooks/useApi'
 import * as PS from './panelStyles'
 import { IconWifi } from './Icons'
@@ -22,6 +22,14 @@ export function MonitoredNetworksPanel({ onClose }) {
   const [status, setStatus] = useState([])
   const [discoveries, setDiscoveries] = useState([])
   const [loading, setLoading] = useState(false)
+  const [msg, setMsg] = useState('')
+  const flashTimerRef = useRef(null)
+
+  const flash = useCallback((text) => {
+    setMsg(text)
+    window.clearTimeout(flashTimerRef.current)
+    flashTimerRef.current = window.setTimeout(() => setMsg(''), 3000)
+  }, [])
 
   const refresh = useCallback(async () => {
     setLoading(true)
@@ -36,6 +44,8 @@ export function MonitoredNetworksPanel({ onClose }) {
 
   useEffect(() => { refresh() }, [refresh])
 
+  useEffect(() => () => window.clearTimeout(flashTimerRef.current), [])
+
   useEffect(() => {
     const handler = (e) => { if (e.key === 'Escape') onClose() }
     window.addEventListener('keydown', handler)
@@ -44,14 +54,20 @@ export function MonitoredNetworksPanel({ onClose }) {
 
   const handleDiscover = async () => {
     setLoading(true)
-    const d = await apiFetch('/api/networks/monitored/discover')
-    if (d) setDiscoveries(d)
+    const d = await apiFetch('/api/networks/monitored/discover', {}, { allowHttpError: true })
+    if (d?.error) {
+      flash(d.error)
+    } else if (d) {
+      setDiscoveries(d)
+      setTab('discover')
+    } else {
+      flash('Failed to discover monitored networks')
+    }
     setLoading(false)
-    setTab('discover')
   }
 
   const handleAddFromDiscovery = async (proposal) => {
-    await apiFetch('/api/networks/monitored/add', {
+    const result = await apiFetch('/api/networks/monitored/add', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -60,25 +76,52 @@ export function MonitoredNetworksPanel({ onClose }) {
         expected_channels: proposal.expected_channels,
         expected_security: proposal.expected_security,
       }),
-    }, { confirm: true })
+    }, { confirm: true, allowHttpError: true })
+    if (result?.error) {
+      flash(result.error)
+      return
+    }
+    if (!result) {
+      flash('Failed to add monitored network')
+      return
+    }
+    flash(`Monitoring ${proposal.ssid}`)
     refresh()
   }
 
   const handleRemove = async (ssid) => {
-    await apiFetch('/api/networks/monitored/remove', {
+    const result = await apiFetch('/api/networks/monitored/remove', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ssid }),
-    }, { confirm: true })
+    }, { confirm: true, allowHttpError: true })
+    if (result?.error) {
+      flash(result.error)
+      return
+    }
+    if (!result) {
+      flash('Failed to remove monitored network')
+      return
+    }
+    flash(`Removed ${ssid}`)
     refresh()
   }
 
   const handleToggle = async (ssid, enabled) => {
-    await apiFetch('/api/networks/monitored/update', {
+    const result = await apiFetch('/api/networks/monitored/update', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ssid, enabled: !enabled }),
-    }, { confirm: true })
+    }, { confirm: true, allowHttpError: true })
+    if (result?.error) {
+      flash(result.error)
+      return
+    }
+    if (!result) {
+      flash('Failed to update monitored network')
+      return
+    }
+    flash(`${ssid} ${enabled ? 'disabled' : 'enabled'}`)
     refresh()
   }
 
@@ -88,6 +131,18 @@ export function MonitoredNetworksPanel({ onClose }) {
   return (
     <div style={PS.overlay} onClick={onClose}>
       <div style={PS.modal(780)} onClick={e => e.stopPropagation()}>
+        {msg && (
+          <div style={{
+            margin: '16px 20px 0',
+            padding: '6px 10px',
+            borderRadius: 6,
+            fontSize: 11,
+            background: 'var(--aegis-accent)',
+            color: '#fff',
+          }}>
+            {msg}
+          </div>
+        )}
         {/* Header */}
         <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--aegis-border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>

@@ -433,8 +433,8 @@ def init_replay_environment():
 
     try:
         init_oui()
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"OUI init skipped in replay environment: {e}")
 
     init_core_engines()
     start_rules_engine_thread()

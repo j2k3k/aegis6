@@ -17,9 +17,9 @@ from state import state
 from database import db_read
 from oui import get_vendor, resolve_vendor
 from risk_scoring import score_all_devices
-from web.validators import _valid_mac, _valid_baseline_name, _clamp_int, _safe_int, require_live_mode
+from web.validators import _valid_mac, _valid_baseline_name, _clamp_int, require_live_mode
 from web.middleware import require_engine, require_bridge, get_json_body, require_confirmation
-from web.responses import json_ok, json_error, json_status, json_page
+from web.responses import json_ok, json_error, json_page
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +93,7 @@ def api_notes_delete(note_id):
     return json_ok()
 
 
+@require_confirmation
 def api_notes_restore(note_id):
     state.write_queue.put(("note_restore", {"id": note_id}))
     return json_ok()
@@ -333,17 +334,18 @@ def _rssi_correlation(samples_a: list, samples_b: list) -> float | None:
 
 @require_confirmation
 def authorize_device():
-    bssid = request.json.get('bssid') if request.json else None
+    data = request.get_json(silent=True) or {}
+    bssid = data.get('bssid')
     if not bssid:
         return json_error("bssid required", 400)
     if not _valid_mac(bssid):
         return json_error("Invalid MAC address format", 400)
-    authorized = request.json.get('authorized', True)
-    auto_siblings = request.json.get('auto_authorize_siblings', True)
+    authorized = data.get('authorized', True)
+    auto_siblings = data.get('auto_authorize_siblings', True)
     if authorized:
         state.write_queue.put(("authorize", {
             "bssid": bssid, "vendor": get_vendor(bssid),
-            "ssid": request.json.get('ssid', ''),
+            "ssid": data.get('ssid', ''),
         }))
         with state.lock:
             state.authorized_devices.add(bssid)
@@ -399,7 +401,8 @@ def authorize_device():
 
 
 def save_mission_log():
-    note = request.json.get('note', '') if request.json else ''
+    data = request.get_json(silent=True) or {}
+    note = data.get('note', '')
     if not note:
         return json_error("note required", 400)
     state.write_queue.put(("mission", note))
@@ -513,7 +516,7 @@ def api_list_missions():
 @require_confirmation
 def api_save_mission():
     from missions import save_current_as_mission
-    data = request.get_json() or {}
+    data = get_json_body()
     name = data.get('name', '').strip()
     if not name:
         return json_error("Name required", 400)
@@ -526,7 +529,7 @@ def api_save_mission():
 @require_confirmation
 def api_activate_mission():
     from missions import activate_mission
-    data = request.get_json() or {}
+    data = get_json_body()
     name = data.get('name', '').strip()
     if not name:
         return json_error("Name required", 400)
@@ -539,7 +542,7 @@ def api_activate_mission():
 @require_confirmation
 def api_delete_mission():
     from missions import delete_mission
-    data = request.get_json() or {}
+    data = get_json_body()
     name = data.get('name', '').strip()
     if not name:
         return json_error("Name required", 400)
@@ -562,7 +565,7 @@ def api_irk_list(bridge):
 @require_confirmation
 @require_bridge('btrpa_bridge', error_msg=_BTRPA_ERR)
 def api_irk_add(bridge):
-    data = request.get_json()
+    data = get_json_body()
     if not data:
         return json_error("JSON body required", 400)
     if not bridge.add_irk(data.get("irk", ""), data.get("label", ""), data.get("identity_address", "")):
@@ -573,7 +576,7 @@ def api_irk_add(bridge):
 @require_confirmation
 @require_bridge('btrpa_bridge', error_msg=_BTRPA_ERR)
 def api_irk_remove(bridge):
-    data = request.get_json()
+    data = get_json_body()
     if not data:
         return json_error("JSON body required", 400)
     if bridge.remove_irk(data.get("irk", "")):
@@ -610,14 +613,7 @@ def api_irk_resolve_log():
         total = len(all_logs)
         logs_slice = all_logs[offset:offset + limit]
 
-    return jsonify({
-        "data": logs_slice,
-        "pagination": {
-            "limit": limit,
-            "offset": offset,
-            "total": total
-        }
-    })
+    return json_page(logs_slice, limit, offset, total)
 
 
 def api_btrpa_status():
@@ -725,14 +721,7 @@ def api_airsnitch_seq_tracker():
         total = len(result)
         data = result[offset:offset + limit]
 
-    return jsonify({
-        "data": data,
-        "pagination": {
-            "limit": limit,
-            "offset": offset,
-            "total": total
-        }
-    })
+    return json_page(data, limit, offset, total)
 
 
 def api_airsnitch_mesh():
@@ -951,7 +940,8 @@ def api_set_device_name():
 
 @require_confirmation
 def trigger_discovery_scan():
-    band = request.json.get("band", "all") if request.is_json else "all"
+    data = request.get_json(silent=True) or {}
+    band = data.get("band", "all")
     if band not in ("all", "2ghz", "5ghz", "6ghz"):
         return json_error("Invalid band", 400)
     state.discovery_scan_requested = True

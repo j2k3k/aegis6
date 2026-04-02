@@ -6,7 +6,6 @@ Endpoints:
   - OUI classification: stats, classify, tags, tag_set, tag_remove
   - SSID muting: muted list, mute, unmute
 """
-import logging
 import os
 from datetime import datetime
 from flask import jsonify, request
@@ -14,10 +13,8 @@ from flask import jsonify, request
 from config import CONFIG
 from state import state
 from analysis import normalize_oui_prefix
-from web.responses import json_ok, json_error, json_status
+from web.responses import json_error, json_status
 from web.middleware import require_confirmation
-
-logger = logging.getLogger(__name__)
 
 
 # ── OUI Database Management ────────────────────────────────────
@@ -34,7 +31,7 @@ def api_oui_status():
     if os.path.exists(path):
         stat = os.stat(path)
         return jsonify({
-            "found": True, "path": path,
+            "found": True,
             "size_kb": round(stat.st_size / 1024, 1),
             "size_bytes": stat.st_size,
             "modified": datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M"),
@@ -169,10 +166,12 @@ def api_ssid_mute():
     authorized_count = 0
     with state.lock:
         state._operator.muted_ssids.add(ssid)
+        tracked_bssids = state._operator.muted_ssid_authorized_bssids.setdefault(ssid, set())
         bssid_set = state.ssid_bssid_map.get(ssid, set())
         for bssid, _sec in bssid_set:
             if bssid not in state.authorized_devices:
                 state.authorized_devices.add(bssid)
+                tracked_bssids.add(bssid)
                 authorized_count += 1
         muted_count = len(state._operator.muted_ssids)
     return json_status("muted", ssid=ssid, muted_count=muted_count, authorized_bssids=authorized_count)
@@ -183,8 +182,17 @@ def api_ssid_unmute():
     data = request.get_json(silent=True) or {}
     ssid = data.get('ssid', '').strip()
     with state.lock:
+        tracked_bssids = state._operator.muted_ssid_authorized_bssids.pop(ssid, set())
         state._operator.muted_ssids.discard(ssid)
-    return json_status("unmuted", ssid=ssid)
+        still_muted = set()
+        for bssids in state._operator.muted_ssid_authorized_bssids.values():
+            still_muted.update(bssids)
+        removed_bssids = 0
+        for bssid in tracked_bssids:
+            if bssid not in still_muted and bssid in state.authorized_devices:
+                state.authorized_devices.discard(bssid)
+                removed_bssids += 1
+    return json_status("unmuted", ssid=ssid, removed_bssids=removed_bssids)
 
 
 # ── Route Registration ─────────────────────────────────────────

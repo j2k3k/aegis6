@@ -3,6 +3,7 @@ import { showToast } from './ActionToast'
 import { apiFetch } from '../hooks/useApi'
 import { overlay } from './panelStyles'
 import { IconUpload, IconGrid, IconHexagon } from './Icons'
+import { downloadApiFile, openApiDocument } from '../lib/apiAuth'
 
 export function ExportPanel({ onClose }) {
   const [reports, setReports] = useState([])
@@ -28,8 +29,10 @@ export function ExportPanel({ onClose }) {
     const data = await apiFetch('/api/reports/generate', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ title: reportTitle || undefined, notes: reportNotes }),
-    }, { retries: 1 })
-    if (data) {
+    }, { retries: 1, allowHttpError: true })
+    if (data?.error) {
+      showToast(data.error, 'error')
+    } else if (data) {
       showToast('Report generated')
       setReportTitle('')
       setReportNotes('')
@@ -40,25 +43,16 @@ export function ExportPanel({ onClose }) {
 
   const downloadFile = async (url, fallbackName) => {
     try {
-      const res = await fetch(url, { credentials: 'same-origin' })
-      if (!res.ok) { showToast(`Download failed (${res.status})`, 'error'); return }
-      const blob = await res.blob()
-      const a = document.createElement('a')
-      const disposition = res.headers.get('Content-Disposition')
-      const filename = disposition?.match(/filename="?(.+?)"?$/)?.[1] || fallbackName
-      a.href = URL.createObjectURL(blob)
-      a.download = filename
-      a.click()
-      URL.revokeObjectURL(a.href)
+      await downloadApiFile(url, fallbackName)
       showToast(`${fallbackName} download started`)
-    } catch { showToast('Download failed', 'error') }
+    } catch (err) { showToast(`Download failed${err?.message ? ` (${err.message})` : ''}`, 'error') }
   }
 
   const downloadCSV = () => downloadFile('/api/export/csv', 'signals.csv')
   const downloadPCAP = () => downloadFile('/api/export/pcap', 'capture.pcap')
 
   const viewReport = () => {
-    window.open('/api/reports/latest', '_blank')
+    openApiDocument('/api/reports/latest')
   }
 
   return (

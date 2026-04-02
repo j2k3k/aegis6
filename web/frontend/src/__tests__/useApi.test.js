@@ -7,6 +7,8 @@ describe('apiFetch', () => {
   beforeEach(() => {
     fetchSpy = vi.fn()
     global.fetch = fetchSpy
+    global.localStorage?.clear?.()
+    global.sessionStorage?.clear?.()
     vi.spyOn(console, 'error').mockImplementation(() => {})
     vi.spyOn(console, 'warn').mockImplementation(() => {})
   })
@@ -39,10 +41,22 @@ describe('apiFetch', () => {
     fetchSpy.mockResolvedValue({
       ok: false,
       status: 404,
+      headers: { get: () => 'text/plain' },
       text: () => Promise.resolve('Not found'),
     })
     const result = await apiFetch('/api/test', {}, { retries: 0 })
     expect(result).toBeNull()
+  })
+
+  it('returns structured error data when allowHttpError is enabled', async () => {
+    fetchSpy.mockResolvedValue({
+      ok: false,
+      status: 409,
+      headers: { get: () => 'application/json' },
+      json: () => Promise.resolve({ error: 'Hunt already active' }),
+    })
+    const result = await apiFetch('/api/test', {}, { retries: 0, allowHttpError: true })
+    expect(result).toEqual({ status: 409, error: 'Hunt already active' })
   })
 
   it('returns null on timeout (AbortError)', async () => {
@@ -83,5 +97,17 @@ describe('apiFetch', () => {
     expect(opts.method).toBe('POST')
     expect(opts.body).toBe('{}')
     expect(opts.signal).toBeDefined()
+  })
+
+  it('adds X-API-Key header from session storage', async () => {
+    global.sessionStorage.setItem('aegis6.apiKey', 'secret-key')
+    fetchSpy.mockResolvedValue({
+      ok: true,
+      headers: { get: () => 'application/json' },
+      json: () => Promise.resolve({}),
+    })
+    await apiFetch('/api/test', {}, { retries: 0 })
+    const [, opts] = fetchSpy.mock.calls[0]
+    expect(opts.headers['X-API-Key']).toBe('secret-key')
   })
 })

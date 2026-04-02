@@ -161,8 +161,8 @@ def start_deferred_services():
         from gps_handler import gps_poller
         if not IS_WINDOWS:
             thread_defs.append(("GPS", gps_poller))
-    except ImportError:
-        pass
+    except ImportError as e:
+        logger.debug(f"GPS deferred service unavailable: {e}")
 
     # WiFi
     try:
@@ -175,25 +175,22 @@ def start_deferred_services():
                     from wifi_handler import channel_hopper_6g, wifi_sniffer_6g
                     thread_defs.append(("ChannelHop6G", channel_hopper_6g))
                     thread_defs.append(("WiFiSniffer6G", wifi_sniffer_6g))
-                except ImportError:
-                    pass
-    except ImportError:
-        pass
+                except ImportError as e:
+                    logger.debug(f"6 GHz WiFi deferred services unavailable: {e}")
+    except ImportError as e:
+        logger.debug(f"WiFi deferred services unavailable: {e}")
 
     # BLE
     try:
         from ble_handler import ble_scanner
         if CONFIG.get("ble_enabled", True) and not IS_WINDOWS:
             thread_defs.append(("BLEScanner", ble_scanner))
-    except ImportError:
-        pass
+    except ImportError as e:
+        logger.debug(f"BLE deferred service unavailable: {e}")
 
     # Discovery scan
     if not IS_WINDOWS and IS_ROOT:
-        try:
-            thread_defs.append(("DiscoveryScan", _discovery_scan_loop))
-        except Exception:
-            pass
+        thread_defs.append(("DiscoveryScan", _discovery_scan_loop))
 
     running_names = {n for n, t, _ in _tracked_threads if t.is_alive()}
 

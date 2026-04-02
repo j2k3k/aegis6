@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { apiFetch } from '../../hooks/useApi'
 
 const SEV_COLORS = { CRITICAL: 'var(--aegis-danger)', HIGH: '#f97316', MEDIUM: 'var(--aegis-warning)', LOW: 'var(--aegis-muted)', INFO: 'var(--aegis-muted)' }
@@ -8,24 +8,49 @@ export function RulesEngine() {
   const [categoryFilter, setCategoryFilter] = useState('all')
   const [expandedRule, setExpandedRule] = useState(null)
   const [msg, setMsg] = useState('')
+  const msgTimerRef = useRef(null)
+
+  const showMessage = (text, duration = 2000) => {
+    if (msgTimerRef.current) clearTimeout(msgTimerRef.current)
+    setMsg(text)
+    msgTimerRef.current = setTimeout(() => setMsg(''), duration)
+  }
 
   const loadRules = async () => {
     const data = await apiFetch('/api/rules')
     if (data) setRules(Array.isArray(data) ? data : data.rules || [])
   }
 
-  useEffect(() => { loadRules() }, [])
+  useEffect(() => {
+    loadRules()
+    return () => {
+      if (msgTimerRef.current) clearTimeout(msgTimerRef.current)
+    }
+  }, [])
 
   const toggleRule = async (ruleId) => {
-    const data = await apiFetch(`/api/rules/${ruleId}/toggle`, { method: 'POST' }, { retries: 1, confirm: true })
-    if (data) loadRules()
+    const data = await apiFetch(`/api/rules/${ruleId}/toggle`, { method: 'POST' }, {
+      retries: 1,
+      confirm: true,
+      allowHttpError: true,
+    })
+    if (data?.error) {
+      showMessage(data.error)
+    } else if (data) {
+      loadRules()
+    }
   }
 
   const resetCooldowns = async () => {
-    const data = await apiFetch('/api/rules/reset_cooldowns', { method: 'POST' }, { retries: 1, confirm: true })
-    if (data) {
-      setMsg('Cooldowns reset')
-      setTimeout(() => setMsg(''), 2000)
+    const data = await apiFetch('/api/rules/reset_cooldowns', { method: 'POST' }, {
+      retries: 1,
+      confirm: true,
+      allowHttpError: true,
+    })
+    if (data?.error) {
+      showMessage(data.error)
+    } else if (data) {
+      showMessage('Cooldowns reset')
     }
   }
 

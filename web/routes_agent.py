@@ -3,13 +3,14 @@ Aegis-6 Agent Routes — AI agent chat, streaming, situations, hunt advisor.
 """
 import time
 import logging
+from copy import deepcopy
 from flask import jsonify, request, Response
 
 from config import CONFIG
 from state import state
 from web.validators import _clamp_int
 from web.middleware import require_engine, get_json_body, require_confirmation
-from web.responses import json_ok, json_error, json_status, json_page
+from web.responses import json_ok, json_error
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +38,8 @@ def agent_status():
 def agent_chat(agent):
     if not agent.available:
         return json_error("Agent not available", 503)
-    message = (request.json or {}).get('message', '').strip()
+    data = request.get_json(silent=True) or {}
+    message = data.get('message', '').strip()
     if not message:
         return json_error("message required", 400)
     reply = agent.chat(message)
@@ -64,10 +66,13 @@ def agent_toggle():
         enable = not CONFIG.get("agent", {}).get("enabled", False)
 
     cfg = CONFIG.setdefault("agent", {})
+    snapshot = deepcopy(CONFIG)
+    from config import get_user_overrides, restore_config_state, save_config
+    user_overrides = get_user_overrides()
     cfg["enabled"] = bool(enable)
-
-    from config import save_config
-    save_config(CONFIG)
+    if not save_config(CONFIG):
+        restore_config_state(snapshot, user_overrides)
+        return json_error("Failed to persist agent setting", 500)
 
     if enable:
         try:
@@ -118,7 +123,8 @@ def agent_chat_stream(agent):
     if not agent.available:
         return json_error("Agent not available", 503)
 
-    message = (request.json or {}).get('message', '').strip()
+    data = request.get_json(silent=True) or {}
+    message = data.get('message', '').strip()
     if not message:
         return json_error("message required", 400)
 

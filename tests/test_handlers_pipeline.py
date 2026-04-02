@@ -5,8 +5,7 @@ Run: python -m pytest tests/test_handlers_pipeline.py -v --tb=short
 
 import time
 import pytest
-from unittest.mock import Mock, patch, MagicMock, call
-from collections import deque
+from unittest.mock import patch, MagicMock
 
 from handlers.pipeline import (
     packet_handler,
@@ -410,6 +409,31 @@ class TestHuntModeTracking:
 
         # Should not raise
         packet_handler(pkt)
+
+    @patch('handlers.pipeline.state')
+    def test_hunt_mode_ignores_wifi_frames_for_ble_targets(self, mock_state):
+        """WiFi packet pipeline should not feed BLE hunt targets."""
+        from scapy.layers.dot11 import Dot11
+
+        pkt = MagicMock()
+        pkt.haslayer = MagicMock(return_value=False)
+        pkt.haslayer.side_effect = lambda x: x == Dot11
+        pkt.__getitem__ = MagicMock(return_value=MagicMock(addr1="AA:BB:CC:DD:EE:FF"))
+        pkt.dBm_AntSignal = -50
+        pkt.time = 1234567890.0
+
+        hunt_mode = MagicMock()
+        hunt_mode.active = True
+        hunt_mode.target_mac = "aa:bb:cc:dd:ee:ff"
+        hunt_mode.target_device_type = "BLE"
+        hunt_mode.feed_rssi = MagicMock()
+
+        mock_state.pcap_active = False
+        mock_state.hunt_mode = hunt_mode
+
+        packet_handler(pkt)
+
+        hunt_mode.feed_rssi.assert_not_called()
 
     @patch('handlers.pipeline.state')
     def test_hunt_mode_exception_handling(self, mock_state):

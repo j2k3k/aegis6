@@ -10,6 +10,7 @@ Endpoints:
   - GPS data export
 """
 import csv
+import io
 import logging
 import os
 import time
@@ -222,14 +223,24 @@ def _resolve_pcap_path(filename: str):
     safe = _sf(filename)
     if not safe:
         return None, (json_error("Invalid filename", 400))
-    resolved = os.path.join(upload_dir, safe)
-    real = os.path.normcase(os.path.realpath(resolved))
-    upload_norm = os.path.normcase(upload_dir + os.sep)
-    pcap_norm = os.path.normcase(pcap_dir + os.sep)
-    if not (real.startswith(upload_norm) or real.startswith(pcap_norm)):
-        logger.warning(f"PCAP path containment failed: {real}")
-        return None, (json_error("PCAP must be in uploads or captures directory", 403))
-    return real, None
+    allowed_candidates = []
+    for root_real in (upload_dir, pcap_dir):
+        candidate = os.path.join(root_real, safe)
+        real_path = os.path.realpath(candidate)
+        real_norm = os.path.normcase(real_path)
+        root_path = os.path.realpath(root_real)
+        root_norm = os.path.normcase(root_path + os.sep)
+        if not real_norm.startswith(root_norm):
+            continue
+        allowed_candidates.append(real_path)
+        if os.path.exists(real_path):
+            return real_path, None
+
+    if allowed_candidates:
+        return allowed_candidates[0], None
+
+    logger.warning(f"PCAP path containment failed: {filename}")
+    return None, (json_error("PCAP must be in uploads or captures directory", 403))
 
 
 # ── PCAP Replay ────────────────────────────────────────────────
@@ -284,6 +295,48 @@ def api_pcap_replay_status():
 
 # ── Export Routes ──────────────────────────────────────────────
 
+def _send_csv_download(filename: str, cols: list[str], rows: list[tuple]):
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(cols)
+    writer.writerows(rows)
+    payload = io.BytesIO(output.getvalue().encode("utf-8"))
+    payload.seek(0)
+    return send_file(
+        payload,
+        as_attachment=True,
+        download_name=filename,
+        mimetype="text/csv; charset=utf-8",
+    )
+
+
+def _normalize_export_timestamp(value):
+    """Normalize DB timestamp values for JSON exports."""
+    if value in (None, ""):
+        return None
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, (int, float)):
+        try:
+            return datetime.fromtimestamp(float(value)).isoformat()
+        except (OverflowError, OSError, ValueError):
+            return str(value)
+
+    text = str(value).strip()
+    if not text:
+        return None
+
+    try:
+        return datetime.fromisoformat(text).isoformat()
+    except ValueError:
+        pass
+
+    try:
+        return datetime.fromtimestamp(float(text)).isoformat()
+    except (ValueError, TypeError, OverflowError, OSError):
+        return text
+
+
 def export_csv_route():
     try:
         cols = [
@@ -299,15 +352,8 @@ def export_csv_route():
     except Exception as e:
         return json_error("Database query failed", 500, exc=e)
 
-    capture_dir = os.path.abspath(CONFIG["pcap_dir"])
-    os.makedirs(capture_dir, exist_ok=True)
     filename = f"export_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
-    filepath = os.path.join(capture_dir, filename)
-    with open(filepath, 'w', newline='') as f:
-        w = csv.writer(f)
-        w.writerow(cols)
-        w.writerows(rows)
-    return send_file(filepath, as_attachment=True)
+    return _send_csv_download(filename, cols, rows)
 
 
 def export_pcap():
@@ -364,25 +410,13 @@ def export_alerts():
 
     if fmt == 'json':
         data = [dict(zip(cols, r)) for r in rows]
-        # Convert timestamps to ISO strings
         for d in data:
-            try:
-                d["timestamp"] = datetime.fromtimestamp(float(str(d["timestamp"]).replace(" ", "T").split(".")[0] if isinstance(d["timestamp"], str) else d["timestamp"])).isoformat() if d["timestamp"] else None
-            except Exception as e:
-                logger.debug(f"Timestamp conversion failed: {e}", exc_info=True)
-                d["timestamp"] = str(d["timestamp"])
+            d["timestamp"] = _normalize_export_timestamp(d.get("timestamp"))
         return jsonify({"count": len(data), "alerts": data})
 
     # CSV download
-    capture_dir = os.path.abspath(CONFIG["pcap_dir"])
-    os.makedirs(capture_dir, exist_ok=True)
     filename = f"alerts_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
-    filepath = os.path.join(capture_dir, filename)
-    with open(filepath, 'w', newline='') as f:
-        w = csv.writer(f)
-        w.writerow(cols)
-        w.writerows(rows)
-    return send_file(filepath, as_attachment=True)
+    return _send_csv_download(filename, cols, rows)
 
 
 @require_confirmation

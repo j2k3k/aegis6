@@ -12,7 +12,7 @@ from database import db_read
 from oui import get_vendor, resolve_vendor
 from analysis import serialize_device, normalize_oui_prefix
 from risk_scoring import score_all_devices, get_top_risks
-from web.responses import json_ok, json_error, json_status, json_page
+from web.responses import json_error, json_status, json_page
 from web.middleware import require_confirmation
 
 logger = logging.getLogger(__name__)

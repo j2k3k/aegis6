@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { IconX } from './Icons'
 import { apiFetch } from '../hooks/useApi'
 import { DeviceClassIcon } from './DevicePanel/DeviceTableUtils'
@@ -34,6 +34,15 @@ export function OuiStatsPanel({ onClose }) {
   const [tab, setTab] = useState('overview') // overview | vendors | tags
   const [tagForm, setTagForm] = useState({ prefix: '', tag: 'suspicious', note: '' })
   const [tagMsg, setTagMsg] = useState('')
+  const [tagMsgType, setTagMsgType] = useState('success')
+  const tagMsgTimerRef = useRef(null)
+
+  const showTagMessage = (text, type = 'success', duration = 3000) => {
+    if (tagMsgTimerRef.current) clearTimeout(tagMsgTimerRef.current)
+    setTagMsg(text)
+    setTagMsgType(type)
+    tagMsgTimerRef.current = setTimeout(() => setTagMsg(''), duration)
+  }
 
   const refresh = useCallback(async () => {
     setLoading(true)
@@ -47,7 +56,10 @@ export function OuiStatsPanel({ onClose }) {
   useEffect(() => {
     const handler = (e) => { if (e.key === 'Escape') onClose() }
     window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
+    return () => {
+      window.removeEventListener('keydown', handler)
+      if (tagMsgTimerRef.current) clearTimeout(tagMsgTimerRef.current)
+    }
   }, [onClose])
 
   const handleTagSubmit = async () => {
@@ -56,23 +68,29 @@ export function OuiStatsPanel({ onClose }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(tagForm),
-    }, { confirm: true })
-    if (res?.status === 'tagged') {
-      setTagMsg(`Tagged ${tagForm.prefix} as ${tagForm.tag}`)
+    }, { confirm: true, allowHttpError: true })
+    if (res?.error) {
+      showTagMessage(res.error, 'error')
+    } else if (res?.status === 'tagged') {
+      showTagMessage(`Tagged ${tagForm.prefix} as ${tagForm.tag}`)
       setTagForm({ prefix: '', tag: 'suspicious', note: '' })
       refresh()
     } else {
-      setTagMsg('Failed to tag OUI')
+      showTagMessage('Failed to tag OUI', 'error')
     }
-    setTimeout(() => setTagMsg(''), 3000)
   }
 
   const handleTagRemove = async (prefix) => {
-    await apiFetch('/api/oui/tag/remove', {
+    const res = await apiFetch('/api/oui/tag/remove', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ prefix }),
-    }, { confirm: true })
+    }, { confirm: true, allowHttpError: true })
+    if (res?.error) {
+      showTagMessage(res.error, 'error')
+      return
+    }
+    showTagMessage(`Removed tag for ${prefix}`)
     refresh()
   }
 
@@ -297,7 +315,15 @@ export function OuiStatsPanel({ onClose }) {
                     ...PS.btnPrimary, padding: '6px 14px', fontSize: 10,
                   }}>Tag</button>
                 </div>
-                {tagMsg && <div style={{ fontSize: 10, color: 'var(--aegis-success)', marginTop: 6 }}>{tagMsg}</div>}
+                {tagMsg && (
+                  <div style={{
+                    fontSize: 10,
+                    color: tagMsgType === 'error' ? 'var(--aegis-danger)' : 'var(--aegis-success)',
+                    marginTop: 6,
+                  }}>
+                    {tagMsg}
+                  </div>
+                )}
               </div>
 
               {/* Current tags */}

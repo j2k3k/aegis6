@@ -16,7 +16,6 @@ import os
 import time
 import unittest
 from unittest.mock import patch, MagicMock
-from collections import deque
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -24,7 +23,6 @@ from hunt_mode import (
     SimpleKalman2D, HuntModeEngine, HuntTarget, HuntState,
     TrendDirection, ProximityZone, classify_proximity,
     BearingScan, AntennaMode, HeatmapTrail, AudioClicker,
-    HuntTelemetry,
 )
 
 
@@ -178,6 +176,11 @@ class TestHuntModeLifecycle(unittest.TestCase):
             engine = HuntModeEngine()
         return engine
 
+    def _patch_state_for_feed(self):
+        mock_st = MagicMock()
+        mock_st.gps_cache = {}
+        return patch.dict("sys.modules", {"state": MagicMock(state=mock_st)})
+
     def test_initial_state_idle(self):
         engine = self._make_engine()
         self.assertFalse(engine.active)
@@ -190,6 +193,16 @@ class TestHuntModeLifecycle(unittest.TestCase):
         self.assertEqual(result["status"], "started")
         self.assertTrue(engine.active)
         self.assertEqual(engine.target_mac, "AA:BB:CC:DD:EE:FF")
+
+    def test_start_hunt_preserves_selected_antenna_mode(self):
+        engine = self._make_engine()
+        target = HuntTarget(
+            mac="AA:BB:CC:DD:EE:FF",
+            channel=6,
+            antenna_mode="directional",
+        )
+        engine.start_hunt(target, enable_audio=False)
+        self.assertEqual(engine.get_telemetry_dict()["antenna_mode"], "directional")
 
     def test_double_start_returns_error(self):
         engine = self._make_engine()
@@ -210,6 +223,31 @@ class TestHuntModeLifecycle(unittest.TestCase):
         engine = self._make_engine()
         result = engine.stop_hunt()
         self.assertEqual(result["status"], "already_idle")
+
+    def test_stop_hunt_resets_runtime_telemetry(self):
+        engine = self._make_engine()
+        target = HuntTarget(mac="AA:BB:CC:DD:EE:FF", channel=6, antenna_mode="directional")
+        engine.start_hunt(target, enable_audio=False)
+        with self._patch_state_for_feed():
+            engine.feed_rssi("AA:BB:CC:DD:EE:FF", -45)
+        engine.start_bearing_scan("directional")
+        for angle, rssi in ((0, -60), (45, -56), (90, -40), (135, -54), (180, -58), (225, -62), (270, -64), (315, -59)):
+            engine._filtered_rssi = rssi
+            engine.feed_bearing_sample(angle)
+        engine.stop_bearing_scan()
+        lock = engine.start_bearing_lock()
+        self.assertEqual(lock["status"], "locked")
+
+        engine.stop_hunt()
+        telemetry = engine.get_telemetry_dict()
+        self.assertEqual(telemetry["state"], "idle")
+        self.assertIsNone(telemetry["target"])
+        self.assertEqual(telemetry["samples_total"], 0)
+        self.assertEqual(telemetry["duration_sec"], 0)
+        self.assertEqual(telemetry["antenna_mode"], "omni")
+        self.assertEqual(telemetry["bearing"]["estimated_bearing"], None)
+        self.assertEqual(telemetry["heatmap_trail"], [])
+        self.assertFalse(telemetry["bearing_lock"]["active"])
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -449,6 +487,37 @@ class TestBearingScan(unittest.TestCase):
         self.assertIn("scanning", d)
         self.assertIn("antenna_mode", d)
         self.assertIn("sample_count", d)
+
+
+class TestBearingLock(unittest.TestCase):
+
+    def _make_hunting_engine(self):
+        with patch("hunt_mode.CONFIG", {
+            "hunt_kalman_q_rssi": 0.01,
+            "hunt_kalman_q_vel": 0.1,
+            "hunt_kalman_r": 4.0,
+            "hunt_hysteresis_db_per_sec": 0.5,
+            "hunt_convergence_rssi": -40,
+            "hunt_convergence_stable_sec": 5.0,
+            "hunt_lost_timeout_sec": 10.0,
+        }):
+            engine = HuntModeEngine()
+        target = HuntTarget(mac="AA:BB:CC:DD:EE:FF", channel=6, antenna_mode="directional")
+        engine.start_hunt(target, enable_audio=False)
+        return engine
+
+    def test_start_bearing_lock_uses_completed_scan(self):
+        engine = self._make_hunting_engine()
+        engine.start_bearing_scan("directional")
+        for angle, rssi in ((0, -65), (45, -57), (90, -40), (135, -58), (180, -63), (225, -66), (270, -68), (315, -61)):
+            engine._filtered_rssi = rssi
+            engine.feed_bearing_sample(angle)
+        scan = engine.stop_bearing_scan()
+        self.assertEqual(scan["bearing_deg"], 90.0)
+
+        lock = engine.start_bearing_lock()
+        self.assertEqual(lock["status"], "locked")
+        self.assertEqual(lock["bearing_deg"], 90.0)
 
 
 # ═══════════════════════════════════════════════════════════════════

@@ -12,8 +12,8 @@ Tests cover:
 
 import time
 import threading
-from unittest.mock import MagicMock, patch, PropertyMock, call
-from unittest import TestCase, skipIf
+from unittest.mock import MagicMock, patch
+from unittest import TestCase
 import sys
 import os
 
@@ -132,6 +132,41 @@ class TestRPAResolution(TestCase):
         self.assertFalse(is_rpa)
         self.assertEqual(label, "")
         self.assertEqual(identity, "")
+
+
+class TestBLEHuntFeed(TestCase):
+    """Test BLE hunt-mode integration helper."""
+
+    def tearDown(self):
+        state.hunt_mode = None
+
+    def test_feed_hunt_mode_for_matching_ble_target(self):
+        from ble_handler import _feed_hunt_mode
+
+        hunt_mode = MagicMock()
+        hunt_mode.active = True
+        hunt_mode.target_device_type = "BLE"
+        hunt_mode.target_mac = "aa:bb:cc:dd:ee:ff"
+        hunt_mode.feed_rssi = MagicMock()
+        state.hunt_mode = hunt_mode
+
+        _feed_hunt_mode("AA:BB:CC:DD:EE:FF", -55, 1234.5)
+
+        hunt_mode.feed_rssi.assert_called_once_with("AA:BB:CC:DD:EE:FF", -55, 1234.5)
+
+    def test_feed_hunt_mode_ignores_wifi_targets(self):
+        from ble_handler import _feed_hunt_mode
+
+        hunt_mode = MagicMock()
+        hunt_mode.active = True
+        hunt_mode.target_device_type = "WIFI"
+        hunt_mode.target_mac = "aa:bb:cc:dd:ee:ff"
+        hunt_mode.feed_rssi = MagicMock()
+        state.hunt_mode = hunt_mode
+
+        _feed_hunt_mode("AA:BB:CC:DD:EE:FF", -55, 1234.5)
+
+        hunt_mode.feed_rssi.assert_not_called()
 
 
 # ═══════════════════════════════════════════════════════════════════

@@ -225,8 +225,13 @@ def create_app() -> Flask:
                     or flask_request.path.endswith(".png")
                     or flask_request.path.endswith(".ico")):
                 return None
-            # Header-only auth; SSE streams pass key via Last-Event-ID or header
             key = flask_request.headers.get("X-API-Key", "")
+            if flask_request.path == "/api/stream":
+                key = (
+                    key
+                    or flask_request.args.get("key", "")
+                    or flask_request.headers.get("Last-Event-ID", "")
+                )
             if not hmac.compare_digest(key, api_key):
                 return jsonify({"error": "Unauthorized. Provide X-API-Key header."}), 401
 

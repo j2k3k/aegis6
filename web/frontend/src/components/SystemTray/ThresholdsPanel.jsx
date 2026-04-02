@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { IconCheck, IconX } from '../Icons'
 import { apiFetch } from '../../hooks/useApi'
 
@@ -79,8 +79,6 @@ function ThresholdRow({ t, onOverride, onReset }) {
     await onReset(t.key)
     setSaving(false)
   }
-
-  const keyName = t.key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
 
   return (
     <div style={{
@@ -167,15 +165,28 @@ export function ThresholdsPanel() {
   const [previewEnv, setPreviewEnv] = useState(null)
   const [preview, setPreview] = useState(null)
   const [msg, setMsg] = useState('')
+  const msgTimerRef = useRef(null)
 
-  const flash = (text) => { setMsg(text); setTimeout(() => setMsg(''), 3000) }
+  const flash = (text, duration = 3000) => {
+    if (msgTimerRef.current) clearTimeout(msgTimerRef.current)
+    setMsg(text)
+    msgTimerRef.current = setTimeout(() => setMsg(''), duration)
+  }
 
   const fetchThresholds = useCallback(async () => {
     const d = await apiFetch('/api/thresholds')
-    if (d) { setData(d); setLoading(false) }
+    if (d) {
+      setData(d)
+    }
+    setLoading(false)
   }, [])
 
-  useEffect(() => { fetchThresholds() }, [fetchThresholds])
+  useEffect(() => {
+    fetchThresholds()
+    return () => {
+      if (msgTimerRef.current) clearTimeout(msgTimerRef.current)
+    }
+  }, [fetchThresholds])
 
   // Preview fetch
   useEffect(() => {
@@ -195,16 +206,24 @@ export function ThresholdsPanel() {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ value }),
-    }, { confirm: true })
+    }, { confirm: true, allowHttpError: true })
     if (d) {
+      if (d.error) {
+        flash(d.error)
+        return
+      }
       flash(`${key} → ${value} (user override)`)
       fetchThresholds()
     }
   }
 
   const handleReset = async (key) => {
-    const d = await apiFetch(`/api/thresholds/${key}/reset`, { method: 'DELETE' })
+    const d = await apiFetch(`/api/thresholds/${key}/reset`, { method: 'DELETE' }, { confirm: true, allowHttpError: true })
     if (d) {
+      if (d.error) {
+        flash(d.error)
+        return
+      }
       flash(`${key} reset to ${d.value}`)
       fetchThresholds()
     }
@@ -240,7 +259,6 @@ export function ThresholdsPanel() {
   }, [preview])
 
   const categories = ['all', 'attack', 'traffic', 'behavioral', 'timing', 'structural', 'policy']
-  const userCount = data?.thresholds?.filter(t => t.source === 'user').length || 0
   const changedCount = data?.thresholds?.filter(t => t.effective !== t.default).length || 0
 
   if (loading) {

@@ -22,9 +22,7 @@ import sys
 import os
 import unittest
 import subprocess
-import time
-from unittest.mock import patch, MagicMock, mock_open, call
-from collections import deque
+from unittest.mock import patch, MagicMock, mock_open
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -791,6 +789,25 @@ class TestAntennaProfiles(unittest.TestCase):
                 self.assertEqual(result["gain_dbi"], 7.5)
                 mock_save.assert_called_once()
 
+    @patch("hardware_detect.save_config", return_value=False)
+    def test_set_antenna_profile_save_failure_rolls_back(self, _mock_save):
+        """Failed persistence should not leave CONFIG mutated."""
+        config = {
+            "antenna_profile": "stock_axml",
+            "antenna_gain_dbi": 5.0,
+            "jitter_threshold": 12.0,
+        }
+        with patch("hardware_detect.CONFIG", config):
+            with patch("hardware_detect.state") as mock_state:
+                mock_state.hw_status = {"antenna": {"id": "stock_axml"}}
+                result = set_antenna_profile("apa_m25_6e")
+
+                self.assertEqual(result["status_code"], 500)
+                self.assertEqual(config["antenna_profile"], "stock_axml")
+                self.assertEqual(config["antenna_gain_dbi"], 5.0)
+                self.assertEqual(config["jitter_threshold"], 12.0)
+                self.assertEqual(mock_state.hw_status["antenna"]["id"], "stock_axml")
+
     def test_set_antenna_profile_unknown(self):
         """Unknown profile should return error."""
         with patch("hardware_detect.CONFIG", {}):
@@ -813,12 +830,14 @@ class TestRunAutoSetup(unittest.TestCase):
     @patch("hardware_detect.detect_gps_device")
     @patch("hardware_detect.start_monitor_mode")
     @patch("hardware_detect.start_ble")
+    @patch("hardware_detect.save_config", return_value=True)
     @patch("hardware_detect.get_hardware_status")
     @patch("hardware_detect.state")
     def test_run_auto_setup_full(
         self,
         mock_state,
         mock_hw_status,
+        _mock_save,
         mock_ble_start,
         mock_monitor_start,
         mock_gps,
@@ -874,6 +893,7 @@ class TestRunAutoSetup(unittest.TestCase):
     @patch("hardware_detect.detect_gps_device")
     @patch("hardware_detect.start_monitor_mode")
     @patch("hardware_detect.start_ble")
+    @patch("hardware_detect.save_config", return_value=True)
     @patch("hardware_detect.get_hardware_status")
     @patch("hardware_detect.CONFIG", {})
     @patch("hardware_detect.state")
@@ -881,6 +901,7 @@ class TestRunAutoSetup(unittest.TestCase):
         self,
         mock_state,
         mock_hw_status,
+        _mock_save,
         mock_ble_start,
         mock_monitor_start,
         mock_gps,
@@ -905,12 +926,14 @@ class TestRunAutoSetup(unittest.TestCase):
     @patch("hardware_detect.detect_gps_device")
     @patch("hardware_detect.start_monitor_mode")
     @patch("hardware_detect.start_ble")
+    @patch("hardware_detect.save_config", return_value=True)
     @patch("hardware_detect.get_hardware_status")
     @patch("hardware_detect.state")
     def test_run_auto_setup_monitor_mode_disabled(
         self,
         mock_state,
         mock_hw_status,
+        _mock_save,
         mock_ble_start,
         mock_monitor_start,
         mock_gps,
@@ -944,12 +967,14 @@ class TestRunAutoSetup(unittest.TestCase):
     @patch("hardware_detect.detect_gps_device")
     @patch("hardware_detect.start_monitor_mode")
     @patch("hardware_detect.start_ble")
+    @patch("hardware_detect.save_config", return_value=True)
     @patch("hardware_detect.get_hardware_status")
     @patch("hardware_detect.state")
     def test_run_auto_setup_6ghz_adapter(
         self,
         mock_state,
         mock_hw_status,
+        _mock_save,
         mock_ble_start,
         mock_monitor_start,
         mock_gps,
@@ -987,6 +1012,51 @@ class TestRunAutoSetup(unittest.TestCase):
         self.assertTrue(result["success"])
         # Should have detected 6GHz adapter
         self.assertTrue(any("6GHz" in step["message"] for step in result["steps"]))
+
+    @patch("hardware_detect.IS_WINDOWS", False)
+    @patch("hardware_detect.detect_wifi_adapters")
+    @patch("hardware_detect.detect_ble_interfaces")
+    @patch("hardware_detect.detect_gps_device")
+    @patch("hardware_detect.start_monitor_mode")
+    @patch("hardware_detect.start_ble")
+    @patch("hardware_detect.save_config", return_value=False)
+    @patch("hardware_detect.get_hardware_status")
+    @patch("hardware_detect.state")
+    def test_run_auto_setup_save_failure_stops_before_side_effects(
+        self,
+        mock_state,
+        mock_hw_status,
+        _mock_save,
+        mock_ble_start,
+        mock_monitor_start,
+        mock_gps,
+        mock_ble_detect,
+        mock_wifi_detect,
+    ):
+        """Failed persistence should abort before starting services."""
+        mock_wifi_detect.return_value = [
+            {
+                "interface": "wlan0",
+                "phy": "phy0",
+                "mode": "managed",
+                "wifi6e": True,
+                "supports_monitor": True,
+                "chipset_name": "ALFA AWUS036AXML",
+            }
+        ]
+        mock_ble_detect.return_value = [{"name": "hci0", "status": "up"}]
+        mock_gps.return_value = {"found": False}
+        mock_hw_status.return_value = {}
+
+        config = {"auto_monitor": True, "ble_enabled": True}
+        with patch("hardware_detect.CONFIG", config):
+            result = run_auto_setup()
+
+        self.assertFalse(result["success"])
+        self.assertIn("could not save configuration", result["message"].lower())
+        mock_monitor_start.assert_not_called()
+        mock_ble_start.assert_not_called()
+        self.assertNotIn("wifi_interface", config)
 
 
 # ═══════════════════════════════════════════════════════════════════

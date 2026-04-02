@@ -11,7 +11,7 @@ from config import CONFIG
 from state import state
 from web.validators import _valid_mac, _clamp_int, _valid_iface, _is_valid_channel, require_live_mode
 from web.middleware import require_engine, require_bridge, get_json_body, require_confirmation
-from web.responses import json_ok, json_error, json_status, json_page
+from web.responses import json_ok, json_error
 
 logger = logging.getLogger(__name__)
 
@@ -385,7 +385,7 @@ def api_geofences_list(engine):
 @require_confirmation
 @require_engine('zone_engine')
 def api_geofences_add(engine):
-    data = request.get_json()
+    data = get_json_body()
     if not data or 'name' not in data or 'zone' not in data or 'policy' not in data:
         return json_error("JSON body with name, zone, policy required", 400)
     try:
@@ -417,7 +417,7 @@ def api_geofences_remove(engine, fence_id):
 @require_live_mode
 @require_engine('hunt_mode')
 def api_hunt_start(engine):
-    data = request.get_json()
+    data = get_json_body()
     if not data or 'mac' not in data:
         return json_error("JSON body with 'mac' required", 400)
     mac = data['mac'].strip().lower()
@@ -430,19 +430,24 @@ def api_hunt_start(engine):
     device_type = data.get('device_type', 'WIFI')
     if device_type not in ('WIFI', 'BLE'):
         device_type = 'WIFI'
+    antenna_mode = 'directional' if str(data.get('antenna_mode', 'omni')).strip().lower() == 'directional' else 'omni'
     from hunt_mode import HuntTarget, lock_channel
     target = HuntTarget(
         mac=mac, channel=channel, device_type=device_type,
         ssid=str(data.get('ssid', ''))[:64],
         vendor=str(data.get('vendor', ''))[:64],
+        antenna_mode=antenna_mode,
         identity_id=data.get('identity_id'),
         reason=str(data.get('reason', ''))[:128],
     )
+    result = engine.start_hunt(target, enable_audio=bool(data.get('audio', True)))
+    if result.get("status") != "started":
+        status_code = 409 if result.get("error") else 400
+        return jsonify(result), status_code
     if target.channel and target.device_type == 'WIFI':
         iface = CONFIG.get("wifi_interface", "wlan1mon")
         if _valid_iface(iface):
             lock_channel(iface, target.channel)
-    result = engine.start_hunt(target, enable_audio=bool(data.get('audio', True)))
     return jsonify(result)
 
 
@@ -475,7 +480,7 @@ def api_hunt_bearing_sample():
     hm = getattr(state, 'hunt_mode', None)
     if not hm or not hm.active:
         return json_error("No active hunt", 400)
-    data = request.get_json()
+    data = get_json_body()
     if not data or 'angle' not in data:
         return json_error("JSON body with 'angle' required", 400)
     try:
@@ -490,9 +495,11 @@ def api_hunt_bearing_sample():
 @require_live_mode
 def api_hunt_bearing_stop():
     hm = getattr(state, 'hunt_mode', None)
-    if not hm:
+    if not hm or not hm.active:
         return json_error("No active hunt", 400)
     result = hm.stop_bearing_scan()
+    if result.get("error"):
+        return jsonify(result), 400
 
     # Sprint 3: Persist bearing to DeviceState
     if result.get("bearing_deg") is not None:
@@ -532,16 +539,19 @@ def api_hunt_heatmap(engine):
 @require_confirmation
 def api_hunt_bearing_lock_start():
     hm = getattr(state, 'hunt_mode', None)
-    if not hm:
-        return json_error("Hunt mode not available", 400)
-    return jsonify(hm.start_bearing_lock())
+    if not hm or not hm.active:
+        return json_error("No active hunt", 400)
+    result = hm.start_bearing_lock()
+    if result.get("error"):
+        return jsonify(result), 400
+    return jsonify(result)
 
 
 @require_confirmation
 def api_hunt_bearing_lock_stop():
     hm = getattr(state, 'hunt_mode', None)
-    if not hm:
-        return json_error("Hunt mode not available", 400)
+    if not hm or not hm.active:
+        return json_error("No active hunt", 400)
     return jsonify(hm.stop_bearing_lock())
 
 
@@ -563,7 +573,7 @@ def api_sensor_positions():
 @require_confirmation
 def api_sensor_register():
     """Register or update a sensor adapter position."""
-    data = request.get_json()
+    data = get_json_body()
     if not data or 'lat' not in data or 'lon' not in data:
         return json_error("lat and lon required", 400)
     try:
@@ -583,7 +593,7 @@ def api_sensor_register():
 @require_confirmation
 def api_sensor_remove():
     """Remove a sensor position."""
-    data = request.get_json()
+    data = get_json_body()
     if not data or 'adapter_id' not in data:
         return json_error("adapter_id required", 400)
     from trilateration import remove_sensor
@@ -643,7 +653,7 @@ def api_identity_detail(engine, identity_id):
 @require_confirmation
 @require_engine('identity_engine')
 def api_identity_authorize(engine, identity_id):
-    data = request.get_json()
+    data = get_json_body()
     if not data or 'status' not in data:
         return json_error("JSON body with 'status' required", 400)
     try:
@@ -656,7 +666,7 @@ def api_identity_authorize(engine, identity_id):
 @require_confirmation
 @require_engine('identity_engine')
 def api_identity_tag(engine, identity_id):
-    data = request.get_json()
+    data = get_json_body()
     if not data:
         return json_error("JSON body required", 400)
     if 'add' in data:
@@ -666,9 +676,10 @@ def api_identity_tag(engine, identity_id):
     return json_ok()
 
 
+@require_confirmation
 @require_engine('identity_engine')
 def api_identity_notes(engine, identity_id):
-    data = request.get_json()
+    data = get_json_body()
     if not data or 'notes' not in data:
         return json_error("JSON body with 'notes' required", 400)
     engine.set_notes(identity_id, data['notes'])
@@ -685,7 +696,7 @@ def api_asset_export():
     """Export asset inventory as CSV."""
     engine = getattr(state, 'identity_engine', None)
     if not engine:
-        return "Identity engine not available", 503
+        return json_error("Identity engine not available", 503)
     items = engine.get_asset_inventory()
     import csv, io
     output = io.StringIO()
@@ -696,6 +707,7 @@ def api_asset_export():
             row = {k: (', '.join(v) if isinstance(v, list) else v) for k, v in item.items()}
             writer.writerow(row)
     resp = make_response(output.getvalue())
+    resp.headers['Content-Type'] = 'text/csv; charset=utf-8'
     resp.headers['Content-Disposition'] = 'attachment; filename=aegis6_asset_inventory.csv'
     return resp
 
@@ -703,7 +715,7 @@ def api_asset_export():
 @require_confirmation
 @require_engine('identity_engine')
 def api_identity_merge(engine, identity_id):
-    data = request.get_json()
+    data = get_json_body()
     if not data or 'target_id' not in data:
         return json_error("JSON body with 'target_id' required", 400)
     result = engine.merge_identities(identity_id, data['target_id'])

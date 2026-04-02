@@ -8,6 +8,14 @@ export function AlertToast() {
   const setSelectedMacFilter = useEventStore(s => s.setSelectedMacFilter)
   const [toasts, setToasts] = useState([])
   const prevCount = useRef(alerts.length)
+  const timeoutIdsRef = useRef([])
+
+  useEffect(() => {
+    return () => {
+      timeoutIdsRef.current.forEach(clearTimeout)
+      timeoutIdsRef.current = []
+    }
+  }, [])
 
   useEffect(() => {
     if (alerts.length <= prevCount.current) {
@@ -33,9 +41,11 @@ export function AlertToast() {
 
     // Auto-dismiss after 5s
     newToasts.forEach(t => {
-      setTimeout(() => {
+      const timeoutId = setTimeout(() => {
+        timeoutIdsRef.current = timeoutIdsRef.current.filter(id => id !== timeoutId)
         setToasts(prev => prev.filter(p => p.id !== t.id))
       }, 5000)
+      timeoutIdsRef.current.push(timeoutId)
     })
   }, [alerts])
 

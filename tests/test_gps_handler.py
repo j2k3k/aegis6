@@ -299,11 +299,13 @@ class TestFindGpsPort(unittest.TestCase):
             return ["/dev/ttyUSB0"] if "ttyUSB" in pattern else []
 
         with patch.object(gps_handler, 'CONFIG', _make_config()), \
+             patch.object(gps_handler.sys, 'platform', 'linux'), \
              patch.object(gps_handler.glob, 'glob', side_effect=fake_glob):
             self.assertEqual(gps_handler._find_gps_port(), "/dev/ttyUSB0")
 
     def test_no_device(self):
         with patch.object(gps_handler, 'CONFIG', _make_config()), \
+             patch.object(gps_handler.sys, 'platform', 'linux'), \
              patch.object(gps_handler.glob, 'glob', return_value=[]):
             self.assertEqual(gps_handler._find_gps_port(), "")
 

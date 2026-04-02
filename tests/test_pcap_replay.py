@@ -263,6 +263,23 @@ class TestPcapReplayAPI(PcapAPIBase):
         # start_queue should never be called for a missing file
         mock_engine.start_queue.assert_not_called()
 
+    @patch("pcap_replay.replay_engine")
+    def test_replay_start_accepts_capture_directory_file(self, mock_engine):
+        mock_engine.start_queue.return_value = (True, "Replay started")
+        capture_path = os.path.join(CONFIG["pcap_dir"], "capture_only.pcap")
+        with open(capture_path, "wb") as f:
+            f.write(_pcap_header())
+
+        resp = self.client.post(
+            "/api/pcap/replay/start",
+            data=json.dumps({"filename": "capture_only.pcap", "speed": 0}),
+            content_type="application/json",
+            headers=self._confirm,
+        )
+        self.assertEqual(resp.status_code, 200)
+        called_paths = mock_engine.start_queue.call_args[0][0]
+        self.assertTrue(all(p.startswith(CONFIG["pcap_dir"]) for p in called_paths))
+
     def test_replay_start_no_filename(self):
         resp = self.client.post("/api/pcap/replay/start",
                                 data=json.dumps({}),
@@ -288,6 +305,32 @@ class TestPcapReplayAPI(PcapAPIBase):
         body = json.loads(resp.data)
         self.assertIn("running", body)
         self.assertIn("packets_replayed", body)
+
+    @patch("web.routes_sensor.db_read")
+    def test_export_csv_does_not_create_capture_residue(self, mock_db_read):
+        cols = [
+            "timestamp", "bssid", "ssid", "vendor", "signal_dbm", "dist_ft",
+            "jitter_ms", "entropy", "anomaly_type", "lat", "lon", "channel",
+            "frequency", "frame_type", "he_capable", "security", "device_type",
+            "mfp_capable", "is_randomized_mac",
+        ]
+        mock_db_read.return_value = [tuple(range(len(cols)))]
+        before = set(os.listdir(CONFIG["pcap_dir"]))
+
+        resp = self.client.get("/api/export/csv")
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(set(os.listdir(CONFIG["pcap_dir"])), before)
+
+    @patch("web.routes_sensor.db_read")
+    def test_export_alerts_does_not_create_capture_residue(self, mock_db_read):
+        mock_db_read.return_value = [(time.time(), "AA:BB:CC:DD:EE:FF", "TEST", "HIGH", "details")]
+        before = set(os.listdir(CONFIG["pcap_dir"]))
+
+        resp = self.client.get("/api/export/alerts")
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(set(os.listdir(CONFIG["pcap_dir"])), before)
 
 
 # ══════════════════════════════════════════════════════════════════

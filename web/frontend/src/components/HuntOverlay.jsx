@@ -1,9 +1,9 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { IconMusicNote, IconMusicOff } from './Icons'
 import { useDeviceStore } from '../stores/deviceStore'
-import { useEventStore } from '../stores/eventStore'
 import { showToast } from './ActionToast'
 import { apiFetch } from '../hooks/useApi'
+import { HUNT_MAC_REGEX, useHuntController } from '../hooks/useHuntController'
 
 const STATE_LABELS = { idle: 'Idle', acquiring: 'Acquiring...', tracking: 'Tracking', converging: 'CONVERGING', lost: 'Signal Lost' }
 const STATE_COLORS = { idle: 'var(--aegis-muted)', acquiring: 'var(--aegis-accent)', tracking: 'var(--aegis-info)', converging: 'var(--aegis-success)', lost: 'var(--aegis-danger)' }
@@ -14,28 +14,37 @@ const ZONE_COLORS = { very_close: 'var(--aegis-success)', close: '#22d3ee', medi
 const ZONE_RINGS = { very_close: 20, close: 40, medium: 60, far: 80, very_far: 95 }
 
 export function HuntOverlay({ onClose, initialMac }) {
-  const [targetMac, setTargetMac] = useState(initialMac || '')
-  const [targetChannel, setTargetChannel] = useState('')
-  const [targetType, setTargetType] = useState('WIFI')
-  const [antennaMode, setAntennaMode] = useState('omni')
-  const [audioOn, setAudioOn] = useState(true)
-  const [bearingAngle, setBearingAngle] = useState(0)
   const [brief, setBrief] = useState(null)
   const [briefLoading, setBriefLoading] = useState(false)
-  const rssiHistory = useRef([])
   const geigerRef = useRef(null)
   const audioCtxRef = useRef(null)
   const selectDevice = useDeviceStore(s => s.selectDevice)
-
-  // Consume hunt telemetry from global SSE (no duplicate EventSource)
-  const telemetry = useEventStore(s => s.huntTelemetry)
-
-  // Track RSSI history when telemetry updates
-  useEffect(() => {
-    if (telemetry && telemetry.filtered_rssi > -100) {
-      rssiHistory.current = [...rssiHistory.current.slice(-99), telemetry.filtered_rssi]
-    }
-  }, [telemetry])
+  const {
+    telemetry,
+    targetMac,
+    targetChannel,
+    targetType,
+    antennaMode,
+    audioOn,
+    bearingAngle,
+    rssiHistory,
+    isActive,
+    bearingDeg,
+    bearingLock,
+    lockActive,
+    setMac,
+    setChannel,
+    setTargetType,
+    setAntennaMode,
+    setAudioOn,
+    startHunt,
+    stopHunt,
+    startBearingScan,
+    feedBearingSample,
+    stopBearingScan,
+    startBearingLock,
+    stopBearingLock,
+  } = useHuntController({ initialMac, historyLimit: 100 })
 
   // Geiger-counter audio: tick rate proportional to signal strength
   useEffect(() => {
@@ -85,80 +94,62 @@ export function HuntOverlay({ onClose, initialMac }) {
     return () => window.removeEventListener('keydown', handler)
   }, [onClose])
 
-  const isValidMac = (mac) => /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/.test(mac.trim())
+  const isValidMac = (mac) => HUNT_MAC_REGEX.test(mac.trim())
 
-  const startHunt = async () => {
-    if (!targetMac.trim()) return showToast('Enter a target MAC', 'warning')
-    if (!isValidMac(targetMac)) return showToast('Invalid MAC format — use aa:bb:cc:dd:ee:ff', 'warning')
-    const data = await apiFetch('/api/hunt/start', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        mac: targetMac.trim().toLowerCase(), channel: parseInt(targetChannel) || 0,
-        device_type: targetType, audio: audioOn, antenna_mode: antennaMode,
-      }),
-    }, { retries: 1, confirm: true })
-    if (data?.error) showToast(data.error, 'error')
-    else if (data) showToast('Hunt started')
-    else showToast('Failed to start hunt', 'error')
+  const handleStartHunt = async () => {
+    const result = await startHunt()
+    if (!result.ok) {
+      showToast(result.message, result.kind === 'validation' ? 'warning' : 'error')
+      return
+    }
+    showToast('Hunt started')
   }
 
-  const stopHunt = async () => {
-    const data = await apiFetch('/api/hunt/stop', { method: 'POST' }, { retries: 1, confirm: true })
-    if (data) showToast('Hunt stopped')
-    else showToast('Failed to stop hunt', 'error')
-    rssiHistory.current = []
+  const handleStopHunt = async () => {
+    const result = await stopHunt()
+    if (result.ok) showToast('Hunt stopped')
+    else showToast(result.message, 'error')
   }
 
-  const startBearing = async () => {
-    setBearingAngle(0)
-    const data = await apiFetch('/api/hunt/bearing/start', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ antenna_mode: antennaMode }),
-    }, { retries: 1, confirm: true })
-    if (!data) showToast('Failed to start bearing sweep', 'error')
+  const handleStartBearing = async () => {
+    const result = await startBearingScan()
+    if (!result.ok) showToast(result.message, 'error')
   }
 
-  const feedBearing = async () => {
-    const data = await apiFetch('/api/hunt/bearing/sample', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ angle: bearingAngle }),
-    }, { retries: 1, confirm: true })
-    if (data) setBearingAngle((bearingAngle + 15) % 360)
-    else showToast('Failed to record bearing sample', 'error')
+  const handleFeedBearing = async () => {
+    const result = await feedBearingSample()
+    if (!result.ok) showToast(result.message, 'error')
   }
 
-  const stopBearing = async () => {
-    const data = await apiFetch('/api/hunt/bearing/stop', { method: 'POST' }, { retries: 1, confirm: true })
-    if (!data) showToast('Failed to stop bearing sweep', 'error')
+  const handleStopBearing = async () => {
+    const result = await stopBearingScan()
+    if (!result.ok) showToast(result.message, 'error')
   }
 
-  const startBearingLock = async () => {
-    const data = await apiFetch('/api/hunt/bearing/lock/start', { method: 'POST' }, { retries: 1, confirm: true })
-    if (data?.error) showToast(data.error, 'error')
-    else if (!data) showToast('Failed to lock bearing', 'error')
+  const handleStartBearingLock = async () => {
+    const result = await startBearingLock()
+    if (!result.ok) showToast(result.message, 'error')
   }
 
-  const stopBearingLock = async () => {
-    const data = await apiFetch('/api/hunt/bearing/lock/stop', { method: 'POST' }, { retries: 1, confirm: true })
-    if (!data) showToast('Failed to release bearing lock', 'error')
+  const handleStopBearingLock = async () => {
+    const result = await stopBearingLock()
+    if (!result.ok) showToast(result.message, 'error')
   }
 
   const getBrief = async () => {
     setBriefLoading(true)
-    const data = await apiFetch('/api/agent/hunt/brief', { method: 'POST' }, { retries: 1, timeout: 30000 })
+    const data = await apiFetch('/api/agent/hunt/brief', { method: 'POST' }, {
+      retries: 1,
+      timeout: 30000,
+      allowHttpError: true,
+    })
     if (data?.brief) setBrief({ text: data.brief, ts: Date.now() })
     else if (data?.error) setBrief({ text: `Error: ${data.error}`, ts: Date.now() })
     else setBrief({ text: 'Brief unavailable — is the agent running?', ts: Date.now() })
     setBriefLoading(false)
   }
 
-  const isActive = telemetry && telemetry.state !== 'idle'
   const rssiPercent = telemetry ? Math.max(0, Math.min(100, ((telemetry.filtered_rssi + 100) / 80) * 100)) : 0
-  const bearing = telemetry?.bearing || {}
-  const bearingDeg = bearing.estimated_bearing
-  const compassData = bearing.scan_history?.slice(-1)[0]?.compass_data || []
-  const bearingLock = telemetry?.bearing_lock || {}
-  const lockActive = bearingLock.active === true
 
   return (
     <div style={{
@@ -179,7 +170,7 @@ export function HuntOverlay({ onClose, initialMac }) {
         </div>
         <div className="flex items-center gap-2">
           {isActive && (
-            <button onClick={stopHunt} className="px-4 py-1.5 rounded text-xs font-bold"
+            <button onClick={handleStopHunt} className="px-4 py-1.5 rounded text-xs font-bold"
                     style={{ background: 'var(--aegis-danger)', color: '#fff' }}>
               Stop Hunt
             </button>
@@ -200,7 +191,7 @@ export function HuntOverlay({ onClose, initialMac }) {
             <div className="space-y-3">
               <div>
                 <label className="text-[10px] font-medium block mb-1" style={{ color: 'var(--aegis-muted)' }}>Target MAC</label>
-                <input type="text" value={targetMac} onChange={e => setTargetMac(e.target.value)}
+                <input type="text" value={targetMac} onChange={e => setMac(e.target.value)}
                        placeholder="aa:bb:cc:dd:ee:ff"
                        className="w-full px-3 py-2 rounded border text-sm font-mono outline-none"
                        style={{
@@ -213,7 +204,7 @@ export function HuntOverlay({ onClose, initialMac }) {
               <div className="flex gap-3">
                 <div className="flex-1">
                   <label className="text-[10px] font-medium block mb-1" style={{ color: 'var(--aegis-muted)' }}>Channel (optional)</label>
-                  <input type="text" value={targetChannel} onChange={e => setTargetChannel(e.target.value)}
+                  <input type="text" value={targetChannel} onChange={e => setChannel(e.target.value)}
                          placeholder="1-233"
                          className="w-full px-3 py-2 rounded border text-sm outline-none"
                          style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-text)' }} />
@@ -261,7 +252,7 @@ export function HuntOverlay({ onClose, initialMac }) {
                 </div>
               </div>
 
-              <button onClick={startHunt}
+              <button onClick={handleStartHunt}
                       className="w-full py-2.5 rounded text-sm font-bold mt-2"
                       style={{ background: 'var(--aegis-accent)', color: '#fff' }}>
                 Start Hunt
@@ -394,12 +385,12 @@ export function HuntOverlay({ onClose, initialMac }) {
             </div>
 
             {/* Sparkline */}
-            {rssiHistory.current.length > 1 && (
+            {rssiHistory.length > 1 && (
               <div className="rounded p-3" style={{ background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)' }}>
                 <div className="text-[10px] font-medium mb-1" style={{ color: 'var(--aegis-muted)' }}>RSSI HISTORY</div>
-                <svg width="100%" height="50" viewBox={`0 0 ${rssiHistory.current.length - 1} 50`} preserveAspectRatio="none">
+                <svg width="100%" height="50" viewBox={`0 0 ${rssiHistory.length - 1} 50`} preserveAspectRatio="none">
                   <polyline fill="none" stroke="var(--aegis-accent)" strokeWidth="1.5"
-                    points={rssiHistory.current.map((v, i) => {
+                    points={rssiHistory.map((v, i) => {
                       const y = 50 - ((v + 100) / 80) * 50
                       return `${i},${Math.max(0, Math.min(50, y))}`
                     }).join(' ')} />
@@ -416,18 +407,18 @@ export function HuntOverlay({ onClose, initialMac }) {
                     Scanning... rotate to {bearingAngle}°
                   </div>
                   <div className="flex gap-2">
-                    <button onClick={feedBearing} className="px-3 py-1 rounded text-xs font-medium"
+                    <button onClick={handleFeedBearing} className="px-3 py-1 rounded text-xs font-medium"
                             style={{ background: 'var(--aegis-accent)', color: '#fff' }}>
                       Mark {bearingAngle}°
                     </button>
-                    <button onClick={stopBearing} className="px-3 py-1 rounded text-xs font-medium"
+                    <button onClick={handleStopBearing} className="px-3 py-1 rounded text-xs font-medium"
                             style={{ background: 'var(--aegis-warning)', color: '#fff' }}>
                       Done
                     </button>
                   </div>
                 </div>
               ) : (
-                <button onClick={startBearing} className="px-3 py-1 rounded text-xs font-medium"
+                <button onClick={handleStartBearing} className="px-3 py-1 rounded text-xs font-medium"
                         style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-accent)', color: 'var(--aegis-accent)' }}>
                   Start 360° Scan
                 </button>
@@ -520,13 +511,13 @@ export function HuntOverlay({ onClose, initialMac }) {
                       </div>
                     </div>
 
-                    <button onClick={stopBearingLock} className="w-full px-3 py-1 rounded text-xs font-medium"
+                    <button onClick={handleStopBearingLock} className="w-full px-3 py-1 rounded text-xs font-medium"
                             style={{ background: 'var(--aegis-danger)', color: '#fff' }}>
                       Release Lock
                     </button>
                   </div>
                 ) : (
-                  <button onClick={startBearingLock} className="px-3 py-1 rounded text-xs font-medium"
+                  <button onClick={handleStartBearingLock} className="px-3 py-1 rounded text-xs font-medium"
                           style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-accent)', color: 'var(--aegis-accent)' }}>
                     Lock Bearing ({Math.round(bearingDeg)}°)
                   </button>

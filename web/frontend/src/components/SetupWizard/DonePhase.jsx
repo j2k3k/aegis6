@@ -7,6 +7,8 @@ export function DonePhase({
   missionSaving,
   missionSaved,
   replayStatus,
+  onExportAlerts,
+  onExportSignals,
   onMissionNameChange,
   onSaveMission,
 }) {
@@ -76,16 +78,14 @@ export function DonePhase({
               {/* Export buttons — only after finished */}
               {replayStatus.finished && (
                 <div style={{ display: 'flex', gap: 8 }}>
-                  <a
-                    href={`/api/export/alerts?format=csv${replayStatus.start_time ? `&after=${replayStatus.start_time}` : ''}`}
-                    download
+                  <button
+                    onClick={onExportAlerts}
                     style={{ ...PS.btnGhost, flex: 1, textAlign: 'center', textDecoration: 'none', padding: '8px 0', fontSize: 11, color: 'var(--aegis-accent)', borderColor: 'var(--aegis-accent)' }}
-                  >Export Alerts CSV</a>
-                  <a
-                    href={`/api/export/csv${replayStatus.start_time ? `?after=${replayStatus.start_time}` : ''}`}
-                    download
+                  >Export Alerts CSV</button>
+                  <button
+                    onClick={onExportSignals}
                     style={{ ...PS.btnGhost, flex: 1, textAlign: 'center', textDecoration: 'none', padding: '8px 0', fontSize: 11, color: 'var(--aegis-accent)', borderColor: 'var(--aegis-accent)' }}
-                  >Export Signals CSV</a>
+                  >Export Signals CSV</button>
                 </div>
               )}
             </div>

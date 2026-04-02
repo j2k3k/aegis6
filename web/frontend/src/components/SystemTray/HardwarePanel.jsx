@@ -1,33 +1,41 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { apiFetch } from '../../hooks/useApi'
 
 export function HardwarePanel() {
-  const [hw, setHw] = useState(null)
   const [wifiAdapters, setWifiAdapters] = useState([])
   const [bleIfaces, setBleIfaces] = useState([])
   const [gps, setGps] = useState(null)
   const [antennaProfiles, setAntennaProfiles] = useState([])
   const [activeAntenna, setActiveAntenna] = useState(null)
   const [actionMsg, setActionMsg] = useState('')
+  const actionTimerRef = useRef(null)
+
+  const showActionMessage = (text, duration = 3000) => {
+    if (actionTimerRef.current) clearTimeout(actionTimerRef.current)
+    setActionMsg(text)
+    actionTimerRef.current = setTimeout(() => setActionMsg(''), duration)
+  }
+
+  const loadHardware = async () => {
+    const [wifi, ble, gpsData, ant, act] = await Promise.all([
+      apiFetch('/api/hardware/wifi'),
+      apiFetch('/api/hardware/ble'),
+      apiFetch('/api/hardware/gps'),
+      apiFetch('/api/antenna/profiles'),
+      apiFetch('/api/antenna/active'),
+    ])
+    if (wifi) setWifiAdapters(wifi)
+    if (ble) setBleIfaces(ble)
+    if (gpsData) setGps(gpsData)
+    if (ant) setAntennaProfiles(ant)
+    if (act) setActiveAntenna(act)
+  }
 
   useEffect(() => {
-    const load = async () => {
-      const [hw, wifi, ble, gps, ant, act] = await Promise.all([
-        apiFetch('/api/hardware/status'),
-        apiFetch('/api/hardware/wifi'),
-        apiFetch('/api/hardware/ble'),
-        apiFetch('/api/hardware/gps'),
-        apiFetch('/api/antenna/profiles'),
-        apiFetch('/api/antenna/active'),
-      ])
-      if (hw) setHw(hw)
-      if (wifi) setWifiAdapters(wifi)
-      if (ble) setBleIfaces(ble)
-      if (gps) setGps(gps)
-      if (ant) setAntennaProfiles(ant)
-      if (act) setActiveAntenna(act)
+    loadHardware()
+    return () => {
+      if (actionTimerRef.current) clearTimeout(actionTimerRef.current)
     }
-    load()
   }, [])
 
   const action = async (url, body = {}) => {
@@ -35,13 +43,15 @@ export function HardwarePanel() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-    }, { retries: 1, confirm: true })
-    if (data) {
-      setActionMsg(data.message || data.status || 'Done')
+    }, { retries: 1, confirm: true, allowHttpError: true })
+    if (data?.error) {
+      showActionMessage(`Error: ${data.error}`)
+    } else if (data) {
+      await loadHardware()
+      showActionMessage(data.message || data.status || 'Done')
     } else {
-      setActionMsg('Error: Failed to execute action')
+      showActionMessage('Error: Failed to execute action')
     }
-    setTimeout(() => setActionMsg(''), 3000)
   }
 
   return (

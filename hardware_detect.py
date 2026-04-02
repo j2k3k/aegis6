@@ -19,6 +19,19 @@ from state import state
 logger = logging.getLogger(__name__)
 
 IS_WINDOWS = os.name == "nt"
+_MISSING = object()
+
+
+def _snapshot_config_keys(*keys):
+    return {key: CONFIG.get(key, _MISSING) for key in keys}
+
+
+def _restore_config_keys(snapshot):
+    for key, value in snapshot.items():
+        if value is _MISSING:
+            CONFIG.pop(key, None)
+        else:
+            CONFIG[key] = value
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -758,16 +771,23 @@ def set_antenna_profile(profile_id: str, custom_gain: float = None) -> dict:
     """Switch antenna profile and update config."""
     profile = ANTENNA_PROFILES.get(profile_id)
     if not profile:
-        return {"error": f"Unknown profile: {profile_id}"}
+        return {"error": f"Unknown profile: {profile_id}", "status_code": 400}
 
     gain = (
-        custom_gain if (profile_id == "custom" and custom_gain) else profile["gain_dbi"]
+        custom_gain if (profile_id == "custom" and custom_gain is not None) else profile["gain_dbi"]
     )
 
+    snapshot = _snapshot_config_keys(
+        "antenna_profile",
+        "antenna_gain_dbi",
+        "jitter_threshold",
+    )
     CONFIG["antenna_profile"] = profile_id
     CONFIG["antenna_gain_dbi"] = gain
     CONFIG["jitter_threshold"] = profile["jitter_threshold"]
-    save_config(CONFIG)
+    if not save_config(CONFIG):
+        _restore_config_keys(snapshot)
+        return {"error": "Failed to persist antenna profile", "status_code": 500}
 
     state.hw_status["antenna"] = {"id": profile_id, "gain_dbi": gain, **profile}
     logger.info(f"Antenna profile changed: {profile['name']} ({gain} dBi)")
@@ -847,6 +867,17 @@ def run_auto_setup() -> Dict:
     Called from setup wizard or first boot.
     """
     changes = []
+    config_snapshot = _snapshot_config_keys(
+        "wifi_interface",
+        "wifi_phy",
+        "wifi_interface_6g",
+        "wifi_phy_6g",
+        "enable_6g",
+        "gps_port",
+        "ble_interface",
+        "antenna_gain_dbi",
+        "jitter_threshold",
+    )
 
     logger.info("=" * 50)
     logger.info("Hardware auto-detection starting...")
@@ -898,6 +929,10 @@ def run_auto_setup() -> Dict:
             CONFIG["wifi_phy_6g"] = sec["phy"]
             CONFIG["enable_6g"] = True
             changes.append(f"Dedicated 6GHz: {sec['interface']} ({sec.get('chipset_name', 'unknown')})")
+        else:
+            CONFIG.pop("wifi_interface_6g", None)
+            CONFIG.pop("wifi_phy_6g", None)
+            CONFIG["enable_6g"] = False
 
     # ── GPS ──────────────────────────────────────────────────
     gps_info = detect_gps_device()
@@ -926,6 +961,19 @@ def run_auto_setup() -> Dict:
     CONFIG["antenna_gain_dbi"] = profile["gain_dbi"]
     CONFIG["jitter_threshold"] = profile["jitter_threshold"]
     changes.append(f"Antenna: {profile['name']} ({profile['gain_dbi']} dBi)")
+
+    if not save_config(CONFIG):
+        _restore_config_keys(config_snapshot)
+        changes.append("⚠ Failed to persist hardware configuration")
+        state.hw_status = get_hardware_status()
+        return {
+            "success": False,
+            "message": "Hardware auto-setup could not save configuration",
+            "steps": [
+                {"status": "warn" if c.startswith("⚠") else "ok", "message": c}
+                for c in changes
+            ],
+        }
 
     # ── Auto Monitor Mode ────────────────────────────────────
     if CONFIG.get("auto_monitor", True) and adapters:
@@ -960,6 +1008,7 @@ def run_auto_setup() -> Dict:
 
     return {
         "success": bool(adapters),
+        "message": "Hardware auto-setup complete" if adapters else "Hardware auto-setup completed with warnings",
         "steps": steps,
     }
 

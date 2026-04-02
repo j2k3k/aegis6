@@ -5,6 +5,7 @@
  */
 import { useDeviceStore } from '../../stores/deviceStore'
 import { useState } from 'react'
+import { showToast } from '../ActionToast'
 import { SignalSparkline, JitterSparkline } from './SignalCharts'
 import {
   BanditBadge, DeauthStats, CrossProtocolLinks,
@@ -50,6 +51,17 @@ export function DeviceDetail() {
   }
 
   const handleMuteOui = () => muteOui(selectedBssid)
+
+  const handleToggleAuthorize = async () => {
+    const ok = await toggleAuthorize(selectedBssid)
+    showToast(ok ? (isAuthorized ? 'Device unauthorized' : 'Device authorized') : 'Authorization failed', ok ? 'success' : 'error')
+  }
+
+  const handleToggleMuteSsid = async () => {
+    if (!ssid) return
+    const ok = await toggleMuteSsid(ssid)
+    showToast(ok ? (isSsidMuted ? `Unmuted ${ssid}` : `Muted ${ssid}`) : 'Mute failed', ok ? 'success' : 'error')
+  }
 
   const handleCopyMac = () => copyMac(selectedBssid)
 
@@ -203,14 +215,14 @@ export function DeviceDetail() {
         <div className="flex items-center gap-2 flex-wrap">
           <ActionButton
             label={isAuthorized ? '\u2713 Authorized' : 'Authorize'}
-            onClick={() => toggleAuthorize(selectedBssid)}
+            onClick={handleToggleAuthorize}
             active={isAuthorized}
             activeColor="var(--aegis-success)"
           />
           {ssid && ssid !== '<hidden>' && (
             <ActionButton
               label={isSsidMuted ? 'Unmute SSID' : 'Mute SSID'}
-              onClick={() => toggleMuteSsid(ssid)}
+              onClick={handleToggleMuteSsid}
               active={isSsidMuted}
               activeColor="var(--aegis-muted)"
             />

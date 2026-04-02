@@ -24,8 +24,8 @@ import statistics
 import subprocess
 from enum import Enum
 from collections import deque
-from dataclasses import dataclass, field
-from typing import Optional, Dict, List, Tuple
+from dataclasses import dataclass
+from typing import Optional, List, Tuple
 
 from config import CONFIG
 
@@ -89,6 +89,7 @@ class HuntTarget:
     device_type: str = "WIFI"     # WIFI or BLE
     ssid: str = ""
     vendor: str = ""
+    antenna_mode: str = "omni"
     identity_id: Optional[str] = None
     reason: str = ""              # why hunting (alert type, etc.)
 
@@ -193,6 +194,7 @@ class AudioClicker:
 
     def __init__(self):
         self.enabled = False
+        self.available = False
         self._sa = None
         self._click_obj = None
         self._last_click = 0.0
@@ -219,13 +221,14 @@ class AudioClicker:
             # Only set state if everything succeeded
             self._sa = sa
             self._click_obj = click
-            self.enabled = True
+            self.available = True
             logger.info("Hunt audio: simpleaudio loaded, click waveform ready")
         except ImportError:
             logger.info("Hunt audio: simpleaudio not installed (pip install simpleaudio)")
         except Exception as e:
             self._sa = None
             self._click_obj = None
+            self.available = False
             logger.warning(f"Hunt audio init failed: {e}")
 
     def update_interval(self, filtered_rssi: float):
@@ -309,9 +312,6 @@ class HuntModeEngine:
         # Antenna mode
         self._antenna_mode = "omni"
 
-        # Previous channel (to restore after hunt)
-        self._prev_channel: int = 0
-
         # Sprint 9 Phase C: Bearing lock state
         self._bearing_lock_active: bool = False
         self._locked_bearing_deg: float = 0.0
@@ -319,7 +319,33 @@ class HuntModeEngine:
         self._bearing_lock_rssi_at_lock: float = -100.0
         self._bearing_lock_timestamp: float = 0.0
         self._bearing_guidance: str = ""  # "hold", "sweep_left", "sweep_right"
-        self._rssi_at_bearing: deque = deque(maxlen=30)  # RSSI track since lock
+
+    @staticmethod
+    def _normalize_antenna_mode(mode: str) -> str:
+        return "directional" if str(mode).strip().lower() == "directional" else "omni"
+
+    def _reset_bearing_lock(self):
+        self._bearing_lock_active = False
+        self._locked_bearing_deg = 0.0
+        self._locked_bearing_confidence = 0.0
+        self._bearing_lock_rssi_at_lock = -100.0
+        self._bearing_lock_timestamp = 0.0
+        self._bearing_guidance = ""
+
+    def _reset_tracking_runtime(self):
+        self._last_sample_time = 0.0
+        self._sample_count = 0
+        self._peak_rssi = -100.0
+        self._filtered_rssi = -100.0
+        self._rssi_velocity = 0.0
+        self._trend = TrendDirection.STABLE
+        self._zone = ProximityZone.VERY_FAR
+        self._raw_buffer.clear()
+        self._samples_in_window.clear()
+        self._stable_since = 0.0
+        self._bearing = BearingScan()
+        self._heatmap = HeatmapTrail()
+        self._reset_bearing_lock()
 
     # ── Start / Stop ──────────────────────────────────────────────
 
@@ -332,24 +358,12 @@ class HuntModeEngine:
             if self._state != HuntState.IDLE:
                 return {"error": "Hunt already active. Stop first."}
 
+            target.antenna_mode = self._normalize_antenna_mode(target.antenna_mode)
             self._target = target
             self._state = HuntState.ACQUIRING
             self._start_time = time.time()
-            self._last_sample_time = 0.0
-            self._sample_count = 0
-            self._peak_rssi = -100.0
-            self._filtered_rssi = -100.0
-            self._rssi_velocity = 0.0
-            self._trend = TrendDirection.STABLE
-            self._zone = ProximityZone.VERY_FAR
-            self._raw_buffer.clear()
-            self._samples_in_window.clear()
-            self._stable_since = 0.0
-
-            # Reset bearing + heatmap
-            self._bearing = BearingScan()
-            self._heatmap = HeatmapTrail()
-            self._antenna_mode = target.__dict__.get("antenna_mode", "omni")
+            self._reset_tracking_runtime()
+            self._antenna_mode = target.antenna_mode
 
             # Init Kalman
             q_rssi = CONFIG.get("hunt_kalman_q_rssi", 0.01)
@@ -359,10 +373,7 @@ class HuntModeEngine:
                 initial_rssi=-70.0, q_rssi=q_rssi, q_vel=q_vel, r_meas=r_meas)
 
             # Audio
-            if enable_audio and self._audio.enabled:
-                self._audio.enabled = True
-            else:
-                self._audio.enabled = False
+            self._audio.enabled = bool(enable_audio and self._audio.available)
 
             logger.info(
                 f"Hunt started: {target.mac} ch={target.channel} "
@@ -384,18 +395,23 @@ class HuntModeEngine:
 
             mac = self._target.mac if self._target else "?"
             duration = time.time() - self._start_time
+            samples = self._sample_count
+            peak_rssi = self._peak_rssi
             self._state = HuntState.IDLE
             self._target = None
+            self._start_time = 0.0
             self._audio.stop()
             self._kalman = None
+            self._antenna_mode = "omni"
+            self._reset_tracking_runtime()
 
-            logger.info(f"Hunt stopped: {mac} after {duration:.0f}s, {self._sample_count} samples")
+            logger.info(f"Hunt stopped: {mac} after {duration:.0f}s, {samples} samples")
 
             return {
                 "status": "stopped",
                 "duration_sec": round(duration, 1),
-                "samples": self._sample_count,
-                "peak_rssi": round(self._peak_rssi, 1),
+                "samples": samples,
+                "peak_rssi": round(peak_rssi, 1),
             }
 
     # ── RSSI Feed ─────────────────────────────────────────────────
@@ -531,6 +547,7 @@ class HuntModeEngine:
 
     def start_bearing_scan(self, antenna_mode: str = "omni"):
         """Start a 360° bearing scan."""
+        antenna_mode = self._normalize_antenna_mode(antenna_mode)
         self._antenna_mode = antenna_mode
         self._bearing.start_scan(antenna_mode)
         return {"status": "scanning", "antenna_mode": antenna_mode}
@@ -555,17 +572,19 @@ class HuntModeEngine:
         warmer/colder guidance relative to the locked bearing.
         """
         with self._lock:
+            if self._state == HuntState.IDLE:
+                return {"error": "No active hunt. Start a hunt first."}
+
             last_scan = self._bearing.to_dict()
-            bearing = last_scan.get("bearing_deg")
+            bearing = last_scan.get("estimated_bearing")
             if bearing is None:
                 return {"error": "No bearing scan completed. Run a 360° scan first."}
 
             self._bearing_lock_active = True
             self._locked_bearing_deg = bearing
-            self._locked_bearing_confidence = last_scan.get("confidence", 0.5)
+            self._locked_bearing_confidence = last_scan.get("bearing_confidence", 0.5)
             self._bearing_lock_rssi_at_lock = self._filtered_rssi
             self._bearing_lock_timestamp = time.time()
-            self._rssi_at_bearing.clear()
             self._bearing_guidance = "hold"
 
             return {
@@ -581,7 +600,6 @@ class HuntModeEngine:
             was_active = self._bearing_lock_active
             self._bearing_lock_active = False
             self._bearing_guidance = ""
-            self._rssi_at_bearing.clear()
             return {"status": "released", "was_locked": was_active}
 
     def _update_bearing_guidance(self):
@@ -593,8 +611,6 @@ class HuntModeEngine:
         """
         if not self._bearing_lock_active:
             return
-
-        self._rssi_at_bearing.append(self._filtered_rssi)
 
         delta_from_lock = self._filtered_rssi - self._bearing_lock_rssi_at_lock
 
@@ -667,6 +683,10 @@ class HuntModeEngine:
     @property
     def target_mac(self) -> Optional[str]:
         return self._target.mac if self._target else None
+
+    @property
+    def target_device_type(self) -> Optional[str]:
+        return self._target.device_type if self._target else None
 
 
 # ═══════════════════════════════════════════════════════════════════

@@ -5,7 +5,6 @@ Processes all 802.11 data frames with rules engine integration.
 
 import logging
 import threading
-import queue
 from typing import Optional, Tuple
 
 from scapy.layers.dot11 import Dot11
@@ -21,7 +20,6 @@ try:
 except ImportError:
     Dot11WEP = None
 
-from config import CONFIG
 from state import state
 from detection.esp_mesh import track_mesh_association
 from models import SignalRecord, AlertRecord, DeviceState, TransmitEvent
@@ -56,7 +54,7 @@ logger = logging.getLogger(__name__)
 # to in FromDS frames. A MAC that sources traffic to 5+ different clients
 # is almost certainly the default gateway.
 _gateway_candidates: dict = {}  # sa_mac → set of dest_macs
-_gateway_candidate_lock = __import__('threading').Lock()
+_gateway_candidate_lock = threading.Lock()
 _GATEWAY_CANDIDATES_MAX = 500  # cap to prevent unbounded growth
 
 

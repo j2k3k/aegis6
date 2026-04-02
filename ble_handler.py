@@ -29,6 +29,22 @@ from database import queue_ble
 logger = logging.getLogger(__name__)
 
 
+def _feed_hunt_mode(mac: str, rssi: int, timestamp: float) -> None:
+    """Feed BLE RSSI into hunt mode when the active target is a BLE device."""
+    hm = getattr(state, 'hunt_mode', None)
+    if not hm or not hm.active:
+        return
+    if getattr(hm, 'target_device_type', 'WIFI') != "BLE":
+        return
+    target_mac = getattr(hm, 'target_mac', None)
+    if not target_mac or mac.lower() != target_mac.lower():
+        return
+    try:
+        hm.feed_rssi(mac, rssi, timestamp)
+    except Exception as e:
+        logger.debug(f"BLE hunt mode feed error: {e}")
+
+
 # ═══════════════════════════════════════════════════════════════════
 #  RPA Resolution — delegates to btrpa_bridge (external btrpa-scan)
 # ═══════════════════════════════════════════════════════════════════
@@ -181,6 +197,7 @@ def _try_bleak_scanner():
                                 resolved_identity=resolved_label,
                                 identity_address=identity_addr,
                             )
+                        ble_dev = state.ble_devices[mac]
 
                     # ── Store manufacturer data for rule evaluation ──
                     services = [str(s) for s in (adv.service_uuids or [])]
@@ -197,7 +214,8 @@ def _try_bleak_scanner():
                                     if apple_data[0] == 0x12 and apple_data[1] == 0x19:
                                         ble_dev.findmy_detected = True
 
-                    queue_ble(state.ble_devices[mac], gps["lat"], gps["lon"])
+                    _feed_hunt_mode(mac, rssi, now)
+                    queue_ble(ble_dev, gps["lat"], gps["lon"])
                     if state.cross_protocol_engine:
                         try:
                             state.cross_protocol_engine.record_ble(
@@ -332,8 +350,10 @@ def _fallback_hci_scanner():
                                         resolved_identity=resolved_label,
                                         identity_address=identity_addr,
                                     )
+                                ble_dev = state.ble_devices[mac]
 
-                            queue_ble(state.ble_devices[mac], gps["lat"], gps["lon"])
+                            _feed_hunt_mode(mac, rssi, now)
+                            queue_ble(ble_dev, gps["lat"], gps["lon"])
 
                             # Cross-protocol: record BLE (hci fallback)
                             if state.cross_protocol_engine:

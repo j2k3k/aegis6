@@ -11,6 +11,7 @@ Endpoints:
 import logging
 import os
 import time
+from copy import deepcopy
 from flask import jsonify, request
 
 from config import CONFIG
@@ -18,11 +19,24 @@ from state import state
 from analysis import start_learning_mode, finish_learning, get_frequency_from_channel, get_learn_diagnostics
 from utils.distance import calculate_distance
 from rules.eval_tools import HAK5_OUIS, ESPRESSIF_ALL, REALTEK_OUIS
-from web.responses import json_ok, json_error, json_status
+from web.responses import json_error, json_status
 from web.validators import _clamp_int
 from web.middleware import require_confirmation
 
 logger = logging.getLogger(__name__)
+
+
+def _snapshot_config_state():
+    from config import get_user_overrides
+    return deepcopy(CONFIG), get_user_overrides()
+
+
+def _save_config_or_rollback(snapshot, user_overrides, message):
+    from config import restore_config_state, save_config
+    if save_config(CONFIG):
+        return None
+    restore_config_state(snapshot, user_overrides)
+    return json_error(message, 500)
 
 
 def _ensure_scan_services():
@@ -125,38 +139,40 @@ def api_infra_learn_status():
 
 
 def api_infra_learn_debug():
-    """Diagnostic endpoint for debugging learning mode issues.
-    Returns call counters, learning_mode state, and last BSSIDs processed."""
+    """Return learning diagnostics for operator troubleshooting."""
     diag = get_learn_diagnostics()
-    # Also include what handle_beacon sees
+    # Include capture-path state to diagnose why learning may appear idle.
     diag["authorized_count"] = len(state.authorized_devices)
     diag["device_history_count"] = len(state.device_history)
     diag["monitor_mode_active"] = getattr(state, 'monitor_mode_active', False)
-    # DEBUG: beacon handler stats (remove post-KERNELCON)
     try:
-        from handlers.beacon import _beacon_calls, _beacon_errors, _beacon_last_error
-        diag["beacon_calls"] = _beacon_calls
-        diag["beacon_errors"] = _beacon_errors
-        diag["beacon_last_error"] = _beacon_last_error
+        from handlers.beacon import get_beacon_diagnostics
+        beacon_diag = get_beacon_diagnostics()
+        diag["beacon_calls"] = beacon_diag["calls"]
+        diag["beacon_errors"] = beacon_diag["errors"]
+        diag["beacon_last_error"] = beacon_diag["last_error"]
     except ImportError:
         diag["beacon_calls"] = "import_error"
-    # DEBUG: pipeline frame type counters (remove post-KERNELCON)
+    except Exception as e:
+        diag["beacon_calls"] = "unavailable"
+        diag["beacon_diag_error"] = f"{type(e).__name__}: {e}"
     try:
-        from handlers.pipeline import (
-            _pkt_total, _pkt_beacon, _pkt_probe_req, _pkt_probe_resp,
-            _pkt_deauth, _pkt_data, _pkt_other, _pkt_no_dot11, _pkt_last_type,
-        )
-        diag["pkt_total"] = _pkt_total
-        diag["pkt_beacon"] = _pkt_beacon
-        diag["pkt_probe_req"] = _pkt_probe_req
-        diag["pkt_probe_resp"] = _pkt_probe_resp
-        diag["pkt_deauth"] = _pkt_deauth
-        diag["pkt_data"] = _pkt_data
-        diag["pkt_other"] = _pkt_other
-        diag["pkt_no_dot11"] = _pkt_no_dot11
-        diag["pkt_last_non_dot11"] = _pkt_last_type
+        from handlers.pipeline import get_packet_diagnostics
+        packet_diag = get_packet_diagnostics()
+        diag["pkt_total"] = packet_diag["total"]
+        diag["pkt_beacon"] = packet_diag["beacon"]
+        diag["pkt_probe_req"] = packet_diag["probe_req"]
+        diag["pkt_probe_resp"] = packet_diag["probe_resp"]
+        diag["pkt_deauth"] = packet_diag["deauth"]
+        diag["pkt_data"] = packet_diag["data"]
+        diag["pkt_other"] = packet_diag["other"]
+        diag["pkt_no_dot11"] = packet_diag["no_dot11"]
+        diag["pkt_last_non_dot11"] = packet_diag["last_non_dot11"]
     except ImportError:
         diag["pkt_total"] = "import_error"
+    except Exception as e:
+        diag["pkt_total"] = "unavailable"
+        diag["packet_diag_error"] = f"{type(e).__name__}: {e}"
     # Count devices with beacon_seen flag
     with state.lock:
         beacon_devs = sum(1 for d in state.device_history.values()
@@ -390,9 +406,16 @@ def api_infra_needs_setup():
 @require_confirmation
 def api_infra_complete_setup():
     """Mark baseline setup as complete so we stop prompting."""
-    from config import save_config, config_update
+    from config import config_update
+    snapshot, user_overrides = _snapshot_config_state()
     config_update("baseline_setup_complete", True)
-    save_config(CONFIG)
+    persist_error = _save_config_or_rollback(
+        snapshot,
+        user_overrides,
+        "Failed to persist infrastructure setup state",
+    )
+    if persist_error:
+        return persist_error
     return json_status("ok")
 
 
@@ -419,15 +442,19 @@ def api_infra_environment_apply():
 
     Body: {"profile": "secure_facility" | "corporate" | "conference" | "field_ops" | "home_lab"}
     """
-    from config import save_config, config_update, resolve_thresholds
+    from config import config_update, resolve_thresholds
     from threshold_resolver import ENV_MULTIPLIERS
 
     data = request.get_json(silent=True) or {}
     profile_key = data.get("profile", "")
 
     if profile_key not in _VALID_ENVIRONMENTS:
-        return json_error(f"Unknown profile: {profile_key}", 400,
-                         exc=json_error("available", available=sorted(_VALID_ENVIRONMENTS)))
+        return jsonify({
+            "error": f"Unknown profile: {profile_key}",
+            "available": sorted(_VALID_ENVIRONMENTS),
+        }), 400
+
+    snapshot, user_overrides = _snapshot_config_state()
 
     # Store the selected environment (this is system-managed, not a user override)
     config_update("deployment_environment", profile_key)
@@ -437,7 +464,13 @@ def api_infra_environment_apply():
     baseline = getattr(state, 'active_baseline', None)
     provenance = resolve_thresholds(baseline)
 
-    save_config(CONFIG)
+    persist_error = _save_config_or_rollback(
+        snapshot,
+        user_overrides,
+        "Failed to persist environment profile",
+    )
+    if persist_error:
+        return persist_error
 
     # Field validation snapshot
     try:
@@ -491,7 +524,7 @@ def api_thresholds_override(key):
     """Set a user override for a threshold.
     Body: {"value": <int|float>}
     """
-    from config import config_update, mark_user_override, save_config, DEFAULTS
+    from config import config_update, DEFAULTS
     from threshold_resolver import THRESHOLD_REGISTRY
     if key not in THRESHOLD_REGISTRY:
         return json_error(f"Unknown threshold: {key}", 404)
@@ -507,8 +540,15 @@ def api_thresholds_override(key):
     except (ValueError, TypeError):
         return json_error(f"Invalid value type, expected {dtype.__name__}", 400)
 
+    snapshot, user_overrides = _snapshot_config_state()
     config_update(key, value, is_user=True)
-    save_config(CONFIG)
+    persist_error = _save_config_or_rollback(
+        snapshot,
+        user_overrides,
+        "Failed to persist threshold override",
+    )
+    if persist_error:
+        return persist_error
     return jsonify({"key": key, "value": value, "source": "user"})
 
 
@@ -517,15 +557,22 @@ def api_thresholds_reset(key):
     """Remove a user override, reverting to computed value.
     Body: (none)
     """
-    from config import clear_user_override, resolve_thresholds, save_config
+    from config import clear_user_override, resolve_thresholds
     from threshold_resolver import THRESHOLD_REGISTRY
     if key not in THRESHOLD_REGISTRY:
         return json_error(f"Unknown threshold: {key}", 404)
 
+    snapshot, user_overrides = _snapshot_config_state()
     clear_user_override(key)
     baseline = getattr(state, 'active_baseline', None)
     resolve_thresholds(baseline)
-    save_config(CONFIG)
+    persist_error = _save_config_or_rollback(
+        snapshot,
+        user_overrides,
+        "Failed to persist threshold reset",
+    )
+    if persist_error:
+        return persist_error
     return jsonify({"key": key, "value": CONFIG.get(key), "source": "computed"})
 
 

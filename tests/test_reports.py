@@ -361,7 +361,7 @@ class TestBuildReportHtml(unittest.TestCase):
 
         # Verify HTML structure
         self.assertIn("<!DOCTYPE html>", html)
-        self.assertIn("<title>Test Report — Aegis-6 Report</title>", html)
+        self.assertIn("<title>Test Report - Aegis-6 Report</title>", html)
         self.assertIn("<h1>Test Report</h1>", html)
         self.assertIn("Executive Summary", html)
         self.assertIn("Device Inventory", html)
@@ -369,6 +369,39 @@ class TestBuildReportHtml(unittest.TestCase):
         self.assertIn("Operator Notes", html)
         self.assertIn("Additional Notes", html)
         self.assertIn("</body></html>", html)
+
+    def test_build_report_html_is_ascii_safe(self):
+        """Generated HTML should round-trip through ASCII-only readers."""
+        from reports import _build_report_html
+
+        kw = {
+            "title": "ASCII Safe",
+            "generated_at": "2026-03-23 14:30:00",
+            "mission_name": "",
+            "duration": "1h 0m 0s",
+            "notes": "unicode notes",
+            "devices": [],
+            "alerts": [{
+                "timestamp": "2026-03-23T14:30:00",
+                "bssid": "aa:bb:cc:dd:ee:ff",
+                "type": "DEAUTH_STORM",
+                "severity": "CRITICAL",
+                "details": "Excessive deauth frames",
+                "title": "Deauth Storm Detected",
+                "icon": "⚠️",
+            }],
+            "mission_notes": [],
+            "gps_points": [],
+            "sev_counts": {"CRITICAL": 1, "HIGH": 0, "MEDIUM": 0, "LOW": 0},
+            "total_devices": 0,
+            "wifi6_count": 0,
+            "open_count": 0,
+            "no_mfp": 0,
+            "ble_count": 0,
+        }
+
+        html = _build_report_html(**kw)
+        self.assertEqual(html, html.encode("ascii").decode("ascii"))
 
     def test_build_report_html_with_devices(self):
         """Test device table rendering in HTML."""
@@ -782,8 +815,7 @@ class TestEdgeCases(unittest.TestCase):
 
         with open(result, "r") as f:
             content = f.read()
-            # Should contain the dash character
-            self.assertIn("—", content)
+            self.assertIn("-", content)
 
 
 if __name__ == "__main__":

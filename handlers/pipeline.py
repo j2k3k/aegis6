@@ -3,13 +3,10 @@ Packet pipeline: main dispatcher and throttling controls.
 Routes packets to handler modules and manages alert throttling.
 """
 
-import time
 import logging
-import threading
 from scapy.layers.dot11 import Dot11, Dot11Beacon, Dot11ProbeReq, Dot11ProbeResp, Dot11Deauth, Dot11Disas
 from scapy.layers.eap import EAPOL
 
-from config import CONFIG
 from state import state
 from system_control import check_pcap_rotation
 
@@ -32,24 +29,30 @@ _pcap_pkt_count = 0
 
 IGNORE_AUTHORIZED = False
 
-# DEBUG: frame type counters (remove post-KERNELCON)
-_pkt_total = 0
-_pkt_beacon = 0
-_pkt_probe_req = 0
-_pkt_probe_resp = 0
-_pkt_deauth = 0
-_pkt_data = 0
-_pkt_other = 0
-_pkt_no_dot11 = 0
-_pkt_last_type = ""
+# Lightweight diagnostics surfaced by the learning troubleshooting endpoint.
+_PACKET_DIAGNOSTICS = {
+    "total": 0,
+    "beacon": 0,
+    "probe_req": 0,
+    "probe_resp": 0,
+    "deauth": 0,
+    "data": 0,
+    "other": 0,
+    "no_dot11": 0,
+    "last_non_dot11": "",
+}
+
+
+def get_packet_diagnostics():
+    """Return a snapshot of packet dispatcher diagnostics."""
+    return dict(_PACKET_DIAGNOSTICS)
 
 
 # ── Main Packet Dispatcher ───────────────────────────────────────
 
 def packet_handler(pkt):
-    global _pcap_pkt_count, _pkt_total, _pkt_beacon, _pkt_probe_req, _pkt_probe_resp
-    global _pkt_deauth, _pkt_data, _pkt_other, _pkt_no_dot11, _pkt_last_type
-    _pkt_total += 1
+    global _pcap_pkt_count
+    _PACKET_DIAGNOSTICS["total"] += 1
     try:
         if state.pcap_active:
             writer = state.pcap_writer  # snapshot ref
@@ -64,22 +67,22 @@ def packet_handler(pkt):
                     check_pcap_rotation()
 
         if pkt.haslayer(Dot11Beacon):
-            _pkt_beacon += 1
+            _PACKET_DIAGNOSTICS["beacon"] += 1
             handle_beacon(pkt)
         elif pkt.haslayer(Dot11ProbeReq):
-            _pkt_probe_req += 1
+            _PACKET_DIAGNOSTICS["probe_req"] += 1
             handle_probe_request(pkt)
         elif pkt.haslayer(Dot11ProbeResp):
-            _pkt_probe_resp += 1
+            _PACKET_DIAGNOSTICS["probe_resp"] += 1
             handle_probe_response(pkt)
         elif pkt.haslayer(Dot11Deauth) or pkt.haslayer(Dot11Disas):
-            _pkt_deauth += 1
+            _PACKET_DIAGNOSTICS["deauth"] += 1
             handle_deauth(pkt)
         elif pkt.haslayer(Dot11):
             if pkt.type == 0:  # Management
                 if pkt.subtype == 8:
                     # Beacon without Dot11Beacon layer (driver/scapy compat)
-                    _pkt_beacon += 1
+                    _PACKET_DIAGNOSTICS["beacon"] += 1
                     handle_beacon(pkt)
                 elif pkt.subtype in (0, 1, 2, 3):
                     handle_association(pkt)
@@ -91,25 +94,34 @@ def packet_handler(pkt):
                 elif pkt.subtype == 13:
                     handle_action_frame(pkt)
                 else:
-                    _pkt_other += 1
+                    _PACKET_DIAGNOSTICS["other"] += 1
             elif pkt.type == 1:  # Control
                 # Phase 3B: Trigger frame detection (subtype 2)
                 if pkt.subtype == 2:
                     handle_trigger_frame(pkt)
                 else:
-                    _pkt_other += 1
+                    _PACKET_DIAGNOSTICS["other"] += 1
             elif pkt.type == 2:  # Data
-                _pkt_data += 1
+                _PACKET_DIAGNOSTICS["data"] += 1
                 handle_data_frame(pkt)
                 if pkt.haslayer(EAPOL):
                     handle_eapol(pkt)
             else:
-                _pkt_other += 1
+                _PACKET_DIAGNOSTICS["other"] += 1
         else:
-            _pkt_no_dot11 += 1
-            _pkt_last_type = pkt.summary()[:100] if hasattr(pkt, 'summary') else str(type(pkt))
+            _PACKET_DIAGNOSTICS["no_dot11"] += 1
+            _PACKET_DIAGNOSTICS["last_non_dot11"] = (
+                pkt.summary()[:100] if hasattr(pkt, 'summary') else str(type(pkt))
+            )
         # ── Hunt Mode: feed RSSI for any frame matching target ──────
-        if state.hunt_mode and state.hunt_mode.active:
+        target_device_type = getattr(state.hunt_mode, "target_device_type", None) if state.hunt_mode else None
+        if not isinstance(target_device_type, str) or not target_device_type:
+            target_device_type = "WIFI"
+        if (
+            state.hunt_mode
+            and state.hunt_mode.active
+            and target_device_type == "WIFI"
+        ):
             try:
                 rssi = pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else None
                 if rssi is not None and pkt.haslayer(Dot11):

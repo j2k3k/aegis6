@@ -21,28 +21,31 @@ export function BaselinePanel({ onClose }) {
 
   const capture = async () => {
     const name = newName.trim() || `baseline-${new Date().toISOString().slice(0, 16).replace('T', '-')}`
-    try {
-      const res = await fetch('/api/baselines/capture', {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Confirm': 'yes' },
-        credentials: 'same-origin',
-        body: JSON.stringify({ name }),
-      })
-      if (res.ok) {
-        showToast(`Baseline "${name}" captured`)
-        setNewName('')
-        fetchBaselines()
-      } else {
-        const body = await res.json().catch(() => ({}))
-        showToast(body.error || 'Capture failed', 'error')
-      }
-    } catch {
-      showToast('Capture failed — network error', 'error')
+    const data = await apiFetch('/api/baselines/capture', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    }, { retries: 1, confirm: true, allowHttpError: true })
+    if (data?.error) {
+      showToast(data.error, 'error')
+    } else if (data) {
+      showToast(`Baseline "${name}" captured`)
+      setNewName('')
+      fetchBaselines()
+    } else {
+      showToast('Capture failed', 'error')
     }
   }
 
   const activate = async (name) => {
-    const data = await apiFetch(`/api/baselines/${encodeURIComponent(name)}/activate`, { method: 'POST' }, { retries: 1, confirm: true })
-    if (data) {
+    const data = await apiFetch(`/api/baselines/${encodeURIComponent(name)}/activate`, { method: 'POST' }, {
+      retries: 1,
+      confirm: true,
+      allowHttpError: true,
+    })
+    if (data?.error) {
+      showToast(data.error, 'error')
+    } else if (data) {
       setActiveBaseline(name)
       showToast(`Baseline "${name}" activated`)
       await compare()
@@ -50,7 +53,19 @@ export function BaselinePanel({ onClose }) {
   }
 
   const deactivate = async () => {
-    await apiFetch('/api/baselines/deactivate', { method: 'POST' }, { retries: 1, confirm: true })
+    const data = await apiFetch('/api/baselines/deactivate', { method: 'POST' }, {
+      retries: 1,
+      confirm: true,
+      allowHttpError: true,
+    })
+    if (data?.error) {
+      showToast(data.error, 'error')
+      return
+    }
+    if (!data) {
+      showToast('Failed to deactivate baseline', 'error')
+      return
+    }
     setActiveBaseline(null)
     setComparison(null)
     showToast('Baseline deactivated')
@@ -62,8 +77,14 @@ export function BaselinePanel({ onClose }) {
   }
 
   const deleteBaseline = async (name) => {
-    const data = await apiFetch(`/api/baselines/${encodeURIComponent(name)}`, { method: 'DELETE' }, { retries: 1 })
-    if (data) {
+    const data = await apiFetch(`/api/baselines/${encodeURIComponent(name)}`, { method: 'DELETE' }, {
+      retries: 1,
+      confirm: true,
+      allowHttpError: true,
+    })
+    if (data?.error) {
+      showToast(data.error, 'error')
+    } else if (data) {
       showToast(`Baseline "${name}" deleted`, 'warning')
       if (activeBaseline === name) { setActiveBaseline(null); setComparison(null) }
       fetchBaselines()

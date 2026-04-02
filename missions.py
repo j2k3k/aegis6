@@ -49,6 +49,8 @@ def _sanitize_filename(name: str, max_length: int = 255) -> str:
 
 
 def _profile_path(name: str) -> str:
+    if name.lower().endswith(".json"):
+        name = name[:-5]
     safe_name = _sanitize_filename(name)
     return os.path.join(_missions_dir(), f"{safe_name}.json")
 
@@ -60,7 +62,7 @@ def list_missions() -> List[dict]:
     for f in sorted(os.listdir(d)):
         if f.endswith(".json"):
             try:
-                with open(os.path.join(d, f), "r") as fh:
+                with open(os.path.join(d, f), "r", encoding="utf-8") as fh:
                     data = json.load(fh)
                     profiles.append({
                         "name": data.get("name", f[:-5]),
@@ -92,7 +94,7 @@ def save_mission(profile: MissionProfile) -> bool:
             "authorized_devices": profile.authorized_devices,
             "notes": profile.notes,
         }
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
         logger.info(f"Mission saved: {profile.name}")
         return True
@@ -105,14 +107,9 @@ def load_mission(name: str) -> Optional[MissionProfile]:
     """Load a mission profile from disk."""
     path = _profile_path(name)
     if not os.path.exists(path):
-        # Try exact filename match
-        alt = os.path.join(_missions_dir(), name)
-        if os.path.exists(alt):
-            path = alt
-        else:
-            return None
+        return None
     try:
-        with open(path, "r") as f:
+        with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
         return MissionProfile(
             name=data["name"],

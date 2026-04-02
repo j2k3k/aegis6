@@ -14,15 +14,15 @@ import os
 import logging
 import subprocess as _sp
 import time
-from datetime import datetime
+import uuid
+from copy import deepcopy
 from flask import jsonify, request
 
 from config import CONFIG
 from web.middleware import require_confirmation
 from state import state
-from analysis import get_frequency_from_channel
-from web.responses import json_ok, json_error, json_status
-from web.validators import _valid_iface, _clamp_int, _sanitize_error, require_live_mode
+from web.responses import json_error, json_status
+from web.validators import _valid_iface, _sanitize_error, require_live_mode
 from system_control import (
     stop_monitor_mode, stop_ble, get_system_status,
     start_pcap_capture, stop_pcap_capture,
@@ -37,14 +37,30 @@ from hardware_detect import (
 logger = logging.getLogger(__name__)
 
 
+def _snapshot_config_state():
+    from config import get_user_overrides
+    return deepcopy(CONFIG), get_user_overrides()
+
+
+def _save_config_or_rollback(snapshot, user_overrides, message):
+    from config import restore_config_state, save_config
+    if save_config(CONFIG):
+        return None
+    restore_config_state(snapshot, user_overrides)
+    return json_error(message, 500)
+
+
 # ── System Status ──────────────────────────────────────────────
 
 def api_system_status():
     try:
         return jsonify(get_system_status())
-    except Exception as e:
-        logger.error("system_status crashed", exc_info=e)
-        return jsonify({"error": "Internal server error"}), 500
+    except Exception:
+        request_id = str(uuid.uuid4())
+        logger.error("system_status crashed [request_id=%s]", request_id, exc_info=True)
+        response = jsonify({"error": "System status unavailable"})
+        response.headers["X-Request-Id"] = request_id
+        return response, 500
 
 
 # ── Monitor Mode ───────────────────────────────────────────────
@@ -52,7 +68,8 @@ def api_system_status():
 @require_confirmation
 @require_live_mode
 def api_monitor_start():
-    iface = request.json.get('interface') if request.json else None
+    data = request.get_json(silent=True) or {}
+    iface = data.get('interface')
     if iface and not _valid_iface(iface):
         return json_error("Invalid interface name", 400)
     ok, msg = start_monitor_mode(iface)
@@ -71,7 +88,8 @@ def api_monitor_stop():
 @require_confirmation
 @require_live_mode
 def api_ble_start():
-    iface = request.json.get('interface') if request.json else None
+    data = request.get_json(silent=True) or {}
+    iface = data.get('interface')
     if iface and not _valid_iface(iface):
         return json_error("Invalid interface name", 400)
     ok, msg = start_ble(iface)
@@ -116,6 +134,7 @@ def api_hardware_gps():
     return jsonify(detect_gps_device())
 
 
+@require_confirmation
 def api_auto_setup():
     return jsonify(run_auto_setup())
 
@@ -132,10 +151,16 @@ def api_setup_detect():
 
 @require_confirmation
 def api_setup_complete():
-    from config import save_config, config_update
+    from config import config_update
+    snapshot, user_overrides = _snapshot_config_state()
     config_update("setup_complete", True)
-    saved = save_config(CONFIG)
-    svc_result = {}
+    persist_error = _save_config_or_rollback(
+        snapshot,
+        user_overrides,
+        "Failed to persist setup state",
+    )
+    if persist_error:
+        return persist_error
 
     ingest_mode = CONFIG.get("ingest_mode", "live")
 
@@ -153,9 +178,8 @@ def api_setup_complete():
             svc_result = {"status": "error", "message": _sanitize_error(e), "mode": "live"}
 
     return jsonify({
-        "status": "ok" if saved else "warning",
-        "message": "Setup complete — " + ("PCAP replay mode" if ingest_mode == "pcap" else "services starting")
-                   + ("" if saved else " (config not persisted to disk)"),
+        "status": "ok",
+        "message": "Setup complete — " + ("PCAP replay mode" if ingest_mode == "pcap" else "services starting"),
         "services": svc_result,
     })
 
@@ -168,7 +192,15 @@ def api_ingest_mode_set():
     mode = data.get("mode", "")
     if mode not in ("live", "pcap"):
         return json_error("mode must be 'live' or 'pcap'", 400)
+    snapshot, user_overrides = _snapshot_config_state()
     config_update("ingest_mode", mode)
+    persist_error = _save_config_or_rollback(
+        snapshot,
+        user_overrides,
+        "Failed to persist ingest mode",
+    )
+    if persist_error:
+        return persist_error
     return json_status("ok", ingest_mode=mode)
 
 
@@ -184,14 +216,14 @@ def api_antenna_active():
 
 @require_confirmation
 def api_antenna_set():
-    data = request.json or {}
+    data = request.get_json(silent=True) or {}
     profile_id = data.get('profile')
     custom_gain = data.get('gain_dbi')
     if not profile_id:
         return json_error("profile required", 400)
     result = set_antenna_profile(profile_id, custom_gain)
     if "error" in result:
-        return json_error(result["error"], 400)
+        return json_error(result["error"], result.get("status_code", 400))
     return jsonify(result)
 
 

@@ -6,12 +6,14 @@ Register with: register_mesh_viz(app)
 """
 import time
 import logging
-from flask import jsonify, render_template
+from copy import deepcopy
+from flask import jsonify
 
 from state import state
 from config import CONFIG
+from web.middleware import require_confirmation
 from analysis import (
-    _get_oui_prefix, _MESH_PLATFORM_OUIS, get_vendor_cluster_info,
+    _get_oui_prefix,
 )
 
 logger = logging.getLogger(__name__)
@@ -355,14 +357,19 @@ def mesh_viz_status():
     })
 
 
+@require_confirmation
 def mesh_viz_enable():
     """Enable or disable mesh visualization."""
     from flask import request as req
+    from config import get_user_overrides, restore_config_state, save_config
     data = req.get_json(silent=True) or {}
     enabled = bool(data.get("enabled", True))
+    snapshot = deepcopy(CONFIG)
+    user_overrides = get_user_overrides()
     CONFIG["mesh_viz_enabled"] = enabled
-    from config import save_config
-    save_config(CONFIG)
+    if not save_config(CONFIG):
+        restore_config_state(snapshot, user_overrides)
+        return jsonify({"error": "Failed to persist mesh visualization setting"}), 500
     return jsonify({"mesh_viz_enabled": enabled})
 
 

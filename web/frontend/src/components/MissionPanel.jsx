@@ -28,8 +28,10 @@ export function MissionPanel({ onClose }) {
     const data = await apiFetch('/api/missions/save', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: saveName.trim(), description: saveDesc.trim() }),
-    }, { retries: 1, confirm: true })
-    if (data) {
+    }, { retries: 1, confirm: true, allowHttpError: true })
+    if (data?.error) {
+      showToast(data.error, 'error')
+    } else if (data) {
       showToast('Mission saved')
       setSaveName('')
       setSaveDesc('')
@@ -41,8 +43,9 @@ export function MissionPanel({ onClose }) {
     const data = await apiFetch('/api/missions/activate', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name }),
-    }, { retries: 1, confirm: true })
-    if (data) showToast(`Mission "${name}" activated`)
+    }, { retries: 1, confirm: true, allowHttpError: true })
+    if (data?.error) showToast(data.error, 'error')
+    else if (data) showToast(`Mission "${name}" activated`)
     else showToast('Failed to activate', 'error')
   }
 
@@ -50,8 +53,9 @@ export function MissionPanel({ onClose }) {
     const data = await apiFetch('/api/missions/delete', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name }),
-    }, { retries: 1, confirm: true })
-    if (data) { showToast('Mission deleted'); fetchMissions() }
+    }, { retries: 1, confirm: true, allowHttpError: true })
+    if (data?.error) showToast(data.error, 'error')
+    else if (data) { showToast('Mission deleted'); fetchMissions() }
     else showToast('Failed to delete', 'error')
   }
 

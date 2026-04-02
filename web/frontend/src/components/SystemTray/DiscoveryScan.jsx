@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { apiFetch } from '../../hooks/useApi'
 
 const BANDS = ['all', '2ghz', '5ghz', '6ghz']
@@ -7,11 +7,21 @@ export function DiscoveryScan() {
   const [band, setBand] = useState('all')
   const [status, setStatus] = useState(null)
   const [msg, setMsg] = useState('')
+  const msgTimerRef = useRef(null)
+
+  const showMessage = (text, duration = 3000) => {
+    if (msgTimerRef.current) clearTimeout(msgTimerRef.current)
+    setMsg(text)
+    msgTimerRef.current = setTimeout(() => setMsg(''), duration)
+  }
 
   useEffect(() => {
     loadStatus()
     const interval = setInterval(loadStatus, 5000)
-    return () => clearInterval(interval)
+    return () => {
+      clearInterval(interval)
+      if (msgTimerRef.current) clearTimeout(msgTimerRef.current)
+    }
   }, [])
 
   const loadStatus = async () => {
@@ -20,18 +30,20 @@ export function DiscoveryScan() {
   }
 
   const triggerScan = async () => {
-    setMsg('Scan queued...')
+    showMessage('Scan queued...', 10000)
     const data = await apiFetch('/api/scan/discovery', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ band }),
-    }, { retries: 1, confirm: true })
-    if (data) {
-      setMsg(`${band} scan queued`)
+    }, { retries: 1, confirm: true, allowHttpError: true })
+    if (data?.error) {
+      showMessage(`Error: ${data.error}`)
+    } else if (data) {
+      showMessage(`${data.band || band} scan queued`)
+      loadStatus()
     } else {
-      setMsg('Error: Failed to queue scan')
+      showMessage('Error: Failed to queue scan')
     }
-    setTimeout(() => setMsg(''), 3000)
   }
 
   return (

@@ -469,6 +469,38 @@ class TestMissionProfileValidation(unittest.TestCase):
         self.assertIsNone(result)
 
     @patch("missions.CONFIG")
+    def test_load_mission_rejects_path_traversal(self, mock_config):
+        """Absolute or traversal paths should never escape the missions directory."""
+        mock_config.__getitem__.side_effect = lambda k: self.temp_dir if k == "missions_dir" else None
+
+        outside_dir = tempfile.mkdtemp()
+        try:
+            outside_file = os.path.join(outside_dir, "outside.json")
+            with open(outside_file, "w") as f:
+                json.dump({"name": "OutsideMission"}, f)
+
+            from missions import load_mission
+
+            self.assertIsNone(load_mission(outside_file))
+            self.assertIsNone(load_mission("../outside"))
+        finally:
+            import shutil
+            shutil.rmtree(outside_dir, ignore_errors=True)
+
+    @patch("missions.CONFIG")
+    def test_load_mission_accepts_explicit_json_filename(self, mock_config):
+        """load_mission('name.json') should resolve the sanitized mission path."""
+        mock_config.__getitem__.side_effect = lambda k: self.temp_dir if k == "missions_dir" else None
+
+        from missions import save_mission, load_mission
+
+        profile = MissionProfile(name="ExplicitJson", description="json suffix")
+        self.assertTrue(save_mission(profile))
+        loaded = load_mission("ExplicitJson.json")
+        self.assertIsNotNone(loaded)
+        self.assertEqual(loaded.name, "ExplicitJson")
+
+    @patch("missions.CONFIG")
     def test_profile_path_sanitization(self, mock_config):
         """Test that _profile_path properly sanitizes names."""
         mock_config.__getitem__.side_effect = lambda k: self.temp_dir if k == "missions_dir" else None

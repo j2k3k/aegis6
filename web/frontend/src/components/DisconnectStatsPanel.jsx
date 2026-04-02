@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { overlay, modal, card, btnGhost, sectionTitle } from './panelStyles'
+import { authFetch } from '../lib/apiAuth'
 
 const TABS = ['Overview', 'Sources', 'Reason Codes']
 
@@ -58,7 +59,7 @@ export default function DisconnectStatsPanel({ onClose }) {
     if (abortRef.current) abortRef.current.abort()
     const ctrl = new AbortController()
     abortRef.current = ctrl
-    fetch('/api/deauth/disconnect_stats', { signal: ctrl.signal })
+    authFetch('/api/deauth/disconnect_stats', { signal: ctrl.signal })
       .then(r => { if (!r.ok) throw new Error(r.status); return r.json() })
       .then(d => { setData(d); setLoading(false); setError(null) })
       .catch(e => { if (e.name !== 'AbortError') { setError(e.message); setLoading(false) } })

@@ -6,17 +6,31 @@
  *   const data = await apiFetch('/api/devices')
  *   const data = await apiFetch('/api/auth/set_operator', { method: 'POST', body: JSON.stringify(payload) })
  */
+import { authFetch } from '../lib/apiAuth'
 
 const DEFAULT_TIMEOUT_MS = 10_000
 const MAX_RETRIES = 2
 const RETRY_DELAY_MS = 1000
+
+async function parseResponseBody(res) {
+  const contentType = res.headers.get('content-type') || ''
+  if (contentType.includes('application/json')) {
+    return await res.json()
+  }
+  return await res.text()
+}
 
 /**
  * Fetch with timeout, retry on network errors, and structured error logging.
  * Returns parsed JSON on success, null on failure.
  * Includes credentials: 'same-origin' for CSRF protection via cookie-based auth.
  */
-export async function apiFetch(url, options = {}, { retries = MAX_RETRIES, timeout = DEFAULT_TIMEOUT_MS, confirm = false } = {}) {
+export async function apiFetch(url, options = {}, {
+  retries = MAX_RETRIES,
+  timeout = DEFAULT_TIMEOUT_MS,
+  confirm = false,
+  allowHttpError = false,
+} = {}) {
   if (confirm) {
     options.headers = { ...options.headers, 'X-Confirm': 'yes' }
   }
@@ -25,20 +39,26 @@ export async function apiFetch(url, options = {}, { retries = MAX_RETRIES, timeo
     const timer = setTimeout(() => controller.abort(), timeout)
 
     try {
-      const res = await fetch(url, { ...options, credentials: 'same-origin', signal: controller.signal })
+      const res = await authFetch(url, { ...options, signal: controller.signal })
       clearTimeout(timer)
 
       if (!res.ok) {
-        const body = await res.text().catch(() => '')
-        console.error(`[apiFetch] ${url} returned ${res.status}: ${body.slice(0, 200)}`)
+        const body = await parseResponseBody(res).catch(() => '')
+        const bodyText = typeof body === 'string' ? body : JSON.stringify(body)
+        console.error(`[apiFetch] ${url} returned ${res.status}: ${bodyText.slice(0, 200)}`)
+        if (allowHttpError) {
+          if (body && typeof body === 'object') {
+            return { status: res.status, ...body }
+          }
+          return {
+            status: res.status,
+            error: bodyText || `Request failed (${res.status})`,
+          }
+        }
         return null
       }
 
-      const contentType = res.headers.get('content-type') || ''
-      if (contentType.includes('application/json')) {
-        return await res.json()
-      }
-      return await res.text()
+      return await parseResponseBody(res)
     } catch (err) {
       clearTimeout(timer)
 

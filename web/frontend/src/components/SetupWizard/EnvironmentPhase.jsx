@@ -30,7 +30,6 @@ export function EnvironmentPhase({
   envApplied,
   envPreview,
   onSelectProfile,
-  onApply,
 }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -137,22 +136,48 @@ function OfflineMapTiles() {
   const [stats, setStats] = useState(null)
   const [geolocating, setGeolocating] = useState(false)
   const pollRef = useRef(null)
+  const msgTimerRef = useRef(null)
+  const [tileMsg, setTileMsg] = useState(null)
+
+  const showTileMessage = (text, type = 'info', duration = 4000) => {
+    if (msgTimerRef.current) clearTimeout(msgTimerRef.current)
+    setTileMsg({ text, type })
+    msgTimerRef.current = setTimeout(() => setTileMsg(null), duration)
+  }
+
+  const loadStats = async () => {
+    const d = await apiFetch('/api/tiles/stats', {}, { allowHttpError: true })
+    if (d?.error) {
+      showTileMessage(d.error, 'error')
+      return
+    }
+    if (d) setStats(d)
+  }
 
   // Load cache stats on mount
   useEffect(() => {
-    apiFetch('/api/tiles/stats').then(d => d && setStats(d))
+    loadStats()
+    return () => {
+      clearInterval(pollRef.current)
+      if (msgTimerRef.current) clearTimeout(msgTimerRef.current)
+    }
   }, [])
 
   // Poll download progress when active
   useEffect(() => {
     if (progress?.status === 'downloading') {
       pollRef.current = setInterval(async () => {
-        const p = await apiFetch('/api/tiles/progress')
+        const p = await apiFetch('/api/tiles/progress', {}, { allowHttpError: true })
+        if (p?.error) {
+          clearInterval(pollRef.current)
+          setProgress({ status: 'error', error: p.error })
+          return
+        }
         if (p) {
           setProgress(p)
           if (p.status !== 'downloading') {
             clearInterval(pollRef.current)
-            apiFetch('/api/tiles/stats').then(d => d && setStats(d))
+            loadStats()
           }
         }
       }, 1000)
@@ -171,9 +196,11 @@ function OfflineMapTiles() {
       } else if (navigator.geolocation) {
         navigator.geolocation.getCurrentPosition(
           pos => { setLat(pos.coords.latitude.toFixed(6)); setLon(pos.coords.longitude.toFixed(6)) },
-          () => {},
+          () => showTileMessage('Browser geolocation unavailable', 'error'),
           { timeout: 5000 }
         )
+      } else {
+        showTileMessage('No GPS fix or browser geolocation available', 'error')
       }
     } catch {}
     setGeolocating(false)
@@ -185,7 +212,11 @@ function OfflineMapTiles() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ lat: parseFloat(lat), lon: parseFloat(lon), radius_km: radius }),
-    })
+    }, { allowHttpError: true })
+    if (d?.error) {
+      showTileMessage(d.error, 'error')
+      return
+    }
     if (d) setEstimate(d)
   }
 
@@ -195,15 +226,24 @@ function OfflineMapTiles() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ lat: parseFloat(lat), lon: parseFloat(lon), radius_km: radius }),
-    })
+    }, { allowHttpError: true })
+    if (d?.error) {
+      setProgress({ status: 'error', error: d.error })
+      return
+    }
     if (d) setProgress(d.started ? { status: 'downloading', total: d.estimate?.tile_count || 0, done: 0 } : d)
   }
 
   const clearCache = async () => {
-    await apiFetch('/api/tiles/cache', { method: 'DELETE' })
-    setStats({ size_mb: 0, tile_count: 0, has_tiles: false })
+    const d = await apiFetch('/api/tiles/cache', { method: 'DELETE' }, { allowHttpError: true })
+    if (d?.error) {
+      showTileMessage(d.error, 'error')
+      return
+    }
+    setStats(d || { size_mb: 0, tile_count: 0, has_tiles: false })
     setEstimate(null)
     setProgress(null)
+    showTileMessage('Tile cache cleared')
   }
 
   const hasTiles = stats?.has_tiles
@@ -246,6 +286,23 @@ function OfflineMapTiles() {
 
       {expanded && (
         <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {tileMsg && (
+            <div style={{
+              fontSize: 10,
+              lineHeight: 1.5,
+              padding: '6px 10px',
+              borderRadius: 4,
+              color: tileMsg.type === 'error' ? 'var(--aegis-danger)' : 'var(--aegis-text)',
+              background: tileMsg.type === 'error'
+                ? 'color-mix(in srgb, var(--aegis-danger) 10%, transparent)'
+                : 'color-mix(in srgb, var(--aegis-accent) 5%, transparent)',
+              border: tileMsg.type === 'error'
+                ? '1px solid color-mix(in srgb, var(--aegis-danger) 25%, transparent)'
+                : '1px solid color-mix(in srgb, var(--aegis-accent) 15%, transparent)',
+            }}>
+              {tileMsg.text}
+            </div>
+          )}
           <div style={{
             fontSize: 10, color: 'var(--aegis-muted)', lineHeight: 1.5,
             padding: '6px 10px', borderRadius: 4,

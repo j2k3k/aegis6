@@ -18,7 +18,11 @@ export async function muteOui(bssid) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ prefix }),
-  }, { retries: 1, confirm: true })
+  }, { retries: 1, confirm: true, allowHttpError: true })
+  if (result?.error) {
+    showToast(result.error, 'error')
+    return false
+  }
   if (result !== null) {
     showToast('OUI muted')
     return true
@@ -35,7 +39,11 @@ export async function setDeviceName(bssid, name) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ mac: bssid, name }),
-  }, { retries: 1, confirm: true })
+  }, { retries: 1, confirm: true, allowHttpError: true })
+  if (result?.error) {
+    showToast(result.error, 'error')
+    return false
+  }
   if (result !== null) {
     showToast('Device named')
     return true
