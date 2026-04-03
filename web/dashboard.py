@@ -2,7 +2,8 @@
 Aegis-6 Dashboard — Serves React SPA from the Vite build output.
 """
 import os
-from flask import send_from_directory, abort
+from flask import send_from_directory
+from web.responses import json_error
 
 
 def register_dashboard(app):
@@ -18,7 +19,7 @@ def register_dashboard(app):
     @app.route("/")
     def dashboard():
         if not os.path.isdir(build_dir):
-            abort(503, description="UI not built. Run: cd web/frontend && npm run build")
+            return json_error("UI not built. Run: cd web/frontend && npm run build", 503)
         resp = send_from_directory(build_dir, "index.html")
         resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
         return resp

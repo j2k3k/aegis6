@@ -7,7 +7,7 @@ import struct
 from scapy.layers.dot11 import Dot11, Dot11Deauth, Dot11Disas
 from scapy.layers.eap import EAPOL
 
-from config import CONFIG
+from config import CONFIG, typed_config
 from state import state
 from models import AlertRecord, TransmitEvent
 from oui import get_vendor
@@ -84,10 +84,11 @@ def handle_deauth(pkt):
             logger.debug(f"Adversarial detector error: {e}")
 
     if check_deauth_flood(bssid, timestamp):
+        tc = typed_config()
         alert = AlertRecord(
             timestamp=timestamp, bssid=bssid, anomaly_type="DEAUTH_FLOOD",
             severity="CRITICAL",
-            details=f">{CONFIG['deauth_threshold']} in {CONFIG['deauth_window']}s",
+            details=f">{tc.detection.deauth_threshold} in {tc.detection.deauth_window}s",
         )
         enqueue_alert_nowait(alert, "DEAUTH_FLOOD")
         execute_countermeasure(bssid, "DEAUTH_FLOOD")
@@ -417,7 +418,9 @@ def handle_association(pkt):
     # Subtype 2 = reassociation request. High volume of reassoc requests
     # to a single AP can indicate a DoS attack or forced roaming exploit.
     if subtype == 2 and ap_bssid:
-        reassoc_threshold = CONFIG.get("reassoc_flood_threshold", 20)
+        tc = typed_config()
+        reassoc_threshold = tc.airsnitch.reassoc_flood_threshold
+        # Note: reassoc_flood_window not in typed schema, use CONFIG
         reassoc_window = CONFIG.get("reassoc_flood_window", 10)
         with state.lock:
             tracker = state.reassoc_tracker[ap_bssid.upper()]

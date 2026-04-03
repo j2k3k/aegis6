@@ -6,6 +6,7 @@ Extracted from main.py to keep the orchestrator thin and testable.
 """
 
 import logging
+import time
 
 from config import CONFIG
 from state import state
@@ -314,6 +315,32 @@ def build_utility_threads():
                 logger.warning("Agent reviewer import failed")
 
     return thread_defs
+
+
+def _discovery_scan_loop():
+    """Periodic full-spectrum discovery scan including 6 GHz."""
+    time.sleep(30)
+
+    while not state.shutdown.is_set():
+        interval = getattr(state, 'discovery_scan_interval', 300)
+
+        if state.discovery_scan_requested:
+            state.discovery_scan_requested = False
+            try:
+                from wifi_handler import run_discovery_scan
+                run_discovery_scan(band="all", dwell_ms=200)
+            except Exception as e:
+                logger.error(f"Manual discovery scan failed: {e}")
+
+        elapsed = time.time() - state.last_discovery_scan
+        if elapsed >= interval:
+            try:
+                from wifi_handler import run_discovery_scan
+                run_discovery_scan(band="all", dwell_ms=100)
+            except Exception as e:
+                logger.error(f"Periodic discovery scan failed: {e}")
+
+        state.shutdown.wait(timeout=30)
 
 
 def build_all_thread_defs():

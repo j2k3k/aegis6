@@ -35,35 +35,22 @@ class _JSONFormatter(logging.Formatter):
         return json.dumps(entry, default=str)
 
 
-_log_json = CONFIG.get("log_json", False)
-if _log_json:
-    _handler = logging.StreamHandler()
-    _handler.setFormatter(_JSONFormatter())
-    logging.root.addHandler(_handler)
-    logging.root.setLevel(logging.INFO)
-else:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
-        datefmt="%H:%M:%S",
-    )
+def _configure_logging():
+    """Configure logging format. Call once at startup, not on import."""
+    if CONFIG.get("log_json", False):
+        handler = logging.StreamHandler()
+        handler.setFormatter(_JSONFormatter())
+        logging.root.addHandler(handler)
+        logging.root.setLevel(logging.INFO)
+    else:
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
+            datefmt="%H:%M:%S",
+        )
 
 IS_WINDOWS = platform.system() == "Windows"
 IS_ROOT = True  # Will be checked properly below
-
-
-# ══════════════════════════════════════════════════════════════════
-#  Safe imports — each returns (module_or_func, error_string)
-# ══════════════════════════════════════════════════════════════════
-
-def _safe_import(description, import_fn):
-    """Try an import; return (result, None) or (None, error_msg)."""
-    try:
-        return import_fn(), None
-    except ImportError as e:
-        return None, f"{description}: missing package — {e}"
-    except Exception as e:
-        return None, f"{description}: import error — {e}"
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -148,47 +135,26 @@ _deferred_started = False
 
 def start_deferred_services():
     """Start WiFi/BLE/GPS services that were deferred during first-run setup.
-    Called by /api/setup/complete once the wizard finishes."""
+    Called by /api/setup/complete once the wizard finishes.
+
+    Reuses thread_defs.build_* functions — single source of truth for
+    which threads run under which conditions.
+    """
     global _deferred_started
     if _deferred_started:
         return {"status": "already_started"}
     _deferred_started = True
 
+    from thread_defs import (
+        build_gps_threads, build_wifi_threads, build_ble_threads,
+        _discovery_scan_loop,
+    )
+
     thread_defs = []
+    thread_defs.extend(build_gps_threads(setup_done=True))
+    thread_defs.extend(build_wifi_threads(setup_done=True))
+    thread_defs.extend(build_ble_threads(setup_done=True))
 
-    # GPS
-    try:
-        from gps_handler import gps_poller
-        if not IS_WINDOWS:
-            thread_defs.append(("GPS", gps_poller))
-    except ImportError as e:
-        logger.debug(f"GPS deferred service unavailable: {e}")
-
-    # WiFi
-    try:
-        from wifi_handler import channel_hopper, wifi_sniffer
-        if IS_ROOT and not IS_WINDOWS:
-            thread_defs.append(("ChannelHop", channel_hopper))
-            thread_defs.append(("WiFiSniffer", wifi_sniffer))
-            if CONFIG.get("wifi_interface_6g"):
-                try:
-                    from wifi_handler import channel_hopper_6g, wifi_sniffer_6g
-                    thread_defs.append(("ChannelHop6G", channel_hopper_6g))
-                    thread_defs.append(("WiFiSniffer6G", wifi_sniffer_6g))
-                except ImportError as e:
-                    logger.debug(f"6 GHz WiFi deferred services unavailable: {e}")
-    except ImportError as e:
-        logger.debug(f"WiFi deferred services unavailable: {e}")
-
-    # BLE
-    try:
-        from ble_handler import ble_scanner
-        if CONFIG.get("ble_enabled", True) and not IS_WINDOWS:
-            thread_defs.append(("BLEScanner", ble_scanner))
-    except ImportError as e:
-        logger.debug(f"BLE deferred service unavailable: {e}")
-
-    # Discovery scan
     if not IS_WINDOWS and IS_ROOT:
         thread_defs.append(("DiscoveryScan", _discovery_scan_loop))
 
@@ -271,36 +237,6 @@ def stop_web_server():
 
 
 # ══════════════════════════════════════════════════════════════════
-#  Discovery Scan Loop
-# ══════════════════════════════════════════════════════════════════
-
-def _discovery_scan_loop():
-    """Periodic full-spectrum discovery scan including 6 GHz."""
-    time.sleep(30)
-
-    while not state.shutdown.is_set():
-        interval = getattr(state, 'discovery_scan_interval', 300)
-
-        if state.discovery_scan_requested:
-            state.discovery_scan_requested = False
-            try:
-                from wifi_handler import run_discovery_scan
-                run_discovery_scan(band="all", dwell_ms=200)
-            except Exception as e:
-                logger.error(f"Manual discovery scan failed: {e}")
-
-        elapsed = time.time() - state.last_discovery_scan
-        if elapsed >= interval:
-            try:
-                from wifi_handler import run_discovery_scan
-                run_discovery_scan(band="all", dwell_ms=100)
-            except Exception as e:
-                logger.error(f"Periodic discovery scan failed: {e}")
-
-        state.shutdown.wait(timeout=30)
-
-
-# ══════════════════════════════════════════════════════════════════
 #  Platform Init
 # ══════════════════════════════════════════════════════════════════
 
@@ -355,6 +291,8 @@ def _init_platform():
 
 def _launch_threads(thread_defs):
     """Launch all background threads from thread_defs plus discovery scan and monitor."""
+    from thread_defs import _discovery_scan_loop
+
     for name, target in thread_defs:
         wrapped = _safe_thread_target(name, target)
         t = threading.Thread(target=wrapped, daemon=True, name=name)
@@ -471,6 +409,7 @@ def main():
     from thread_defs import build_all_thread_defs
 
     args = _parse_args()
+    _configure_logging()
     _init_platform()
     init_database_and_oui()
 

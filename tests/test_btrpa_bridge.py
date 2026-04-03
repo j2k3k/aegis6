@@ -21,6 +21,15 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from btrpa_bridge import (
     is_rpa, IRKEntry, BtrpaBridge, BtrpaLiveScanner,
 )
+from config import DEFAULTS
+from config_schema import TypedConfig
+
+
+def _mock_typed_config(overrides):
+    """Return a typed_config callable that merges overrides with DEFAULTS."""
+    cfg = dict(DEFAULTS)
+    cfg.update(overrides)
+    return lambda: TypedConfig(cfg)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -526,8 +535,8 @@ class TestBtrpaLiveScannerStatus(unittest.TestCase):
     """Test BtrpaLiveScanner properties and status reporting."""
 
     def setUp(self):
-        """Create scanner instance with CONFIG mocked."""
-        with patch('btrpa_bridge.CONFIG', {'btrpa_gui_port': 8089, 'btrpa_gui_host': '0.0.0.0'}):
+        """Create scanner instance with typed_config mocked."""
+        with patch('btrpa_bridge.typed_config', _mock_typed_config({'btrpa_gui_port': 8089, 'btrpa_gui_host': '0.0.0.0'})):
             self.scanner = BtrpaLiveScanner()
 
     def test_running_false_by_default(self):
@@ -590,14 +599,14 @@ class TestBtrpaLiveScannerStatus(unittest.TestCase):
         self.assertEqual(addresses, {"5A:BB:CC:DD:EE:FF", "AA:BB:CC:DD:EE:FF"})
 
     def test_gui_port_from_config(self):
-        """Scanner should read gui_port from CONFIG."""
-        with patch('btrpa_bridge.CONFIG', {'btrpa_gui_port': 9999, 'btrpa_gui_host': '0.0.0.0'}):
+        """Scanner should read gui_port from typed_config."""
+        with patch('btrpa_bridge.typed_config', _mock_typed_config({'btrpa_gui_port': 9999, 'btrpa_gui_host': '0.0.0.0'})):
             scanner = BtrpaLiveScanner()
             self.assertEqual(scanner._gui_port, 9999)
 
     def test_gui_host_from_config(self):
-        """Scanner should read gui_host from CONFIG."""
-        with patch('btrpa_bridge.CONFIG', {'btrpa_gui_port': 8089, 'btrpa_gui_host': '192.168.1.1'}):
+        """Scanner should read gui_host from typed_config."""
+        with patch('btrpa_bridge.typed_config', _mock_typed_config({'btrpa_gui_port': 8089, 'btrpa_gui_host': '192.168.1.1'})):
             scanner = BtrpaLiveScanner()
             self.assertEqual(scanner._gui_host, '192.168.1.1')
 

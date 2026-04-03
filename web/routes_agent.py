@@ -11,6 +11,7 @@ from state import state
 from web.validators import _clamp_int
 from web.middleware import require_engine, get_json_body, require_confirmation
 from web.responses import json_ok, json_error
+from web.route_constants import MAX_CONCURRENT_AGENT_STREAMS
 
 logger = logging.getLogger(__name__)
 
@@ -133,7 +134,7 @@ def agent_chat_stream(agent):
     _agent_stream_counts = getattr(agent_chat_stream, '_ip_counts', {})
     agent_chat_stream._ip_counts = _agent_stream_counts
     current = _agent_stream_counts.get(client_ip, 0)
-    if current >= 3:
+    if current >= MAX_CONCURRENT_AGENT_STREAMS:
         return json_error("Too many concurrent agent streams", 429)
     _agent_stream_counts[client_ip] = current + 1
 

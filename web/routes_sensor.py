@@ -17,12 +17,17 @@ import time
 from datetime import datetime
 from flask import jsonify, request, send_file
 
-from config import CONFIG
+from config import CONFIG, typed_config
 from state import state
 from database import db_read
 from web.responses import json_ok, json_error, json_status
 from web.validators import _clamp_int
 from web.middleware import require_confirmation
+from web.route_constants import (
+    PCAP_LIST_MAX_FILES, PCAP_SNIFF_THRESHOLD, PCAP_SNIFF_MAX_PACKETS,
+    DEFAULT_EXPORT_LIMIT, MAX_EXPORT_LIMIT,
+    WIFI_2G_CHANNEL_MAX, WIFI_5G_CHANNEL_MAX,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +38,7 @@ def api_pcap_upload():
     """Accept a PCAP file upload for replay mode.
     Limits total file count to prevent inode/disk exhaustion."""
     from werkzeug.utils import secure_filename
+    tc = typed_config()
 
     if 'file' not in request.files:
         return json_error("No file in request", 400)
@@ -41,7 +47,7 @@ def api_pcap_upload():
         return json_error("Empty filename", 400)
 
     # Cap total uploads to prevent inode exhaustion
-    upload_dir = os.path.abspath(CONFIG.get("pcap_upload_dir", "uploads"))
+    upload_dir = os.path.abspath(tc.storage.pcap_upload_dir)
     max_files = CONFIG.get("pcap_max_files", 100)
     if os.path.isdir(upload_dir):
         existing = sum(1 for n in os.listdir(upload_dir)
@@ -89,11 +95,11 @@ def api_pcap_list():
     """List uploaded PCAP files in the upload directory.
     Caps at 200 files to prevent DoS via directory flooding.
     """
-    upload_dir = os.path.abspath(CONFIG.get("pcap_upload_dir", "uploads"))
+    tc = typed_config()
+    upload_dir = os.path.abspath(tc.storage.pcap_upload_dir)
     if not os.path.isdir(upload_dir):
         return jsonify({"files": []})
     VALID_EXT = ('.pcap', '.pcapng', '.cap')
-    MAX_FILES = 200
     files = []
     for name in sorted(os.listdir(upload_dir)):
         if not name.lower().endswith(VALID_EXT):
@@ -101,23 +107,24 @@ def api_pcap_list():
         path = os.path.join(upload_dir, name)
         if not os.path.isfile(path):
             continue
-        traffic_info = _sniff_pcap_traffic_type(path) if len(files) < 50 else {}
+        traffic_info = _sniff_pcap_traffic_type(path) if len(files) < PCAP_SNIFF_THRESHOLD else {}
         files.append({
             "filename": name,
             "size_kb": round(os.path.getsize(path) / 1024, 1),
             **traffic_info,
         })
-        if len(files) >= MAX_FILES:
+        if len(files) >= PCAP_LIST_MAX_FILES:
             break
-    return jsonify({"files": files, "truncated": len(files) >= MAX_FILES})
+    return jsonify({"files": files, "truncated": len(files) >= PCAP_LIST_MAX_FILES})
 
 
 @require_confirmation
 def api_pcap_delete():
     """Delete one or all uploaded PCAP files."""
     from werkzeug.utils import secure_filename
+    tc = typed_config()
     data = request.get_json(silent=True) or {}
-    upload_dir = os.path.abspath(CONFIG.get("pcap_upload_dir", "uploads"))
+    upload_dir = os.path.abspath(tc.storage.pcap_upload_dir)
 
     # Delete all
     if data.get("all"):
@@ -166,7 +173,7 @@ def api_pcap_delete():
     return json_status("ok", filename=safe)
 
 
-def _sniff_pcap_traffic_type(path: str, max_packets: int = 200) -> dict:
+def _sniff_pcap_traffic_type(path: str, max_packets: int = PCAP_SNIFF_MAX_PACKETS) -> dict:
     """Scan first N packets of a PCAP to classify traffic type.
 
     Returns dict with:
@@ -195,7 +202,7 @@ def _sniff_pcap_traffic_type(path: str, max_packets: int = 200) -> dict:
             if sampled >= max_packets:
                 break
         reader.close()
-    except (OSError, IOError) as e:
+    except Exception as e:
         logger.warning(f"PCAP sniff failed for {path}: {e}")
         return {"has_wifi": None, "has_ethernet": None, "warning": None, "packets_sampled": 0, "wifi_frames": 0}
 
@@ -217,8 +224,9 @@ def _sniff_pcap_traffic_type(path: str, max_packets: int = 200) -> dict:
 def _resolve_pcap_path(filename: str):
     """Resolve and security-check a PCAP filename. Returns (path, error_response)."""
     from werkzeug.utils import secure_filename as _sf
-    upload_dir = os.path.abspath(CONFIG.get("pcap_upload_dir", "uploads"))
-    pcap_dir = os.path.abspath(CONFIG.get("pcap_dir", "captures"))
+    tc = typed_config()
+    upload_dir = os.path.abspath(tc.storage.pcap_upload_dir)
+    pcap_dir = os.path.abspath(tc.storage.pcap_dir)
 
     safe = _sf(filename)
     if not safe:
@@ -345,7 +353,7 @@ def export_csv_route():
             "frequency", "frame_type", "he_capable", "security", "device_type",
             "mfp_capable", "is_randomized_mac",
         ]
-        limit = _clamp_int(request.args.get('limit', 10000), 1, 50000, 10000)
+        limit = _clamp_int(request.args.get('limit', DEFAULT_EXPORT_LIMIT), 1, MAX_EXPORT_LIMIT, DEFAULT_EXPORT_LIMIT)
         rows = db_read(f"SELECT {','.join(cols)} FROM signals ORDER BY timestamp DESC LIMIT ?", [limit])
         if not rows:
             return json_error("No signal data yet", 404)
@@ -357,7 +365,8 @@ def export_csv_route():
 
 
 def export_pcap():
-    pcap_dir = os.path.realpath(os.path.abspath(CONFIG.get("pcap_dir", "captures")))
+    tc = typed_config()
+    pcap_dir = os.path.realpath(os.path.abspath(tc.storage.pcap_dir))
     if os.path.exists(pcap_dir):
         pcaps = sorted(
             [f for f in os.listdir(pcap_dir) if f.endswith('.pcap')],
@@ -378,7 +387,7 @@ def export_pcap():
 def export_alerts():
     """Export alerts as CSV or JSON. Supports time-range filtering for post-replay tuning."""
     fmt = request.args.get('format', 'csv').lower()
-    limit = _clamp_int(request.args.get('limit', 10000), 1, 50000, 10000)
+    limit = _clamp_int(request.args.get('limit', DEFAULT_EXPORT_LIMIT), 1, MAX_EXPORT_LIMIT, DEFAULT_EXPORT_LIMIT)
 
     # Optional time range filter (unix timestamps)
     after = request.args.get('after')    # e.g. replay start_time
@@ -529,9 +538,9 @@ def api_monitored_network_status():
 
 def _channel_to_band(ch: int) -> str:
     """Map WiFi channel number to band label."""
-    if ch <= 14:
+    if ch <= WIFI_2G_CHANNEL_MAX:
         return "2.4GHz"
-    elif ch <= 177:
+    elif ch <= WIFI_5G_CHANNEL_MAX:
         return "5GHz"
     return "6GHz"
 

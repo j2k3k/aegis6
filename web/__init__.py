@@ -12,26 +12,6 @@ from flask import Flask, request as flask_request, jsonify
 logger = logging.getLogger(__name__)
 
 
-# ── Error handling helper ──────────────────────────────────────
-def _error_response(msg, status_code=500, exc=None):
-    """
-    Helper function for consistent error handling across routes.
-
-    Args:
-        msg: Error message to return to client
-        status_code: HTTP status code (default 500)
-        exc: Exception object (if provided, logs with traceback)
-
-    Returns:
-        (jsonify response, status_code) tuple
-    """
-    if exc is not None:
-        logger.error(msg, exc_info=True)
-    else:
-        logger.error(msg)
-    return jsonify({"error": msg}), status_code
-
-
 # ── Simple per-IP token bucket rate limiter ────────────────────────
 class _RateLimiter:
     """Token bucket rate limiter. Thread-safe."""
@@ -68,6 +48,7 @@ class _RateLimiter:
 
 def create_app() -> Flask:
     from config import CONFIG
+    from web.responses import json_error
 
     app = Flask(__name__)
     app.config["JSON_SORT_KEYS"] = False
@@ -119,9 +100,7 @@ def create_app() -> Flask:
                 f"CSRF: Rejected {flask_request.method} {flask_request.path} "
                 f"from {flask_request.remote_addr} — no Origin or valid Referer header"
             )
-            return jsonify({
-                "error": "CSRF protection: Origin or Referer header required for state-changing requests"
-            }), 403
+            return json_error("CSRF protection: Origin or Referer header required for state-changing requests", 403)
 
         # Check if origin matches expected origin
         if origin != expected_origin:
@@ -129,9 +108,7 @@ def create_app() -> Flask:
                 f"CSRF: Rejected {flask_request.method} {flask_request.path} "
                 f"from origin={origin} (expected {expected_origin})"
             )
-            return jsonify({
-                "error": "CSRF protection: Origin mismatch"
-            }), 403
+            return json_error("CSRF protection: Origin mismatch", 403)
 
         return None
 
@@ -174,7 +151,7 @@ def create_app() -> Flask:
         if "application/json" in ct:
             cl = flask_request.content_length
             if cl and cl > _json_max_bytes:
-                return jsonify({"error": "Request body too large"}), 413
+                return json_error("Request body too large", 413)
 
     # ── Rate limiting ──────────────────────────────────────────────
     rate_limit = CONFIG.get("api_rate_limit", 10)  # requests/sec per IP
@@ -199,7 +176,7 @@ def create_app() -> Flask:
                 _prune_counter[0] = 0
                 _limiter.prune(max_age=300)
             if not _limiter.allow(ip):
-                return jsonify({"error": "Rate limit exceeded"}), 429
+                return json_error("Rate limit exceeded", 429)
 
         logger.info(f"API rate limiting enabled: {rate_limit}/s burst={rate_burst}")
 
@@ -233,7 +210,7 @@ def create_app() -> Flask:
                     or flask_request.headers.get("Last-Event-ID", "")
                 )
             if not hmac.compare_digest(key, api_key):
-                return jsonify({"error": "Unauthorized. Provide X-API-Key header."}), 401
+                return json_error("Unauthorized. Provide X-API-Key header.", 401)
 
         logger.info("API key authentication enabled")
 
@@ -308,11 +285,11 @@ def create_app() -> Flask:
         lat = body.get("lat")
         lon = body.get("lon")
         if lat is None or lon is None:
-            return jsonify({"error": "lat and lon required"}), 400
+            return json_error("lat and lon required", 400)
         try:
             lat, lon = float(lat), float(lon)
         except (TypeError, ValueError):
-            return jsonify({"error": "lat/lon must be numbers"}), 400
+            return json_error("lat/lon must be numbers", 400)
         radius = min(float(body.get("radius_km", 1.0)), 5.0)
         result = start_download(lat, lon, radius)
         status = 409 if "error" in result else 200
@@ -340,11 +317,11 @@ def create_app() -> Flask:
         lat = body.get("lat")
         lon = body.get("lon")
         if lat is None or lon is None:
-            return jsonify({"error": "lat and lon required"}), 400
+            return json_error("lat and lon required", 400)
         try:
             lat, lon = float(lat), float(lon)
         except (TypeError, ValueError):
-            return jsonify({"error": "lat/lon must be numbers"}), 400
+            return json_error("lat/lon must be numbers", 400)
         radius = min(float(body.get("radius_km", 1.0)), 5.0)
         return jsonify(estimate_tile_count(lat, lon, radius))
 

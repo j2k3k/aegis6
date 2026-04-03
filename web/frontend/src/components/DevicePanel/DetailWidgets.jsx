@@ -149,7 +149,7 @@ export function ActionButton({ label, onClick, active, activeColor }) {
             style={{
               background: active ? activeColor : 'var(--aegis-bg)',
               borderColor: active ? activeColor : 'var(--aegis-border)',
-              color: active ? '#fff' : 'var(--aegis-text)',
+              color: active ? 'var(--aegis-on-color)' : 'var(--aegis-text)',
             }}>
       {label}
     </button>

@@ -13,7 +13,7 @@ import subprocess
 import time
 from typing import Dict, List, Optional
 
-from config import CONFIG, save_config
+from config import CONFIG, typed_config, save_config
 from state import state
 
 logger = logging.getLogger(__name__)
@@ -589,10 +589,11 @@ def start_monitor_mode(iface=None, phy=None, is_6g=False) -> tuple:
     if IS_WINDOWS:
         return False, "Monitor mode not supported on Windows"
 
+    tc = typed_config()
     iface = iface or (
-        CONFIG.get("wifi_interface_6g") if is_6g else CONFIG.get("wifi_interface")
+        CONFIG.get("wifi_interface_6g") if is_6g else tc.wifi.interface
     )
-    phy = phy or (CONFIG.get("wifi_phy_6g") if is_6g else CONFIG.get("wifi_phy"))
+    phy = phy or (CONFIG.get("wifi_phy_6g") if is_6g else tc.wifi.phy)
     if not iface:
         return False, f"No {'6GHz ' if is_6g else ''}interface configured"
 
@@ -727,7 +728,8 @@ def start_ble(iface=None) -> tuple:
     if IS_WINDOWS:
         return False, "BLE hardware control not supported on Windows"
 
-    iface = iface or CONFIG.get("ble_interface", "hci0")
+    tc = typed_config()
+    iface = iface or tc.ble.interface
     # Validate interface name to prevent command injection via bluetoothctl
     if not re.fullmatch(r"hci\d{1,3}", iface):
         return False, f"Invalid BLE interface name: {iface}"
@@ -866,6 +868,7 @@ def run_auto_setup() -> Dict:
     Auto-detect hardware and apply best config.
     Called from setup wizard or first boot.
     """
+    tc = typed_config()
     changes = []
     config_snapshot = _snapshot_config_keys(
         "wifi_interface",
@@ -976,7 +979,7 @@ def run_auto_setup() -> Dict:
         }
 
     # ── Auto Monitor Mode ────────────────────────────────────
-    if CONFIG.get("auto_monitor", True) and adapters:
+    if tc.setup.auto_monitor and adapters:
         success, msg = start_monitor_mode()
         if success:
             changes.append(f"Monitor mode: {msg}")
@@ -984,7 +987,7 @@ def run_auto_setup() -> Dict:
             changes.append(f"⚠ Monitor mode failed: {msg}")
 
     # ── Auto BLE Up ──────────────────────────────────────────
-    if CONFIG.get("ble_enabled", True) and ble:
+    if tc.ble.enabled and ble:
         success, msg = start_ble(ble[0]["name"])
         if success:
             changes.append(f"BLE started: {msg}")

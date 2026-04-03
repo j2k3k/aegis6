@@ -20,6 +20,11 @@ const ANTENNA_GUIDANCE_TIPS = {
   directional: 'Rotate the antenna slowly 360 degrees. The dashboard will show peak bearing. Walk that direction, then scan again from a new position to triangulate.',
 }
 
+/**
+ * Get the first validation error message.
+ * @param {Object} errors - Error object with mac, channel, or api keys.
+ * @returns {string} Error message.
+ */
 function firstErrorMessage(errors) {
   if (errors.mac) return errors.mac
   if (errors.channel) return errors.channel
@@ -27,6 +32,12 @@ function firstErrorMessage(errors) {
   return 'Invalid hunt configuration'
 }
 
+/**
+ * Build optimistic telemetry state for hunt session.
+ * @param {Object} current - Current telemetry state.
+ * @param {{mac: string, channel: number, deviceType: string, antennaMode: string, audioEnabled: boolean}} opts - Hunt config.
+ * @returns {Object} Telemetry object with defaults merged.
+ */
 function buildOptimisticTelemetry(current, { mac, channel, deviceType, antennaMode, audioEnabled }) {
   const existingTarget = current?.target || {}
   return {
@@ -68,6 +79,33 @@ function buildOptimisticTelemetry(current, { mac, channel, deviceType, antennaMo
   }
 }
 
+// ── Cross-store bridge: hunt telemetry lives in eventStore ──────
+// Centralized here so the coupling is explicit and grep-able.
+/**
+ * Get hunt telemetry from event store.
+ * @returns {Object|null} Hunt telemetry object.
+ */
+function _getTelemetry() { return useEventStore.getState().huntTelemetry }
+
+/**
+ * Set hunt telemetry in event store.
+ * @param {Object|null} value - Telemetry state.
+ * @returns {void}
+ */
+function _setTelemetry(value) { useEventStore.getState().setHuntTelemetry(value) }
+
+/**
+ * @typedef {Object} HuntState
+ * @property {string} targetMac - Target device MAC address.
+ * @property {string} targetChannel - WiFi channel number.
+ * @property {'WIFI'|'BLE'} targetType - Device type.
+ * @property {'omni'|'directional'} antennaMode - Antenna mode.
+ * @property {boolean} audioOn - Audio feedback enabled.
+ * @property {Object} errors - Validation errors by field.
+ * @property {number} bearingAngle - Current bearing angle (0-360).
+ * @property {number[]} rssiHistory - RSSI samples (max 60).
+ */
+
 export const useHuntStore = create((set, get) => ({
   targetMac: '',
   targetChannel: '',
@@ -78,22 +116,51 @@ export const useHuntStore = create((set, get) => ({
   bearingAngle: 0,
   rssiHistory: [],
 
-  // Setters
+  /**
+   * Set target MAC and clear related errors.
+   * @param {string} value - MAC address.
+   * @returns {void}
+   */
   setMac: (value) => set(s => ({
     targetMac: value,
     errors: { ...s.errors, mac: undefined, api: undefined },
   })),
 
+  /**
+   * Set target channel and clear related errors.
+   * @param {string} value - Channel number.
+   * @returns {void}
+   */
   setChannel: (value) => set(s => ({
     targetChannel: value,
     errors: { ...s.errors, channel: undefined, api: undefined },
   })),
 
+  /**
+   * Set target device type.
+   * @param {'WIFI'|'BLE'} type - Device type.
+   * @returns {void}
+   */
   setTargetType: (type) => set({ targetType: type }),
+
+  /**
+   * Set antenna mode.
+   * @param {'omni'|'directional'} mode - Antenna mode.
+   * @returns {void}
+   */
   setAntennaMode: (mode) => set({ antennaMode: mode }),
+
+  /**
+   * Set audio feedback enabled.
+   * @param {boolean} on - Audio state.
+   * @returns {void}
+   */
   setAudioOn: (on) => set({ audioOn: on }),
 
-  // Validate hunt parameters
+  /**
+   * Validate hunt parameters (MAC, channel).
+   * @returns {Object} Validation errors.
+   */
   validate: () => {
     const { targetMac, targetType, targetChannel } = get()
     const nextErrors = {}
@@ -111,7 +178,11 @@ export const useHuntStore = create((set, get) => ({
     return nextErrors
   },
 
-  // Update RSSI history from telemetry
+  /**
+   * Update RSSI history from hunt telemetry (keeps last 60 samples).
+   * @param {Object} telemetry - Hunt telemetry object.
+   * @returns {void}
+   */
   updateRssiHistory: (telemetry) => {
     if (!telemetry) return
     const filteredRssi = Number(telemetry.filtered_rssi)
@@ -122,12 +193,18 @@ export const useHuntStore = create((set, get) => ({
     }
   },
 
-  // Reset on hunt idle
+  /**
+   * Reset hunt state when idle.
+   * @returns {void}
+   */
   resetOnIdle: () => {
     set({ rssiHistory: [], bearingAngle: 0, errors: {} })
   },
 
-  // Start hunt
+  /**
+   * Start hunt session with current parameters.
+   * @returns {Promise<{ok: boolean, message: string, kind: string, data?: Object}>} Result.
+   */
   start: async () => {
     const { targetMac, targetChannel, targetType, antennaMode, audioOn, validate } = get()
     const nextErrors = validate()
@@ -158,8 +235,8 @@ export const useHuntStore = create((set, get) => ({
     }
 
     set({ errors: {}, rssiHistory: [], bearingAngle: 0 })
-    useEventStore.getState().setHuntTelemetry(
-      buildOptimisticTelemetry(useEventStore.getState().huntTelemetry, {
+    _setTelemetry(
+      buildOptimisticTelemetry(_getTelemetry(), {
         mac: targetMac.trim().toLowerCase(),
         channel: parseInt(targetChannel, 10) || 0,
         deviceType: targetType,
@@ -170,14 +247,17 @@ export const useHuntStore = create((set, get) => ({
     return { ok: true, data }
   },
 
-  // Stop hunt
+  /**
+   * Stop hunt session.
+   * @returns {Promise<{ok: boolean, message: string, kind: string, data?: Object}>} Result.
+   */
   stop: async () => {
     const data = await apiFetch('/api/hunt/stop', { method: 'POST' }, { retries: 1, confirm: true, allowHttpError: true })
     if (data?.error) return { ok: false, message: data.error, kind: 'api' }
     if (!data) return { ok: false, message: 'Failed to stop hunt', kind: 'network' }
 
     set({ errors: {}, rssiHistory: [], bearingAngle: 0 })
-    useEventStore.getState().setHuntTelemetry({
+    _setTelemetry({
       state: 'idle', target: null,
       bearing: DEFAULT_BEARING,
       bearing_lock: DEFAULT_BEARING_LOCK,
@@ -185,7 +265,10 @@ export const useHuntStore = create((set, get) => ({
     return { ok: true, data }
   },
 
-  // Bearing scan operations
+  /**
+   * Start bearing scan with current antenna mode.
+   * @returns {Promise<{ok: boolean, message: string, kind: string, data?: Object}>} Result.
+   */
   startBearingScan: async () => {
     const { antennaMode } = get()
     set({ bearingAngle: 0 })
@@ -197,9 +280,9 @@ export const useHuntStore = create((set, get) => ({
     if (data?.error) return { ok: false, message: data.error, kind: 'api' }
     if (!data) return { ok: false, message: 'Failed to start bearing sweep', kind: 'network' }
 
-    const current = useEventStore.getState().huntTelemetry
+    const current = _getTelemetry()
     if (current) {
-      useEventStore.getState().setHuntTelemetry({
+      _setTelemetry({
         ...current,
         antenna_mode: data.antenna_mode || antennaMode,
         bearing: {
@@ -214,6 +297,10 @@ export const useHuntStore = create((set, get) => ({
     return { ok: true, data }
   },
 
+  /**
+   * Record a bearing sample at current angle.
+   * @returns {Promise<{ok: boolean, message: string, kind: string, data?: Object}>} Result.
+   */
   feedBearingSample: async () => {
     const { bearingAngle } = get()
     const data = await apiFetch('/api/hunt/bearing/sample', {
@@ -224,10 +311,10 @@ export const useHuntStore = create((set, get) => ({
     if (data?.error) return { ok: false, message: data.error, kind: 'api' }
     if (!data) return { ok: false, message: 'Failed to record bearing sample', kind: 'network' }
 
-    const current = useEventStore.getState().huntTelemetry
+    const current = _getTelemetry()
     if (current) {
       const currentBearing = current.bearing || DEFAULT_BEARING
-      useEventStore.getState().setHuntTelemetry({
+      _setTelemetry({
         ...current,
         bearing: {
           ...DEFAULT_BEARING,
@@ -241,17 +328,21 @@ export const useHuntStore = create((set, get) => ({
     return { ok: true, data }
   },
 
+  /**
+   * Stop bearing scan and compute estimated bearing.
+   * @returns {Promise<{ok: boolean, message: string, kind: string, data?: Object}>} Result.
+   */
   stopBearingScan: async () => {
     const { antennaMode } = get()
     const data = await apiFetch('/api/hunt/bearing/stop', { method: 'POST' }, { retries: 1, confirm: true, allowHttpError: true })
     if (data?.error) return { ok: false, message: data.error, kind: 'api' }
     if (!data) return { ok: false, message: 'Failed to stop bearing sweep', kind: 'network' }
 
-    const current = useEventStore.getState().huntTelemetry
+    const current = _getTelemetry()
     if (current) {
       const currentBearing = current.bearing || DEFAULT_BEARING
       const nextScanHistory = [...(currentBearing.scan_history || []), ...(data ? [data] : [])].slice(-3)
-      useEventStore.getState().setHuntTelemetry({
+      _setTelemetry({
         ...current,
         bearing: {
           ...DEFAULT_BEARING,
@@ -268,14 +359,18 @@ export const useHuntStore = create((set, get) => ({
     return { ok: true, data }
   },
 
+  /**
+   * Start bearing lock on computed bearing.
+   * @returns {Promise<{ok: boolean, message: string, kind: string, data?: Object}>} Result.
+   */
   startBearingLock: async () => {
     const data = await apiFetch('/api/hunt/bearing/lock/start', { method: 'POST' }, { retries: 1, confirm: true, allowHttpError: true })
     if (data?.error) return { ok: false, message: data.error, kind: 'api' }
     if (!data) return { ok: false, message: 'Failed to lock bearing', kind: 'network' }
 
-    const current = useEventStore.getState().huntTelemetry
+    const current = _getTelemetry()
     if (current) {
-      useEventStore.getState().setHuntTelemetry({
+      _setTelemetry({
         ...current,
         bearing_lock: {
           ...DEFAULT_BEARING_LOCK,
@@ -292,14 +387,18 @@ export const useHuntStore = create((set, get) => ({
     return { ok: true, data }
   },
 
+  /**
+   * Stop bearing lock.
+   * @returns {Promise<{ok: boolean, message: string, kind: string, data?: Object}>} Result.
+   */
   stopBearingLock: async () => {
     const data = await apiFetch('/api/hunt/bearing/lock/stop', { method: 'POST' }, { retries: 1, confirm: true, allowHttpError: true })
     if (data?.error) return { ok: false, message: data.error, kind: 'api' }
     if (!data) return { ok: false, message: 'Failed to release bearing lock', kind: 'network' }
 
-    const current = useEventStore.getState().huntTelemetry
+    const current = _getTelemetry()
     if (current) {
-      useEventStore.getState().setHuntTelemetry({
+      _setTelemetry({
         ...current,
         bearing_lock: { active: false },
       })

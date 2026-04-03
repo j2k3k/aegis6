@@ -6,6 +6,25 @@ import { firstMac } from '../utils/formatTime'
 
 let _selectAbort = null
 
+/** O(n) selection of the k-th smallest value using quickselect. */
+function _nthSmallest(arr, k) {
+  const a = arr.slice() // don't mutate original
+  let lo = 0, hi = a.length - 1
+  while (lo < hi) {
+    const pivot = a[lo + ((hi - lo) >> 1)]
+    let i = lo, j = hi
+    while (i <= j) {
+      while (a[i] < pivot) i++
+      while (a[j] > pivot) j--
+      if (i <= j) { const tmp = a[i]; a[i] = a[j]; a[j] = tmp; i++; j-- }
+    }
+    if (k <= j) hi = j
+    else if (k >= i) lo = i
+    else break
+  }
+  return a[k - 1] // k is 1-indexed count, so k-1 for the threshold
+}
+
 export const useDeviceStore = create((set, get) => ({
   wifiDevices: [],
   bleDevices: [],
@@ -38,6 +57,7 @@ export const useDeviceStore = create((set, get) => ({
     // In PCAP mode, if backend sends empty array after replay finishes,
     // keep the last known snapshot so the table isn't blank
     if (data.length === 0 && get().wifiDevices.length > 0) {
+      // Cross-store read: check system status to avoid clearing devices after PCAP replay
       const status = useSystemStore.getState().status
       if (status?.ingest_mode === 'pcap') return // keep existing devices
     }
@@ -70,12 +90,21 @@ export const useDeviceStore = create((set, get) => ({
       }
       if (d.authorized) authorizedBssids.add(key)
     })
-    // Evict oldest entries if history exceeds 5000
+    // Evict oldest entries if history exceeds 5000 (O(n) selection instead of O(n log n) sort)
     const keys = Object.keys(history)
     if (keys.length > 5000) {
-      const sorted = keys.sort((a, b) => (history[a].last_seen || 0) - (history[b].last_seen || 0))
-      const toRemove = sorted.slice(0, keys.length - 5000)
-      toRemove.forEach(k => delete history[k])
+      const evictCount = keys.length - 5000
+      // Find the evictCount-th smallest last_seen via partial selection
+      const times = keys.map(k => history[k].last_seen || 0)
+      const threshold = _nthSmallest(times, evictCount)
+      let removed = 0
+      for (const k of keys) {
+        if (removed >= evictCount) break
+        if ((history[k].last_seen || 0) <= threshold) {
+          delete history[k]
+          removed++
+        }
+      }
     }
     set({ wifiDevices: data, deviceHistory: history, authorizedBssids })
   },
@@ -118,12 +147,20 @@ export const useDeviceStore = create((set, get) => ({
         }
       }
     })
-    // Evict oldest entries if history exceeds 5000
+    // Evict oldest entries if history exceeds 5000 (O(n) selection instead of O(n log n) sort)
     const keys = Object.keys(history)
     if (keys.length > 5000) {
-      const sorted = keys.sort((a, b) => (history[a].last_seen || 0) - (history[b].last_seen || 0))
-      const toRemove = sorted.slice(0, keys.length - 5000)
-      toRemove.forEach(k => delete history[k])
+      const evictCount = keys.length - 5000
+      const times = keys.map(k => history[k].last_seen || 0)
+      const threshold = _nthSmallest(times, evictCount)
+      let removed = 0
+      for (const k of keys) {
+        if (removed >= evictCount) break
+        if ((history[k].last_seen || 0) <= threshold) {
+          delete history[k]
+          removed++
+        }
+      }
     }
     set({ bleDevices: data, deviceHistory: history })
   },
@@ -252,7 +289,7 @@ export const useDeviceStore = create((set, get) => ({
       set({ selectedDetail: data })
     } catch (err) {
       if (err.name !== 'AbortError') {
-        if (import.meta.env.DEV) console.error('[deviceStore] fetch device detail failed:', err.message)
+        console.error('[deviceStore] fetch device detail failed:', err.message)
       }
     }
   },

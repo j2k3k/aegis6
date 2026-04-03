@@ -9,7 +9,7 @@ import time
 import logging
 from typing import List, Optional
 
-from config import CONFIG
+from config import CONFIG, typed_config
 from state import state
 from models import MissionProfile
 
@@ -17,7 +17,8 @@ logger = logging.getLogger(__name__)
 
 
 def _missions_dir() -> str:
-    d = CONFIG["missions_dir"]
+    tc = typed_config()
+    d = tc.storage.missions_dir
     os.makedirs(d, exist_ok=True)
     return d
 

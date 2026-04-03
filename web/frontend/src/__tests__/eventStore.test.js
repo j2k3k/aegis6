@@ -118,7 +118,7 @@ describe('eventStore', () => {
           { anomaly_type: 'A', severity: 'CRITICAL', timestamp: '2025-01-01' },
           { anomaly_type: 'B', severity: 'LOW', timestamp: '2025-01-01' },
         ],
-        severityFilters: new Set(['CRITICAL']),
+        severityFilters: new Set(['critical']),
       })
       const timeline = useEventStore.getState().getTimeline()
       expect(timeline.length).toBe(1)

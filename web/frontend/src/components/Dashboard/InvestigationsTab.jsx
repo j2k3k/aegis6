@@ -2,6 +2,8 @@ import { useState, useCallback, useEffect } from 'react'
 import { useEventStore } from '../../stores/eventStore'
 import { useSystemStore } from '../../stores/systemStore'
 import { formatRelativeTime } from '../../utils/formatTime'
+import { SEVERITY_COLORS } from '../../utils/threatConstants'
+import { SeverityBadge } from '../shared/SeverityBadge'
 import { NoteCompose } from '../Timeline/NoteCompose'
 import {
   createInvestigation, updateInvestigation, deleteInvestigation,
@@ -19,12 +21,6 @@ const STATUS_LABELS = {
   open: 'Open',
   in_progress: 'In Progress',
   closed: 'Closed',
-}
-const SEVERITY_COLORS = {
-  low: 'var(--aegis-success)',
-  medium: 'var(--aegis-warning)',
-  high: 'var(--aegis-danger)',
-  critical: '#ff1744',
 }
 const SEVERITY_LABELS = {
   low: 'Low',
@@ -88,7 +84,7 @@ function CreateDialog({ onCreated, onCancel }) {
             className="px-1.5 py-0.5 rounded text-[9px] font-medium cursor-pointer btn-hover-glow"
             style={{
               background: severity === s ? SEVERITY_COLORS[s] : 'var(--aegis-bg)',
-              color: severity === s ? '#fff' : 'var(--aegis-muted)',
+              color: severity === s ? 'var(--aegis-on-color)' : 'var(--aegis-muted)',
               border: `1px solid ${severity === s ? 'transparent' : 'var(--aegis-border)'}`,
             }}>
             {SEVERITY_LABELS[s]}
@@ -100,7 +96,7 @@ function CreateDialog({ onCreated, onCancel }) {
           className="px-3 py-1 text-xs rounded font-medium btn-hover-glow"
           style={{
             background: title.trim() ? 'var(--aegis-accent)' : 'var(--aegis-bg3)',
-            color: title.trim() ? '#fff' : 'var(--aegis-muted)',
+            color: title.trim() ? 'var(--aegis-on-color)' : 'var(--aegis-muted)',
           }}>
           {saving ? '...' : 'Create'}
         </button>
@@ -129,13 +125,10 @@ function InvestigationCard({ inv, onClick }) {
           {inv.title}
         </span>
         <span className="px-1.5 py-0.5 rounded text-[9px] font-medium"
-          style={{ background: STATUS_COLORS[inv.status], color: '#fff' }}>
+          style={{ background: STATUS_COLORS[inv.status], color: 'var(--aegis-on-color)' }}>
           {STATUS_LABELS[inv.status] || inv.status}
         </span>
-        <span className="px-1.5 py-0.5 rounded text-[9px] font-medium"
-          style={{ background: SEVERITY_COLORS[inv.severity], color: '#fff' }}>
-          {SEVERITY_LABELS[inv.severity] || inv.severity}
-        </span>
+        <SeverityBadge severity={inv.severity} size="xs" />
       </div>
       <div className="flex items-center gap-3 text-[10px]" style={{ color: 'var(--aegis-muted)' }}>
         {inv.operator && <span>{inv.operator}</span>}
@@ -250,7 +243,7 @@ function InvestigationDetail({ invId, onBack }) {
                 className="px-2 py-0.5 rounded text-[9px] font-medium cursor-pointer btn-hover-glow"
                 style={{
                   background: detail.status === s ? STATUS_COLORS[s] : 'var(--aegis-bg)',
-                  color: detail.status === s ? '#fff' : 'var(--aegis-muted)',
+                  color: detail.status === s ? 'var(--aegis-on-color)' : 'var(--aegis-muted)',
                   border: `1px solid ${detail.status === s ? 'transparent' : 'var(--aegis-border)'}`,
                 }}>
                 {STATUS_LABELS[s]}
@@ -259,7 +252,7 @@ function InvestigationDetail({ invId, onBack }) {
           ) : (
             <button onClick={() => setEditingStatus(true)}
               className="px-2 py-0.5 rounded text-[9px] font-medium cursor-pointer btn-hover-glow"
-              style={{ background: STATUS_COLORS[detail.status], color: '#fff' }}>
+              style={{ background: STATUS_COLORS[detail.status], color: 'var(--aegis-on-color)' }}>
               {STATUS_LABELS[detail.status] || detail.status}
             </button>
           )}
@@ -269,7 +262,7 @@ function InvestigationDetail({ invId, onBack }) {
               className="px-1.5 py-0.5 rounded text-[9px] font-medium cursor-pointer btn-hover-glow"
               style={{
                 background: detail.severity === s ? SEVERITY_COLORS[s] : 'transparent',
-                color: detail.severity === s ? '#fff' : 'var(--aegis-muted)',
+                color: detail.severity === s ? 'var(--aegis-on-color)' : 'var(--aegis-muted)',
                 border: detail.severity === s ? 'none' : '1px solid var(--aegis-border)',
               }}>
               {SEVERITY_LABELS[s]}
@@ -288,12 +281,12 @@ function InvestigationDetail({ invId, onBack }) {
         <div className="flex gap-2 mt-2">
           <button onClick={handleGenerateReport}
             className="px-2 py-1 text-[10px] rounded font-medium btn-hover-glow"
-            style={{ background: 'var(--aegis-accent)', color: '#fff' }}>
+            style={{ background: 'var(--aegis-accent)', color: 'var(--aegis-on-color)' }}>
             Generate Report
           </button>
           <button onClick={handleDelete}
             className="px-2 py-1 text-[10px] rounded font-medium btn-hover-glow"
-            style={{ background: 'var(--aegis-danger)', color: '#fff' }}>
+            style={{ background: 'var(--aegis-danger)', color: 'var(--aegis-on-color)' }}>
             Delete
           </button>
           <button onClick={load}
@@ -355,7 +348,7 @@ function InvestigationDetail({ invId, onBack }) {
               )}
               <div className="flex items-center gap-2 mb-0.5">
                 {n.operator && <span className="text-[10px] font-bold" style={{ color: 'var(--aegis-success)' }}>{n.operator}</span>}
-                {n.tag && <span className="px-1 py-0.5 rounded text-[9px] font-medium" style={{ background: 'var(--aegis-accent)', color: '#fff' }}>{n.tag}</span>}
+                {n.tag && <span className="px-1 py-0.5 rounded text-[9px] font-medium" style={{ background: 'var(--aegis-accent)', color: 'var(--aegis-on-color)' }}>{n.tag}</span>}
                 <span className="text-[10px]" style={{ color: 'var(--aegis-muted)', marginLeft: 'auto' }}>{formatRelativeTime(n.timestamp)}</span>
               </div>
               <div className="text-xs" style={{ color: 'var(--aegis-text)', lineHeight: 1.4, whiteSpace: 'pre-wrap' }}>{n.note}</div>
@@ -412,7 +405,7 @@ export function InvestigationsTab() {
         style={{ borderBottom: '1px solid var(--aegis-border)', background: 'var(--aegis-bg2)' }}>
         <button onClick={() => setShowCreate(!showCreate)}
           className="px-3 py-1 text-xs rounded font-medium btn-hover-glow"
-          style={{ background: 'var(--aegis-accent)', color: '#fff' }}>
+          style={{ background: 'var(--aegis-accent)', color: 'var(--aegis-on-color)' }}>
           + New
         </button>
         {/* Status filter */}

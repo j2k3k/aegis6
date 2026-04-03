@@ -75,7 +75,7 @@ export function EventDrawer() {
                     className="text-[10px] px-1.5 py-0.5 rounded"
                     style={{
                       background: timelineFilter === t.key ? 'var(--aegis-accent)' : 'transparent',
-                      color: timelineFilter === t.key ? '#fff' : 'var(--aegis-muted)',
+                      color: timelineFilter === t.key ? 'var(--aegis-on-color)' : 'var(--aegis-muted)',
                     }}>
               {t.label}
             </button>

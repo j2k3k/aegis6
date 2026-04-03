@@ -26,6 +26,17 @@ from unittest.mock import patch, MagicMock, mock_open
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from config import DEFAULTS
+from config_schema import TypedConfig
+
+
+def _mock_typed_config(overrides):
+    """Return a typed_config callable that merges overrides with DEFAULTS."""
+    cfg = dict(DEFAULTS)
+    cfg.update(overrides)
+    return lambda: TypedConfig(cfg)
+
+
 from hardware_detect import (
     detect_wifi_adapters,
     detect_ble_interfaces,
@@ -554,7 +565,8 @@ class TestStartMonitorMode(unittest.TestCase):
     @patch("hardware_detect.state")
     def test_start_monitor_mode_no_interface_configured(self, mock_state, mock_sleep, mock_run):
         """Fail gracefully when no interface configured."""
-        with patch("hardware_detect.CONFIG", {"wifi_interface": None}):
+        with patch("hardware_detect.CONFIG", {"wifi_interface": None}), \
+             patch("hardware_detect.typed_config", _mock_typed_config({"wifi_interface": ""})):
             success, msg = start_monitor_mode()
 
         self.assertFalse(success)
@@ -866,7 +878,8 @@ class TestRunAutoSetup(unittest.TestCase):
         mock_ble_start.return_value = (True, "BLE active")
         mock_hw_status.return_value = {}
 
-        with patch("hardware_detect.CONFIG", {"auto_monitor": True, "ble_enabled": True}):
+        with patch("hardware_detect.CONFIG", {"auto_monitor": True, "ble_enabled": True}), \
+             patch("hardware_detect.typed_config", _mock_typed_config({"auto_monitor": True, "ble_enabled": True})):
             result = run_auto_setup()
 
         self.assertTrue(result["success"])
@@ -911,7 +924,8 @@ class TestRunAutoSetup(unittest.TestCase):
         mock_gps.return_value = {"found": False}
         mock_hw_status.return_value = {}
 
-        with patch("hardware_detect.CONFIG", {"auto_monitor": True, "ble_enabled": True}):
+        with patch("hardware_detect.CONFIG", {"auto_monitor": True, "ble_enabled": True}), \
+             patch("hardware_detect.typed_config", _mock_typed_config({"auto_monitor": True, "ble_enabled": True})):
             result = run_auto_setup()
 
         self.assertFalse(result["success"])
@@ -953,7 +967,8 @@ class TestRunAutoSetup(unittest.TestCase):
         mock_monitor_start.return_value = (True, "Monitor mode active")
         mock_hw_status.return_value = {}
 
-        with patch("hardware_detect.CONFIG", {"auto_monitor": False, "ble_enabled": False}):
+        with patch("hardware_detect.CONFIG", {"auto_monitor": False, "ble_enabled": False}), \
+             patch("hardware_detect.typed_config", _mock_typed_config({"auto_monitor": False, "ble_enabled": False})):
             result = run_auto_setup()
 
         mock_monitor_start.assert_not_called()
@@ -1003,7 +1018,8 @@ class TestRunAutoSetup(unittest.TestCase):
         mock_hw_status.return_value = {}
 
         config = {"auto_monitor": True, "ble_enabled": False}
-        with patch("hardware_detect.CONFIG", config):
+        with patch("hardware_detect.CONFIG", config), \
+             patch("hardware_detect.typed_config", _mock_typed_config(config)):
             result = run_auto_setup()
 
         self.assertTrue(result["success"])
@@ -1046,7 +1062,8 @@ class TestRunAutoSetup(unittest.TestCase):
         mock_hw_status.return_value = {}
 
         config = {"auto_monitor": True, "ble_enabled": True}
-        with patch("hardware_detect.CONFIG", config):
+        with patch("hardware_detect.CONFIG", config), \
+             patch("hardware_detect.typed_config", _mock_typed_config(config)):
             result = run_auto_setup()
 
         self.assertFalse(result["success"])

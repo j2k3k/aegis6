@@ -2,7 +2,7 @@ import time
 import logging
 from typing import Dict
 from state import state
-from config import CONFIG
+from config import CONFIG, typed_config
 from utils.validation import validate_mac, validate_timestamp
 
 logger = logging.getLogger(__name__)
@@ -32,6 +32,7 @@ def check_deauth_flood(bssid: str, timestamp: float) -> bool:
         return False
 
     key = f"deauth_{bssid}"
+    tc = typed_config()
     with state.lock:
         if key not in state.device_history:
             from models import DeviceState
@@ -42,8 +43,8 @@ def check_deauth_flood(bssid: str, timestamp: float) -> bool:
         dev.times.append(timestamp)
         dev.last_seen = timestamp
 
-        window = CONFIG["deauth_window"]
-        threshold = CONFIG["deauth_threshold"]
+        window = tc.detection.deauth_window
+        threshold = tc.detection.deauth_threshold
         recent = [t for t in dev.times if timestamp - t < window]
         return len(recent) >= threshold
 

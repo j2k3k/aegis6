@@ -5,6 +5,11 @@
 import { apiFetch } from './useApi'
 import { showToast } from '../components/ActionToast'
 
+/**
+ * Create a new note.
+ * @param {{title: string, note: string, operator: string, tag: string, investigation_id?: string}} opts - Note data.
+ * @returns {Promise<boolean>} True if successful.
+ */
 export async function createNote({ title, note, operator, tag, investigation_id = '' }) {
   const result = await apiFetch('/api/notes', {
     method: 'POST',
@@ -23,6 +28,12 @@ export async function createNote({ title, note, operator, tag, investigation_id 
   return false
 }
 
+/**
+ * Update an existing note.
+ * @param {string} id - Note ID.
+ * @param {string} text - Updated note text.
+ * @returns {Promise<boolean>} True if successful.
+ */
 export async function updateNote(id, text) {
   const result = await apiFetch(`/api/notes/${id}`, {
     method: 'PUT',
@@ -41,6 +52,11 @@ export async function updateNote(id, text) {
   return false
 }
 
+/**
+ * Delete a note.
+ * @param {string} id - Note ID.
+ * @returns {Promise<boolean>} True if successful.
+ */
 export async function deleteNote(id) {
   const result = await apiFetch(`/api/notes/${id}`, {
     method: 'DELETE',
@@ -57,6 +73,11 @@ export async function deleteNote(id) {
   return false
 }
 
+/**
+ * Restore a deleted note.
+ * @param {string} id - Note ID.
+ * @returns {Promise<boolean>} True if successful.
+ */
 export async function restoreNote(id) {
   const result = await apiFetch(`/api/notes/${id}/restore`, {
     method: 'POST',

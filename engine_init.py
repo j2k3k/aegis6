@@ -9,7 +9,7 @@ import logging
 import os
 import threading
 
-from config import CONFIG
+from config import CONFIG, typed_config
 from state import state
 
 logger = logging.getLogger("aegis6.engine_init")
@@ -27,7 +27,8 @@ def init_database():
 
 def init_oui():
     """Load OUI vendor database into state.oui_db, downloading if missing."""
-    oui_path = CONFIG.get("oui_path", "oui.txt")
+    tc = typed_config()
+    oui_path = tc.storage.oui_path
     if not os.path.exists(oui_path):
         logger.info("OUI database not found — downloading from IEEE...")
         try:
@@ -46,6 +47,7 @@ def init_oui():
 
 def init_database_and_oui():
     """Initialize database, OUI, required directories, and hardware status."""
+    tc = typed_config()
     try:
         init_database()
         state.set_service_status("Database", {"status": "running", "reason": ""})
@@ -58,7 +60,7 @@ def init_database_and_oui():
     except Exception as e:
         logger.warning(f"OUI database load failed (vendor names unavailable): {e}")
 
-    for d in [CONFIG.get("pcap_dir", "captures"),
+    for d in [tc.storage.pcap_dir,
               CONFIG.get("missions_dir", "missions"),
               CONFIG.get("reports_dir", "reports"),
               CONFIG.get("baseline_dir", "baselines")]:
@@ -113,30 +115,51 @@ def _init_engine(import_path, class_name, state_attr, service_name, post_init=No
 
 
 # ══════════════════════════════════════════════════════════════════
-#  Table-driven engine manifest
+#  Unified Engine Manifest
 # ══════════════════════════════════════════════════════════════════
+#
+# Every analysis engine is declared here.  init_all_engines() walks
+# this list once; init_core_engines() picks out the subset it needs.
+#
+# Each entry is (module, class_name, state_attr, service_name, post_init).
+# post_init is an optional callable(instance) run after successful init.
+# Entries tagged "core" in _CORE_ENGINE_ATTRS are also initialized by
+# init_core_engines() for lightweight startup (pcap replay, tests).
 
-# (module, class_name, state_attr, service_name, post_init)
-SIMPLE_ENGINES = [
-    ("correlation", "CorrelationEngine", "correlation_engine", "Correlation", None),
-    ("behavioral", "BehavioralEngine", "behavioral_engine", "BehavioralEngine", None),
-    ("alert_lifecycle", "AlertLifecycleManager", "alert_lifecycle", "AlertLifecycle", None),
-    ("hunt_mode", "HuntModeEngine", "hunt_mode", "HuntMode", None),
-    ("cross_protocol", "CrossProtocolEngine", "cross_protocol_engine", "CrossProtocol", None),
-    ("probe_intel", "ProbeIntelEngine", "probe_intel_engine", "ProbeIntel", None),
-    ("ble_cluster", "BLEClusterEngine", "ble_cluster_engine", "BLECluster", None),
-    ("adversarial_detect", "AdversarialDetector", "adversarial_detector", "AdversarialDetect", None),
+ENGINE_MANIFEST = [
+    # ── Simple single-class engines ──────────────────────────────
+    ("correlation",       "CorrelationEngine",    "correlation_engine",    "Correlation",       None),
+    ("behavioral",        "BehavioralEngine",     "behavioral_engine",    "BehavioralEngine",  None),
+    ("alert_lifecycle",   "AlertLifecycleManager","alert_lifecycle",       "AlertLifecycle",    None),
+    ("hunt_mode",         "HuntModeEngine",       "hunt_mode",             "HuntMode",          None),
+    ("cross_protocol",    "CrossProtocolEngine",  "cross_protocol_engine", "CrossProtocol",     None),
+    ("probe_intel",       "ProbeIntelEngine",     "probe_intel_engine",    "ProbeIntel",        None),
+    ("ble_cluster",       "BLEClusterEngine",     "ble_cluster_engine",    "BLECluster",        None),
+    ("adversarial_detect","AdversarialDetector",  "adversarial_detector",  "AdversarialDetect", None),
+    ("attack_chains",     "AttackChainEngine",    "attack_chain_engine",   "AttackChains",
+     lambda inst: logger.info(f"Attack chain engine: {len(inst.templates)} templates")),
+    ("autoencoder",       "AutoencoderEngine",    "autoencoder_engine",    "Autoencoder",
+     lambda inst: state.set_service_status("Autoencoder", {"status": "idle", "reason": "Waiting for baseline data"})),
+    ("channel_analysis",  "ChannelAnalyzer",      "channel_analyzer",      "ChannelAnalyzer",
+     lambda inst: inst.learn_expected_from_baseline()),
 ]
 
-
-def _init_simple_engines():
-    """Initialize table-driven engines (correlation, behavioral, etc.)."""
-    for import_path, class_name, state_attr, service_name, post_init in SIMPLE_ENGINES:
-        _init_engine(import_path, class_name, state_attr, service_name, post_init)
+# state_attrs that init_core_engines() will initialize (lightweight mode)
+_CORE_ENGINE_ATTRS = {"correlation_engine", "rules_engine"}
 
 
-def _init_multi_class_engines():
-    """Initialize multi-class engines (burst, attack chains, autoencoder, rsn/deauth)."""
+def _init_manifest_engines():
+    """Walk ENGINE_MANIFEST once, initializing every declared engine."""
+    for entry in ENGINE_MANIFEST:
+        _init_engine(*entry)
+
+
+# ══════════════════════════════════════════════════════════════════
+#  Engines with custom init logic (not table-drivable)
+# ══════════════════════════════════════════════════════════════════
+
+def _init_burst_detector():
+    """Initialize distributed burst detector (second class from correlation module)."""
     try:
         from correlation import DistributedBurstDetector
         state.burst_detector = DistributedBurstDetector()
@@ -145,26 +168,9 @@ def _init_multi_class_engines():
         logger.warning(f"Burst detector unavailable: {e}")
         state.burst_detector = None
 
-    try:
-        from attack_chains import AttackChainEngine
-        state.attack_chain_engine = AttackChainEngine()
-        logger.info(f"Attack chain engine: {len(state.attack_chain_engine.templates)} templates")
-        state.set_service_status("AttackChains", {"status": "running", "reason": ""})
-    except Exception as e:
-        logger.warning(f"Attack chain engine unavailable: {e}")
-        state.attack_chain_engine = None
-        state.set_service_status("AttackChains", {"status": "down", "reason": str(e)})
 
-    try:
-        from autoencoder import AutoencoderEngine
-        state.autoencoder_engine = AutoencoderEngine()
-        logger.info("Autoencoder anomaly detection engine initialized")
-        state.set_service_status("Autoencoder", {"status": "idle", "reason": "Waiting for baseline data"})
-    except Exception as e:
-        logger.warning(f"Autoencoder engine unavailable: {e}")
-        state.autoencoder_engine = None
-        state.set_service_status("Autoencoder", {"status": "down", "reason": str(e)})
-
+def _init_rsn_deauth():
+    """Initialize RSN comparison + deauth baseline (two classes, one module)."""
     try:
         from rsn_compare import RSNCompareEngine, DeauthBaseline
         state.rsn_compare_engine = RSNCompareEngine()
@@ -231,17 +237,18 @@ def _init_identity_engine():
 
 def _init_channel_scheduler():
     """Initialize channel scheduler (MAB-based)."""
-    if CONFIG.get("mab_enabled", True):
+    tc = typed_config()
+    if tc.scan.mab_enabled:
         try:
             from channel_scheduler import ChannelScheduler
             from analysis import CHANNELS_2G, CHANNELS_5GHZ, CHANNELS_6GHZ
             all_channels = CHANNELS_2G + CHANNELS_5GHZ + CHANNELS_6GHZ
             state.channel_scheduler = ChannelScheduler(
                 channels=all_channels,
-                exploration_weight=CONFIG.get("mab_exploration_weight", 2.0),
+                exploration_weight=tc.scan.mab_exploration_weight,
             )
             logger.info(f"Channel scheduler (UCB1): {len(all_channels)} channels, "
-                       f"exploration_weight={CONFIG.get('mab_exploration_weight', 2.0)}")
+                       f"exploration_weight={tc.scan.mab_exploration_weight}")
             state.set_service_status("ChannelScheduler", {"status": "running", "reason": ""})
         except Exception as e:
             logger.warning(f"Channel scheduler unavailable: {e}")
@@ -249,19 +256,8 @@ def _init_channel_scheduler():
             state.set_service_status("ChannelScheduler", {"status": "down", "reason": str(e)})
 
 
-def _init_channel_analyzer():
-    """Initialize channel state analyzer."""
-    try:
-        from channel_analysis import ChannelAnalyzer
-        state.channel_analyzer = ChannelAnalyzer()
-        state.channel_analyzer.learn_expected_from_baseline()
-        logger.info("Channel analyzer initialized")
-        state.set_service_status("ChannelAnalyzer", {"status": "running", "reason": ""})
-    except Exception as e:
-        logger.warning(f"Channel analyzer unavailable: {e}")
-        state.channel_analyzer = None
-        state.set_service_status("ChannelAnalyzer", {"status": "down", "reason": str(e)})
-
+def _init_monitored_networks():
+    """Load monitored/expected-state network definitions."""
     try:
         from monitored_networks import load_networks
         load_networks()
@@ -302,9 +298,9 @@ def _init_rules_engine():
 
 def _init_ai_agent():
     """Initialize AI Agent if enabled."""
+    tc = typed_config()
     try:
-        agent_cfg = CONFIG.get("agent", {})
-        if agent_cfg.get("enabled"):
+        if tc.agent.enabled:
             from agent import AegisAgent
             state.agent = AegisAgent()
             if state.agent.available:
@@ -332,18 +328,22 @@ def _init_ai_agent():
 # ══════════════════════════════════════════════════════════════════
 
 def init_all_engines():
-    """Initialize all analysis engines (main startup orchestrator)."""
+    """Initialize all analysis engines (main startup orchestrator).
+
+    Walks the unified ENGINE_MANIFEST, then initializes engines with
+    custom logic (multi-class, conditional, persistence-backed).
+    """
+    tc = typed_config()
     # Resolve adaptive thresholds before any engine reads CONFIG
     try:
         from config import resolve_thresholds
         baseline = getattr(state, 'active_baseline', None)
         provenance = resolve_thresholds(baseline)
-        env = CONFIG.get("deployment_environment", "corporate")
+        env = tc.setup.environment
         adjusted = sum(1 for s in provenance.values() if s != "default")
         logger.info(f"Threshold resolution: env={env}, "
                     f"baseline={'active' if baseline else 'none'}, "
                     f"{adjusted} thresholds adjusted")
-        # Field validation snapshot at startup
         from config import DEFAULTS
         from threshold_resolver import log_resolution_snapshot, compute_baseline_context
         ctx = compute_baseline_context(baseline)
@@ -351,12 +351,16 @@ def init_all_engines():
     except Exception as e:
         logger.warning(f"Threshold resolution at startup failed: {e}")
 
-    _init_simple_engines()
-    _init_multi_class_engines()
+    # ── Manifest-driven engines (single-class, table-driven) ─────
+    _init_manifest_engines()
+
+    # ── Custom-init engines (multi-class, conditional, persistent) ─
+    _init_burst_detector()
+    _init_rsn_deauth()
     _init_btrpa_bridge()
     _init_identity_engine()
     _init_channel_scheduler()
-    _init_channel_analyzer()
+    _init_monitored_networks()
     _init_zone_engine()
     _init_rules_engine()
 
@@ -388,23 +392,22 @@ def init_core_engines():
     processing (correlation, burst detection, rules engine).
 
     Safe to call multiple times — skips engines already initialized.
-    Does NOT start background threads (caller decides).
+    Uses ENGINE_MANIFEST for correlation; rules engine and burst detector
+    have custom init. Does NOT start background threads (caller decides).
     """
-    if not getattr(state, "correlation_engine", None):
-        try:
-            from correlation import CorrelationEngine, DistributedBurstDetector
-            state.correlation_engine = CorrelationEngine()
-            state.burst_detector = DistributedBurstDetector()
-        except Exception as e:
-            logger.warning(f"Correlation engine unavailable: {e}")
+    # Manifest-driven core engines (skip if already initialized)
+    for entry in ENGINE_MANIFEST:
+        state_attr = entry[2]
+        if state_attr in _CORE_ENGINE_ATTRS and not getattr(state, state_attr, None):
+            _init_engine(*entry)
 
+    # Burst detector (second class from correlation module)
+    if not getattr(state, "burst_detector", None):
+        _init_burst_detector()
+
+    # Rules engine (custom init with rule count logging)
     if not getattr(state, "rules_engine", None):
-        try:
-            from rules_engine import RulesEngine
-            state.rules_engine = RulesEngine()
-            logger.info(f"Rules engine: {len(state.rules_engine.rules)} rules loaded")
-        except Exception as e:
-            logger.warning(f"Rules engine unavailable: {e}")
+        _init_rules_engine()
 
 
 def start_rules_engine_thread():

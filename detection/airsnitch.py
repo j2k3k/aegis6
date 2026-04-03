@@ -18,7 +18,7 @@ from typing import Optional, Dict, Tuple
 from collections import deque
 
 from state import state
-from config import CONFIG
+from config import CONFIG, typed_config
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +39,7 @@ def update_seq_tracker(src_mac: str, seq: int, rssi: int,
     This prevents legitimate roaming events from permanently flagging
     a device.
     """
+    tc = typed_config()
     with state.lock:
         tracker = state.mac_seq_tracker.get(src_mac)
         if not tracker:
@@ -74,6 +75,7 @@ def update_seq_tracker(src_mac: str, seq: int, rssi: int,
                 tracker["rssi_jump_times"].append(timestamp)
 
         # Recompute windowed counts (only events in last N seconds)
+        # Note: airsnitch_seq_anomaly_window_sec is not in typed schema, use CONFIG
         cutoff = timestamp - CONFIG.get("airsnitch_seq_anomaly_window_sec", _SEQ_ANOMALY_WINDOW)
         tracker["anomalies"] = sum(
             1 for t in tracker["sn_anomaly_times"] if t > cutoff
@@ -105,6 +107,7 @@ def check_gtk_abuse(bssid: str, addr1: str, addr2: str, addr3: str,
     frames will be the original client's MAC, not the AP's own MAC. This
     is normal 802.11s mesh behavior, not GTK reinjection.
     """
+    tc = typed_config()
     if not (from_ds and not to_ds and is_protected):
         return None
     if not addr1 or addr1.lower() != "ff:ff:ff:ff:ff:ff":
@@ -182,6 +185,7 @@ def check_port_stealing(src_mac: str, bssid: str, dest_mac: str,
     NOTE: SN/RSSI tracking is handled by update_seq_tracker() — this
     function only reads the tracker, never writes to it.
     """
+    tc = typed_config()
     reasons = []
 
     with state.lock:
@@ -201,7 +205,7 @@ def check_port_stealing(src_mac: str, bssid: str, dest_mac: str,
         state.tods_burst_tracker[src_mac].append(timestamp)
         burst_window = state.tods_burst_tracker[src_mac]
         recent_frames = sum(1 for t in burst_window if timestamp - t < 2.0)
-        if recent_frames > CONFIG.get("port_steal_burst_threshold", 100):
+        if recent_frames > tc.airsnitch.port_steal_burst_threshold:
             reasons.append(f"rapid ToDS burst: {recent_frames} frames in 2s")
 
         # Read-only check on SN tracker (updated by update_seq_tracker)
@@ -258,6 +262,7 @@ def check_gateway_bounce(src_mac: str, dest_mac: str, bssid: str,
                     # Scan in reverse (newest first) and break early when
                     # events are too old — avoids scanning the full 1000-entry deque.
                     correlations = 0
+                    # Note: gateway_bounce_correlation_window is not in typed schema, use CONFIG
                     correlation_window = CONFIG.get("gateway_bounce_correlation_window", 0.005)
                     for evt in reversed(state.gateway_to_ds_events):
                         time_delta = timestamp - evt["timestamp"]
@@ -285,6 +290,7 @@ def check_broadcast_reflection(src_mac: str, addr3: str,
 
     This is the cleanest detection — almost never legitimate at high rates.
     """
+    tc = typed_config()
     if not (to_ds and not from_ds):
         return None
     if not addr3 or addr3.lower() != "ff:ff:ff:ff:ff:ff":
@@ -297,7 +303,7 @@ def check_broadcast_reflection(src_mac: str, addr3: str,
         count = sum(1 for t in recent if timestamp - t < 60)
 
     # Threshold: >10 per minute is highly anomalous
-    threshold = CONFIG.get("broadcast_reflection_threshold", 10)
+    threshold = tc.airsnitch.broadcast_reflection_threshold
     if count > threshold:
         return (
             f"Broadcast reflection attack: {src_mac} sent {count} "
@@ -315,6 +321,7 @@ def check_mac_spoofing(src_mac: str) -> Optional[str]:
     NOTE: SN/RSSI tracking is handled by update_seq_tracker() — this
     function only reads the tracker, never writes to it.
     """
+    tc = typed_config()
     with state.lock:
         tracker = state.mac_seq_tracker.get(src_mac)
         if not tracker:
@@ -323,8 +330,8 @@ def check_mac_spoofing(src_mac: str) -> Optional[str]:
         reasons = []
 
         # Need sustained anomalies to trigger (avoid false positives)
-        sn_threshold = CONFIG.get("mac_spoof_sn_threshold", 5)
-        rssi_threshold = CONFIG.get("mac_spoof_rssi_threshold", 5)
+        sn_threshold = tc.airsnitch.mac_spoof_sn_threshold
+        rssi_threshold = tc.airsnitch.mac_spoof_rssi_threshold
 
         sn_anomalies = tracker.get("anomalies", 0)
         rssi_jumps = tracker.get("rssi_jumps", 0)
@@ -385,6 +392,7 @@ def check_sn_gap_pattern(bssid: str) -> Optional[str]:
     Normal: sequential SNs with occasional small gaps (retransmits).
     Covert: structured non-random gap patterns.
     """
+    # Note: covert_sn_gap_min_pattern and covert_sn_gap_cv_threshold are not in typed schema, use CONFIG
     with state.lock:
         tracker = state.mac_seq_tracker.get(bssid)
         if not tracker:
@@ -404,6 +412,7 @@ def check_sn_gap_pattern(bssid: str) -> Optional[str]:
 
     cv = float(np.std(intervals) / max(np.mean(intervals), 0.001))
     mean_interval = float(np.mean(intervals))
+    # Note: covert_sn_gap_cv_threshold is not in typed schema, use CONFIG
     cv_threshold = CONFIG.get("covert_sn_gap_cv_threshold", 0.15)
 
     # Very regular gap pattern = likely encoded data.

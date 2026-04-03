@@ -6,7 +6,7 @@ Extracts and processes 802.11 beacon frames for AP detection and rogue network i
 import logging
 from scapy.layers.dot11 import Dot11Elt
 
-from config import CONFIG
+from config import CONFIG, typed_config
 from state import state
 from models import SignalRecord, AlertRecord, DeviceState, TransmitEvent
 from oui import get_vendor
@@ -39,6 +39,7 @@ logger = logging.getLogger(__name__)
 IGNORE_AUTHORIZED = False
 
 # Throttle mesh cluster rebuilds to once per 5s
+# Note: mesh_cluster_rebuild_interval is not in typed schema, use CONFIG
 _MESH_CLUSTER_INTERVAL = CONFIG.get("mesh_cluster_rebuild_interval", 5.0)
 _mesh_cluster_last_build = 0.0
 

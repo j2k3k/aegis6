@@ -15,6 +15,7 @@ import logging
 
 from flask import jsonify, request
 from state import state
+from web.responses import json_error
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +43,7 @@ def require_engine(attr, fallback=None):
             if not engine:
                 if fallback is not None:
                     return jsonify(fallback)
-                return jsonify({"error": "Engine not initialized"}), 503
+                return json_error("Engine not initialized", 503)
             return fn(engine, *args, **kwargs)
         return wrapper
     return decorator
@@ -61,7 +62,7 @@ def require_bridge(attr, error_msg="Bridge not enabled"):
         def wrapper(*args, **kwargs):
             bridge = getattr(state, attr, None)
             if not bridge:
-                return jsonify({"error": error_msg}), 400
+                return json_error(error_msg, 400)
             return fn(bridge, *args, **kwargs)
         return wrapper
     return decorator
@@ -77,10 +78,7 @@ def require_confirmation(fn):
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
         if request.headers.get("X-Confirm", "").lower() != "yes":
-            return jsonify({
-                "error": "Destructive operation requires confirmation",
-                "hint": "Send X-Confirm: yes header",
-            }), 403
+            return json_error("Destructive operation requires confirmation. Send X-Confirm: yes header.", 403)
         return fn(*args, **kwargs)
     return wrapper
 

@@ -11,7 +11,7 @@ import logging
 import numpy as np
 from typing import Optional
 
-from config import CONFIG
+from config import CONFIG, typed_config
 from state import state
 from utils.validation import validate_mac, validate_timestamp
 
@@ -53,6 +53,7 @@ def check_exfil_pattern(bssid: str, timestamp: float,
         logger.warning(f"Invalid frame_size in check_exfil_pattern: {e}")
         return None
 
+    tc = typed_config()
     with state.lock:
         dev = state.device_history.get(bssid)
         if not dev:
@@ -62,15 +63,15 @@ def check_exfil_pattern(bssid: str, timestamp: float,
         dev.burst_frames.append(timestamp)
 
         # 1. Volume spike: too much data in window
-        vol_window = CONFIG["exfil_volume_window"]
-        vol_thresh = CONFIG["exfil_volume_threshold"]
+        vol_window = tc.detection.exfil_volume_window
+        vol_thresh = tc.detection.exfil_volume_threshold
         total = sum(sz for t, sz in dev.data_bytes if timestamp - t < vol_window)
         if total > vol_thresh:
             return "VOLUME_EXFIL"
 
         # 2. Burst: many frames in short window
-        burst_window = CONFIG["exfil_timing_burst_window"]
-        burst_thresh = CONFIG["exfil_timing_burst_count"]
+        burst_window = tc.detection.exfil_timing_burst_window
+        burst_thresh = tc.detection.exfil_timing_burst_count
         recent = [t for t in dev.burst_frames if timestamp - t < burst_window]
         if len(recent) >= burst_thresh:
             return "BURST_EXFIL"
@@ -164,6 +165,7 @@ def check_sustained_flow(src: str, timestamp: float) -> Optional[str]:
         logger.debug(f"Invalid timestamp in check_sustained_flow: {e}")
         return None
 
+    # Note: sustained_flow_* settings are not in typed schema, use CONFIG
     flow_window = CONFIG.get("sustained_flow_window", 60)
     flow_min_frames = CONFIG.get("sustained_flow_min_frames", 50)
     flow_min_rate = CONFIG.get("sustained_flow_min_rate", 10)  # frames/sec

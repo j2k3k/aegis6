@@ -9,7 +9,7 @@ import threading
 import duckdb
 from datetime import datetime
 from queue import Empty
-from config import CONFIG
+from config import CONFIG, typed_config
 from state import state
 
 logger = logging.getLogger(__name__)
@@ -311,8 +311,9 @@ def init_db():
 
     rows = con.execute("SELECT bssid FROM authorized_devices").fetchall()
     # Use domain object directly to avoid proxy shadowing
-    state._devices.authorized_devices.clear()
-    state._devices.authorized_devices.update(r[0] for r in rows)
+    with state.lock:
+        state._devices.authorized_devices.clear()
+        state._devices.authorized_devices.update(r[0] for r in rows)
     logger.info(f"Loaded {len(state._devices.authorized_devices)} authorized devices")
 
     con.close()
@@ -435,6 +436,7 @@ def db_batch_writer():
     FIX #3: Checks state.shutdown for graceful exit.
     FIX #7: Uses Queue.get(timeout=) instead of busy-polling.
     """
+    tc = typed_config()
     con = duckdb.connect(CONFIG["db_path"])
     signals_batch = []
     alerts_batch = []
@@ -487,8 +489,8 @@ def db_batch_writer():
             # ── Flush signal batch ────────────────────────────────
             now = time.time()
             if signals_batch and (
-                len(signals_batch) >= CONFIG.get("db_batch_size", 50)
-                or now - last_flush >= CONFIG.get("db_batch_interval", 5)
+                len(signals_batch) >= tc.storage.db_batch_size
+                or now - last_flush >= tc.storage.db_batch_interval
             ):
                 con.executemany(
                     "INSERT INTO signals VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -946,6 +948,7 @@ def _prune_external(now):
     and wifi_handler throttle cache.
     Returns count of pruned entries.
     """
+    tc = typed_config()
     pruned = 0
 
     # Alert cooldowns — delegated to state
@@ -978,7 +981,7 @@ def _prune_external(now):
 
     # DB retention: queue deletion of old signals (configurable, default 24h)
     try:
-        retention_hours = CONFIG.get("signal_retention_hours", 24)
+        retention_hours = tc.storage.signal_retention_hours
         if retention_hours > 0:
             state.write_queue.put(("retention_prune", {
                 "retention_hours": retention_hours,

@@ -12,6 +12,7 @@ from flask import jsonify
 from state import state
 from config import CONFIG
 from web.middleware import require_confirmation
+from web.responses import json_error
 from analysis import (
     _get_oui_prefix,
 )
@@ -369,7 +370,7 @@ def mesh_viz_enable():
     CONFIG["mesh_viz_enabled"] = enabled
     if not save_config(CONFIG):
         restore_config_state(snapshot, user_overrides)
-        return jsonify({"error": "Failed to persist mesh visualization setting"}), 500
+        return json_error("Failed to persist mesh visualization setting", 500)
     return jsonify({"mesh_viz_enabled": enabled})
 
 

@@ -13,12 +13,13 @@ import { useSystemStore } from './stores/systemStore'
 import { useDeviceStore } from './stores/deviceStore'
 import { useEventStore } from './stores/eventStore'
 import { useUIStore, MODES } from './stores/uiStore'
-import { InvestigateView } from './components/Investigate/InvestigateView'
-import { HuntView } from './components/Hunt/HuntView'
-import { DashboardView } from './components/Dashboard/DashboardView'
-import { SystemView } from './components/Settings/SystemView'
 import { SidePanelToggles, NotesPanel, AgentPanel } from './components/SidePanel'
 import { useState, useEffect, lazy, Suspense } from 'react'
+
+// Lazy-loaded mode views (only Monitor is eagerly loaded — it's the default mode)
+const InvestigateView = lazy(() => import('./components/Investigate/InvestigateView').then(m => ({ default: m.InvestigateView })))
+const HuntView = lazy(() => import('./components/Hunt/HuntView').then(m => ({ default: m.HuntView })))
+const DashboardView = lazy(() => import('./components/Dashboard/DashboardView').then(m => ({ default: m.DashboardView })))
 
 // Lazy-loaded overlay panels (accessible via CommandPalette)
 const BaselinePanel = lazy(() => import('./components/BaselinePanel').then(m => ({ default: m.BaselinePanel })))
@@ -72,7 +73,7 @@ export default function App() {
         <div className="flex items-center justify-center gap-2 px-3 py-1 text-xs font-medium"
              style={{ background: 'var(--aegis-danger)', color: 'var(--aegis-on-color)' }}
              role="alert">
-          <span style={{ animation: 'statusPulse 1.5s ease-in-out infinite', width: 10, height: 10, borderRadius: '50%', background: '#fff', display: 'inline-block' }} />
+          <span style={{ animation: 'statusPulse 1.5s ease-in-out infinite', width: 10, height: 10, borderRadius: '50%', background: 'var(--aegis-on-color)', display: 'inline-block' }} />
           Connection lost -- reconnecting...
         </div>
       )}
@@ -88,22 +89,23 @@ export default function App() {
         )}
         {mode === MODES.INVESTIGATE && (
           <ErrorBoundary name="Investigate">
-            <InvestigateView />
+            <Suspense fallback={null}>
+              <InvestigateView />
+            </Suspense>
           </ErrorBoundary>
         )}
         {mode === MODES.HUNT && (
           <ErrorBoundary name="Hunt">
-            <HuntView />
+            <Suspense fallback={null}>
+              <HuntView />
+            </Suspense>
           </ErrorBoundary>
         )}
         {mode === MODES.DASHBOARD && (
           <ErrorBoundary name="Dashboard">
-            <DashboardView />
-          </ErrorBoundary>
-        )}
-        {mode === MODES.SYSTEM && (
-          <ErrorBoundary name="System">
-            <SystemView />
+            <Suspense fallback={null}>
+              <DashboardView />
+            </Suspense>
           </ErrorBoundary>
         )}
       </div>

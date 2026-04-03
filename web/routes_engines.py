@@ -7,13 +7,26 @@ import time
 import logging
 from flask import jsonify, request, make_response
 
-from config import CONFIG
+from config import CONFIG, typed_config
 from state import state
 from web.validators import _valid_mac, _clamp_int, _valid_iface, _is_valid_channel, require_live_mode
 from web.middleware import require_engine, get_json_body, require_confirmation
 from web.responses import json_ok, json_error
+from web.route_constants import (
+    SUSPICIOUS_DEAUTH_CODES, MAX_SSID_LENGTH, MAX_REASON_LENGTH,
+    WIFI_6G_CHANNEL_MAX, MAX_OFFSET,
+)
 
 logger = logging.getLogger(__name__)
+
+# ── Engine-Specific Constants ────────────────────────────────────────
+DEAUTH_TOP_SOURCES_DEFAULT = 10
+DEAUTH_SOURCES_ANALYZE_MAX = 100
+DEAUTH_SOURCES_DISPLAY_MAX = 20
+HUNT_LIST_DEFAULT = 50
+HUNT_LIST_MAX = 200
+IDENTITY_LIST_DEFAULT = 50
+IDENTITY_LIST_MAX = 200
 
 
 # ── Autoencoder ────────────────────────────────────────────────────────────
@@ -111,7 +124,7 @@ def api_deauth_stats(mac):
 
 
 def api_deauth_top_sources():
-    n = request.args.get('n', 10, type=int)
+    n = request.args.get('n', DEAUTH_TOP_SOURCES_DEFAULT, type=int)
     from analysis import get_deauth_statistics
     sources = []
     with state.lock:
@@ -130,7 +143,7 @@ def api_disconnect_stats():
     engine = getattr(state, 'deauth_baseline', None)
     data = {
         "baselines": {},
-        "reason_codes": {"per_source": {}, "global_distribution": {}, "suspicious_codes": [6, 7], "code_names": {}},
+        "reason_codes": {"per_source": {}, "global_distribution": {}, "suspicious_codes": SUSPICIOUS_DEAUTH_CODES, "code_names": {}},
         "top_sources": [],
         "tracked_sources": 0,
     }
@@ -146,7 +159,7 @@ def api_disconnect_stats():
     with state.lock:
         all_srcs = list(getattr(state, 'deauth_source_tracker', {}).keys())
     sources = []
-    for src in all_srcs[:100]:
+    for src in all_srcs[:DEAUTH_SOURCES_ANALYZE_MAX]:
         s = get_deauth_statistics(src)
         if s["total"] > 0:
             s["mac"] = src
@@ -155,7 +168,7 @@ def api_disconnect_stats():
             s["baseline_std"] = baseline.get("std", 0)
             sources.append(s)
     sources.sort(key=lambda x: x["rate_1m"], reverse=True)
-    data["top_sources"] = sources[:20]
+    data["top_sources"] = sources[:DEAUTH_SOURCES_DISPLAY_MAX]
     return jsonify(data)
 
 
@@ -417,6 +430,7 @@ def api_geofences_remove(engine, fence_id):
 @require_live_mode
 @require_engine('hunt_mode')
 def api_hunt_start(engine):
+    tc = typed_config()
     data = get_json_body()
     if not data or 'mac' not in data:
         return json_error("JSON body with 'mac' required", 400)
@@ -424,7 +438,7 @@ def api_hunt_start(engine):
     if not _valid_mac(mac):
         return json_error("Invalid MAC address format", 400)
     # Validate channel: 0=auto, 1-14 (2.4GHz), 32-177 (5GHz), 1-233 (6GHz)
-    channel = _clamp_int(data.get('channel', 0), 0, 233, 0)
+    channel = _clamp_int(data.get('channel', 0), 0, WIFI_6G_CHANNEL_MAX, 0)
     if not _is_valid_channel(channel):
         return json_error(f"Invalid channel {channel}. Valid: 0 (auto), 1-14 (2.4GHz), 32-177 (5GHz), 1-233 (6GHz)", 400)
     device_type = data.get('device_type', 'WIFI')
@@ -434,18 +448,18 @@ def api_hunt_start(engine):
     from hunt_mode import HuntTarget, lock_channel
     target = HuntTarget(
         mac=mac, channel=channel, device_type=device_type,
-        ssid=str(data.get('ssid', ''))[:64],
-        vendor=str(data.get('vendor', ''))[:64],
+        ssid=str(data.get('ssid', ''))[:MAX_SSID_LENGTH],
+        vendor=str(data.get('vendor', ''))[:MAX_SSID_LENGTH],
         antenna_mode=antenna_mode,
         identity_id=data.get('identity_id'),
-        reason=str(data.get('reason', ''))[:128],
+        reason=str(data.get('reason', ''))[:MAX_REASON_LENGTH],
     )
     result = engine.start_hunt(target, enable_audio=bool(data.get('audio', True)))
     if result.get("status") != "started":
         status_code = 409 if result.get("error") else 400
         return jsonify(result), status_code
     if target.channel and target.device_type == 'WIFI':
-        iface = CONFIG.get("wifi_interface", "wlan1mon")
+        iface = tc.wifi.interface
         if _valid_iface(iface):
             lock_channel(iface, target.channel)
     return jsonify(result)
@@ -631,8 +645,8 @@ def api_bearing_observations(mac):
 
 @require_engine('identity_engine')
 def api_identities(engine):
-    limit = _clamp_int(request.args.get('limit', 50), 1, 200, 50)
-    offset = _clamp_int(request.args.get('offset', 0), 0, 100000, 0)
+    limit = _clamp_int(request.args.get('limit', IDENTITY_LIST_DEFAULT), 1, IDENTITY_LIST_MAX, IDENTITY_LIST_DEFAULT)
+    offset = _clamp_int(request.args.get('offset', 0), 0, MAX_OFFSET, 0)
     identities = engine.get_all_identities()
     identities.sort(key=lambda i: i.last_seen, reverse=True)
     page = identities[offset:offset + limit]

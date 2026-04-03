@@ -47,6 +47,23 @@ dev = [
 [project.scripts]
 aegis6 = "main:main"
 
+[tool.setuptools]
+# Root-level standalone modules (not in packages)
+py-modules = [
+    "adversarial_detect", "agent", "agent_core", "agent_loop", "agent_memory",
+    "agent_stream", "agent_tools", "alert_dedup", "alert_escalation", "alert_lifecycle",
+    "alerts_human", "analysis", "antenna_profile", "attack_chains", "auto_quarantine",
+    "autoencoder", "baseline", "behavioral", "ble_cluster", "ble_handler",
+    "btrpa_bridge", "channel_analysis", "channel_scheduler", "clock_skew", "config",
+    "config_schema", "correlation", "countermeasures", "cross_protocol", "database",
+    "engine_init", "gps_handler", "hardware_detect", "heatmap_export", "hunt_mode",
+    "identity", "main", "missions", "models", "monitored_networks", "notifications",
+    "oui", "oui_updater", "pcap_on_alert", "pcap_replay", "probe_intel",
+    "reports", "risk_scoring", "rsn_compare", "rules_engine", "state",
+    "state_domains", "system_control", "thread_defs", "threshold_resolver",
+    "tile_cache", "trilateration", "wifi_handler", "zone_engine",
+]
+
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["*"]

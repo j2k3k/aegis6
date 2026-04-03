@@ -43,7 +43,6 @@ export function useKeyboard() {
         if (ui.mode === MODES.HUNT) { ui.exitHunt(); return }
         if (ui.mode === MODES.INVESTIGATE) { ui.goBack(); return }
         if (ui.mode === MODES.DASHBOARD) { ui.enterMonitor(); return }
-        if (ui.mode === MODES.SYSTEM) { ui.enterMonitor(); return }
         // In monitor: clear selection
         useDeviceStore.getState().selectDevice(null)
         useDeviceStore.getState().setSearchQuery('')

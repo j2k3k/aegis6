@@ -337,38 +337,49 @@ class TestAnalyzeTiming:
 # ── Exfil Detection ─────────────────────────────────────────────
 
 class TestCheckExfilPattern:
-    @patch("detection.exfil.CONFIG", {
-        "exfil_volume_window": 60.0,
-        "exfil_volume_threshold": 1000000,
-        "exfil_timing_burst_window": 2.0,
-        "exfil_timing_burst_count": 10,
-    })
+    @staticmethod
+    def _mock_typed_config(overrides):
+        """Create a typed_config mock that returns a TypedConfig from overrides."""
+        from config_schema import TypedConfig
+        from config import DEFAULTS
+        cfg = dict(DEFAULTS)
+        cfg.update(overrides)
+        return lambda: TypedConfig(cfg)
+
     @patch("detection.exfil.state")
     def test_no_device_returns_none(self, mock_state):
         from analysis import check_exfil_pattern
-        mock_state.lock = MagicMock(__enter__=MagicMock(return_value=None),
-                                    __exit__=MagicMock(return_value=False))
-        mock_state.device_history = {}
-        assert check_exfil_pattern("aa:bb:cc:dd:ee:ff", 1.0, 100) is None
+        cfg = {
+            "exfil_volume_window": 60.0,
+            "exfil_volume_threshold": 1000000,
+            "exfil_timing_burst_window": 2.0,
+            "exfil_timing_burst_count": 10,
+        }
+        with patch("detection.exfil.typed_config", self._mock_typed_config(cfg)):
+            mock_state.lock = MagicMock(__enter__=MagicMock(return_value=None),
+                                        __exit__=MagicMock(return_value=False))
+            mock_state.device_history = {}
+            assert check_exfil_pattern("aa:bb:cc:dd:ee:ff", 1.0, 100) is None
 
-    @patch("detection.exfil.CONFIG", {
-        "exfil_volume_window": 60.0,
-        "exfil_volume_threshold": 500,
-        "exfil_timing_burst_window": 2.0,
-        "exfil_timing_burst_count": 100,
-    })
     @patch("detection.exfil.state")
     def test_volume_exfil(self, mock_state):
         import time
         from analysis import check_exfil_pattern
-        mock_state.lock = MagicMock(__enter__=MagicMock(return_value=None),
-                                    __exit__=MagicMock(return_value=False))
-        dev = DeviceState(first_seen=0, last_seen=0)
-        t0 = time.time()
-        dev.data_bytes = deque([(t0, 300), (t0 + 0.1, 300)], maxlen=500)
-        dev.burst_frames = deque(maxlen=500)
-        dev.times = deque(maxlen=200)
-        mock_state.device_history.get.return_value = dev
+        cfg = {
+            "exfil_volume_window": 60.0,
+            "exfil_volume_threshold": 500,
+            "exfil_timing_burst_window": 2.0,
+            "exfil_timing_burst_count": 100,
+        }
+        with patch("detection.exfil.typed_config", self._mock_typed_config(cfg)):
+            mock_state.lock = MagicMock(__enter__=MagicMock(return_value=None),
+                                        __exit__=MagicMock(return_value=False))
+            dev = DeviceState(first_seen=0, last_seen=0)
+            t0 = time.time()
+            dev.data_bytes = deque([(t0, 300), (t0 + 0.1, 300)], maxlen=500)
+            dev.burst_frames = deque(maxlen=500)
+            dev.times = deque(maxlen=200)
+            mock_state.device_history.get.return_value = dev
 
-        result = check_exfil_pattern("aa:bb:cc:dd:ee:ff", t0 + 0.2, 100)
-        assert result == "VOLUME_EXFIL"
+            result = check_exfil_pattern("aa:bb:cc:dd:ee:ff", t0 + 0.2, 100)
+            assert result == "VOLUME_EXFIL"

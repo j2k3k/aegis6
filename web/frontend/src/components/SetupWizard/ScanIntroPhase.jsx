@@ -76,7 +76,7 @@ export function ScanIntroPhase({
                       flex: 1, padding: '6px 0', borderRadius: 4, fontSize: 10, fontWeight: 600,
                       cursor: 'pointer', transition: 'all 0.15s', border: 'none',
                       background: duration === v ? 'var(--aegis-accent)' : 'var(--aegis-bg)',
-                      color: duration === v ? '#fff' : 'var(--aegis-muted)',
+                      color: duration === v ? 'var(--aegis-on-color)' : 'var(--aegis-muted)',
                     }}>{v}s</button>
                   ))}
                 </div>

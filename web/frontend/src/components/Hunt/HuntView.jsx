@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, lazy, Suspense } from 'react'
 import { useHuntStore } from '../../stores/huntStore'
 import { useEventStore } from '../../stores/eventStore'
 import { useUIStore } from '../../stores/uiStore'
@@ -6,8 +6,9 @@ import { showToast } from '../ActionToast'
 import { HuntSetup } from './HuntSetup'
 import { HuntRadar } from './HuntRadar'
 import { HuntInfoPanel } from './HuntInfoPanel'
-import { MapView } from '../DevicePanel/MapView'
 import { ErrorBoundary } from '../ErrorBoundary'
+
+const MapView = lazy(() => import('../DevicePanel/MapView').then(m => ({ default: m.MapView })))
 
 const STATE_LABELS = { idle: 'Idle', acquiring: 'Acquiring...', tracking: 'Tracking', converging: 'CONVERGING', lost: 'Signal Lost' }
 const STATE_COLORS = { idle: 'var(--aegis-muted)', acquiring: 'var(--aegis-accent)', tracking: 'var(--aegis-info)', converging: 'var(--aegis-success)', lost: 'var(--aegis-danger)' }
@@ -139,7 +140,9 @@ export function HuntView() {
             <div className="flex-1 min-h-0 rounded-lg overflow-hidden"
                  style={{ border: '1px solid var(--aegis-border)' }}>
               <ErrorBoundary name="HuntMap">
-                <MapView />
+                <Suspense fallback={null}>
+                  <MapView />
+                </Suspense>
               </ErrorBoundary>
             </div>
           </div>

@@ -16,12 +16,15 @@ import time
 import uuid
 from flask import jsonify, request
 
-from config import CONFIG
+from config import CONFIG, typed_config
 from web.middleware import require_confirmation
 from state import state
 from web.responses import json_error, json_status, json_ok
 from web.validators import _valid_iface, _sanitize_error, require_live_mode
 from web.config_helpers import snapshot_config_state as _snapshot_config_state, save_config_or_rollback as _save_config_or_rollback
+from web.route_constants import (
+    DIAG_CACHE_TTL, CMD_TIMEOUT, ERROR_MSG_TRUNCATE, IFACE_NAME_TRUNCATE,
+)
 from system_control import (
     stop_monitor_mode, stop_ble, get_system_status,
     start_pcap_capture, stop_pcap_capture,
@@ -39,7 +42,11 @@ logger = logging.getLogger(__name__)
 # ── System Status ──────────────────────────────────────────────
 
 def api_system_status():
-    return json_ok(get_system_status())
+    try:
+        return json_ok(get_system_status())
+    except Exception as exc:
+        logger.error("System status failed: %s", exc, exc_info=True)
+        return json_error("System status unavailable", 500)
 
 
 # ── Monitor Mode ───────────────────────────────────────────────
@@ -131,6 +138,7 @@ def api_setup_detect():
 @require_confirmation
 def api_setup_complete():
     from config import config_update
+    tc = typed_config()
     snapshot, user_overrides = _snapshot_config_state()
     config_update("setup_complete", True)
     persist_error = _save_config_or_rollback(
@@ -141,7 +149,7 @@ def api_setup_complete():
     if persist_error:
         return persist_error
 
-    ingest_mode = CONFIG.get("ingest_mode", "live")
+    ingest_mode = tc.setup.ingest_mode
 
     if ingest_mode == "pcap":
         # PCAP mode: skip hardware services — replay is started via /api/pcap/replay/start
@@ -216,12 +224,11 @@ def api_service_status():
 # ── Diagnostics ────────────────────────────────────────────────
 
 _diag_cache = {"data": None, "ts": 0}
-_DIAG_TTL = 5
 
 
 def api_system_diagnostics():
     now = time.time()
-    if _diag_cache["data"] and (now - _diag_cache["ts"]) < _DIAG_TTL:
+    if _diag_cache["data"] and (now - _diag_cache["ts"]) < DIAG_CACHE_TTL:
         return json_ok(_diag_cache["data"])
     diag = _build_diagnostics(_sp, now)
     _diag_cache["data"] = diag
@@ -231,7 +238,8 @@ def api_system_diagnostics():
 
 def _diag_wifi_2g5g(_sp, now):
     """Diagnose 2.4/5GHz WiFi interface status."""
-    wifi_iface = CONFIG.get("wifi_interface", "")
+    tc = typed_config()
+    wifi_iface = tc.wifi.interface
     wifi_diag = {
         "interface": wifi_iface,
         "monitor_mode": getattr(state, "monitor_mode_active", False),
@@ -240,7 +248,7 @@ def _diag_wifi_2g5g(_sp, now):
     }
     if wifi_iface and _valid_iface(wifi_iface):
         try:
-            r = _sp.run(["iw", "dev", wifi_iface, "info"], capture_output=True, text=True, timeout=3)
+            r = _sp.run(["iw", "dev", wifi_iface, "info"], capture_output=True, text=True, timeout=CMD_TIMEOUT)
             if r.returncode == 0:
                 for line in r.stdout.splitlines():
                     line = line.strip()
@@ -251,13 +259,13 @@ def _diag_wifi_2g5g(_sp, now):
                 wifi_diag["status"] = "monitor" if wifi_diag.get("hw_mode") == "monitor" else "managed"
             else:
                 wifi_diag["status"] = "missing"
-                wifi_diag["error"] = r.stderr.strip()[:200]
+                wifi_diag["error"] = r.stderr.strip()[:ERROR_MSG_TRUNCATE]
         except (OSError, TimeoutError, FileNotFoundError) as e:
             wifi_diag["status"] = "error"
             logger.debug(f"WiFi diag error: {e}")
             wifi_diag["error"] = "Diagnostic check failed"
         try:
-            r = _sp.run(["rfkill", "list", "wifi"], capture_output=True, text=True, timeout=3)
+            r = _sp.run(["rfkill", "list", "wifi"], capture_output=True, text=True, timeout=CMD_TIMEOUT)
             if "Soft blocked: yes" in r.stdout or "Hard blocked: yes" in r.stdout:
                 wifi_diag["rfkill_blocked"] = True
                 wifi_diag["status"] = "blocked"
@@ -265,7 +273,7 @@ def _diag_wifi_2g5g(_sp, now):
             logger.debug(f"rfkill check failed: {e}", exc_info=True)
     elif wifi_iface:
         wifi_diag["status"] = "error"
-        wifi_diag["error"] = f"Invalid interface name: {wifi_iface[:20]}"
+        wifi_diag["error"] = f"Invalid interface name: {wifi_iface[:IFACE_NAME_TRUNCATE]}"
     with state.lock:
         svc = dict(state.service_status.get("WiFiSniffer", {}))
     wifi_diag["service_status"] = svc.get("status", "unknown")
@@ -300,7 +308,7 @@ def _diag_ble(_sp):
     }
     if _valid_iface(ble_iface):
         try:
-            r = _sp.run(["btmgmt", "info"], capture_output=True, text=True, timeout=3)
+            r = _sp.run(["btmgmt", "info"], capture_output=True, text=True, timeout=CMD_TIMEOUT)
             if r.returncode == 0:
                 ble_diag["status"] = "available"
                 if "current settings: powered" in r.stdout.lower():
@@ -393,6 +401,7 @@ def _build_diagnostics(_sp, now):
     Redacts internal details (interface names, GPS coordinates) to avoid
     information disclosure to unauthenticated clients.
     """
+    tc = typed_config()
     sensor_data = {
         "wifi_2g5g": _diag_wifi_2g5g(_sp, now),
         "wifi_6g": _diag_wifi_6g(),
@@ -418,7 +427,7 @@ def _build_diagnostics(_sp, now):
         "sensors": sensor_data,
         "subsystems": _diag_subsystems(),
         "config": {
-            "setup_complete": CONFIG.get("setup_complete", False),
+            "setup_complete": tc.setup.complete,
         },
     }
     return diag

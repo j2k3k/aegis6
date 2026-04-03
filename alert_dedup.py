@@ -1,9 +1,4 @@
-"""Backward-compatibility shim for alert deduplication.
-
-This module re-exports classes and functions from alerts.dedup to maintain
-API compatibility with older code. New code should import directly from
-alerts.dedup. This module exists solely to support existing imports.
-"""
-from alerts.dedup import AlertDeduplicator, AlertGroup, alert_dedup  # noqa: F401
-
-__all__ = ["AlertDeduplicator", "AlertGroup", "alert_dedup"]
+"""Backward-compat shim — real module lives in engines/alert_dedup.py"""
+import importlib as _il, sys as _sys
+_mod = _il.import_module("engines.alert_dedup")
+_sys.modules[__name__] = _mod

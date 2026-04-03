@@ -63,7 +63,7 @@ export function QuickFilters() {
                   style={{
                     background: isActive ? 'var(--aegis-accent-bg)' : 'var(--aegis-bg)',
                     borderColor: isActive ? 'var(--aegis-accent-bg)' : 'var(--aegis-border)',
-                    color: isActive ? '#fff' : 'var(--aegis-muted)',
+                    color: isActive ? 'var(--aegis-on-color)' : 'var(--aegis-muted)',
                   }}
                   aria-pressed={isActive}>
             {f.label}
@@ -71,7 +71,7 @@ export function QuickFilters() {
               <span className="ml-1 px-1 rounded-full text-[9px] tabular-nums"
                     style={{
                       background: isActive ? 'rgba(255,255,255,0.25)' : 'var(--aegis-bg3)',
-                      color: isActive ? '#fff'
+                      color: isActive ? 'var(--aegis-on-color)'
                            : f.key === 'high_risk' ? 'var(--aegis-danger)'
                            : 'var(--aegis-muted)',
                     }}>

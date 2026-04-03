@@ -14,14 +14,16 @@ from analysis import serialize_device, normalize_oui_prefix
 from risk_scoring import score_all_devices, get_top_risks
 from web.responses import json_error, json_status, json_page
 from web.middleware import require_confirmation
+from web.route_constants import (
+    MAX_PAGINATION_LIMIT, DEFAULT_PAGINATION_LIMIT,
+    BLE_REF_RSSI, BLE_PATH_LOSS_EXP, MAX_SERVICES_DISPLAY,
+    WRITE_QUEUE_DEGRADED_THRESHOLD,
+)
 
 logger = logging.getLogger(__name__)
 
-# ── Magic Number Constants ────────────────────────────────────────
-MAX_PAGINATION_LIMIT = 1000
 
-
-def _parse_pagination(default_limit=100):
+def _parse_pagination(default_limit=DEFAULT_PAGINATION_LIMIT):
     """Parse and validate limit/offset from query string. Returns (limit, offset)."""
     limit = request.args.get('limit', default_limit, type=int)
     offset = request.args.get('offset', 0, type=int)
@@ -47,7 +49,7 @@ def api_health():
         logger.warning(f"Database health check failed: {e}")
 
     write_queue_depth = state.write_queue.qsize()
-    if write_queue_depth > 1000:
+    if write_queue_depth > WRITE_QUEUE_DEGRADED_THRESHOLD:
         status = "degraded"
 
     running_threads = {}
@@ -186,14 +188,14 @@ def api_ble_devices():
         devs = []
         for d in state.ble_devices.values():
             try:
-                distance_m = round(10 ** ((-59 - d.rssi) / 20.0), 1)
+                distance_m = round(10 ** ((BLE_REF_RSSI - d.rssi) / BLE_PATH_LOSS_EXP), 1)
             except (ValueError, ZeroDivisionError):
                 distance_m = None
             devs.append({
                 "mac": d.mac, "name": d.name, "vendor": d.vendor,
                 "rssi": d.rssi, "distance_m": distance_m,
                 "first_seen": d.first_seen,
-                "last_seen": d.last_seen, "services": d.services[:5],
+                "last_seen": d.last_seen, "services": d.services[:MAX_SERVICES_DISPLAY],
                 "is_rpa": d.is_rpa,
                 "resolved_identity": d.resolved_identity,
                 "identity_address": d.identity_address,

@@ -1,9 +1,4 @@
-"""Backward-compatibility shim for human-readable alert formatting.
-
-This module re-exports classes and functions from alerts.records to maintain
-API compatibility with older code. New code should import directly from
-alerts.records. This module exists solely to support existing imports.
-"""
-from alerts.records import ALERT_INFO, _DEFAULT, get_alert_info, format_alert_plain  # noqa: F401
-
-__all__ = ["ALERT_INFO", "_DEFAULT", "get_alert_info", "format_alert_plain"]
+"""Backward-compat shim — real module lives in engines/alerts_human.py"""
+import importlib as _il, sys as _sys
+_mod = _il.import_module("engines.alerts_human")
+_sys.modules[__name__] = _mod

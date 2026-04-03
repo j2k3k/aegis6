@@ -18,7 +18,7 @@ export function TimeframeSelector({ value, onChange }) {
                 className="px-1.5 py-0.5 text-[9px] rounded font-medium"
                 style={{
                   background: value === tf.seconds ? 'var(--aegis-accent)' : 'var(--aegis-bg3)',
-                  color: value === tf.seconds ? '#fff' : 'var(--aegis-muted)',
+                  color: value === tf.seconds ? 'var(--aegis-on-color)' : 'var(--aegis-muted)',
                   border: '1px solid var(--aegis-border)',
                 }}>
           {tf.label}

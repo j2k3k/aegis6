@@ -11,7 +11,9 @@ import { useUIStore } from '../stores/uiStore'
 import { showToast } from '../components/ActionToast'
 
 /**
- * Mute an OUI prefix via the API.  Returns true on success.
+ * Mute an OUI prefix via the API.
+ * @param {string} bssid - Device MAC address.
+ * @returns {Promise<boolean>} True if successful.
  */
 export async function muteOui(bssid) {
   const prefix = bssid.replace(/[:-]/g, '').substring(0, 6)
@@ -33,7 +35,10 @@ export async function muteOui(bssid) {
 }
 
 /**
- * Set a custom name for a device.  Returns true on success.
+ * Set a custom name for a device.
+ * @param {string} bssid - Device MAC address.
+ * @param {string} name - Custom device name.
+ * @returns {Promise<boolean>} True if successful.
  */
 export async function setDeviceName(bssid, name) {
   const result = await apiFetch('/api/device_names', {
@@ -57,6 +62,9 @@ export async function setDeviceName(bssid, name) {
 
 /**
  * Copy a MAC address to the clipboard with toast feedback.
+ * @param {string} mac - MAC address to copy.
+ * @param {Event} [e] - Optional event to stop propagation.
+ * @returns {void}
  */
 export function copyMac(mac, e) {
   if (e) e.stopPropagation()
@@ -66,6 +74,7 @@ export function copyMac(mac, e) {
 
 /**
  * Hook: toggle-select a device row (select + set MAC filter, or deselect).
+ * @returns {Function} Click handler for device row.
  */
 export function useDeviceRowClick() {
   const selectedBssid = useDeviceStore(s => s.selectedBssid)

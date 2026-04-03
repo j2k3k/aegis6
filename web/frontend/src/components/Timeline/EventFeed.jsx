@@ -155,7 +155,7 @@ function GroupedEventCard({ event }) {
           style={{
             background: totalCount > 10 ? 'var(--aegis-danger)' : 'var(--aegis-bg)',
             border: `1px solid ${totalCount > 10 ? 'var(--aegis-danger)' : 'var(--aegis-border)'}`,
-            color: totalCount > 10 ? '#fff' : 'var(--aegis-muted)',
+            color: totalCount > 10 ? 'var(--aegis-on-color)' : 'var(--aegis-muted)',
           }}
           title={expanded ? 'Collapse duplicates' : `Show ${totalCount} similar alerts`}>
           x{totalCount} {expanded ? '▴' : '▾'}

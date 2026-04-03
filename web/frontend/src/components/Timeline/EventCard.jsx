@@ -6,6 +6,7 @@ import { ContextMenu } from '../ContextMenu'
 import { showToast } from '../ActionToast'
 import { IconCheck } from '../Icons'
 import { TYPE_STYLES, SEVERITY_COLORS, formatTime, formatRelativeTime, MacLabel } from './EventCardUtils'
+import { SeverityBadge } from '../shared/SeverityBadge'
 import { NoteContent } from './NoteContent'
 import { getMenuItems } from './EventCardMenus'
 import { updateNote, deleteNote, restoreNote } from '../../hooks/useNoteActions'
@@ -141,13 +142,7 @@ export function EventCard({ event }) {
             <div className="flex items-center gap-1.5 cursor-pointer" onClick={() => setExpanded(!expanded)}>
               <span className="font-medium" style={{ color: SEVERITY_COLORS[event.severity] || 'var(--aegis-danger)' }}>{event.anomaly_type}</span>
               {event.severity && (
-                <span className="px-1 rounded text-[9px]"
-                      style={{
-                        background: SEVERITY_COLORS[event.severity] || 'var(--aegis-warning)',
-                        color: 'var(--aegis-on-color)',
-                      }}>
-                  {typeof event.severity === 'string' ? event.severity : `SEV ${event.severity}`}
-                </span>
+                <SeverityBadge severity={event.severity} size="xs" />
               )}
               {event.dedup_count > 1 && (
                 <span className="px-1 rounded text-[9px] font-mono"

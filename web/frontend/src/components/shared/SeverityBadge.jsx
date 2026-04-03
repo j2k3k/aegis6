@@ -7,6 +7,11 @@ import { SEVERITY_COLORS } from '../../utils/threatConstants'
  *   <SeverityBadge severity="HIGH" />          → orange "HIGH" pill
  *   <SeverityBadge severity="critical" />      → red "CRITICAL" pill
  *   <SeverityBadge severity="MEDIUM" size="sm" /> → smaller yellow "MEDIUM"
+ * @param {{severity: string, size?: 'xs'|'sm', className?: string}} props - Component props.
+ * @param {string} props.severity - Severity level (CRITICAL, HIGH, MEDIUM, LOW).
+ * @param {'xs'|'sm'} [props.size='sm'] - Badge size.
+ * @param {string} [props.className=''] - Additional CSS classes.
+ * @returns {JSX.Element|null} Badge element or null if no severity.
  */
 export function SeverityBadge({ severity, size = 'sm', className = '' }) {
   if (!severity) return null
@@ -30,6 +35,8 @@ export function SeverityBadge({ severity, size = 'sm', className = '' }) {
 /**
  * Map a numeric risk score (0-100) to a CSS color variable.
  * Single source of truth for the 6-tier risk color scale.
+ * @param {number} score - Risk score (0-100).
+ * @returns {string} CSS color variable.
  */
 export function riskColor(score) {
   if (score >= 90) return 'var(--aegis-risk-critical)'
@@ -43,6 +50,8 @@ export function riskColor(score) {
 /**
  * Map a severity string (CRITICAL/HIGH/MEDIUM/LOW) to a CSS color.
  * Uses SEVERITY_COLORS from threatConstants.
+ * @param {string} severity - Severity level.
+ * @returns {string} CSS color variable.
  */
 export function severityColor(severity) {
   return SEVERITY_COLORS[severity] || SEVERITY_COLORS[severity?.toUpperCase()] || 'var(--aegis-muted)'

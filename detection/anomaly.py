@@ -1,7 +1,7 @@
 import logging
 from typing import Dict, Optional
 from state import state
-from config import CONFIG
+from config import CONFIG, typed_config
 from utils.validation import validate_mac, sanitize_ssid, validate_timestamp
 
 import numpy as np
@@ -173,6 +173,7 @@ def check_slow_burn(bssid: str, timestamp: float) -> Optional[str]:
         logger.debug(f"Invalid timestamp in check_slow_burn: {e}")
         return None
 
+    # Note: slow_burn_window and slow_burn_min_hits are not in typed schema, use CONFIG
     burn_window = CONFIG.get("slow_burn_window", 600)  # 10 min
     burn_min_hits = CONFIG.get("slow_burn_min_hits", 3)
 
@@ -322,6 +323,7 @@ def check_cross_detection(mac: str, timestamp: float) -> Optional[str]:
         logger.debug(f"Invalid timestamp in check_cross_detection: {e}")
         return None
 
+    # Note: cross_detection_window and cross_detection_min_types are not in typed schema, use CONFIG
     corr_window = CONFIG.get("cross_detection_window", 300)
     corr_min_types = CONFIG.get("cross_detection_min_types", 3)
     cutoff = timestamp - corr_window
@@ -384,6 +386,7 @@ def check_beacon_timing_anomaly(bssid: str) -> Optional[str]:
         return None
 
     std_dev = float(np.std(intervals))
+    # Note: covert_beacon_jitter_threshold is not in typed schema, use CONFIG
     threshold = CONFIG.get("covert_beacon_jitter_threshold", 10.0)
 
     if std_dev > threshold:

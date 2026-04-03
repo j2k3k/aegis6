@@ -6,13 +6,13 @@ import {
   flexRender,
 } from '@tanstack/react-table'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { IconCheck, IconSignal, IconDash } from '../Icons'
+import { IconCheck, IconDash } from '../Icons'
 import { useDeviceStore } from '../../stores/deviceStore'
 import { useEventStore } from '../../stores/eventStore'
 import { useSystemStore } from '../../stores/systemStore'
 import { ContextMenu } from '../ContextMenu'
-import { ROW_HEIGHT, formatAge, riskColor, SignalBars, RiskTrend, DeviceClassIcon } from './DeviceTableUtils'
-import { severityColor } from '../shared/SeverityBadge'
+import { ROW_HEIGHT } from './DeviceTableUtils'
+import { buildColumns } from './DeviceTableColumns'
 import { getContextMenuItems } from './DeviceTableContextMenu'
 import { useDeviceRowClick, muteOui, copyMac } from '../../hooks/useDeviceActions'
 
@@ -80,189 +80,10 @@ export function DeviceTable() {
     })
   }, [selectDevice, setSelectedMacFilter, toggleAuthorize, toggleMuteSsid, handleMuteOui])
 
-  const columns = useMemo(() => [
-    {
-      accessorKey: 'risk',
-      header: 'Risk',
-      size: 58,
-      cell: ({ row }) => {
-        const score = row.original.risk
-        const prev = row.original.prevRisk
-        if (score === 0) {
-          return <span className="text-[10px]" style={{ color: 'var(--aegis-muted)' }}>—</span>
-        }
-        const bg = riskColor(score)
-        return (
-          <span className="inline-flex items-center">
-            <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold text-center"
-                  style={{
-                    background: bg,
-                    color: 'var(--aegis-on-color)',
-                    minWidth: '28px',
-                    boxShadow: score >= 70 ? `0 0 6px ${bg}` : 'none',
-                    animation: score >= 80 ? 'pulse 1.5s infinite' : 'none',
-                  }}>
-              {score}
-            </span>
-            <RiskTrend current={score} previous={prev} />
-          </span>
-        )
-      },
-    },
-    {
-      accessorKey: 'bssid',
-      header: 'Device',
-      size: 160,
-      cell: ({ row }) => {
-        const d = row.original
-        const vendor = d.vendor && d.vendor !== 'Unknown' ? d.vendor : null
-        const dc = d.device_class || (d.beacon_seen ? 'ap' : d.type === 'ble' ? 'mobile' : 'unknown')
-        const hasXProto = xProtoMacs.has(d.bssid?.toUpperCase())
-        const dcColor = dc === 'attack-tool' ? 'var(--aegis-danger)' : dc === 'iot' ? 'var(--aegis-warning)' :
-                        dc === 'ap' ? 'var(--aegis-cyan)' : dc === 'mobile' ? 'var(--aegis-success)' :
-                        dc === 'infrastructure' ? 'var(--aegis-accent)' : dc === 'client' ? 'var(--aegis-cyan)' : 'var(--aegis-muted)'
-        return (
-          <div className="flex items-start gap-1">
-            <span className="mt-0.5 shrink-0" title={d.device_class_label || dc}>
-              <DeviceClassIcon cls={dc} color={dcColor} />
-            </span>
-            <div className="flex flex-col leading-tight min-w-0">
-              <div className="flex items-center gap-1">
-                {vendor && (
-                  <span className="text-[10px] truncate" style={{ color: 'var(--aegis-text)' }}>{vendor}</span>
-                )}
-                {d.oui_tag && (
-                  <span className="px-0.5 rounded text-[7px] font-bold shrink-0"
-                        title={`OUI tagged: ${d.oui_tag}`}
-                        style={{
-                          background: d.oui_tag === 'banned' ? 'var(--aegis-danger)' :
-                                     d.oui_tag === 'suspicious' ? 'var(--aegis-warning)' : 'var(--aegis-success)',
-                          color: 'var(--aegis-on-color)', lineHeight: '12px',
-                        }}>{d.oui_tag === 'banned' ? 'B' : d.oui_tag === 'suspicious' ? 'S' : 'T'}</span>
-                )}
-                {hasXProto && (
-                  <span className="px-0.5 rounded text-[7px] font-bold shrink-0"
-                        title="Cross-protocol link (WiFi ↔ BLE)"
-                        style={{ background: 'var(--aegis-purple)', color: 'var(--aegis-on-color)', lineHeight: '12px' }}>X</span>
-                )}
-              </div>
-              <span className="font-mono text-[10px] cursor-pointer hover:underline whitespace-nowrap"
-                    onClick={(e) => handleCopyMac(e, d.bssid)}
-                    title="Click to copy"
-                    style={{ color: 'var(--aegis-muted)' }}>
-                {d.bssid}
-              </span>
-            </div>
-          </div>
-        )
-      },
-    },
-    {
-      accessorKey: 'ssid',
-      header: 'Name/SSID',
-      size: 180,
-      cell: ({ row }) => {
-        const d = row.original
-        const isHidden = !d.ssid || d.ssid === '<hidden>'
-        return (
-          <div className="flex items-center gap-1 truncate">
-            {isHidden ? (
-              <span className="px-1 py-0 rounded text-[9px] font-medium"
-                    style={{ background: 'var(--aegis-bg)', border: '1px dashed var(--aegis-border)', color: 'var(--aegis-muted)' }}>
-                HIDDEN
-              </span>
-            ) : (
-              <span className="truncate">{d.ssid}</span>
-            )}
-            {d.he_capable && (
-              <span className="px-1 rounded text-[8px] font-bold shrink-0"
-                    style={{ background: 'var(--aegis-cyan)', color: 'var(--aegis-on-color)' }}>6</span>
-            )}
-            {d.authorized && (
-              <span className="px-0.5 rounded text-[8px] font-bold shrink-0 flex items-center"
-                    style={{ background: 'var(--aegis-success)', color: 'var(--aegis-on-color)' }}
-                    title="Authorized">
-                <IconCheck size={12} />
-              </span>
-            )}
-            {d.isMuted && (
-              <span className="px-0.5 rounded text-[8px] shrink-0"
-                    style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)', color: 'var(--aegis-muted)' }}
-                    title="SSID Muted">M</span>
-            )}
-          </div>
-        )
-      },
-    },
-    {
-      accessorKey: 'signal_dbm',
-      header: () => (
-        <span className="cursor-pointer select-none flex items-center gap-1" onClick={(e) => { e.stopPropagation(); toggleSignalDisplay() }}
-              title={`Click to switch to ${signalDisplay === 'bars' ? 'dBm' : 'bars'} view`}>
-          Signal {signalDisplay === 'bars' ? <IconSignal size={12} /> : 'dBm'}
-        </span>
-      ),
-      size: 55,
-      enableSorting: true,
-      cell: ({ getValue }) => {
-        const dbm = getValue()
-        if (signalDisplay === 'dbm') {
-          return (
-            <div className="flex items-center gap-1">
-              <SignalBars dbm={dbm} />
-              <span className="text-[10px] font-mono" style={{ color: 'var(--aegis-muted)' }}>{dbm}</span>
-            </div>
-          )
-        }
-        return <SignalBars dbm={dbm} />
-      },
-    },
-    {
-      accessorKey: 'channel',
-      header: 'Ch',
-      size: 40,
-      cell: ({ getValue }) => (
-        <span className="text-[11px]" style={{ color: 'var(--aegis-muted)' }}>
-          {getValue() ?? '-'}
-        </span>
-      ),
-    },
-    {
-      accessorKey: 'age_sec',
-      header: 'Age',
-      size: 50,
-      cell: ({ getValue }) => (
-        <span className="text-[11px]" style={{ color: 'var(--aegis-muted)' }}>
-          {formatAge(getValue())}
-        </span>
-      ),
-    },
-    {
-      accessorKey: 'anomaly_type',
-      header: 'Status',
-      size: 100,
-      cell: ({ row }) => {
-        const v = row.original.anomaly_type
-        const sev = row.original.severity
-        const isStable = !v || v === 'STABLE'
-        if (isStable) {
-          return (
-            <span className="text-[10px]" style={{ color: 'var(--aegis-muted)' }}>
-              STABLE
-            </span>
-          )
-        }
-        const sevColor = severityColor(sev)
-        return (
-          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold truncate"
-                style={{ background: sevColor, color: 'var(--aegis-on-color)', maxWidth: '90px', display: 'inline-block' }}
-                title={`${v} (${sev || 'N/A'})`}>
-            {v}
-          </span>
-        )
-      },
-    },
-  ], [handleCopyMac, signalDisplay, toggleSignalDisplay, xProtoMacs])
+  const columns = useMemo(
+    () => buildColumns({ handleCopyMac, signalDisplay, toggleSignalDisplay, xProtoMacs }),
+    [handleCopyMac, signalDisplay, toggleSignalDisplay, xProtoMacs]
+  )
 
   const table = useReactTable({
     data,
@@ -404,7 +225,6 @@ function EmptyState({ connected, status }) {
   const currentChannel = status?.channel ?? null
 
   if (!connected) {
-    // Phase 1: Not connected to backend
     return (
       <div className="flex flex-col items-center gap-3">
         <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--aegis-warning)"
@@ -422,7 +242,6 @@ function EmptyState({ connected, status }) {
   }
 
   if (!monitorActive) {
-    // Phase 3: Connected but monitor mode not active — likely a config issue
     return (
       <div className="flex flex-col items-center gap-3">
         <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--aegis-danger)"
@@ -441,7 +260,6 @@ function EmptyState({ connected, status }) {
 
   const isPcap = status?.ingest_mode === 'pcap'
 
-  // Phase 2: Connected, monitor active (or pcap mode), waiting for traffic
   return (
     <div className="flex flex-col items-center gap-3">
       <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--aegis-accent-text)"

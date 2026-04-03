@@ -56,7 +56,8 @@ export function AgentChat() {
     apiFetch('/api/agent/status').then(d => {
       setAvailable(d?.available === true)
       setLoading(false)
-    }).catch(() => {
+    }).catch(err => {
+      if (import.meta.env.DEV) console.warn('[agent-chat] status check failed:', err.message)
       setLoading(false)
     })
   }
@@ -170,7 +171,7 @@ export function AgentChat() {
     return (
       <div className="px-3 py-4 text-center">
         <div className="text-xs" style={{ color: 'var(--aegis-muted)' }}>AI Analyst available</div>
-        <button onClick={() => useUIStore.getState().enterSystem('services')}
+        <button onClick={() => useUIStore.getState().openSettings('services')}
                 className="mt-2 px-3 py-1.5 text-[11px] rounded border font-medium"
                 style={{
                   background: 'var(--aegis-bg)',
@@ -192,7 +193,7 @@ export function AgentChat() {
             <div className="inline-block px-2 py-1 rounded max-w-[85%]"
                  style={{
                    background: msg.role === 'user' ? 'var(--aegis-accent)' : 'var(--aegis-bg)',
-                   color: msg.role === 'user' ? '#fff' : 'var(--aegis-text)',
+                   color: msg.role === 'user' ? 'var(--aegis-on-color)' : 'var(--aegis-text)',
                    whiteSpace: 'pre-wrap', wordBreak: 'break-word',
                  }}>
               {msg.content}
@@ -261,7 +262,7 @@ export function AgentChat() {
                   className="px-3 py-1 text-xs rounded font-medium"
                   style={{
                     background: input.trim() ? 'var(--aegis-accent)' : 'var(--aegis-bg3)',
-                    color: input.trim() ? '#fff' : 'var(--aegis-muted)',
+                    color: input.trim() ? 'var(--aegis-on-color)' : 'var(--aegis-muted)',
                   }}>
             Send
           </button>

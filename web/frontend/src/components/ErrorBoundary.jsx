@@ -11,7 +11,7 @@ export class ErrorBoundary extends Component {
   }
 
   componentDidCatch(error, errorInfo) {
-    if (import.meta.env.DEV) console.error(`[ErrorBoundary:${this.props.name || 'unknown'}]`, error, errorInfo)
+    console.error(`[ErrorBoundary:${this.props.name || 'unknown'}]`, error, errorInfo)
   }
 
   render() {

@@ -23,7 +23,7 @@ export function MeshToolbar({ canvasW, canvasH, setViewBox, showLegend, setShowL
               className="px-2 py-1 text-[10px] rounded font-medium"
               style={{
                 background: showLegend ? 'var(--aegis-accent)' : 'var(--aegis-bg3)',
-                color: showLegend ? '#fff' : 'var(--aegis-muted)',
+                color: showLegend ? 'var(--aegis-on-color)' : 'var(--aegis-muted)',
                 border: '1px solid var(--aegis-border)',
               }}
               aria-label="Toggle legend"
@@ -35,7 +35,7 @@ export function MeshToolbar({ canvasW, canvasH, setViewBox, showLegend, setShowL
               className="px-2 py-1 text-[10px] rounded font-medium"
               style={{
                 background: showMinimap ? 'var(--aegis-accent)' : 'var(--aegis-bg3)',
-                color: showMinimap ? '#fff' : 'var(--aegis-muted)',
+                color: showMinimap ? 'var(--aegis-on-color)' : 'var(--aegis-muted)',
                 border: '1px solid var(--aegis-border)',
               }}
               aria-label="Toggle minimap"

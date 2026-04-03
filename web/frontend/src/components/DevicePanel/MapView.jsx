@@ -39,16 +39,13 @@ function esc(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
 
-// Leaflet module ref — set once by initMap, used by all effects.
-// Only one MapView instance exists at a time (enforced by DevicePanel).
-let _L = null
-
 export function MapView() {
   const containerRef = useRef(null)
   const mapRef = useRef(null)
   const tileRef = useRef(null)
   const trackLayerRef = useRef(null)
   const hasFittedRef = useRef(false)
+  const leafletRef = useRef(null) // Leaflet module — set once by initMap, used by all effects
   const selectDevice = useDeviceStore(s => s.selectDevice)
   const theme = useSystemStore(s => s.theme)
   const [track, setTrack] = useState([])
@@ -103,7 +100,7 @@ export function MapView() {
     const initMap = async () => {
       try {
         const L = await import('leaflet')
-        _L = L
+        leafletRef.current = L
 
         // Inject Leaflet CSS from local assets (CSP blocks external CDNs)
         if (!document.querySelector('link[href$="leaflet.css"]')) {
@@ -123,7 +120,7 @@ export function MapView() {
 
         const map = L.map(containerRef.current, { background: false })
           .setView([39.0997, -94.5786], 17)
-        containerRef.current.style.background = '#1a1b2e'
+        containerRef.current.style.background = 'var(--aegis-bg3)'
 
         const providers = theme === 'dark' ? DARK_TILE_PROVIDERS : LIGHT_TILE_PROVIDERS
         const tileConfig = await probeTiles(providers)
@@ -154,13 +151,13 @@ export function MapView() {
 
   // Switch tile layer when theme changes
   useEffect(() => {
-    if (!mapRef.current || !tileRef.current || !_L) return
+    if (!mapRef.current || !tileRef.current || !leafletRef.current) return
     const switchTiles = async () => {
       try {
         const providers = theme === 'dark' ? DARK_TILE_PROVIDERS : LIGHT_TILE_PROVIDERS
         const tileConfig = await probeTiles(providers)
         mapRef.current.removeLayer(tileRef.current)
-        const newTile = _L.tileLayer(tileConfig.url, {
+        const newTile = leafletRef.current.tileLayer(tileConfig.url, {
           attribution: tileConfig.attribution,
           maxZoom: 19,
         }).addTo(mapRef.current)
@@ -200,7 +197,7 @@ export function MapView() {
 
   // Draw GPS track — only touches its own layer ref, fitBounds only on first load
   useEffect(() => {
-    if (!mapRef.current || track.length === 0 || !_L) return
+    if (!mapRef.current || track.length === 0 || !leafletRef.current) return
     try {
       if (trackLayerRef.current) {
         try { mapRef.current.removeLayer(trackLayerRef.current) } catch {}
@@ -208,10 +205,10 @@ export function MapView() {
       }
       const points = track.filter(p => p.lat && p.lon).map(p => [p.lat, p.lon])
       if (points.length > 0) {
-        const line = _L.polyline(points, { color: '#6366f1', weight: 3, opacity: 0.7 }).addTo(mapRef.current)
+        const line = leafletRef.current.polyline(points, { color: '#6366f1', weight: 3, opacity: 0.7 }).addTo(mapRef.current)
         trackLayerRef.current = line
         if (!hasFittedRef.current) {
-          mapRef.current.fitBounds(_L.latLngBounds(points).pad(0.1))
+          mapRef.current.fitBounds(leafletRef.current.latLngBounds(points).pad(0.1))
           hasFittedRef.current = true
         }
       }
@@ -222,7 +219,7 @@ export function MapView() {
 
   // Draw bearing lines
   useEffect(() => {
-    if (!mapRef.current || !track.length || !bearingDevices.length || !_L) return
+    if (!mapRef.current || !track.length || !bearingDevices.length || !leafletRef.current) return
     bearingLayersRef.current.forEach(layer => {
       try { mapRef.current.removeLayer(layer) } catch {}
     })
@@ -242,7 +239,7 @@ export function MapView() {
       const dLon = (lineLenM / (111320 * cosLat)) * Math.sin(bearingRad)
 
       const color = conf >= 0.7 ? '#22c55e' : conf >= 0.4 ? '#f59e0b' : '#ef4444'
-      const line = _L.polyline(
+      const line = leafletRef.current.polyline(
         [[lastPos.lat, lastPos.lon], [lastPos.lat + dLat, lastPos.lon + dLon]],
         { color, weight: 2, opacity: 0.7, dashArray: '6,4' }
       ).addTo(mapRef.current)
@@ -257,7 +254,7 @@ export function MapView() {
 
   // Draw trilaterated device positions
   useEffect(() => {
-    if (!mapRef.current || !_L) return
+    if (!mapRef.current || !leafletRef.current) return
     trilatLayersRef.current.forEach(layer => {
       try { mapRef.current.removeLayer(layer) } catch {}
     })
@@ -265,14 +262,14 @@ export function MapView() {
 
     trilateratedDevices.forEach(dev => {
       if (!dev.lat || !dev.lon) return
-      const accCircle = _L.circle([dev.lat, dev.lon], {
+      const accCircle = leafletRef.current.circle([dev.lat, dev.lon], {
         radius: Math.max(dev.accuracy_m || 10, 5),
         color: '#f59e0b', fillColor: '#f59e0b', fillOpacity: 0.1,
         weight: 1, dashArray: '4,4',
       }).addTo(mapRef.current)
       trilatLayersRef.current.push(accCircle)
 
-      const marker = _L.circleMarker([dev.lat, dev.lon], {
+      const marker = leafletRef.current.circleMarker([dev.lat, dev.lon], {
         radius: 6, color: '#ef4444', fillColor: '#ef4444',
         fillOpacity: 0.8, weight: 2,
       }).addTo(mapRef.current)
@@ -290,7 +287,7 @@ export function MapView() {
 
   // Draw sensor position markers
   useEffect(() => {
-    if (!mapRef.current || !_L) return
+    if (!mapRef.current || !leafletRef.current) return
     sensorLayersRef.current.forEach(layer => {
       try { mapRef.current.removeLayer(layer) } catch {}
     })
@@ -298,7 +295,7 @@ export function MapView() {
 
     Object.entries(sensors).forEach(([id, pos]) => {
       if (!pos.lat || !pos.lon) return
-      const marker = _L.circleMarker([pos.lat, pos.lon], {
+      const marker = leafletRef.current.circleMarker([pos.lat, pos.lon], {
         radius: 8, color: '#3b82f6', fillColor: '#3b82f6',
         fillOpacity: 0.9, weight: 2,
       }).addTo(mapRef.current)
@@ -319,5 +316,5 @@ export function MapView() {
     )
   }
 
-  return <div ref={containerRef} className="w-full h-full" style={{ background: '#1a1b2e' }} />
+  return <div ref={containerRef} className="w-full h-full" style={{ background: 'var(--aegis-bg3)' }} />
 }

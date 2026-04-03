@@ -70,7 +70,7 @@ export function HuntSetup() {
                           className="px-3 py-2 text-xs font-medium"
                           style={{
                             background: targetType === t ? 'var(--aegis-accent)' : 'var(--aegis-bg)',
-                            color: targetType === t ? '#fff' : 'var(--aegis-muted)',
+                            color: targetType === t ? 'var(--aegis-on-color)' : 'var(--aegis-muted)',
                           }}>{t}</button>
                 ))}
               </div>
@@ -86,7 +86,7 @@ export function HuntSetup() {
                           className="px-3 py-2 text-xs font-medium capitalize"
                           style={{
                             background: antennaMode === m ? 'var(--aegis-accent)' : 'var(--aegis-bg)',
-                            color: antennaMode === m ? '#fff' : 'var(--aegis-muted)',
+                            color: antennaMode === m ? 'var(--aegis-on-color)' : 'var(--aegis-muted)',
                           }}>{m}</button>
                 ))}
               </div>
@@ -97,7 +97,7 @@ export function HuntSetup() {
                       style={{
                         background: audioOn ? 'var(--aegis-success)' : 'var(--aegis-bg)',
                         borderColor: audioOn ? 'var(--aegis-success)' : 'var(--aegis-border)',
-                        color: audioOn ? '#fff' : 'var(--aegis-muted)',
+                        color: audioOn ? 'var(--aegis-on-color)' : 'var(--aegis-muted)',
                       }}>
                 {audioOn ? <IconMusicNote size={14} /> : <IconMusicOff size={14} />}
                 {audioOn ? 'Audio ON' : 'Audio OFF'}

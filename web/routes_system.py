@@ -13,7 +13,7 @@ import os
 import time
 from flask import jsonify, request
 
-from config import CONFIG
+from config import CONFIG, typed_config
 from state import state
 from analysis import start_learning_mode, get_frequency_from_channel
 from utils.distance import calculate_distance
@@ -22,6 +22,14 @@ from web.responses import json_error, json_status, json_ok
 from web.validators import _clamp_int
 from web.middleware import require_confirmation
 from web.config_helpers import snapshot_config_state as _snapshot_config_state, save_config_or_rollback as _save_config_or_rollback
+from web.route_constants import (
+    LEARNING_DURATION_DEFAULT, LEARNING_DURATION_MIN, LEARNING_DURATION_MAX,
+    FT_TO_METERS, DEFAULT_FREQ_2G_MHZ, TOP_VENDORS_DISPLAY,
+    DISTANCE_MAP_DISPLAY, SECURITY_SCORE_BASE, SECURITY_SCORE_MIN,
+    SECURITY_SCORE_MAX, PENALTY_OPEN_NETWORK, PENALTY_WEP_NETWORK,
+    PENALTY_NO_MFP, PENALTY_NO_SETUP, MIN_AUTHORIZED_FOR_SETUP,
+    THRESHOLD_VALUE_MIN, THRESHOLD_VALUE_MAX,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +85,7 @@ def api_infra_learn_start():
     learning phase so that beacon frames are actually captured.
     """
     data = request.get_json(silent=True) or {}
-    duration = _clamp_int(data.get("duration", 120), 30, 600, 120)
+    duration = _clamp_int(data.get("duration", LEARNING_DURATION_DEFAULT), LEARNING_DURATION_MIN, LEARNING_DURATION_MAX, LEARNING_DURATION_DEFAULT)
     with state.lock:
         if state._operator.learning_mode:
             return json_error("Learning already in progress", 409)
@@ -163,7 +171,7 @@ def _compile_infra_results(devices):
         threat_flags, posture_summary
     """
     # Build stable list (beacon_count >= threshold)
-    stable_threshold = CONFIG.get("learning_stable_beacons", 10)
+    stable_threshold = CONFIG.get("learning_stable_beacons", 10)  # Not in schema, stays CONFIG
     groups = {}  # key = (oui, ssid) → list of device dicts
     threat_flags = []
 
@@ -240,7 +248,7 @@ def _compile_infra_results(devices):
             if "WPA3" in sec or "SAE" in sec:
                 wpa3 += 1
             if d.get("dist_ft") and d["dist_ft"] > 0:
-                dist_estimates.append(round(d["dist_ft"] * 0.3048, 1))  # ft → meters
+                dist_estimates.append(round(d["dist_ft"] * FT_TO_METERS, 1))  # ft → meters
         g["security_types"] = sorted(sec_set)
         g["wpa3_count"] = wpa3
         g["distance_estimate"] = round(sum(dist_estimates) / len(dist_estimates), 1) if dist_estimates else None
@@ -330,9 +338,10 @@ def api_infra_approve():
 def api_infra_needs_setup():
     """Check if the user should be prompted to run the unified setup wizard.
     Triggers when either hardware or infrastructure setup is incomplete."""
+    tc = typed_config()
     auth_count = len(state.authorized_devices)
     infra_done = CONFIG.get("baseline_setup_complete", False)
-    hw_done = CONFIG.get("setup_complete", False)
+    hw_done = tc.setup.complete
     needs_infra = auth_count < 3 and not infra_done
     needs_hw = not hw_done
     return json_ok({
@@ -399,7 +408,7 @@ def api_infra_environment_apply():
     snapshot, user_overrides = _snapshot_config_state()
 
     # Store the selected environment (this is system-managed, not a user override)
-    config_update("deployment_environment", profile_key)
+    config_update("deployment_environment", profile_key)  # Persists to typed schema
 
     # Resolve all thresholds using the new environment + any active baseline
     from state import state
@@ -441,11 +450,12 @@ def api_infra_environment_apply():
 
 def api_thresholds_list():
     """Return all detection thresholds with effective values and provenance."""
+    tc = typed_config()
     from config import DEFAULTS
     from threshold_resolver import get_all_threshold_details
     details = get_all_threshold_details(CONFIG, DEFAULTS)
     return json_ok({
-        "environment": CONFIG.get("deployment_environment", "corporate"),
+        "environment": tc.setup.environment,
         "baseline_active": getattr(state, 'active_baseline', None) is not None,
         "thresholds": details,
     })
@@ -488,10 +498,10 @@ def api_thresholds_override(key):
             # For count-based thresholds: 1-10000
             # For time-based thresholds (typically seconds): 1-86400 (24 hours)
             # Use a conservative range that covers most use cases
-            if value < 1:
-                value = 1
-            elif value > 86400:
-                value = 86400
+            if value < THRESHOLD_VALUE_MIN:
+                value = THRESHOLD_VALUE_MIN
+            elif value > THRESHOLD_VALUE_MAX:
+                value = THRESHOLD_VALUE_MAX
 
     snapshot, user_overrides = _snapshot_config_state()
     config_update(key, value, is_user=True)
@@ -556,12 +566,13 @@ def api_thresholds_snapshot():
     Includes per-threshold ratios, baseline metrics, category summaries,
     and provenance breakdown. Useful for tuning multiplier values.
     """
+    tc = typed_config()
     from config import DEFAULTS
     from threshold_resolver import resolution_snapshot, compute_baseline_context
 
     baseline = getattr(state, 'active_baseline', None)
     ctx = compute_baseline_context(baseline)
-    env = CONFIG.get("deployment_environment", "corporate")
+    env = tc.setup.environment
     snap = resolution_snapshot(CONFIG, DEFAULTS, env, ctx)
     snap["trigger"] = "api_request"
     return json_ok(snap)
@@ -649,7 +660,7 @@ def _compute_security_posture(devices):
         if sigs:
             s_sorted = sorted(sigs)
             median_rssi = s_sorted[len(s_sorted) // 2]
-            freq_mhz = get_frequency_from_channel(channels[0]) if channels else 2437
+            freq_mhz = get_frequency_from_channel(channels[0]) if channels else DEFAULT_FREQ_2G_MHZ
             dist = calculate_distance(median_rssi, freq_mhz)
             distance_data.append({
                 "bssid": bssid, "ssid": ssid,
@@ -671,19 +682,19 @@ def _compute_security_posture(devices):
     distance_data.sort(key=lambda d: d["dist_ft"], reverse=True)
 
     # Top vendors
-    top_vendors = sorted(vendor_counts.items(), key=lambda x: -x[1])[:10]
+    top_vendors = sorted(vendor_counts.items(), key=lambda x: -x[1])[:TOP_VENDORS_DISPLAY]
 
     # Compute security score (simple heuristic: 100 base, penalties)
-    score = 100
+    score = SECURITY_SCORE_BASE
     if total_aps > 0:
         open_pct = len(open_aps) / total_aps
         wep_pct = len(wep_aps) / total_aps
         mfp_pct = mfp_count / total_aps
-        score -= int(open_pct * 40)   # -40 for all-open
-        score -= int(wep_pct * 30)    # -30 for all-WEP
-        score -= int((1 - mfp_pct) * 15)  # -15 for no MFP
-        if seen_authorized_count < 3:
-            score -= 15  # not set up yet
+        score -= int(open_pct * PENALTY_OPEN_NETWORK)
+        score -= int(wep_pct * PENALTY_WEP_NETWORK)
+        score -= int((1 - mfp_pct) * PENALTY_NO_MFP)
+        if seen_authorized_count < MIN_AUTHORIZED_FOR_SETUP:
+            score -= PENALTY_NO_SETUP
 
     # Environment warnings
     warnings = []
@@ -710,7 +721,7 @@ def _compute_security_posture(devices):
         warnings.append(f"{unclassified_count} device{'s' if unclassified_count != 1 else ''} seen in data frames only (no beacon — likely clients, not APs)")
 
     return {
-        "score": max(0, min(100, score)),
+        "score": max(SECURITY_SCORE_MIN, min(SECURITY_SCORE_MAX, score)),
         "total_aps": total_aps,
         "unclassified_devices": unclassified_count,
         "authorized_count": seen_authorized_count,
@@ -724,7 +735,7 @@ def _compute_security_posture(devices):
         "wep_networks": wep_aps,
         "hidden_ssids": hidden_ssid_aps,
         "top_vendors": [{"vendor": v, "count": c} for v, c in top_vendors],
-        "distance_map": distance_data[:50],
+        "distance_map": distance_data[:DISTANCE_MAP_DISPLAY],
         "threat_devices": threat_devices,
         "warnings": warnings,
     }

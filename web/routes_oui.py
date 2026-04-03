@@ -16,6 +16,7 @@ from analysis import normalize_oui_prefix
 from web.responses import json_error, json_status
 from web.middleware import require_confirmation
 from web.validators import _valid_ssid
+from web.route_constants import MIN_OUI_SEARCH_LENGTH, MAX_OUI_SEARCH_RESULTS, OUI_PREFIX_MIN_LENGTH
 
 
 # ── OUI Database Management ────────────────────────────────────
@@ -55,7 +56,7 @@ def api_oui_reload():
 
 def api_oui_search():
     q = request.args.get('q', '').strip().upper()
-    if len(q) < 2:
+    if len(q) < MIN_OUI_SEARCH_LENGTH:
         return jsonify([])
     with state.lock:
         snapshot = list(state.oui_db.items())
@@ -63,7 +64,7 @@ def api_oui_search():
     for prefix, vendor in snapshot:
         if q in prefix or q in vendor.upper():
             results.append({"prefix": prefix, "vendor": vendor})
-            if len(results) >= 25:
+            if len(results) >= MAX_OUI_SEARCH_RESULTS:
                 break
     return jsonify(results)
 
@@ -79,7 +80,7 @@ def api_oui_muted():
 def api_oui_mute():
     data = request.get_json(silent=True) or {}
     prefix = normalize_oui_prefix(data.get('prefix', ''))
-    if len(prefix) < 6:
+    if len(prefix) < OUI_PREFIX_MIN_LENGTH:
         return json_error("OUI prefix must be 6 hex chars", 400)
     with state.lock:
         state._operator.muted_ouis.add(prefix)

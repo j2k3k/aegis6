@@ -6,15 +6,16 @@ Consolidates common alert throttling and tracking shared between multiple handle
 import logging
 import queue
 import threading
-from config import CONFIG
+from config import CONFIG, typed_config
 from state import state
 
 logger = logging.getLogger(__name__)
 
 # ── AirSnitch alert throttling (shared by beacon.py, pipeline.py, mgmt.py, data.py) ──
 # Prevents alert flooding: one alert per (detector, MAC) per cooldown period.
-_AIRSNITCH_ALERT_COOLDOWN = CONFIG.get("airsnitch_alert_cooldown", 30)
-_AIRSNITCH_ALERT_MAX_SIZE = CONFIG.get("airsnitch_cache_max_size", 1000)
+tc = typed_config()
+_AIRSNITCH_ALERT_COOLDOWN = tc.airsnitch.alert_cooldown
+_AIRSNITCH_ALERT_MAX_SIZE = tc.airsnitch.cache_max_size
 _airsnitch_last_alert: dict = {}  # (detector_name, mac) → timestamp
 _airsnitch_lock = threading.Lock()
 

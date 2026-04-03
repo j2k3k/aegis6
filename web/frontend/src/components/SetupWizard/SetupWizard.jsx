@@ -569,7 +569,7 @@ export function SetupWizard({ onClose, onComplete }) {
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
                   fontSize: 10, fontWeight: 700,
                   background: i < stepIdx ? 'var(--aegis-success)' : i === stepIdx ? 'var(--aegis-accent)' : 'var(--aegis-bg)',
-                  color: i <= stepIdx ? '#fff' : 'var(--aegis-muted)',
+                  color: i <= stepIdx ? 'var(--aegis-on-color)' : 'var(--aegis-muted)',
                   border: i > stepIdx ? '1px solid var(--aegis-border)' : 'none',
                   transition: 'all 0.3s', flexShrink: 0,
                 }}>

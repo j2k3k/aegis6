@@ -19,7 +19,16 @@ from unittest.mock import patch, MagicMock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from config import DEFAULTS
+from config_schema import TypedConfig
 from models import MissionProfile
+
+
+def _mock_typed_config(overrides):
+    """Return a typed_config callable that merges overrides with DEFAULTS."""
+    cfg = dict(DEFAULTS)
+    cfg.update(overrides)
+    return lambda: TypedConfig(cfg)
 
 
 class TestMissionProfiles(unittest.TestCase):
@@ -28,9 +37,15 @@ class TestMissionProfiles(unittest.TestCase):
     def setUp(self):
         """Set up test fixtures."""
         self.temp_dir = tempfile.mkdtemp()
+        self._tc_patcher = patch(
+            "missions.typed_config",
+            _mock_typed_config({"missions_dir": self.temp_dir})
+        )
+        self._tc_patcher.start()
 
     def tearDown(self):
         """Clean up temp files."""
+        self._tc_patcher.stop()
         import shutil
         if os.path.exists(self.temp_dir):
             shutil.rmtree(self.temp_dir)
@@ -347,9 +362,15 @@ class TestMissionDefaults(unittest.TestCase):
     def setUp(self):
         """Set up test fixtures."""
         self.temp_dir = tempfile.mkdtemp()
+        self._tc_patcher = patch(
+            "missions.typed_config",
+            _mock_typed_config({"missions_dir": self.temp_dir})
+        )
+        self._tc_patcher.start()
 
     def tearDown(self):
         """Clean up temp files."""
+        self._tc_patcher.stop()
         import shutil
         if os.path.exists(self.temp_dir):
             shutil.rmtree(self.temp_dir)
@@ -409,9 +430,15 @@ class TestMissionProfileValidation(unittest.TestCase):
     def setUp(self):
         """Set up test fixtures."""
         self.temp_dir = tempfile.mkdtemp()
+        self._tc_patcher = patch(
+            "missions.typed_config",
+            _mock_typed_config({"missions_dir": self.temp_dir})
+        )
+        self._tc_patcher.start()
 
     def tearDown(self):
         """Clean up temp files."""
+        self._tc_patcher.stop()
         import shutil
         if os.path.exists(self.temp_dir):
             shutil.rmtree(self.temp_dir)
@@ -528,9 +555,15 @@ class TestMissionEdgeCases(unittest.TestCase):
     def setUp(self):
         """Set up test fixtures."""
         self.temp_dir = tempfile.mkdtemp()
+        self._tc_patcher = patch(
+            "missions.typed_config",
+            _mock_typed_config({"missions_dir": self.temp_dir})
+        )
+        self._tc_patcher.start()
 
     def tearDown(self):
         """Clean up temp files."""
+        self._tc_patcher.stop()
         import shutil
         if os.path.exists(self.temp_dir):
             shutil.rmtree(self.temp_dir)
@@ -627,8 +660,9 @@ class TestMissionEdgeCases(unittest.TestCase):
 
         from missions import save_mission
 
-        profile = MissionProfile(name="TestCreateDir")
-        result = save_mission(profile)
+        with patch("missions.typed_config", _mock_typed_config({"missions_dir": nonexistent})):
+            profile = MissionProfile(name="TestCreateDir")
+            result = save_mission(profile)
 
         self.assertTrue(result)
         # Directory should have been created
@@ -644,7 +678,8 @@ class TestMissionEdgeCases(unittest.TestCase):
 
         from missions import _missions_dir
 
-        result = _missions_dir()
+        with patch("missions.typed_config", _mock_typed_config({"missions_dir": nonexistent})):
+            result = _missions_dir()
 
         self.assertEqual(result, nonexistent)
         self.assertTrue(os.path.exists(nonexistent))
@@ -656,9 +691,15 @@ class TestMissionChannelConfiguration(unittest.TestCase):
     def setUp(self):
         """Set up test fixtures."""
         self.temp_dir = tempfile.mkdtemp()
+        self._tc_patcher = patch(
+            "missions.typed_config",
+            _mock_typed_config({"missions_dir": self.temp_dir})
+        )
+        self._tc_patcher.start()
 
     def tearDown(self):
         """Clean up temp files."""
+        self._tc_patcher.stop()
         import shutil
         if os.path.exists(self.temp_dir):
             shutil.rmtree(self.temp_dir)
@@ -739,9 +780,15 @@ class TestMissionThresholds(unittest.TestCase):
     def setUp(self):
         """Set up test fixtures."""
         self.temp_dir = tempfile.mkdtemp()
+        self._tc_patcher = patch(
+            "missions.typed_config",
+            _mock_typed_config({"missions_dir": self.temp_dir})
+        )
+        self._tc_patcher.start()
 
     def tearDown(self):
         """Clean up temp files."""
+        self._tc_patcher.stop()
         import shutil
         if os.path.exists(self.temp_dir):
             shutil.rmtree(self.temp_dir)

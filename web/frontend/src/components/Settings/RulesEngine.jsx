@@ -69,7 +69,7 @@ export function RulesEngine() {
                   style={{
                     background: categoryFilter === c ? 'var(--aegis-accent)' : 'var(--aegis-bg)',
                     borderColor: categoryFilter === c ? 'var(--aegis-accent)' : 'var(--aegis-border)',
-                    color: categoryFilter === c ? '#fff' : 'var(--aegis-muted)',
+                    color: categoryFilter === c ? 'var(--aegis-on-color)' : 'var(--aegis-muted)',
                   }}>
             {c}
           </button>
@@ -117,7 +117,7 @@ export function RulesEngine() {
                                 className="px-2 py-0.5 rounded text-[10px] font-bold w-16 text-center"
                                 style={{
                                   background: r.enabled ? 'var(--aegis-success)' : 'var(--aegis-bg)',
-                                  color: r.enabled ? '#fff' : 'var(--aegis-muted)',
+                                  color: r.enabled ? 'var(--aegis-on-color)' : 'var(--aegis-muted)',
                                   border: r.enabled ? 'none' : '1px solid var(--aegis-border)',
                                 }}>
                           {r.enabled ? 'ON' : 'OFF'}
@@ -159,7 +159,7 @@ export function RulesEngine() {
                               className="px-2 py-0.5 rounded text-[10px] font-bold"
                               style={{
                                 background: r.enabled ? 'var(--aegis-success)' : 'var(--aegis-bg)',
-                                color: r.enabled ? '#fff' : 'var(--aegis-muted)',
+                                color: r.enabled ? 'var(--aegis-on-color)' : 'var(--aegis-muted)',
                                 border: r.enabled ? 'none' : '1px solid var(--aegis-border)',
                               }}>
                         {r.enabled ? 'ON' : 'OFF'}

@@ -1,9 +1,4 @@
-"""Backward-compatibility shim for alert escalation.
-
-This module re-exports classes and functions from alerts.escalation to maintain
-API compatibility with older code. New code should import directly from
-alerts.escalation. This module exists solely to support existing imports.
-"""
-from alerts.escalation import AlertEscalator, alert_escalator  # noqa: F401
-
-__all__ = ["AlertEscalator", "alert_escalator"]
+"""Backward-compat shim — real module lives in engines/alert_escalation.py"""
+import importlib as _il, sys as _sys
+_mod = _il.import_module("engines.alert_escalation")
+_sys.modules[__name__] = _mod

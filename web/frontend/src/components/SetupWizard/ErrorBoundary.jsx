@@ -15,7 +15,7 @@ export class ErrorBoundary extends Component {
   }
 
   componentDidCatch(error, info) {
-    if (import.meta.env.DEV) console.error('Phase error:', error, info)
+    console.error('[SetupWizard] Phase error:', error, info)
   }
 
   render() {

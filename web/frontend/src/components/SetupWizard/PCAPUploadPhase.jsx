@@ -159,7 +159,7 @@ export function PCAPUploadPhase({
               flex: 1, padding: '6px 0', borderRadius: 6, fontSize: 11, fontWeight: 600,
               cursor: 'pointer', transition: 'all 0.15s', border: 'none',
               background: pcapReplaySpeed === opt.v ? 'var(--aegis-accent)' : 'var(--aegis-bg)',
-              color: pcapReplaySpeed === opt.v ? '#fff' : 'var(--aegis-muted)',
+              color: pcapReplaySpeed === opt.v ? 'var(--aegis-on-color)' : 'var(--aegis-muted)',
             }}>{opt.label}</button>
           ))}
         </div>

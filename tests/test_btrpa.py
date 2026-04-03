@@ -28,6 +28,15 @@ from btrpa_bridge import (
     is_rpa, resolve_rpa, IRKEntry, ResolveResult,
     BtrpaBridge, BtrpaLiveScanner,
 )
+from config import DEFAULTS
+from config_schema import TypedConfig
+
+
+def _mock_typed_config(overrides):
+    """Return a typed_config callable that merges overrides with DEFAULTS."""
+    cfg = dict(DEFAULTS)
+    cfg.update(overrides)
+    return lambda: TypedConfig(cfg)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -720,7 +729,7 @@ class TestBtrpaBridgeStatus(unittest.TestCase):
         self.assertEqual(status["irk_count"], 1)
 
     def test_is_primary_false_by_default(self):
-        with patch('btrpa_bridge.CONFIG', {"btrpa_scan_primary": False}):
+        with patch('btrpa_bridge.typed_config', _mock_typed_config({"btrpa_scan_primary": False})):
             self.assertFalse(self.bridge.is_primary)
 
 
@@ -917,7 +926,7 @@ class TestBtrpaLiveScannerLifecycle(unittest.TestCase):
         def isfile_side(path):
             return "btrpa-scan.py" in path and "/opt/" in path
         with patch('os.path.isfile', side_effect=isfile_side), \
-             patch('btrpa_bridge.CONFIG', {"btrpa_scan_path": ""}):
+             patch('btrpa_bridge.typed_config', _mock_typed_config({"btrpa_scan_path": ""})):
             result = self.scanner._find_script()
             self.assertIsNotNone(result)
             self.assertIn("btrpa-scan.py", result)
@@ -946,13 +955,13 @@ class TestBtrpaLiveScannerLifecycle(unittest.TestCase):
         mock_popen.return_value = mock_proc
         with patch.object(self.scanner, '_find_script', return_value="/opt/btrpa-scan/btrpa-scan.py"), \
              patch('os.makedirs'), \
-             patch('btrpa_bridge.CONFIG', {
+             patch('btrpa_bridge.typed_config', _mock_typed_config({
                  "btrpa_scan_path": "", "baseline_dir": "/tmp/baselines",
                  "btrpa_gui_port": 8089, "btrpa_gui_host": "0.0.0.0",
                  "btrpa_environment": "outdoor", "btrpa_rssi_window": 5,
                  "btrpa_alert_within": 0.0, "btrpa_active_scan": False,
                  "gps_enabled": True, "btrpa_extra_args": [],
-             }):
+             })):
             result = self.scanner.start()
         self.assertTrue(result)
         self.assertTrue(self.scanner._running)
@@ -1031,16 +1040,16 @@ class TestBtrpaBridgeScanOps(unittest.TestCase):
         self.assertIn("--irk", call_args)
 
     def test_is_primary_true_when_configured(self):
-        with patch('btrpa_bridge.CONFIG', {"btrpa_scan_primary": True}):
+        with patch('btrpa_bridge.typed_config', _mock_typed_config({"btrpa_scan_primary": True})):
             self.bridge.available = True
             self.assertTrue(self.bridge.is_primary)
 
     def test_is_primary_false_when_not_configured(self):
-        with patch('btrpa_bridge.CONFIG', {"btrpa_scan_primary": False}):
+        with patch('btrpa_bridge.typed_config', _mock_typed_config({"btrpa_scan_primary": False})):
             self.assertFalse(self.bridge.is_primary)
 
     def test_start_live_scanner_when_not_primary(self):
-        with patch('btrpa_bridge.CONFIG', {"btrpa_scan_primary": False}):
+        with patch('btrpa_bridge.typed_config', _mock_typed_config({"btrpa_scan_primary": False})):
             result = self.bridge.start_live_scanner()
         self.assertFalse(result)
 

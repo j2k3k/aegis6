@@ -12,6 +12,11 @@ const DEFAULT_TIMEOUT_MS = 10_000
 const MAX_RETRIES = 2
 const RETRY_DELAY_MS = 1000
 
+/**
+ * Parse response body as JSON or text.
+ * @param {Response} res - Fetch response.
+ * @returns {Promise<Object|string>} Parsed body.
+ */
 async function parseResponseBody(res) {
   const contentType = res.headers.get('content-type') || ''
   if (contentType.includes('application/json')) {
@@ -24,6 +29,14 @@ async function parseResponseBody(res) {
  * Fetch with timeout, retry on network errors, and structured error logging.
  * Returns parsed JSON on success, null on failure.
  * Includes credentials: 'same-origin' for CSRF protection via cookie-based auth.
+ * @param {string} url - API endpoint URL.
+ * @param {Object} [options={}] - Fetch options (method, headers, body, etc).
+ * @param {Object} [opts] - Retry/timeout options.
+ * @param {number} [opts.retries=2] - Max retry attempts.
+ * @param {number} [opts.timeout=10000] - Request timeout (ms).
+ * @param {boolean} [opts.confirm=false] - Add X-Confirm header.
+ * @param {boolean} [opts.allowHttpError=false] - Return error response instead of null.
+ * @returns {Promise<Object|null>} Parsed response or null on failure.
  */
 export async function apiFetch(url, options = {}, {
   retries = MAX_RETRIES,
@@ -45,7 +58,7 @@ export async function apiFetch(url, options = {}, {
       if (!res.ok) {
         const body = await parseResponseBody(res).catch(() => '')
         const bodyText = typeof body === 'string' ? body : JSON.stringify(body)
-        if (import.meta.env.DEV) console.error(`[apiFetch] ${url} returned ${res.status}: ${bodyText.slice(0, 200)}`)
+        console.error(`[apiFetch] ${url} returned ${res.status}: ${bodyText.slice(0, 200)}`)
         if (allowHttpError) {
           if (body && typeof body === 'object') {
             return { status: res.status, ...body }
@@ -63,7 +76,7 @@ export async function apiFetch(url, options = {}, {
       clearTimeout(timer)
 
       if (err.name === 'AbortError') {
-        if (import.meta.env.DEV) console.error(`[apiFetch] ${url} timed out after ${timeout}ms`)
+        console.error(`[apiFetch] ${url} timed out after ${timeout}ms`)
         return null
       }
 
@@ -73,7 +86,7 @@ export async function apiFetch(url, options = {}, {
         continue
       }
 
-      if (import.meta.env.DEV) console.error(`[apiFetch] ${url} failed after ${retries + 1} attempts: ${err.message}`)
+      console.error(`[apiFetch] ${url} failed after ${retries + 1} attempts: ${err.message}`)
       return null
     }
   }

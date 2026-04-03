@@ -1,15 +1,4 @@
-"""Backward-compatibility shim for alert lifecycle management.
-
-This module re-exports classes and functions from alerts.lifecycle to maintain
-API compatibility with older code. New code should import directly from
-alerts.lifecycle. This module exists solely to support existing imports.
-"""
-from alerts.lifecycle import (  # noqa: F401
-    AlertLifecycleManager, LiveAlert, AlertState,
-    lifecycle_timeout_checker,
-)
-
-__all__ = [
-    "AlertLifecycleManager", "LiveAlert", "AlertState",
-    "lifecycle_timeout_checker",
-]
+"""Backward-compat shim — real module lives in engines/alert_lifecycle.py"""
+import importlib as _il, sys as _sys
+_mod = _il.import_module("engines.alert_lifecycle")
+_sys.modules[__name__] = _mod

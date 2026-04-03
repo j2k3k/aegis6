@@ -637,6 +637,15 @@ def save_config(cfg: dict) -> bool:
 
 CONFIG = load_config()
 
+# Typed config accessor — frozen dataclass view of CONFIG.
+# Import with: from config import typed_config
+# Usage: typed_config().wifi.interface, typed_config().detection.deauth_threshold
+# Rebuilt on each call to reflect any CONFIG mutations.
+def typed_config():
+    """Return a typed, read-only view of the current CONFIG dict."""
+    from config_schema import TypedConfig
+    return TypedConfig(CONFIG)
+
 
 def config_update(key: str, value, persist: bool = False, is_user: bool = False) -> None:
     """

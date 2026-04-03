@@ -1,5 +1,34 @@
 import { create } from 'zustand'
 
+/**
+ * @typedef {Object} EventState
+ * @property {Object[]} alerts - Alert events.
+ * @property {Object[]} signals - Signal detections.
+ * @property {Object} channelStats - WiFi channel statistics.
+ * @property {Object|null} huntTelemetry - Hunt session telemetry.
+ * @property {Object[]} probes - Probe frames.
+ * @property {Object[]} chains - Protocol chains.
+ * @property {Object[]} notes - User notes.
+ * @property {Object[]} agentFindings - AI agent findings.
+ * @property {Object[]} p2pSessions - P2P sessions.
+ * @property {Object|null} crossProtocol - Cross-protocol analysis.
+ * @property {Object|null} attackChains - Attack chain analysis.
+ * @property {Object|null} probeIntel - Probe intelligence.
+ * @property {Object|null} bleClusters - BLE cluster data.
+ * @property {Object[]} investigations - Investigation records.
+ * @property {string} timelineFilter - Active filter ('all', 'alerts', 'ai', 'notes', 'p2p').
+ * @property {string|null} selectedMacFilter - MAC filter for cross-filtering.
+ * @property {Set<string>} reviewedAlerts - Acknowledged alert keys.
+ * @property {string} notesSearchQuery - Notes search text.
+ * @property {string} notesTagFilter - Notes tag filter.
+ * @property {boolean} panelCollapsed - Panel collapsed state.
+ * @property {boolean} paused - Timeline paused state.
+ * @property {Object[]|null} pausedSnapshot - Frozen timeline snapshot.
+ * @property {Set<string>} severityFilters - Severity filters (empty = show all).
+ * @property {boolean} autoScroll - Auto-scroll enabled.
+ * @property {number} newEventCount - Events arrived while paused.
+ */
+
 export const useEventStore = create((set, get) => ({
   alerts: [],
   signals: [],
@@ -29,6 +58,11 @@ export const useEventStore = create((set, get) => ({
   autoScroll: true,
   newEventCount: 0, // events arrived while paused
 
+  /**
+   * Set paused state and freeze/unfreeze timeline.
+   * @param {boolean} v - Paused state.
+   * @returns {void}
+   */
   setPaused: (v) => {
     if (v) {
       // Freeze current timeline
@@ -38,14 +72,36 @@ export const useEventStore = create((set, get) => ({
       set({ paused: false, pausedSnapshot: null, newEventCount: 0 })
     }
   },
+
+  /**
+   * Set auto-scroll enabled.
+   * @param {boolean} v - Auto-scroll state.
+   * @returns {void}
+   */
   setAutoScroll: (v) => set({ autoScroll: v }),
+
+  /**
+   * Toggle severity filter.
+   * @param {string} sev - Severity level.
+   * @returns {void}
+   */
   toggleSeverityFilter: (sev) => set((s) => {
     const next = new Set(s.severityFilters)
     next.has(sev) ? next.delete(sev) : next.add(sev)
     return { severityFilters: next }
   }),
+
+  /**
+   * Clear all severity filters.
+   * @returns {void}
+   */
   clearSeverityFilters: () => set({ severityFilters: new Set() }),
 
+  /**
+   * Set alerts array (respects paused state).
+   * @param {Object[]} data - Alert objects.
+   * @returns {void}
+   */
   setAlerts: (data) => {
     const { paused, newEventCount, alerts: prev } = get()
     if (paused) {
@@ -55,11 +111,47 @@ export const useEventStore = create((set, get) => ({
       set({ alerts: data })
     }
   },
+
+  /**
+   * Set signals array.
+   * @param {Object[]} data - Signal objects.
+   * @returns {void}
+   */
   setSignals: (data) => set({ signals: data }),
+
+  /**
+   * Set channel statistics.
+   * @param {Object} data - Channel stats object.
+   * @returns {void}
+   */
   setChannelStats: (data) => set({ channelStats: data }),
+
+  /**
+   * Set hunt telemetry.
+   * @param {Object|null} data - Telemetry object.
+   * @returns {void}
+   */
   setHuntTelemetry: (data) => set({ huntTelemetry: data }),
+
+  /**
+   * Set probes array.
+   * @param {Object[]} data - Probe objects.
+   * @returns {void}
+   */
   setProbes: (data) => set({ probes: data }),
+
+  /**
+   * Set chains array.
+   * @param {Object[]} data - Chain objects.
+   * @returns {void}
+   */
   setChains: (data) => set({ chains: data }),
+
+  /**
+   * Set notes array (respects paused state).
+   * @param {Object[]} data - Note objects.
+   * @returns {void}
+   */
   setNotes: (data) => {
     const { paused, newEventCount, notes: prev } = get()
     if (paused) {
@@ -69,25 +161,106 @@ export const useEventStore = create((set, get) => ({
       set({ notes: data })
     }
   },
+
+  /**
+   * Set agent findings array.
+   * @param {Object[]} data - Finding objects.
+   * @returns {void}
+   */
   setAgentFindings: (data) => set({ agentFindings: data }),
+
+  /**
+   * Set P2P sessions array.
+   * @param {Object[]} data - Session objects.
+   * @returns {void}
+   */
   setP2pSessions: (data) => set({ p2pSessions: data }),
+
+  /**
+   * Set cross-protocol analysis.
+   * @param {Object|null} data - Analysis object.
+   * @returns {void}
+   */
   setCrossProtocol: (data) => set({ crossProtocol: data }),
+
+  /**
+   * Set attack chains analysis.
+   * @param {Object|null} data - Attack chain object.
+   * @returns {void}
+   */
   setAttackChains: (data) => set({ attackChains: data }),
+
+  /**
+   * Set probe intelligence.
+   * @param {Object|null} data - Intel object.
+   * @returns {void}
+   */
   setProbeIntel: (data) => set({ probeIntel: data }),
+
+  /**
+   * Set BLE clusters.
+   * @param {Object|null} data - Cluster data.
+   * @returns {void}
+   */
   setBleClusters: (data) => set({ bleClusters: data }),
+
+  /**
+   * Set investigations array.
+   * @param {Object[]} data - Investigation objects.
+   * @returns {void}
+   */
   setInvestigations: (data) => set({ investigations: data }),
+
+  /**
+   * Set timeline event type filter.
+   * @param {string} f - Filter ('all'|'alerts'|'ai'|'notes'|'p2p').
+   * @returns {void}
+   */
   setTimelineFilter: (f) => set({ timelineFilter: f }),
+
+  /**
+   * Set MAC cross-filter.
+   * @param {string|null} mac - MAC address.
+   * @returns {void}
+   */
   setSelectedMacFilter: (mac) => set({ selectedMacFilter: mac }),
+
+  /**
+   * Set notes search query.
+   * @param {string} q - Search text.
+   * @returns {void}
+   */
   setNotesSearchQuery: (q) => set({ notesSearchQuery: q }),
+
+  /**
+   * Set notes tag filter.
+   * @param {string} t - Tag name.
+   * @returns {void}
+   */
   setNotesTagFilter: (t) => set({ notesTagFilter: t }),
+
+  /**
+   * Set panel collapsed state.
+   * @param {boolean} v - Collapsed state.
+   * @returns {void}
+   */
   setPanelCollapsed: (v) => set({ panelCollapsed: v }),
 
-  // Alert acknowledge/review workflow
+  /**
+   * Toggle alert review status.
+   * @param {string} alertKey - Alert key (timestamp::bssid::anomaly_type).
+   * @returns {void}
+   */
   toggleReviewAlert: (alertKey) => set((s) => {
     const next = new Set(s.reviewedAlerts)
     next.has(alertKey) ? next.delete(alertKey) : next.add(alertKey)
     return { reviewedAlerts: next }
   }),
+
+  /**
+   * Mark all alerts as reviewed.
+   * @returns {void}
+   */
   markAllReviewed: () => {
     const alerts = get().alerts
     const keys = new Set(get().reviewedAlerts)
@@ -97,6 +270,11 @@ export const useEventStore = create((set, get) => ({
     })
     set({ reviewedAlerts: keys })
   },
+
+  /**
+   * Get count of unreviewed alerts.
+   * @returns {number} Unreviewed alert count.
+   */
   getUnreviewedCount: () => {
     const { alerts, reviewedAlerts } = get()
     return alerts.filter(a => {
@@ -105,6 +283,10 @@ export const useEventStore = create((set, get) => ({
     }).length
   },
 
+  /**
+   * Clear all event data.
+   * @returns {void}
+   */
   clearAll: () => set({
     alerts: [], signals: [], channelStats: {}, probes: [], chains: [],
     notes: [], agentFindings: [], p2pSessions: [],
@@ -112,6 +294,10 @@ export const useEventStore = create((set, get) => ({
     huntTelemetry: null, paused: false, pausedSnapshot: null, newEventCount: 0,
   }),
 
+  /**
+   * Get filtered and sorted timeline of all events.
+   * @returns {Object[]} Timeline items with filters applied.
+   */
   getTimeline: () => {
     const { alerts, notes, agentFindings, p2pSessions, timelineFilter, selectedMacFilter, severityFilters, notesSearchQuery, notesTagFilter } = get()
 
@@ -148,7 +334,7 @@ export const useEventStore = create((set, get) => ({
     if (severityFilters.size > 0) {
       items = items.filter(i => {
         if (i.eventType !== 'alert') return true // non-alerts pass through
-        const sev = (typeof i.severity === 'string' ? i.severity : '').toUpperCase()
+        const sev = (typeof i.severity === 'string' ? i.severity : '').toLowerCase()
         return severityFilters.has(sev)
       })
     }
@@ -184,7 +370,10 @@ export const useEventStore = create((set, get) => ({
     return items.slice(0, 200)
   },
 
-  // Get deduplicated timeline for rendering
+  /**
+   * Get deduplicated timeline (groups duplicate alerts by type+bssid).
+   * @returns {Object[]} Deduplicated timeline items.
+   */
   getDeduplicatedTimeline: () => {
     const { paused, pausedSnapshot } = get()
     const raw = paused && pausedSnapshot ? pausedSnapshot : get().getTimeline()

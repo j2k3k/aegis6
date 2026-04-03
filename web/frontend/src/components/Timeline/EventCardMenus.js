@@ -4,6 +4,7 @@ import { addItemToInvestigation } from '../../hooks/useInvestigationActions'
 import { useEventStore } from '../../stores/eventStore'
 
 function buildInvestigationSubmenu(bssid) {
+  // Cross-store read: fetch open investigations for context menu
   const investigations = useEventStore.getState().investigations
   const open = investigations.filter(i => i.status !== 'closed')
   if (open.length === 0) return []

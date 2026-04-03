@@ -92,7 +92,7 @@ export function NoteCompose({ investigationId = '', onSave = null }) {
                 className="px-1.5 py-0.5 rounded text-[9px] font-medium cursor-pointer"
                 style={{
                   background: tag === t ? (TAG_COLORS[t] || 'var(--aegis-accent)') : 'var(--aegis-bg)',
-                  color: tag === t ? '#fff' : 'var(--aegis-muted)',
+                  color: tag === t ? 'var(--aegis-on-color)' : 'var(--aegis-muted)',
                   border: `1px solid ${tag === t ? 'transparent' : 'var(--aegis-border)'}`,
                 }}>
                 {t}
@@ -105,7 +105,7 @@ export function NoteCompose({ investigationId = '', onSave = null }) {
                   className="px-3 py-1 text-xs rounded font-medium btn-hover-glow"
                   style={{
                     background: note.trim() ? 'var(--aegis-accent)' : 'var(--aegis-bg3)',
-                    color: note.trim() ? '#fff' : 'var(--aegis-muted)',
+                    color: note.trim() ? 'var(--aegis-on-color)' : 'var(--aegis-muted)',
                     cursor: note.trim() ? 'pointer' : 'default',
                   }}>
             {saving ? '...' : 'Save'}

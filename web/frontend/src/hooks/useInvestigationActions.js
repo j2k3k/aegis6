@@ -5,6 +5,11 @@
 import { apiFetch } from './useApi'
 import { showToast } from '../components/ActionToast'
 
+/**
+ * Create a new investigation.
+ * @param {{title: string, description: string, severity: string, tags: string[]}} opts - Investigation data.
+ * @returns {Promise<string|null>} Investigation ID if successful, null otherwise.
+ */
 export async function createInvestigation({ title, description, severity, tags }) {
   const result = await apiFetch('/api/investigations', {
     method: 'POST',
@@ -23,6 +28,12 @@ export async function createInvestigation({ title, description, severity, tags }
   return null
 }
 
+/**
+ * Update an investigation.
+ * @param {string} id - Investigation ID.
+ * @param {Object} updates - Fields to update.
+ * @returns {Promise<boolean>} True if successful.
+ */
 export async function updateInvestigation(id, updates) {
   const result = await apiFetch(`/api/investigations/${id}`, {
     method: 'PUT',
@@ -41,6 +52,11 @@ export async function updateInvestigation(id, updates) {
   return false
 }
 
+/**
+ * Delete an investigation.
+ * @param {string} id - Investigation ID.
+ * @returns {Promise<boolean>} True if successful.
+ */
 export async function deleteInvestigation(id) {
   const result = await apiFetch(`/api/investigations/${id}`, {
     method: 'DELETE',
@@ -57,6 +73,12 @@ export async function deleteInvestigation(id) {
   return false
 }
 
+/**
+ * Fetch investigation details.
+ * @param {string} id - Investigation ID.
+ * @param {{silent?: boolean}} [opts] - Options (silent errors).
+ * @returns {Promise<Object>} Investigation object or {error}.
+ */
 export async function fetchInvestigationDetail(id, { silent = false } = {}) {
   const result = await apiFetch(`/api/investigations/${id}`, {
     method: 'GET',
@@ -68,6 +90,12 @@ export async function fetchInvestigationDetail(id, { silent = false } = {}) {
   return result
 }
 
+/**
+ * Add item to investigation (with auto-correlation).
+ * @param {string} invId - Investigation ID.
+ * @param {{item_type: string, item_id: string, item_label: string, item_data: Object, gather_correlations?: boolean}} opts - Item data.
+ * @returns {Promise<Object|null>} Result object or null on failure.
+ */
 export async function addItemToInvestigation(invId, { item_type, item_id, item_label, item_data, gather_correlations = true }) {
   const result = await apiFetch(`/api/investigations/${invId}/items`, {
     method: 'POST',
@@ -89,6 +117,12 @@ export async function addItemToInvestigation(invId, { item_type, item_id, item_l
   return null
 }
 
+/**
+ * Remove item from investigation.
+ * @param {string} invId - Investigation ID.
+ * @param {string} itemId - Item ID to remove.
+ * @returns {Promise<boolean>} True if successful.
+ */
 export async function removeItemFromInvestigation(invId, itemId) {
   const result = await apiFetch(`/api/investigations/${invId}/items/${itemId}`, {
     method: 'DELETE',
@@ -104,6 +138,11 @@ export async function removeItemFromInvestigation(invId, itemId) {
   return false
 }
 
+/**
+ * Generate investigation report.
+ * @param {string} invId - Investigation ID.
+ * @returns {Promise<string|null>} Report path if successful, null otherwise.
+ */
 export async function generateInvestigationReport(invId) {
   const result = await apiFetch(`/api/investigations/${invId}/report`, {
     method: 'POST',

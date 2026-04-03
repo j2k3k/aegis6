@@ -244,6 +244,18 @@ body {
   min-height: 0;
 }
 
+/* Mode transition animation */
+@keyframes modeFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.monitor-view,
+.investigate-view,
+.hunt-view,
+.dashboard-view {
+  animation: modeFadeIn 0.15s ease-out;
+}
+
 /* Settings drawer */
 .settings-drawer-enter {
   transform: translateX(100%);

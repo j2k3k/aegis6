@@ -25,6 +25,7 @@ import pytest
 import signal
 import time
 from unittest.mock import MagicMock, patch
+import thread_defs
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -76,7 +77,7 @@ class Test_safe_import:
         def dummy_import():
             return "success_value"
 
-        result, error = main._safe_import("test_import", dummy_import)
+        result, error = thread_defs._safe_import("test_import", dummy_import)
         assert result == "success_value"
         assert error is None
 
@@ -87,7 +88,7 @@ class Test_safe_import:
         def failing_import():
             raise ImportError("No module named 'nonexistent'")
 
-        result, error = main._safe_import("missing_module", failing_import)
+        result, error = thread_defs._safe_import("missing_module", failing_import)
         assert result is None
         assert error is not None
         assert "missing package" in error
@@ -100,7 +101,7 @@ class Test_safe_import:
         def failing_import():
             raise ValueError("Unexpected error during import")
 
-        result, error = main._safe_import("bad_import", failing_import)
+        result, error = thread_defs._safe_import("bad_import", failing_import)
         assert result is None
         assert error is not None
         assert "import error" in error
@@ -515,45 +516,39 @@ class Test_discovery_scan_loop:
 
     def test_discovery_scan_loop_exits_on_shutdown(self, mock_state):
         """Test that _discovery_scan_loop exits when shutdown is set."""
-        import main
-
         # Set up state to shutdown after initial sleep
-        with patch("main.time.sleep"):
-            with patch("main.state", mock_state):
-                with patch("main.logger"):
+        with patch("thread_defs.time.sleep"):
+            with patch("thread_defs.state", mock_state):
+                with patch("thread_defs.logger"):
                     # First call to is_set returns False (startup phase)
                     # Second call returns True (in main loop)
                     mock_state.shutdown.is_set.side_effect = [False, True]
                     mock_state.shutdown.wait = MagicMock()
 
-                    main._discovery_scan_loop()
+                    thread_defs._discovery_scan_loop()
 
                     # Should have called shutdown.wait
                     assert mock_state.shutdown.wait.called
 
     def test_discovery_scan_loop_waits_for_startup(self, mock_state):
         """Test that _discovery_scan_loop waits 30s before starting."""
-        import main
-
-        with patch("main.time.sleep") as mock_sleep:
-            with patch("main.state", mock_state):
-                with patch("main.logger"):
+        with patch("thread_defs.time.sleep") as mock_sleep:
+            with patch("thread_defs.state", mock_state):
+                with patch("thread_defs.logger"):
                     mock_state.shutdown.is_set.return_value = True
                     mock_state.shutdown.wait = MagicMock()
 
-                    main._discovery_scan_loop()
+                    thread_defs._discovery_scan_loop()
 
                     # Should have called sleep(30)
                     mock_sleep.assert_called_once_with(30)
 
     def test_discovery_scan_loop_handles_manual_scan_request(self, mock_state):
         """Test that _discovery_scan_loop respects manual scan requests."""
-        import main
-
-        with patch("main.time.sleep"):
-            with patch("main.time.time", return_value=1000):
-                with patch("main.state", mock_state):
-                    with patch("main.logger"):
+        with patch("thread_defs.time.sleep"):
+            with patch("thread_defs.time.time", return_value=1000):
+                with patch("thread_defs.state", mock_state):
+                    with patch("thread_defs.logger"):
                         # Set up discovery_scan_requested flag
                         mock_state.discovery_scan_requested = True
                         mock_state.last_discovery_scan = 500
@@ -569,19 +564,17 @@ class Test_discovery_scan_loop:
                             mock_state.shutdown.is_set.side_effect = [False, True]
                             mock_state.shutdown.wait = MagicMock()
 
-                            main._discovery_scan_loop()
+                            thread_defs._discovery_scan_loop()
 
                             # Manual scan should have been called
                             # (Note: actual call depends on import success)
 
     def test_discovery_scan_loop_handles_periodic_scan(self, mock_state):
         """Test that _discovery_scan_loop performs periodic scans."""
-        import main
-
-        with patch("main.time.sleep"):
-            with patch("main.time.time", return_value=1000):
-                with patch("main.state", mock_state):
-                    with patch("main.logger"):
+        with patch("thread_defs.time.sleep"):
+            with patch("thread_defs.time.time", return_value=1000):
+                with patch("thread_defs.state", mock_state):
+                    with patch("thread_defs.logger"):
                         # Set up time elapsed since last scan
                         mock_state.last_discovery_scan = 600  # 400s ago
                         mock_state.discovery_scan_interval = 300  # Due for scan
@@ -595,18 +588,16 @@ class Test_discovery_scan_loop:
                             mock_state.shutdown.is_set.side_effect = [False, True]
                             mock_state.shutdown.wait = MagicMock()
 
-                            main._discovery_scan_loop()
+                            thread_defs._discovery_scan_loop()
 
                             # Periodic scan should have been attempted
 
     def test_discovery_scan_loop_respects_scan_interval(self, mock_state):
         """Test that _discovery_scan_loop respects the scan interval."""
-        import main
-
-        with patch("main.time.sleep"):
-            with patch("main.time.time", return_value=1000):
-                with patch("main.state", mock_state):
-                    with patch("main.logger"):
+        with patch("thread_defs.time.sleep"):
+            with patch("thread_defs.time.time", return_value=1000):
+                with patch("thread_defs.state", mock_state):
+                    with patch("thread_defs.logger"):
                         # Set up scenario where scan is not due yet
                         mock_state.last_discovery_scan = 900  # 100s ago
                         mock_state.discovery_scan_interval = 300  # Not due
@@ -615,7 +606,7 @@ class Test_discovery_scan_loop:
                             mock_state.shutdown.is_set.side_effect = [False, True]
                             mock_state.shutdown.wait = MagicMock()
 
-                            main._discovery_scan_loop()
+                            thread_defs._discovery_scan_loop()
 
                             # Verify wait was called (monitoring between scans)
                             assert mock_state.shutdown.wait.called

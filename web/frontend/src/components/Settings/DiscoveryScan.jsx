@@ -74,7 +74,7 @@ export function DiscoveryScan() {
                     style={{
                       background: band === b ? 'var(--aegis-accent)' : 'var(--aegis-bg)',
                       borderColor: band === b ? 'var(--aegis-accent)' : 'var(--aegis-border)',
-                      color: band === b ? '#fff' : 'var(--aegis-muted)',
+                      color: band === b ? 'var(--aegis-on-color)' : 'var(--aegis-muted)',
                     }}>
               {b}
             </button>
