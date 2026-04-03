@@ -11,7 +11,7 @@ const TAG_COLORS = {
   'follow-up': 'var(--aegis-success)',
 }
 
-export function NoteCompose({ investigationId = '' }) {
+export function NoteCompose({ investigationId = '', onSave = null }) {
   const operator = useSystemStore(s => s.operator)
   const [title, setTitle] = useState('')
   const [note, setNote] = useState('')
@@ -23,7 +23,7 @@ export function NoteCompose({ investigationId = '' }) {
     if (!note.trim()) return
     setSaving(true)
     const ok = await createNote({ title, note, operator, tag, investigation_id: investigationId })
-    if (ok) { setTitle(''); setNote(''); setTag(''); setExpanded(false) }
+    if (ok) { setTitle(''); setNote(''); setTag(''); setExpanded(false); if (onSave) onSave() }
     setSaving(false)
   }
 

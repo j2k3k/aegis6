@@ -4,6 +4,7 @@
  * Sub-components: SignalCharts, DetailWidgets
  */
 import { useDeviceStore } from '../../stores/deviceStore'
+import { useEventStore } from '../../stores/eventStore'
 import { useState } from 'react'
 import { showToast } from '../ActionToast'
 import { SignalSparkline, JitterSparkline } from './SignalCharts'
@@ -12,6 +13,7 @@ import {
   RiskBreakdown, Indicator, ActionButton,
 } from './DetailWidgets'
 import { muteOui, setDeviceName, copyMac } from '../../hooks/useDeviceActions'
+import { addItemToInvestigation } from '../../hooks/useInvestigationActions'
 import { BearingDisplay } from './BearingDisplay'
 import { SignalTrackHistogram } from './SignalTrackHistogram'
 
@@ -22,8 +24,11 @@ export function DeviceDetail() {
   const mutedSsids = useDeviceStore(s => s.mutedSsids)
   const toggleAuthorize = useDeviceStore(s => s.toggleAuthorize)
   const toggleMuteSsid = useDeviceStore(s => s.toggleMuteSsid)
+  const investigations = useEventStore(s => s.investigations)
   const [nameInput, setNameInput] = useState('')
   const [showNameInput, setShowNameInput] = useState(false)
+  const [showInvPicker, setShowInvPicker] = useState(false)
+  const [addingToInv, setAddingToInv] = useState(false)
 
   if (!selectedBssid) return null
 
@@ -64,6 +69,21 @@ export function DeviceDetail() {
   }
 
   const handleCopyMac = () => copyMac(selectedBssid)
+
+  const openInvestigations = investigations.filter(i => i.status !== 'closed')
+
+  const handleAddToInvestigation = async (invId) => {
+    setAddingToInv(true)
+    const label = detail.custom_name || detail.vendor || selectedBssid
+    await addItemToInvestigation(invId, {
+      item_type: 'device',
+      item_id: selectedBssid,
+      item_label: label,
+      gather_correlations: true,
+    })
+    setAddingToInv(false)
+    setShowInvPicker(false)
+  }
 
   return (
     <div className="px-3 py-3 text-xs" style={{ background: 'var(--aegis-bg3)' }}>
@@ -244,6 +264,34 @@ export function DeviceDetail() {
             <ActionButton label="Set Name" onClick={() => setShowNameInput(true)} />
           )}
           <ActionButton label="Copy MAC" onClick={handleCopyMac} />
+          <div className="relative">
+            <ActionButton
+              label={addingToInv ? '...' : '+ Investigation'}
+              onClick={() => setShowInvPicker(!showInvPicker)}
+            />
+            {showInvPicker && (
+              <div className="absolute bottom-full left-0 mb-1 z-50 rounded border shadow-lg"
+                style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', minWidth: 200 }}>
+                {openInvestigations.length === 0 ? (
+                  <div className="px-3 py-2 text-[10px]" style={{ color: 'var(--aegis-muted)' }}>
+                    No open investigations. Create one in Dashboard &rarr; Investigations.
+                  </div>
+                ) : (
+                  openInvestigations.map(inv => (
+                    <button key={inv.id}
+                      onClick={() => handleAddToInvestigation(inv.id)}
+                      className="w-full text-left px-3 py-2 text-xs border-b btn-hover-glow"
+                      style={{ borderColor: 'var(--aegis-border)', color: 'var(--aegis-text)', background: 'transparent', cursor: 'pointer' }}>
+                      <div className="font-medium">{inv.title}</div>
+                      <div className="text-[10px]" style={{ color: 'var(--aegis-muted)' }}>
+                        {inv.status === 'in_progress' ? 'In Progress' : inv.status === 'open' ? 'Open' : inv.status} &middot; {inv.item_count || 0} items
+                      </div>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

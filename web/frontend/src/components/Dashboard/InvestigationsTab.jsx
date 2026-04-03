@@ -155,17 +155,17 @@ function InvestigationDetail({ invId, onBack }) {
   const [loading, setLoading] = useState(true)
   const [editingStatus, setEditingStatus] = useState(false)
 
-  const load = useCallback(async (retries = 3) => {
+  const load = useCallback(async (retries = 5) => {
     setLoading(true)
     for (let i = 0; i < retries; i++) {
-      const data = await fetchInvestigationDetail(invId)
+      const data = await fetchInvestigationDetail(invId, { silent: i < retries - 1 })
       if (data && !data.error) {
         setDetail(data)
         setLoading(false)
         return
       }
-      // Write queue hasn't flushed yet — wait and retry
-      if (i < retries - 1) await new Promise(r => setTimeout(r, 600))
+      // Write queue hasn't flushed yet — wait and retry with increasing delay
+      if (i < retries - 1) await new Promise(r => setTimeout(r, 500 + i * 400))
     }
     setDetail(null)
     setLoading(false)
@@ -347,7 +347,7 @@ function InvestigationDetail({ invId, onBack }) {
             style={{ color: 'var(--aegis-accent)', background: 'var(--aegis-bg2)', borderBottom: '1px solid var(--aegis-border)' }}>
             Investigation Notes ({notes.length})
           </div>
-          <NoteCompose investigationId={invId} />
+          <NoteCompose investigationId={invId} onSave={reloadAfterWrite} />
           {notes.map(n => (
             <div key={n.id} className="px-4 py-2 border-b" style={{ borderColor: 'var(--aegis-border)' }}>
               {n.title && (

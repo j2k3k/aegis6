@@ -783,13 +783,9 @@ def _do_cleanup(con, data=None):
 
 
 def _handle_investigation_upsert(con, data):
-    """Create or update an investigation."""
+    """Create or update an investigation (INSERT OR REPLACE avoids DELETE gap)."""
     con.execute(
-        """DELETE FROM investigations WHERE id = ?""",
-        [data["id"]]
-    )
-    con.execute(
-        """INSERT INTO investigations
+        """INSERT OR REPLACE INTO investigations
            (id, title, description, status, severity, operator,
             created_at, updated_at, closed_at, auto_created, tags, mission)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",

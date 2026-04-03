@@ -284,13 +284,16 @@ def api_investigation_detail(inv_id):
         [inv_id]
     )
 
-    # Notes scoped to this investigation
-    investigation['notes'] = db_read_dict(
-        "SELECT id, timestamp, operator, title, note, tag "
-        "FROM mission_notes WHERE investigation_id = ? AND deleted = false "
-        "ORDER BY timestamp DESC",
-        [inv_id]
-    )
+    # Notes scoped to this investigation (fallback if column missing)
+    try:
+        investigation['notes'] = db_read_dict(
+            "SELECT id, timestamp, operator, title, note, tag "
+            "FROM mission_notes WHERE investigation_id = ? AND deleted = false "
+            "ORDER BY timestamp DESC",
+            [inv_id]
+        )
+    except Exception:
+        investigation['notes'] = []
 
     # Audit timeline
     investigation['timeline'] = db_read_dict(
@@ -469,8 +472,12 @@ def api_investigation_remove_item(inv_id, item_id):
 
 
 def api_investigation_generate_report(inv_id):
-    """Generate a report from an investigation's case file."""
-    from reports import generate_report
+    """Generate an investigation-scoped report (only items in this case file)."""
+    import os
+    from datetime import datetime
+    from html import escape as _esc
+    from reports import _reports_dir, _ascii_safe_html
+    from alerts_human import get_alert_info
 
     rows = db_read_dict("SELECT * FROM investigations WHERE id = ?", [inv_id])
     if not rows:
@@ -478,34 +485,223 @@ def api_investigation_generate_report(inv_id):
 
     inv = rows[0]
 
-    # Gather investigation notes
-    notes = db_read_dict(
-        "SELECT operator, title, note, timestamp, tag "
-        "FROM mission_notes WHERE investigation_id = ? AND deleted = false "
-        "ORDER BY timestamp ASC",
-        [inv_id]
+    # ── Investigation items ──────────────────────────────────────
+    items = db_read_dict(
+        "SELECT * FROM investigation_items WHERE investigation_id = ? "
+        "ORDER BY added_at ASC", [inv_id]
     )
 
-    # Build report notes from investigation data
-    report_notes = f"Investigation: {inv['title']}\n"
-    report_notes += f"Status: {inv['status']} | Severity: {inv['severity']}\n"
-    report_notes += f"Created: {inv['created_at']} | Operator: {inv['operator']}\n\n"
+    # ── Investigation-scoped notes ───────────────────────────────
+    inv_notes = []
+    try:
+        inv_notes = db_read_dict(
+            "SELECT operator, title, note, timestamp, tag "
+            "FROM mission_notes WHERE investigation_id = ? AND deleted = false "
+            "ORDER BY timestamp ASC", [inv_id]
+        )
+    except Exception:
+        pass
 
+    # ── Audit timeline ───────────────────────────────────────────
+    timeline = db_read_dict(
+        "SELECT timestamp, action, operator, details "
+        "FROM investigation_timeline WHERE investigation_id = ? "
+        "ORDER BY timestamp ASC", [inv_id]
+    )
+
+    # ── Gather device-specific alerts only for devices IN this investigation ──
+    device_macs = [it['item_id'] for it in items if it['item_type'] == 'device']
+    inv_alerts = []
+    for mac in device_macs:
+        try:
+            arows = db_read(
+                "SELECT timestamp, bssid, anomaly_type, severity, details "
+                "FROM alerts WHERE UPPER(bssid) = ? "
+                "ORDER BY timestamp DESC LIMIT 50",
+                [mac.upper()]
+            )
+            for r in arows:
+                info = get_alert_info(r[2])
+                inv_alerts.append({
+                    "timestamp": str(r[0]), "bssid": r[1],
+                    "type": r[2], "severity": r[3],
+                    "details": r[4], "title": info["title"], "icon": info["icon"],
+                })
+        except Exception:
+            pass
+
+    # Also include alert-type items that were added directly
+    alert_items = [it for it in items if it['item_type'] == 'alert']
+
+    # ── Severity counts (only investigation alerts) ──────────────
+    sev_counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
+    for a in inv_alerts:
+        sev_counts[a["severity"]] = sev_counts.get(a["severity"], 0) + 1
+
+    # ── Group items by type ──────────────────────────────────────
+    items_by_type = {}
+    for it in items:
+        items_by_type.setdefault(it['item_type'], []).append(it)
+
+    # ── Build HTML ───────────────────────────────────────────────
+    now = datetime.now()
+    title = f"Investigation Report: {inv['title']}"
+
+    created = inv.get('created_at', '')
+    status = inv.get('status', 'open').replace('_', ' ').title()
+    severity = inv.get('severity', 'medium').title()
+
+    html = f"""<!DOCTYPE html>
+<html><head><meta charset="UTF-8">
+<title>{_esc(title)}</title>
+<style>
+*{{box-sizing:border-box;margin:0;padding:0}}
+body{{font-family:-apple-system,system-ui,sans-serif;background:#fff;color:#1a1a2e;padding:40px;max-width:1100px;margin:0 auto;font-size:14px}}
+h1{{font-size:1.8em;margin-bottom:4px;color:#1a1a2e}}
+h2{{font-size:1.2em;margin:24px 0 12px;padding-bottom:6px;border-bottom:2px solid #6366f1;color:#6366f1}}
+h3{{font-size:1em;margin:16px 0 8px;color:#444}}
+.subtitle{{color:#666;font-size:.9em;margin-bottom:24px}}
+.meta-grid{{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:20px 0}}
+.meta-box{{padding:14px;border-radius:8px;border:1px solid #e2e8f0;text-align:center}}
+.meta-val{{font-size:1.4em;font-weight:700}}
+.meta-label{{font-size:.75em;color:#666;margin-top:4px}}
+.sev-crit,.sev-critical{{color:#dc2626}}.sev-high{{color:#ea580c}}.sev-med,.sev-medium{{color:#2563eb}}.sev-low{{color:#64748b}}
+table{{width:100%;border-collapse:collapse;margin:12px 0;font-size:.85em}}
+th{{text-align:left;padding:8px;border-bottom:2px solid #e2e8f0;color:#64748b;font-weight:600}}
+td{{padding:6px 8px;border-bottom:1px solid #f1f5f9}}
+tr:hover td{{background:#f8fafc}}
+.mono{{font-family:monospace;font-size:.85em}}
+.summary-box{{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:16px;margin:16px 0}}
+ul{{padding-left:20px;margin:8px 0}}li{{margin:4px 0}}
+.timeline-item{{padding:8px 0;border-bottom:1px solid #f1f5f9;font-size:.85em}}
+.timeline-action{{font-weight:600;color:#6366f1;text-transform:capitalize}}
+.timeline-ts{{color:#94a3b8;font-size:.8em;float:right}}
+.note-card{{background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:12px;margin:8px 0}}
+.note-meta{{font-size:.75em;color:#94a3b8;margin-bottom:4px}}
+.item-card{{background:#fafbfc;border:1px solid #e2e8f0;border-radius:6px;padding:10px 14px;margin:6px 0}}
+.item-label{{font-weight:600;font-size:.9em}}
+.item-meta{{font-size:.75em;color:#94a3b8;margin-top:2px}}
+@media print{{body{{padding:20px}}.no-print{{display:none}}}}
+.print-btn{{background:#6366f1;color:#fff;border:none;padding:8px 20px;border-radius:6px;cursor:pointer;font-size:.9em;margin:20px 0}}
+.print-btn:hover{{background:#4f46e5}}
+.footer{{margin-top:40px;padding-top:16px;border-top:1px solid #e2e8f0;color:#94a3b8;font-size:.8em;text-align:center}}
+</style></head><body>
+
+<div class="no-print">
+    <button class="print-btn" onclick="window.print()">Print / Save as PDF</button>
+</div>
+
+<h1>{_esc(title)}</h1>
+<div class="subtitle">
+    Generated: {now.strftime('%Y-%m-%d %H:%M:%S')} | Created: {_esc(str(created))}
+</div>
+
+<div class="meta-grid">
+    <div class="meta-box"><div class="meta-val">{_esc(status)}</div><div class="meta-label">Status</div></div>
+    <div class="meta-box"><div class="meta-val sev-{_esc(inv.get('severity','medium'))}">{_esc(severity)}</div><div class="meta-label">Severity</div></div>
+    <div class="meta-box"><div class="meta-val">{len(items)}</div><div class="meta-label">Evidence Items</div></div>
+    <div class="meta-box"><div class="meta-val">{len(inv_alerts)}</div><div class="meta-label">Related Alerts</div></div>
+</div>
+"""
+
+    # Description
     if inv.get('description'):
-        report_notes += f"Description:\n{inv['description']}\n\n"
+        html += f"""<h2>Description</h2>
+<div class="summary-box">{_esc(inv['description'])}</div>
+"""
 
-    if notes:
-        report_notes += "--- Investigation Notes ---\n"
-        for n in notes:
-            prefix = f"[{n.get('tag', '')}] " if n.get('tag') else ""
-            title_line = f" — {n['title']}" if n.get('title') else ""
-            report_notes += f"{prefix}{n.get('operator', 'Unknown')}{title_line}: {n['note']}\n"
+    # ── Evidence Items ───────────────────────────────────────────
+    TYPE_LABELS = {
+        'device': 'Devices', 'alert': 'Alerts', 'chain': 'Attack Chains',
+        'cross_protocol': 'Cross-Protocol Links', 'ble_cluster': 'BLE Clusters',
+        'identity_rotation': 'Identity Rotations', 'p2p': 'P2P Links',
+        'adversarial': 'Adversarial Indicators', 'rsn_change': 'RSN Changes',
+        'countermeasure': 'Countermeasures',
+    }
+
+    if items:
+        html += "<h2>Evidence Items</h2>\n"
+        for itype, type_items in items_by_type.items():
+            label = TYPE_LABELS.get(itype, itype.replace('_', ' ').title())
+            html += f"<h3>{_esc(label)} ({len(type_items)})</h3>\n"
+            for it in type_items:
+                item_data_str = ''
+                if it.get('item_data'):
+                    try:
+                        parsed = json.loads(it['item_data'])
+                        if isinstance(parsed, dict):
+                            # Show key details inline
+                            detail_parts = []
+                            for k, v in list(parsed.items())[:6]:
+                                if v and str(v).strip():
+                                    detail_parts.append(f"<strong>{_esc(k)}</strong>: {_esc(str(v)[:120])}")
+                            item_data_str = " · ".join(detail_parts)
+                    except Exception:
+                        item_data_str = _esc(str(it['item_data'])[:200])
+                html += f"""<div class="item-card">
+    <div class="item-label">{_esc(it.get('item_label', it['item_id']))}</div>
+    <div class="item-meta">ID: <span class="mono">{_esc(it['item_id'])}</span> · Added: {_esc(str(it.get('added_at','')))}</div>
+    {f'<div style="font-size:.8em;margin-top:4px;color:#555">{item_data_str}</div>' if item_data_str else ''}
+</div>
+"""
+    else:
+        html += '<h2>Evidence Items</h2>\n<p style="color:#64748b">No evidence items collected.</p>\n'
+
+    # ── Investigation-scoped alerts ──────────────────────────────
+    if inv_alerts:
+        html += "<h2>Related Security Alerts</h2>\n"
+        html += '<table><thead><tr><th>Severity</th><th>Alert</th><th>Device</th><th>Details</th><th>Time</th></tr></thead><tbody>\n'
+        for a in inv_alerts[:100]:
+            sev_class = f"sev-{_esc(a['severity'].lower())}"
+            html += f"""<tr class="{sev_class}">
+            <td>{_esc(a['severity'])}</td>
+            <td>{_esc(a['title'])}</td>
+            <td class="mono">{_esc(a['bssid'])}</td>
+            <td>{_esc(str(a['details'])[:200])}</td>
+            <td>{_esc(a['timestamp'])}</td>
+        </tr>\n"""
+        html += "</tbody></table>\n"
+
+    # ── Investigation Notes ──────────────────────────────────────
+    if inv_notes:
+        html += f"<h2>Investigation Notes ({len(inv_notes)})</h2>\n"
+        for n in inv_notes:
+            op = _esc(n.get('operator', 'Unknown'))
+            ts = _esc(str(n.get('timestamp', '')))
+            tag = f"[{_esc(n['tag'])}] " if n.get('tag') else ""
+            ntitle = f" — {_esc(n['title'])}" if n.get('title') else ""
+            html += f"""<div class="note-card">
+    <div class="note-meta">{tag}{op}{ntitle} · {ts}</div>
+    <div>{_esc(n.get('note',''))}</div>
+</div>
+"""
+
+    # ── Audit Trail ──────────────────────────────────────────────
+    if timeline:
+        html += f"<h2>Audit Trail ({len(timeline)})</h2>\n"
+        for t in timeline:
+            html += f"""<div class="timeline-item">
+    <span class="timeline-action">{_esc(t.get('action',''))}</span>
+    {_esc(t.get('details',''))}
+    <span class="timeline-ts">{_esc(str(t.get('timestamp','')))}</span>
+</div>
+"""
+
+    # Footer
+    html += f"""
+<div class="footer">
+    Aegis-6 Investigation Report · {_esc(title)} · {now.strftime('%Y-%m-%d %H:%M:%S')}
+</div>
+</body></html>"""
 
     try:
-        title = f"Investigation Report: {inv['title']}"
-        path = generate_report(title=title, notes=report_notes)
+        html = _ascii_safe_html(html)
+        filename = f"report_{now.strftime('%Y%m%d_%H%M%S')}.html"
+        filepath = os.path.join(_reports_dir(), filename)
+        with open(filepath, "w", encoding="utf-8") as f:
+            f.write(html)
         _log_action(inv_id, "report_generated", f"Report: {title}")
-        return json_ok({"path": __import__('os').path.basename(path)})
+        return json_ok({"path": filename})
     except Exception as e:
         return json_error("Report generation failed", 500, exc=e)
 
