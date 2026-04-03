@@ -32,6 +32,9 @@
   --aegis-risk-high: #ef4444;
   --aegis-risk-critical: #dc2626;
 
+  /* Text on colored backgrounds (badges, buttons, status pills) */
+  --aegis-on-color: #fff;
+
   /* v2: Card surfaces */
   --aegis-card: #16162a;
   --aegis-card-hover: #1e1e36;
@@ -224,7 +227,7 @@ body {
 
 .investigate-view {
   display: grid;
-  grid-template-rows: auto auto auto 1fr;
+  grid-template-rows: auto auto auto auto 1fr;
   height: 100%;
 }
 
@@ -257,7 +260,6 @@ body {
   gap: 12px;
   padding: 4px 16px;
   font-size: var(--aegis-font-xs);
-  cursor: pointer;
   border-top: 1px solid var(--aegis-border);
   background: var(--aegis-bg2);
   min-height: 24px;
@@ -403,6 +405,239 @@ body {
   color: var(--aegis-muted);
   font-size: var(--aegis-font-sm);
   font-style: italic;
+}
+
+/* ========================================
+   Nav Pill (Option A — expand-on-hover)
+   ======================================== */
+.nav-pill {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  padding: 6px;
+  border: none;
+  border-radius: 20px;
+  background: transparent;
+  color: var(--aegis-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  overflow: hidden;
+  white-space: nowrap;
+  transition: gap 0.3s cubic-bezier(.4,0,.2,1),
+              padding 0.3s cubic-bezier(.4,0,.2,1),
+              background 0.3s cubic-bezier(.4,0,.2,1),
+              color 0.3s,
+              box-shadow 0.3s cubic-bezier(.4,0,.2,1);
+}
+.nav-pill__label {
+  display: inline-block;
+  max-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  opacity: 0;
+  transition: max-width 0.3s cubic-bezier(.4,0,.2,1),
+              opacity 0.25s;
+}
+.nav-pill__label > span {
+  display: block;
+}
+/* Expand on hover */
+.nav-pill:hover {
+  gap: 5px;
+  padding: 6px 12px 6px 8px;
+  color: var(--aegis-text);
+  background: var(--aegis-bg3);
+}
+.nav-pill:hover .nav-pill__label {
+  max-width: 100px;
+  opacity: 1;
+}
+/* Active state — always expanded */
+.nav-pill--active {
+  gap: 6px;
+  padding: 6px 14px 6px 10px;
+  background: linear-gradient(135deg, #4f46e5, #6366f1);
+  color: var(--aegis-on-color);
+  box-shadow: 0 0 12px rgba(99,102,241,.45), 0 0 4px rgba(99,102,241,.25);
+}
+.nav-pill--active .nav-pill__label {
+  max-width: 100px;
+  opacity: 1;
+}
+
+/* ========================================
+   Alert Badge Expand-on-Hover (Option A)
+   ======================================== */
+.alert-badge-expand {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  padding: 6px;
+  border: 1px solid var(--aegis-risk-high);
+  border-radius: 20px;
+  background: var(--aegis-bg);
+  color: var(--aegis-risk-high);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  overflow: hidden;
+  transition: gap 0.3s cubic-bezier(.4,0,.2,1),
+              padding 0.3s cubic-bezier(.4,0,.2,1),
+              background 0.3s,
+              box-shadow 0.3s;
+}
+.alert-badge-expand__count {
+  display: inline-block;
+  max-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  transition: max-width 0.3s cubic-bezier(.4,0,.2,1),
+              opacity 0.25s;
+  opacity: 0;
+}
+.alert-badge-expand:hover {
+  gap: 4px;
+  padding: 6px 10px 6px 8px;
+  background: var(--aegis-risk-high);
+  color: var(--aegis-on-color);
+  box-shadow: 0 0 10px rgba(239,68,68,.4);
+}
+.alert-badge-expand:hover .alert-badge-expand__count {
+  max-width: 80px;
+  opacity: 1;
+}
+
+/* ========================================
+   Button Hover Styles (Option B glow)
+   ======================================== */
+.btn-hover-glow {
+  position: relative;
+  transition: color 0.2s, background 0.2s, box-shadow 0.2s;
+}
+.btn-hover-glow:hover {
+  box-shadow: 0 0 8px var(--aegis-accent), 0 0 2px var(--aegis-accent);
+}
+
+/* ========================================
+   Glowing Underline Tabs (Option B)
+   ======================================== */
+.glow-tabs {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  border-bottom: 1px solid var(--aegis-border);
+  padding: 0 8px;
+  background: var(--aegis-bg2);
+}
+.glow-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 16px;
+  background: none;
+  border: none;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--aegis-muted);
+  cursor: pointer;
+  transition: color 0.2s;
+}
+.glow-tab:hover {
+  color: var(--aegis-text);
+}
+.glow-tab::after {
+  content: '';
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: transparent;
+  transition: background 0.25s, box-shadow 0.25s;
+}
+.glow-tab--active {
+  color: var(--aegis-text);
+}
+.glow-tab--active::after {
+  background: var(--aegis-accent);
+  box-shadow: 0 0 8px var(--aegis-accent), 0 0 2px var(--aegis-accent);
+}
+
+/* ========================================
+   Slide-out Side Panel
+   ======================================== */
+.side-panel-overlay {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 380px;
+  z-index: 50;
+  background: var(--aegis-bg2);
+  border-left: 1px solid var(--aegis-border);
+  box-shadow: -4px 0 24px rgba(0,0,0,.4);
+  display: flex;
+  flex-direction: column;
+  animation: sidePanelIn 0.25s ease-out;
+}
+@keyframes sidePanelIn {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+.side-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--aegis-border);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--aegis-text);
+}
+.side-panel-body {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+/* ========================================
+   Side Panel Toggle Buttons (floating)
+   ======================================== */
+.side-toggle-bar {
+  position: fixed;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.side-toggle-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 36px;
+  border: 1px solid var(--aegis-border);
+  border-right: none;
+  border-radius: 6px 0 0 6px;
+  background: var(--aegis-bg2);
+  color: var(--aegis-muted);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.side-toggle-btn:hover {
+  background: var(--aegis-bg3);
+  color: var(--aegis-text);
+}
+.side-toggle-btn--active {
+  background: var(--aegis-accent-bg);
+  color: var(--aegis-on-color);
+  border-color: var(--aegis-accent-bg);
 }
 
 /* Investigate Tabs */

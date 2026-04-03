@@ -106,7 +106,7 @@ export function MapView() {
         _L = L
 
         // Inject Leaflet CSS from local assets (CSP blocks external CDNs)
-        if (!document.querySelector('link[href*="leaflet"]')) {
+        if (!document.querySelector('link[href$="leaflet.css"]')) {
           const link = document.createElement('link')
           link.rel = 'stylesheet'
           link.href = '/assets/leaflet.css'
@@ -136,7 +136,7 @@ export function MapView() {
         mapRef.current = map
         tileRef.current = tile
       } catch (err) {
-        console.error('[MapView] init error:', err)
+        if (import.meta.env.DEV) console.error('[MapView] init error:', err)
         setError('Map library unavailable')
       }
     }
@@ -166,7 +166,7 @@ export function MapView() {
         }).addTo(mapRef.current)
         tileRef.current = newTile
       } catch (err) {
-        console.warn('[MapView] tile switch error:', err.message)
+        if (import.meta.env.DEV) console.warn('[MapView] tile switch error:', err.message)
       }
     }
     switchTiles()
@@ -216,7 +216,7 @@ export function MapView() {
         }
       }
     } catch (err) {
-      console.warn('[MapView] track update error:', err.message)
+      if (import.meta.env.DEV) console.warn('[MapView] track update error:', err.message)
     }
   }, [track])
 

@@ -15,7 +15,7 @@ export class ErrorBoundary extends Component {
   }
 
   componentDidCatch(error, info) {
-    console.error('Phase error:', error, info)
+    if (import.meta.env.DEV) console.error('Phase error:', error, info)
   }
 
   render() {
@@ -34,7 +34,7 @@ export class ErrorBoundary extends Component {
           </div>
           <button onClick={() => this.setState({ hasError: false, error: null })} style={{
             padding: '6px 12px', fontSize: 11, borderRadius: 6,
-            background: 'var(--aegis-accent)', color: '#fff', border: 'none',
+            background: 'var(--aegis-accent)', color: 'var(--aegis-on-color)', border: 'none',
             cursor: 'pointer',
           }}>
             Retry

@@ -1,7 +1,12 @@
 import { useState, useEffect, useRef } from 'react'
 import { apiFetch } from '../../hooks/useApi'
+import { useUIStore } from '../../stores/uiStore'
+import { useSystemStore } from '../../stores/systemStore'
 
 export function HardwarePanel() {
+  const setSetupWizardOpen = useUIStore(s => s.setSetupWizardOpen)
+  const status = useSystemStore(s => s.status)
+  const isPcapMode = status?.ingest_mode === 'pcap'
   const [wifiAdapters, setWifiAdapters] = useState([])
   const [bleIfaces, setBleIfaces] = useState([])
   const [gps, setGps] = useState(null)
@@ -58,7 +63,7 @@ export function HardwarePanel() {
     <div className="p-3 text-xs space-y-3">
       {actionMsg && (
         <div className="px-2 py-1 rounded text-[10px]"
-             style={{ background: 'var(--aegis-accent)', color: '#fff' }}>{actionMsg}</div>
+             style={{ background: 'var(--aegis-accent)', color: 'var(--aegis-on-color)' }}>{actionMsg}</div>
       )}
 
       {/* WiFi */}
@@ -117,6 +122,21 @@ export function HardwarePanel() {
                         onClick={() => action('/api/antenna/set', { profile: p.id || p.name || p })} />
             ))}
           </div>
+        </div>
+      </Section>
+
+      {/* Setup */}
+      <Section title="Setup">
+        <div className="space-y-1">
+          {isPcapMode && (
+            <div className="text-[10px] mb-1" style={{ color: 'var(--aegis-warning)' }}>
+              Currently in PCAP Replay mode
+            </div>
+          )}
+          <SmallBtn label="Re-run Setup Wizard" onClick={() => setSetupWizardOpen(true)} />
+          <span className="ml-2 text-[10px]" style={{ color: 'var(--aegis-muted)' }}>
+            Change mode, reconfigure hardware, or load a new PCAP
+          </span>
         </div>
       </Section>
     </div>

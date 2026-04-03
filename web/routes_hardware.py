@@ -14,7 +14,6 @@ import logging
 import subprocess as _sp
 import time
 import uuid
-from copy import deepcopy
 from flask import jsonify, request
 
 from config import CONFIG
@@ -22,6 +21,7 @@ from web.middleware import require_confirmation
 from state import state
 from web.responses import json_error, json_status, json_ok
 from web.validators import _valid_iface, _sanitize_error, require_live_mode
+from web.config_helpers import snapshot_config_state as _snapshot_config_state, save_config_or_rollback as _save_config_or_rollback
 from system_control import (
     stop_monitor_mode, stop_ble, get_system_status,
     start_pcap_capture, stop_pcap_capture,
@@ -36,30 +36,10 @@ from hardware_detect import (
 logger = logging.getLogger(__name__)
 
 
-def _snapshot_config_state():
-    from config import get_user_overrides
-    return deepcopy(CONFIG), get_user_overrides()
-
-
-def _save_config_or_rollback(snapshot, user_overrides, message):
-    from config import restore_config_state, save_config
-    if save_config(CONFIG):
-        return None
-    restore_config_state(snapshot, user_overrides)
-    return json_error(message, 500)
-
-
 # ── System Status ──────────────────────────────────────────────
 
 def api_system_status():
-    try:
-        return json_ok(get_system_status())
-    except Exception:
-        request_id = str(uuid.uuid4())
-        logger.error("system_status crashed [request_id=%s]", request_id, exc_info=True)
-        body = jsonify({"error": "System status unavailable"})
-        body.headers["X-Request-Id"] = request_id
-        return body, 500
+    return json_ok(get_system_status())
 
 
 # ── Monitor Mode ───────────────────────────────────────────────
@@ -111,7 +91,7 @@ def toggle_auth_filter():
         current = get_ignore_authorized()
         set_ignore_authorized(not current)
         return json_ok({"ignore_authorized": not current})
-    except Exception as e:
+    except (ImportError, ModuleNotFoundError, AttributeError) as e:
         return json_error("WiFi handler not available", 503, exc=e)
 
 
@@ -172,7 +152,7 @@ def api_setup_complete():
             from main import start_deferred_services
             svc_result = start_deferred_services()
             svc_result["mode"] = "live"
-        except Exception as e:
+        except (ImportError, ModuleNotFoundError, RuntimeError) as e:
             logger.error(f"Failed to start deferred services: {e}", exc_info=True)
             svc_result = {"status": "error", "message": _sanitize_error(e), "mode": "live"}
 
@@ -272,7 +252,7 @@ def _diag_wifi_2g5g(_sp, now):
             else:
                 wifi_diag["status"] = "missing"
                 wifi_diag["error"] = r.stderr.strip()[:200]
-        except Exception as e:
+        except (OSError, TimeoutError, FileNotFoundError) as e:
             wifi_diag["status"] = "error"
             logger.debug(f"WiFi diag error: {e}")
             wifi_diag["error"] = "Diagnostic check failed"
@@ -281,7 +261,7 @@ def _diag_wifi_2g5g(_sp, now):
             if "Soft blocked: yes" in r.stdout or "Hard blocked: yes" in r.stdout:
                 wifi_diag["rfkill_blocked"] = True
                 wifi_diag["status"] = "blocked"
-        except Exception as e:
+        except (OSError, TimeoutError, FileNotFoundError) as e:
             logger.debug(f"rfkill check failed: {e}", exc_info=True)
     elif wifi_iface:
         wifi_diag["status"] = "error"
@@ -329,7 +309,7 @@ def _diag_ble(_sp):
                 ble_diag["status"] = "unavailable"
         except FileNotFoundError:
             ble_diag["status"] = "btmgmt_missing"
-        except Exception as e:
+        except (OSError, TimeoutError) as e:
             logger.debug(f"BLE diag error: {e}")
             ble_diag["error"] = "Diagnostic check failed"
     with state.lock:
@@ -360,7 +340,7 @@ def _diag_gps(_sp, now):
     try:
         r = _sp.run(["pgrep", "-x", "gpsd"], capture_output=True, timeout=2)
         gps_diag["gpsd_running"] = r.returncode == 0
-    except Exception as e:
+    except (OSError, TimeoutError, FileNotFoundError) as e:
         logger.debug(f"gpsd process check failed: {e}", exc_info=True)
         gps_diag["gpsd_running"] = None
     return gps_diag
@@ -401,7 +381,7 @@ def _diag_subsystems():
             rs = state.rules_engine.get_rules_status()
             subsystems["rules_engine"]["rules_loaded"] = rs.get("total_rules", 0)
             subsystems["rules_engine"]["trigger_counts"] = rs.get("trigger_counts", {})
-        except Exception as e:
+        except (AttributeError, TypeError, KeyError) as e:
             logger.debug(f"Rules engine status fetch failed: {e}", exc_info=True)
 
     return subsystems

@@ -2,6 +2,7 @@ import { MacAddress } from '../shared/MacAddress'
 import { DeauthStats } from '../DevicePanel/DetailWidgets'
 import { SEVERITY_COLORS, TEMPLATE_LABELS } from '../../utils/threatConstants'
 import { formatRelativeTime } from '../../utils/formatTime'
+import { SeverityBadge } from '../shared/SeverityBadge'
 
 /**
  * Threat card: attack chains + recent alerts + deauth activity.
@@ -63,10 +64,7 @@ function ChainProgressBar({ chain }) {
   return (
     <div className="mb-2">
       <div className="flex items-center gap-2 mb-1">
-        <span className="px-1 py-0.5 rounded text-[9px] font-bold"
-              style={{ background: SEVERITY_COLORS[severity], color: '#fff' }}>
-          {severity.toUpperCase()}
-        </span>
+        <SeverityBadge severity={severity} size="xs" />
         <span className="text-[11px] font-medium" style={{ color: 'var(--aegis-text)' }}>
           {label}
         </span>
@@ -90,10 +88,7 @@ function CompactAlert({ alert, onNavigate }) {
 
   return (
     <div className="flex items-center gap-2 py-1 text-[11px]">
-      <span className="px-1 py-0.5 rounded text-[9px] font-bold"
-            style={{ background: SEVERITY_COLORS[severity], color: '#fff' }}>
-        {severity.toUpperCase().slice(0, 4)}
-      </span>
+      <SeverityBadge severity={severity} size="xs" />
       <span style={{ color: 'var(--aegis-text)' }}>
         {alert.anomaly_type?.replace(/_/g, ' ')}
       </span>

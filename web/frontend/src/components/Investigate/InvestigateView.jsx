@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useCallback } from 'react'
 import { useUIStore } from '../../stores/uiStore'
 import { useDeviceStore } from '../../stores/deviceStore'
 import { Breadcrumbs } from './Breadcrumbs'
@@ -73,11 +73,11 @@ export function InvestigateView() {
       <EntityHeader target={target} onBack={goBack} />
       <EntityActions target={target} />
 
-      <div className="investigate-tabs">
+      <div className="glow-tabs shrink-0">
         {Object.entries(TAB_LABELS).map(([key, label]) => (
           <button
             key={key}
-            className={activeTab === key ? 'active' : ''}
+            className={`glow-tab${activeTab === key ? ' glow-tab--active' : ''}`}
             onClick={() => setTab(key)}
           >
             {label}

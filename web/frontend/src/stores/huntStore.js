@@ -250,7 +250,7 @@ export const useHuntStore = create((set, get) => ({
     const current = useEventStore.getState().huntTelemetry
     if (current) {
       const currentBearing = current.bearing || DEFAULT_BEARING
-      const nextScanHistory = [...(currentBearing.scan_history || []), data].slice(-3)
+      const nextScanHistory = [...(currentBearing.scan_history || []), ...(data ? [data] : [])].slice(-3)
       useEventStore.getState().setHuntTelemetry({
         ...current,
         bearing: {

@@ -195,7 +195,7 @@ def _sniff_pcap_traffic_type(path: str, max_packets: int = 200) -> dict:
             if sampled >= max_packets:
                 break
         reader.close()
-    except Exception as e:
+    except (OSError, IOError) as e:
         logger.warning(f"PCAP sniff failed for {path}: {e}")
         return {"has_wifi": None, "has_ethernet": None, "warning": None, "packets_sampled": 0, "wifi_frames": 0}
 
@@ -349,7 +349,7 @@ def export_csv_route():
         rows = db_read(f"SELECT {','.join(cols)} FROM signals ORDER BY timestamp DESC LIMIT ?", [limit])
         if not rows:
             return json_error("No signal data yet", 404)
-    except Exception as e:
+    except (OSError, IOError, ValueError, KeyError) as e:
         return json_error("Database query failed", 500, exc=e)
 
     filename = f"export_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
@@ -405,7 +405,7 @@ def export_alerts():
         rows = db_read(query, params)
         if not rows:
             return json_error("No alerts found", 404)
-    except Exception as e:
+    except (OSError, IOError, ValueError, KeyError) as e:
         return json_error("Database query failed", 500, exc=e)
 
     if fmt == 'json':
@@ -430,10 +430,10 @@ def api_clear_events():
                       "adversarial_detections", "rsn_changes"):
             try:
                 con.execute(f"DELETE FROM {_safe_table(table)}")
-            except Exception as e:
+            except (OSError, IOError, ValueError) as e:
                 logger.debug(f"Could not clear table {table}: {e}", exc_info=True)  # table may not exist
         logger.info("Cleared event tables from DB")
-    except Exception as e:
+    except (OSError, IOError, ValueError) as e:
         logger.warning(f"DB clear failed (will retry via queue): {e}")
         # Fallback to async queue
         state.write_queue.put(("clear_events", {
@@ -452,8 +452,9 @@ def api_clear_events():
     while not state.alert_queue.empty():
         try:
             state.alert_queue.get_nowait()
-        except Exception as e:
-            logger.debug(f"Alert queue drain failed: {e}", exc_info=True)
+        except Exception:
+            # Queue.Empty is the expected exception, safe to ignore
+            logger.debug(f"Alert queue drained", exc_info=False)
             break
     logger.info("Cleared in-memory event state")
     # Also clear tile cache if requested (or if full reset)
@@ -462,7 +463,7 @@ def api_clear_events():
             from tile_cache import clear_cache
             clear_cache()
             logger.info("Cleared tile cache")
-        except Exception as e:
+        except (ImportError, ModuleNotFoundError, OSError, IOError) as e:
             logger.debug(f"Tile cache clear failed: {e}")
     return json_ok()
 

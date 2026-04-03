@@ -38,13 +38,6 @@ logger = logging.getLogger(__name__)
 # Shared with wifi_handler — set via set_ignore_authorized()
 IGNORE_AUTHORIZED = False
 
-# Lightweight diagnostics surfaced by the learning troubleshooting endpoint.
-_BEACON_DIAGNOSTICS = {
-    "calls": 0,
-    "errors": 0,
-    "last_error": "",
-}
-
 # Throttle mesh cluster rebuilds to once per 5s
 _MESH_CLUSTER_INTERVAL = CONFIG.get("mesh_cluster_rebuild_interval", 5.0)
 _mesh_cluster_last_build = 0.0
@@ -61,11 +54,6 @@ def _maybe_rebuild_mesh_clusters(timestamp: float):
         if has_ml_nodes:
             reconstruct_mesh_topology(timestamp)
         _mesh_cluster_last_build = timestamp
-
-
-def get_beacon_diagnostics():
-    """Return a snapshot of beacon handler diagnostics."""
-    return dict(_BEACON_DIAGNOSTICS)
 
 
 # ── Beacon Handler ────────────────────────────────────────────────
@@ -534,7 +522,6 @@ def _queue_signal_record(bssid, meta, timestamp, signal_dbm, channel, frequency,
 def handle_beacon(pkt):
     """Main beacon handler — orchestrates all sub-operations."""
     global IGNORE_AUTHORIZED
-    _BEACON_DIAGNOSTICS["calls"] += 1
 
     bssid = pkt.addr3
     if not bssid or bssid == "ff:ff:ff:ff:ff:ff":
@@ -543,8 +530,6 @@ def handle_beacon(pkt):
     try:
         meta = _extract_beacon_metadata(pkt)
     except Exception as e:
-        _BEACON_DIAGNOSTICS["errors"] += 1
-        _BEACON_DIAGNOSTICS["last_error"] = f"extract_meta: {type(e).__name__}: {e}"
         raise
     timestamp = meta["timestamp"]
     bssid = meta["bssid"]

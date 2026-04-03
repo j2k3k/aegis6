@@ -1,33 +1,16 @@
 import { SignalSparkline } from '../DevicePanel/SignalCharts'
-import { useUIStore } from '../../stores/uiStore'
-import { useHuntStore } from '../../stores/huntStore'
 import { bandLabel } from '../../utils/wifi'
 
 /**
- * Signal card: RF at a glance + Hunt button.
+ * Signal card: RF at a glance.
  */
 export function SignalCard({ detail }) {
-  const enterHunt = useUIStore(s => s.enterHunt)
   const signals = detail.signal_history ?? []
   const latest = signals.length > 0 ? signals[signals.length - 1] : null
 
-  const handleHunt = () => {
-    useHuntStore.getState().setMac(detail.bssid)
-    enterHunt(detail.bssid)
-  }
-
   return (
     <div className="card signal-card">
-      <div className="flex items-center justify-between mb-2">
-        <h3 className="card-title" style={{ margin: 0 }}>Signal</h3>
-        <button
-          className="px-3 py-1.5 rounded text-xs font-bold"
-          style={{ background: 'var(--aegis-accent-bg)', color: '#fff' }}
-          onClick={handleHunt}
-        >
-          Hunt This Device
-        </button>
-      </div>
+      <h3 className="card-title">Signal</h3>
 
       <SignalSparkline signalHistory={signals} />
 

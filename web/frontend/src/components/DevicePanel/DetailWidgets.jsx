@@ -13,7 +13,7 @@ export function BanditBadge({ type, confidence }) {
   const meta = BANDIT_META[type] || { label: type?.toUpperCase(), color: 'var(--aegis-danger)' }
   return (
     <span className="px-1.5 py-0.5 rounded text-[9px] font-bold inline-flex items-center gap-1"
-          style={{ background: meta.color, color: '#fff' }}>
+          style={{ background: meta.color, color: 'var(--aegis-on-color)' }}>
       <span>{meta.label}</span>
       {confidence < 0.8 && (
         <span style={{ opacity: 0.7 }}>{Math.round(confidence * 100)}%</span>
@@ -32,11 +32,11 @@ export function DeauthStats({ stats }) {
         </span>
         {stats.is_targeted && (
           <span className="text-[9px] px-1 py-0.5 rounded"
-                style={{ background: 'var(--aegis-danger)', color: '#fff' }}>TARGETED</span>
+                style={{ background: 'var(--aegis-danger)', color: 'var(--aegis-on-color)' }}>TARGETED</span>
         )}
         {stats.is_broadcast && (
           <span className="text-[9px] px-1 py-0.5 rounded"
-                style={{ background: 'var(--aegis-warning)', color: '#fff' }}>BROADCAST</span>
+                style={{ background: 'var(--aegis-warning)', color: 'var(--aegis-on-color)' }}>BROADCAST</span>
         )}
       </div>
       <div className="space-y-1">
@@ -123,7 +123,7 @@ export function RiskBreakdown({ score, level, reasons }) {
       <div className="flex flex-wrap gap-1">
         {reasons.map((r, i) => (
           <span key={i} className="px-1.5 py-0.5 rounded text-[10px]"
-                style={{ background: 'var(--aegis-danger)', color: '#fff', opacity: 0.8 }}>
+                style={{ background: 'var(--aegis-danger)', color: 'var(--aegis-on-color)', opacity: 0.8 }}>
             {r}
           </span>
         ))}

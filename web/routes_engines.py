@@ -522,7 +522,7 @@ def api_hunt_bearing_stop():
                     result.get("confidence", 0.0),
                     sensor_id="default",
                 )
-            except Exception as e:
+            except (ImportError, ModuleNotFoundError, KeyError) as e:
                 logger.debug(f"Trilateration record error: {e}")
 
     return jsonify(result)

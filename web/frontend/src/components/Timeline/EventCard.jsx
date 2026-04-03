@@ -92,7 +92,7 @@ export function EventCard({ event }) {
         <span style={{ color: 'var(--aegis-muted)', fontStyle: 'italic' }}>Note deleted</span>
         <button onClick={handleRestoreNote}
                 className="px-2 py-0.5 rounded text-[10px] font-medium"
-                style={{ background: 'var(--aegis-accent)', color: '#fff' }}>
+                style={{ background: 'var(--aegis-accent)', color: 'var(--aegis-on-color)' }}>
           Undo
         </button>
       </div>
@@ -128,7 +128,7 @@ export function EventCard({ event }) {
       <div className="flex-1 min-w-0 ml-1.5">
         <div className="flex items-center gap-1.5 mb-0.5">
           <span className="px-1 py-0 rounded text-[9px] font-bold uppercase"
-                style={{ background: style.border, color: '#fff' }}>
+                style={{ background: style.border, color: 'var(--aegis-on-color)' }}>
             {style.badge}
           </span>
           <span className="text-[10px]" style={{ color: 'var(--aegis-muted)' }}>
@@ -144,7 +144,7 @@ export function EventCard({ event }) {
                 <span className="px-1 rounded text-[9px]"
                       style={{
                         background: SEVERITY_COLORS[event.severity] || 'var(--aegis-warning)',
-                        color: '#fff',
+                        color: 'var(--aegis-on-color)',
                       }}>
                   {typeof event.severity === 'string' ? event.severity : `SEV ${event.severity}`}
                 </span>
@@ -192,7 +192,7 @@ export function EventCard({ event }) {
                     showToast(ok ? 'Device authorized' : 'Authorization failed', ok ? 'success' : 'error')
                   }}
                   className="px-2 py-0.5 rounded text-[10px] font-medium"
-                  style={{ background: 'var(--aegis-success)', color: '#fff' }}>
+                  style={{ background: 'var(--aegis-success)', color: 'var(--aegis-on-color)' }}>
                   Whitelist as Known
                 </button>
                 <button

@@ -6,13 +6,16 @@ import { showToast } from '../ActionToast'
 import { HuntSetup } from './HuntSetup'
 import { HuntRadar } from './HuntRadar'
 import { HuntInfoPanel } from './HuntInfoPanel'
+import { MapView } from '../DevicePanel/MapView'
+import { ErrorBoundary } from '../ErrorBoundary'
 
 const STATE_LABELS = { idle: 'Idle', acquiring: 'Acquiring...', tracking: 'Tracking', converging: 'CONVERGING', lost: 'Signal Lost' }
 const STATE_COLORS = { idle: 'var(--aegis-muted)', acquiring: 'var(--aegis-accent)', tracking: 'var(--aegis-info)', converging: 'var(--aegis-success)', lost: 'var(--aegis-danger)' }
 
 /**
  * HuntView: full-screen hunt mode.
- * Setup form when idle, radar + info panel when active.
+ * Setup form when idle, radar + map + info panel when active.
+ * Layout: left column (radar top, map bottom), right column (info panel full height).
  * Geiger-counter audio runs here (view-level side effect).
  */
 export function HuntView() {
@@ -99,7 +102,7 @@ export function HuntView() {
           <span className="text-lg font-bold" style={{ color: 'var(--aegis-accent)' }}>HUNT MODE</span>
           {isActive && telemetry && (
             <span className="px-2 py-0.5 rounded text-xs font-bold"
-                  style={{ background: STATE_COLORS[telemetry.state], color: '#fff' }}>
+                  style={{ background: STATE_COLORS[telemetry.state], color: 'var(--aegis-on-color)' }}>
               {STATE_LABELS[telemetry.state] || telemetry.state}
             </span>
           )}
@@ -107,7 +110,7 @@ export function HuntView() {
         <div className="flex items-center gap-2">
           {isActive && (
             <button onClick={handleStop} className="px-4 py-1.5 rounded text-xs font-bold"
-                    style={{ background: 'var(--aegis-danger)', color: '#fff' }}>
+                    style={{ background: 'var(--aegis-danger)', color: 'var(--aegis-on-color)' }}>
               Stop Hunt
             </button>
           )}
@@ -123,12 +126,24 @@ export function HuntView() {
         <HuntSetup />
       ) : (
         <div className="hunt-body">
-          <HuntRadar
-            telemetry={telemetry}
-            bearingDeg={bearingDeg}
-            bearingLock={bearingLock}
-            lockActive={lockActive}
-          />
+          {/* Left column: radar + map stacked */}
+          <div className="flex flex-col gap-4 min-h-0">
+            <div className="flex-1 min-h-0">
+              <HuntRadar
+                telemetry={telemetry}
+                bearingDeg={bearingDeg}
+                bearingLock={bearingLock}
+                lockActive={lockActive}
+              />
+            </div>
+            <div className="flex-1 min-h-0 rounded-lg overflow-hidden"
+                 style={{ border: '1px solid var(--aegis-border)' }}>
+              <ErrorBoundary name="HuntMap">
+                <MapView />
+              </ErrorBoundary>
+            </div>
+          </div>
+          {/* Right column: info panel */}
           <HuntInfoPanel
             telemetry={telemetry}
             rssiHistory={rssiHistory}

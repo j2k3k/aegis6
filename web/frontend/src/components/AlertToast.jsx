@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useEventStore } from '../stores/eventStore'
 import { useDeviceStore } from '../stores/deviceStore'
+import { severityColor } from './shared/SeverityBadge'
 
 export function AlertToast() {
   const alerts = useEventStore(s => s.alerts)
@@ -66,10 +67,8 @@ export function AlertToast() {
              onClick={() => handleClick(t)}
              className="flex items-center gap-2 px-3 py-2 rounded shadow-lg cursor-pointer text-xs font-medium"
              style={{
-               background: t.severity === 'CRITICAL' ? 'var(--aegis-risk-critical)'
-                 : t.severity === 'HIGH' ? 'var(--aegis-risk-high)'
-                 : 'var(--aegis-risk-med-high)',
-               color: '#fff',
+               background: severityColor(t.severity),
+               color: 'var(--aegis-on-color)',
                minWidth: '240px',
                animation: 'slideIn 0.2s ease-out',
                boxShadow: t.severity === 'CRITICAL' ? '0 0 12px var(--aegis-danger)' : '0 4px 12px rgba(0,0,0,0.4)',

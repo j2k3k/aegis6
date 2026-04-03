@@ -53,6 +53,7 @@ export function MeshGraph() {
   const [showLegend, setShowLegend] = useState(true)
   const [showMinimap, setShowMinimap] = useState(true)
   const viewBoxInitialized = useRef(false)
+  const userHasInteracted = useRef(false)
 
   const { nodes, edges, groups } = useMemo(
     () => buildGraph(meshStatus, wifiDevices, bleDevices),
@@ -60,7 +61,7 @@ export function MeshGraph() {
   )
 
   const positioned = useMemo(() => {
-    const result = layoutNodes(nodes, edges, canvasW, canvasH, positionsRef.current)
+    const result = layoutNodes(nodes, edges, canvasW, canvasH, positionsRef.current, groups)
     result.forEach(n => { positionsRef.current[n.id] = { x: n.x, y: n.y } })
     return result
   }, [nodes, edges, canvasW, canvasH])
@@ -80,8 +81,13 @@ export function MeshGraph() {
   }, [canvasW, canvasH])
 
   // Auto-fit when nodes first appear or count changes significantly
+  // BUT skip if the user has manually zoomed/panned (respect their view)
   const prevNodeCount = useRef(0)
   useEffect(() => {
+    if (userHasInteracted.current) {
+      prevNodeCount.current = positioned.length
+      return
+    }
     if (positioned.length > 0 && (prevNodeCount.current === 0 || Math.abs(positioned.length - prevNodeCount.current) >= 3)) {
       // Small delay to let layout settle
       const timer = setTimeout(() => {
@@ -157,6 +163,7 @@ export function MeshGraph() {
 
   const handleWheel = useCallback((e) => {
     e.preventDefault()
+    userHasInteracted.current = true
     const svg = containerRef.current
     if (!svg) return
     const rect = svg.getBoundingClientRect()
@@ -174,6 +181,7 @@ export function MeshGraph() {
   const handleMouseDown = useCallback((e) => {
     if (e.target.closest('.mesh-node-group')) return
     if (e.button === 0 || e.button === 1) {
+      userHasInteracted.current = true
       setIsPanning(true)
       panStart.current = { x: e.clientX, y: e.clientY, vb: { ...vb } }
       e.preventDefault()
@@ -271,6 +279,7 @@ export function MeshGraph() {
   }, [selectDevice])
 
   const fitToView = useCallback(() => {
+    userHasInteracted.current = false // re-enable auto-fit after manual fit
     if (positioned.length === 0) {
       setViewBox({ x: 0, y: 0, w: canvasW, h: canvasH })
       return

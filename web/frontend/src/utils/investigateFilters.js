@@ -4,11 +4,13 @@
  */
 
 export function filterChainsByMac(chainsData, mac) {
+  if (!mac) return []
   const chains = chainsData?.chains ?? []
   return chains.filter(c => c.target_bssid === mac || c.bssid === mac)
 }
 
 export function filterLinksByMac(xprotoData, mac) {
+  if (!mac) return []
   const links = xprotoData?.links ?? []
   const upper = mac.toUpperCase()
   return links.filter(l =>
@@ -17,6 +19,7 @@ export function filterLinksByMac(xprotoData, mac) {
 }
 
 export function filterClustersByMac(bleData, mac) {
+  if (!mac) return []
   const clusters = bleData?.clusters ?? []
   const upper = mac.toUpperCase()
   return clusters.filter(c =>
@@ -25,6 +28,7 @@ export function filterClustersByMac(bleData, mac) {
 }
 
 export function filterRotationsByMac(probeData, mac) {
+  if (!mac) return []
   const rotations = probeData?.rotations ?? []
   const upper = mac.toUpperCase()
   return rotations.filter(r =>
@@ -33,6 +37,7 @@ export function filterRotationsByMac(probeData, mac) {
 }
 
 export function filterAlertsByMac(alerts, mac) {
+  if (!mac) return []
   const upper = mac.toUpperCase()
   return alerts.filter(a => a.bssid?.toUpperCase() === upper)
 }

@@ -64,7 +64,7 @@ export function DeviceHistoryTable() {
         const score = getValue() ?? 0
         return (
           <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold text-center"
-                style={{ background: riskColor(score), color: '#fff', minWidth: '28px' }}>
+                style={{ background: riskColor(score), color: 'var(--aegis-on-color)', minWidth: '28px' }}>
             {score}
           </span>
         )
@@ -98,7 +98,7 @@ export function DeviceHistoryTable() {
             </span>
             {d.he_capable && (
               <span className="px-1 rounded text-[8px] font-bold shrink-0"
-                    style={{ background: 'var(--aegis-cyan)', color: '#fff' }}>6</span>
+                    style={{ background: 'var(--aegis-cyan)', color: 'var(--aegis-on-color)' }}>6</span>
             )}
           </div>
         )
@@ -124,15 +124,15 @@ export function DeviceHistoryTable() {
           <div className="flex items-center gap-1">
             {d.authorized && (
               <span className="px-1 py-0.5 rounded text-[9px] font-bold"
-                    style={{ background: 'var(--aegis-success)', color: '#fff' }}>AUTH</span>
+                    style={{ background: 'var(--aegis-success)', color: 'var(--aegis-on-color)' }}>AUTH</span>
             )}
             {d.isMuted && (
               <span className="px-1 py-0.5 rounded text-[9px] font-bold"
-                    style={{ background: 'var(--aegis-muted)', color: '#fff' }}>MUTED</span>
+                    style={{ background: 'var(--aegis-muted)', color: 'var(--aegis-on-color)' }}>MUTED</span>
             )}
             {d.type === 'ble' && (
               <span className="px-1 py-0.5 rounded text-[9px] font-bold"
-                    style={{ background: 'var(--aegis-info)', color: '#fff' }}>BLE</span>
+                    style={{ background: 'var(--aegis-info)', color: 'var(--aegis-on-color)' }}>BLE</span>
             )}
             {!d.authorized && !d.isMuted && d.type !== 'ble' && (
               <span className="text-[10px]" style={{ color: 'var(--aegis-muted)' }}>-</span>

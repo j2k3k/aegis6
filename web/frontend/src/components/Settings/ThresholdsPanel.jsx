@@ -44,7 +44,7 @@ function Badge({ source }) {
     <span title={s.tip} style={{
       display: 'inline-block', padding: '1px 5px', borderRadius: 3,
       fontSize: 9, fontWeight: 700, letterSpacing: '0.5px',
-      background: s.bg, color: '#fff', opacity: 0.9,
+      background: s.bg, color: 'var(--aegis-on-color)', opacity: 0.9,
       cursor: 'default',
     }}>
       {s.label}
@@ -269,7 +269,7 @@ export function ThresholdsPanel() {
 
   return (
     <div className="p-3 text-xs" style={{ display: 'flex', flexDirection: 'column', gap: 8, height: '100%' }}>
-      {msg && <div style={{ padding: '4px 8px', borderRadius: 4, fontSize: 10, background: 'var(--aegis-accent)', color: '#fff' }}>{msg}</div>}
+      {msg && <div style={{ padding: '4px 8px', borderRadius: 4, fontSize: 10, background: 'var(--aegis-accent)', color: 'var(--aegis-on-color)' }}>{msg}</div>}
 
       {/* Header row: env info + stats */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>

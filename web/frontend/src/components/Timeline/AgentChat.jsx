@@ -71,8 +71,8 @@ export function AgentChat() {
 
   useEffect(() => {
     if (!available) return
-    apiFetch('/api/agent/history').then(d => { if (d) setHistory(d) }).catch(() => {
-      // Silently ignore errors
+    apiFetch('/api/agent/history').then(d => { if (d) setHistory(d) }).catch(err => {
+      if (import.meta.env.DEV) console.warn('[agent-chat] history fetch failed:', err.message)
     })
   }, [available])
 
@@ -170,7 +170,7 @@ export function AgentChat() {
     return (
       <div className="px-3 py-4 text-center">
         <div className="text-xs" style={{ color: 'var(--aegis-muted)' }}>AI Analyst available</div>
-        <button onClick={() => useUIStore.getState().openSettings()}
+        <button onClick={() => useUIStore.getState().enterSystem('services')}
                 className="mt-2 px-3 py-1.5 text-[11px] rounded border font-medium"
                 style={{
                   background: 'var(--aegis-bg)',
@@ -253,7 +253,7 @@ export function AgentChat() {
         {streaming ? (
           <button onClick={() => abortRef.current?.abort()}
                   className="px-3 py-1 text-xs rounded font-medium"
-                  style={{ background: 'var(--aegis-danger)', color: '#fff' }}>
+                  style={{ background: 'var(--aegis-danger)', color: 'var(--aegis-on-color)' }}>
             Stop
           </button>
         ) : (

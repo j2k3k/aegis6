@@ -85,7 +85,7 @@ export function MissionPanel({ onClose }) {
                    style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-text)' }}
                    onKeyDown={e => { if (e.key === 'Enter') handleSave() }} />
             <button onClick={handleSave} className="px-3 py-1.5 rounded text-xs font-medium"
-                    style={{ background: 'var(--aegis-accent)', color: '#fff' }}>
+                    style={{ background: 'var(--aegis-accent)', color: 'var(--aegis-on-color)' }}>
               Save
             </button>
           </div>
@@ -120,7 +120,7 @@ export function MissionPanel({ onClose }) {
                   <div className="flex gap-1.5 shrink-0">
                     <button onClick={() => handleActivate(m.name)}
                             className="px-2 py-1 rounded text-[10px] font-medium"
-                            style={{ background: 'var(--aegis-success)', color: '#fff' }}>
+                            style={{ background: 'var(--aegis-success)', color: 'var(--aegis-on-color)' }}>
                       Activate
                     </button>
                     <button onClick={() => handleDelete(m.name)}

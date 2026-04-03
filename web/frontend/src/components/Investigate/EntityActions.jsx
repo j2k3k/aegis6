@@ -20,7 +20,8 @@ export function EntityActions({ target }) {
 
   if (!detail) return null
 
-  const mac = target.id
+  const mac = target?.id
+  if (!mac) return null
   const isAuthorized = authorizedBssids.has(mac?.toUpperCase()) || detail.is_authorized
   const ssid = detail.ssid || detail.last_ssid || ''
   const isMuted = ssid ? mutedSsids.has(ssid) : false
@@ -78,10 +79,10 @@ export function EntityActions({ target }) {
 
       <button
         className="px-3 py-1.5 rounded text-xs font-bold"
-        style={{ background: 'var(--aegis-accent-bg)', color: '#fff' }}
+        style={{ background: 'var(--aegis-accent-bg)', color: 'var(--aegis-on-color)' }}
         onClick={() => { useHuntStore.getState().setMac(mac); enterHunt(mac) }}
       >
-        Hunt
+        Hunt This Device
       </button>
     </div>
   )

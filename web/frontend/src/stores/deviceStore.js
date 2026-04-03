@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { apiFetch } from '../hooks/useApi'
 import { useSystemStore } from './systemStore'
 import { showToast } from '../components/ActionToast'
+import { firstMac } from '../utils/formatTime'
 
 let _selectAbort = null
 
@@ -237,8 +238,10 @@ export const useDeviceStore = create((set, get) => ({
     return { activeFilters: next }
   }),
 
-  selectDevice: async (bssid) => {
+  selectDevice: async (rawBssid) => {
     if (_selectAbort) _selectAbort.abort()
+    // Sanitize compound MACs like "AA:BB:CC:DD:EE:FF + 11:22:33:44:55:66"
+    const bssid = firstMac(rawBssid)
     set({ selectedBssid: bssid, selectedDetail: null })
     if (!bssid) return
     const abort = new AbortController()
@@ -249,7 +252,7 @@ export const useDeviceStore = create((set, get) => ({
       set({ selectedDetail: data })
     } catch (err) {
       if (err.name !== 'AbortError') {
-        console.error('[deviceStore] fetch device detail failed:', err.message)
+        if (import.meta.env.DEV) console.error('[deviceStore] fetch device detail failed:', err.message)
       }
     }
   },

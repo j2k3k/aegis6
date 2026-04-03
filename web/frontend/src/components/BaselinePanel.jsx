@@ -123,7 +123,7 @@ export function BaselinePanel({ onClose }) {
                      style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-text)' }}
                      onKeyDown={e => { if (e.key === 'Enter') capture() }} />
               <button onClick={capture} className="px-4 py-1.5 rounded text-xs font-bold"
-                      style={{ background: 'var(--aegis-accent)', color: '#fff' }}>
+                      style={{ background: 'var(--aegis-accent)', color: 'var(--aegis-on-color)' }}>
                 Capture Now
               </button>
             </div>
@@ -135,7 +135,7 @@ export function BaselinePanel({ onClose }) {
           {/* Active baseline status */}
           {activeBaseline && (
             <div className="flex items-center justify-between px-3 py-2 rounded"
-                 style={{ background: 'var(--aegis-success)', color: '#fff' }}>
+                 style={{ background: 'var(--aegis-success)', color: 'var(--aegis-on-color)' }}>
               <span className="text-xs font-medium">Active: {activeBaseline}</span>
               <div className="flex gap-2">
                 <button onClick={compare} className="px-2 py-0.5 rounded text-[10px] font-bold"
@@ -220,7 +220,7 @@ export function BaselinePanel({ onClose }) {
                       {activeBaseline !== b.name && (
                         <button onClick={() => activate(b.name)}
                                 className="px-2 py-0.5 rounded text-[10px] font-medium"
-                                style={{ background: 'var(--aegis-accent)', color: '#fff' }}>
+                                style={{ background: 'var(--aegis-accent)', color: 'var(--aegis-on-color)' }}>
                           Activate
                         </button>
                       )}

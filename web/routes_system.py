@@ -11,32 +11,19 @@ Endpoints:
 import logging
 import os
 import time
-from copy import deepcopy
 from flask import jsonify, request
 
 from config import CONFIG
 from state import state
-from analysis import start_learning_mode, get_frequency_from_channel, get_learn_diagnostics
+from analysis import start_learning_mode, get_frequency_from_channel
 from utils.distance import calculate_distance
 from rules.eval_tools import HAK5_OUIS, ESPRESSIF_ALL, REALTEK_OUIS
 from web.responses import json_error, json_status, json_ok
 from web.validators import _clamp_int
 from web.middleware import require_confirmation
+from web.config_helpers import snapshot_config_state as _snapshot_config_state, save_config_or_rollback as _save_config_or_rollback
 
 logger = logging.getLogger(__name__)
-
-
-def _snapshot_config_state():
-    from config import get_user_overrides
-    return deepcopy(CONFIG), get_user_overrides()
-
-
-def _save_config_or_rollback(snapshot, user_overrides, message):
-    from config import restore_config_state, save_config
-    if save_config(CONFIG):
-        return None
-    restore_config_state(snapshot, user_overrides)
-    return json_error(message, 500)
 
 
 def _ensure_scan_services():
@@ -64,7 +51,7 @@ def _ensure_scan_services():
                 logger.info(f"Monitor mode enabled for infrastructure scan: {msg}")
             else:
                 logger.warning(f"Monitor mode failed for infrastructure scan: {msg}")
-        except Exception as e:
+        except (ImportError, ModuleNotFoundError, RuntimeError) as e:
             mon_msg = f"error: {e}"
             logger.warning(f"Could not enable monitor mode: {e}")
 
@@ -74,7 +61,7 @@ def _ensure_scan_services():
         svc = start_deferred_services()
         if svc.get("started"):
             logger.info(f"Started scan services: {svc['started']}")
-    except Exception as e:
+    except (ImportError, ModuleNotFoundError, RuntimeError) as e:
         logger.warning(f"Could not start scan services: {e}")
 
     return mon_msg
@@ -136,51 +123,6 @@ def api_infra_learn_status():
         "devices_found": device_count,
         "authorized_count": len(state.authorized_devices),
     })
-
-
-def api_infra_learn_debug():
-    """Return learning diagnostics for operator troubleshooting."""
-    diag = get_learn_diagnostics()
-    # Include capture-path state to diagnose why learning may appear idle.
-    diag["authorized_count"] = len(state.authorized_devices)
-    diag["device_history_count"] = len(state.device_history)
-    diag["monitor_mode_active"] = getattr(state, 'monitor_mode_active', False)
-    try:
-        from handlers.beacon import get_beacon_diagnostics
-        beacon_diag = get_beacon_diagnostics()
-        diag["beacon_calls"] = beacon_diag["calls"]
-        diag["beacon_errors"] = beacon_diag["errors"]
-        diag["beacon_last_error"] = beacon_diag["last_error"]
-    except ImportError:
-        diag["beacon_calls"] = "import_error"
-    except Exception as e:
-        diag["beacon_calls"] = "unavailable"
-        diag["beacon_diag_error"] = f"{type(e).__name__}: {e}"
-    try:
-        from handlers.pipeline import get_packet_diagnostics
-        packet_diag = get_packet_diagnostics()
-        diag["pkt_total"] = packet_diag["total"]
-        diag["pkt_beacon"] = packet_diag["beacon"]
-        diag["pkt_probe_req"] = packet_diag["probe_req"]
-        diag["pkt_probe_resp"] = packet_diag["probe_resp"]
-        diag["pkt_deauth"] = packet_diag["deauth"]
-        diag["pkt_data"] = packet_diag["data"]
-        diag["pkt_other"] = packet_diag["other"]
-        diag["pkt_no_dot11"] = packet_diag["no_dot11"]
-        diag["pkt_last_non_dot11"] = packet_diag["last_non_dot11"]
-    except ImportError:
-        diag["pkt_total"] = "import_error"
-    except Exception as e:
-        diag["pkt_total"] = "unavailable"
-        diag["packet_diag_error"] = f"{type(e).__name__}: {e}"
-    # Count devices with beacon_seen flag
-    with state.lock:
-        beacon_devs = sum(1 for d in state.device_history.values()
-                         if getattr(d, 'beacon_seen', False))
-    diag["beacon_seen_devices"] = beacon_devs
-    # Configured interface
-    diag["wifi_interface"] = CONFIG.get("wifi_interface", "unknown")
-    return json_ok(diag)
 
 
 def _classify_threat_oui(oui_lower: str):
@@ -478,7 +420,7 @@ def api_infra_environment_apply():
         ctx = compute_baseline_context(baseline)
         from config import DEFAULTS
         log_resolution_snapshot(CONFIG, DEFAULTS, profile_key, ctx, trigger="environment_change")
-    except Exception as e:
+    except (ImportError, ModuleNotFoundError, ValueError, KeyError) as e:
         logger.debug(f"Resolution snapshot failed: {e}", exc_info=True)
 
     logger.info(f"Environment profile applied: {profile_key} "
@@ -830,7 +772,6 @@ def register_system_routes(app):
     app.add_url_rule('/api/infrastructure/learn/start', 'api_infra_learn_start', api_infra_learn_start, methods=['POST'])
     app.add_url_rule('/api/infrastructure/learn/stop', 'api_infra_learn_stop', api_infra_learn_stop, methods=['POST'])
     app.add_url_rule('/api/infrastructure/learn/status', 'api_infra_learn_status', api_infra_learn_status)
-    app.add_url_rule('/api/infrastructure/learn/debug', 'api_infra_learn_debug', api_infra_learn_debug)
     app.add_url_rule('/api/infrastructure/learn/results', 'api_infra_learn_results', api_infra_learn_results)
     app.add_url_rule('/api/infrastructure/approve', 'api_infra_approve', api_infra_approve, methods=['POST'])
     app.add_url_rule('/api/infrastructure/needs-setup', 'api_infra_needs_setup', api_infra_needs_setup)

@@ -63,9 +63,9 @@ export function PCAPUploadPhase({
                   border: `2px solid ${isSelected ? 'var(--aegis-accent)' : 'var(--aegis-border)'}`,
                   background: isSelected ? 'var(--aegis-accent)' : 'transparent',
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  fontSize: 10, color: '#fff', fontWeight: 700,
+                  fontSize: 10, color: 'var(--aegis-on-color)', fontWeight: 700,
                 }}>
-                  {isSelected && <IconCheck size={14} style={{ color: '#fff' }} />}
+                  {isSelected && <IconCheck size={14} style={{ color: 'var(--aegis-on-color)' }} />}
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>

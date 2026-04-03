@@ -5,18 +5,17 @@ import { useEventStore } from '../stores/eventStore'
 
 /**
  * Centralized keyboard shortcut registry.
- * Replaces scattered event listeners across App.jsx and CommandBar.
  *
  * Shortcuts:
  *   Cmd+K     - Focus search / command palette
- *   Escape    - Close settings > go back in investigate > return to monitor
+ *   Escape    - Close layers (event drawer > hunt > investigate > dashboard > clear selection)
  *   1         - Switch to Monitor mode
- *   Ctrl+,    - Toggle settings drawer
+ *   2         - Switch to Investigate mode (if stack exists)
+ *   3         - Switch to Hunt mode (if hunt target exists)
+ *   4         - Switch to Dashboard mode
+ *   Ctrl+,    - Open settings (Dashboard > System)
  */
 export function useKeyboard() {
-  const mode = useUIStore(s => s.mode)
-  const settingsOpen = useUIStore(s => s.settingsOpen)
-
   useEffect(() => {
     function handleKey(e) {
       const ctrl = e.ctrlKey || e.metaKey
@@ -29,11 +28,10 @@ export function useKeyboard() {
         return
       }
 
-      // Ctrl+, -- toggle settings
+      // Ctrl+, -- open settings (Dashboard > System)
       if (e.ctrlKey && e.key === ',') {
         e.preventDefault()
-        const ui = useUIStore.getState()
-        ui.settingsOpen ? ui.closeSettings() : ui.openSettings()
+        useUIStore.getState().openSettings()
         return
       }
 
@@ -41,9 +39,11 @@ export function useKeyboard() {
       if (e.key === 'Escape') {
         if (inInput) { e.target.blur(); return }
         const ui = useUIStore.getState()
-        if (ui.settingsOpen) { ui.closeSettings(); return }
+        if (ui.eventDrawerOpen) { ui.setEventDrawerOpen(false); return }
         if (ui.mode === MODES.HUNT) { ui.exitHunt(); return }
         if (ui.mode === MODES.INVESTIGATE) { ui.goBack(); return }
+        if (ui.mode === MODES.DASHBOARD) { ui.enterMonitor(); return }
+        if (ui.mode === MODES.SYSTEM) { ui.enterMonitor(); return }
         // In monitor: clear selection
         useDeviceStore.getState().selectDevice(null)
         useDeviceStore.getState().setSearchQuery('')
@@ -54,14 +54,41 @@ export function useKeyboard() {
       // Don't handle shortcuts while typing
       if (inInput) return
 
-      // 1 -- go to Monitor
+      // 1 -- Monitor
       if (e.key === '1') {
         useUIStore.getState().enterMonitor()
+        return
+      }
+
+      // 2 -- Investigate (only if stack exists)
+      if (e.key === '2') {
+        const ui = useUIStore.getState()
+        if (ui.investigateStack.length > 0) {
+          ui.enterInvestigate(
+            ui.investigateStack[ui.investigateStack.length - 1].type,
+            ui.investigateStack[ui.investigateStack.length - 1].id,
+          )
+        }
+        return
+      }
+
+      // 3 -- Hunt (only if in investigate with a target)
+      if (e.key === '3') {
+        const ui = useUIStore.getState()
+        if (ui.investigateStack.length > 0) {
+          ui.enterHunt()
+        }
+        return
+      }
+
+      // 4 -- Dashboard
+      if (e.key === '4') {
+        useUIStore.getState().enterDashboard()
         return
       }
     }
 
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [mode, settingsOpen])
+  }, [])
 }

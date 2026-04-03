@@ -63,10 +63,10 @@ export function useSSE() {
               // SSE pushes raw arrays — normalize so stores always get arrays
               setter(Array.isArray(json) ? json : (json.data ?? json))
             } else {
-              console.warn(`[useSSE] ${url} returned ${res.status}`)
+              if (import.meta.env.DEV) console.warn(`[useSSE] ${url} returned ${res.status}`)
             }
           } catch (err) {
-            console.warn(`[useSSE] ${url} fetch failed: ${err.message}`)
+            if (import.meta.env.DEV) console.warn(`[useSSE] ${url} fetch failed: ${err.message}`)
           }
         })
       )
@@ -80,7 +80,7 @@ export function useSSE() {
       clearTimeout(keepaliveTimer.current)
       keepaliveTimer.current = setTimeout(() => {
         // No data received within timeout — connection is stale
-        console.warn('[useSSE] Keepalive timeout — reconnecting')
+        if (import.meta.env.DEV) console.warn('[useSSE] Keepalive timeout — reconnecting')
         esRef.current?.close()
         setConnected(false)
         scheduleReconnect()
@@ -90,7 +90,7 @@ export function useSSE() {
     function scheduleReconnect() {
       const delay = Math.min(MAX_DELAY, BASE_DELAY * Math.pow(2, retryRef.current))
       retryRef.current += 1
-      console.log(`[useSSE] Reconnecting in ${delay}ms (attempt ${retryRef.current})`)
+      if (import.meta.env.DEV) console.log(`[useSSE] Reconnecting in ${delay}ms (attempt ${retryRef.current})`)
       setTimeout(connect, delay)
     }
 
@@ -137,7 +137,7 @@ export function useSSE() {
         es.addEventListener(event, (e) => {
           resetKeepaliveTimer() // any data = connection alive
           try { handler(JSON.parse(e.data)) } catch (err) {
-            console.warn(`[useSSE] Failed to parse ${event} event: ${err.message}`)
+            if (import.meta.env.DEV) console.warn(`[useSSE] Failed to parse ${event} event: ${err.message}`)
           }
         })
       })

@@ -85,19 +85,19 @@ export function DeviceDetail() {
         <div className="flex items-center gap-1.5 mt-1 flex-wrap">
           {isAuthorized && (
             <span className="px-1.5 py-0.5 rounded text-[9px] font-bold"
-                  style={{ background: 'var(--aegis-success)', color: '#fff' }}>AUTHORIZED</span>
+                  style={{ background: 'var(--aegis-success)', color: 'var(--aegis-on-color)' }}>AUTHORIZED</span>
           )}
           {isSsidMuted && (
             <span className="px-1.5 py-0.5 rounded text-[9px] font-bold"
-                  style={{ background: 'var(--aegis-muted)', color: '#fff' }}>SSID MUTED</span>
+                  style={{ background: 'var(--aegis-muted)', color: 'var(--aegis-on-color)' }}>SSID MUTED</span>
           )}
           {detail.he_capable && (
             <span className="px-1.5 py-0.5 rounded text-[9px] font-bold"
-                  style={{ background: 'var(--aegis-cyan)', color: '#fff' }}>WiFi 6</span>
+                  style={{ background: 'var(--aegis-cyan)', color: 'var(--aegis-on-color)' }}>WiFi 6</span>
           )}
           {detail.device_type === 'ble' || detail.type === 'ble' ? (
             <span className="px-1.5 py-0.5 rounded text-[9px] font-bold"
-                  style={{ background: 'var(--aegis-info)', color: '#fff' }}>BLE</span>
+                  style={{ background: 'var(--aegis-info)', color: 'var(--aegis-on-color)' }}>BLE</span>
           ) : (
             <span className="px-1.5 py-0.5 rounded text-[9px]"
                   style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)', color: 'var(--aegis-muted)' }}>

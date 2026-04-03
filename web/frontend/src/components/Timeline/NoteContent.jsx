@@ -52,7 +52,7 @@ export function NoteContent({
           <div className="flex gap-1">
             <button onClick={onSave}
                     className="px-2 py-0.5 rounded text-[10px] font-medium"
-                    style={{ background: 'var(--aegis-accent)', color: '#fff' }}>
+                    style={{ background: 'var(--aegis-accent)', color: 'var(--aegis-on-color)' }}>
               Save
             </button>
             <button onClick={onCancel}

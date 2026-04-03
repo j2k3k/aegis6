@@ -78,34 +78,70 @@ export function buildGraph(meshStatus, wifiDevices, bleDevices) {
   return { nodes, edges, groups }
 }
 
-export function layoutNodes(nodes, edges, width, height, savedPos) {
-  const positioned = nodes.map((n, i) => ({
-    ...n,
-    x: savedPos[n.id]?.x ?? (width / 2 + Math.cos(i * 2.399) * (width * 0.3)),
-    y: savedPos[n.id]?.y ?? (height / 2 + Math.sin(i * 2.399) * (height * 0.3)),
-    vx: 0, vy: 0,
-  }))
+export function layoutNodes(nodes, edges, width, height, savedPos, groups) {
+  const MIN_DIST = NODE_RADIUS * 3        // minimum spacing between nodes
+  const REPULSION = 8000                   // repulsion constant (was 3000)
+  const CLOSE_REPULSION_MULT = 5           // extra push when closer than MIN_DIST
+  const EDGE_REST = 100                    // ideal edge length
+  const EDGE_STIFFNESS = 0.04             // edge spring constant
+  const CENTERING = 0.003                  // centering force (was 0.008)
+  const DAMPING = 0.75                     // velocity damping per iteration
+  const STEP = 0.3                         // position integration step
+  const ITERATIONS = 120                   // simulation iterations (was 50)
+  const MARGIN_X = 50
+  const MARGIN_Y = 40
+
+  // Group-aware initial placement: cluster SSID groups together
+  const groupKeys = groups ? Object.keys(groups) : []
+  const groupIndex = {}
+  if (groups) {
+    groupKeys.forEach((key, gi) => {
+      ;(groups[key] || []).forEach(id => { groupIndex[id] = gi })
+    })
+  }
+
+  const positioned = nodes.map((n, i) => {
+    if (savedPos[n.id]) {
+      return { ...n, x: savedPos[n.id].x, y: savedPos[n.id].y, vx: 0, vy: 0 }
+    }
+    // Place new nodes by group cluster, not a uniform spiral
+    const gi = groupIndex[n.id] ?? i
+    const groupCount = Math.max(groupKeys.length, 1)
+    const groupAngle = (gi / groupCount) * Math.PI * 2
+    const groupRadius = Math.min(width, height) * 0.25
+    // Offset within group to avoid stacking
+    const memberOffset = i * 0.618 * Math.PI * 2  // golden angle spread
+    const memberRadius = NODE_RADIUS * 3
+    return {
+      ...n,
+      x: width / 2 + Math.cos(groupAngle) * groupRadius + Math.cos(memberOffset) * memberRadius,
+      y: height / 2 + Math.sin(groupAngle) * groupRadius + Math.sin(memberOffset) * memberRadius,
+      vx: 0, vy: 0,
+    }
+  })
 
   const nodeMap = {}
   positioned.forEach(n => { nodeMap[n.id] = n })
 
   const hasNewNodes = positioned.some(n => !savedPos[n.id])
   if (hasNewNodes && positioned.length > 1) {
-    for (let iter = 0; iter < 50; iter++) {
-      // Repulsion
+    for (let iter = 0; iter < ITERATIONS; iter++) {
+      // Repulsion (all pairs)
       for (let i = 0; i < positioned.length; i++) {
         for (let j = i + 1; j < positioned.length; j++) {
           const dx = positioned[j].x - positioned[i].x
           const dy = positioned[j].y - positioned[i].y
           const dist = Math.max(Math.sqrt(dx * dx + dy * dy), 1)
-          const force = 3000 / (dist * dist)
+          let force = REPULSION / (dist * dist)
+          // Extra repulsion when too close
+          if (dist < MIN_DIST) force *= CLOSE_REPULSION_MULT
           const fx = (dx / dist) * force
           const fy = (dy / dist) * force
           positioned[i].vx -= fx; positioned[i].vy -= fy
           positioned[j].vx += fx; positioned[j].vy += fy
         }
       }
-      // Edge attraction
+      // Edge attraction (spring)
       edges.forEach(e => {
         const s = nodeMap[e.source]
         const t = nodeMap[e.target]
@@ -113,23 +149,51 @@ export function layoutNodes(nodes, edges, width, height, savedPos) {
         const dx = t.x - s.x
         const dy = t.y - s.y
         const dist = Math.max(Math.sqrt(dx * dx + dy * dy), 1)
-        const force = (dist - 100) * 0.04
+        const force = (dist - EDGE_REST) * EDGE_STIFFNESS
         const fx = (dx / dist) * force
         const fy = (dy / dist) * force
         s.vx += fx; s.vy += fy
         t.vx -= fx; t.vy -= fy
       })
-      // Centering
+      // Centering + integration + clamping
       positioned.forEach(n => {
-        n.vx += (width / 2 - n.x) * 0.008
-        n.vy += (height / 2 - n.y) * 0.008
-        n.x += n.vx * 0.3
-        n.y += n.vy * 0.3
-        n.vx *= 0.75
-        n.vy *= 0.75
-        n.x = Math.max(50, Math.min(width - 50, n.x))
-        n.y = Math.max(40, Math.min(height - 40, n.y))
+        n.vx += (width / 2 - n.x) * CENTERING
+        n.vy += (height / 2 - n.y) * CENTERING
+        n.x += n.vx * STEP
+        n.y += n.vy * STEP
+        n.vx *= DAMPING
+        n.vy *= DAMPING
+        n.x = Math.max(MARGIN_X, Math.min(width - MARGIN_X, n.x))
+        n.y = Math.max(MARGIN_Y, Math.min(height - MARGIN_Y, n.y))
       })
+    }
+
+    // Post-simulation collision pass: enforce minimum distance between all pairs
+    const minSep = NODE_RADIUS * 2.5
+    for (let pass = 0; pass < 3; pass++) {
+      for (let i = 0; i < positioned.length; i++) {
+        for (let j = i + 1; j < positioned.length; j++) {
+          const dx = positioned[j].x - positioned[i].x
+          const dy = positioned[j].y - positioned[i].y
+          const dist = Math.sqrt(dx * dx + dy * dy)
+          if (dist < minSep) {
+            if (dist === 0) {
+              // Coincident nodes — nudge apart with small random offset
+              const angle = Math.random() * Math.PI * 2
+              positioned[j].x += Math.cos(angle) * minSep
+              positioned[j].y += Math.sin(angle) * minSep
+            } else {
+              const overlap = (minSep - dist) / 2
+              const nx = dx / dist
+              const ny = dy / dist
+              positioned[i].x -= nx * overlap
+              positioned[i].y -= ny * overlap
+              positioned[j].x += nx * overlap
+              positioned[j].y += ny * overlap
+            }
+          }
+        }
+      }
     }
   }
 

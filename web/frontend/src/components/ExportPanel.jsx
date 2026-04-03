@@ -103,7 +103,7 @@ export function ExportPanel({ onClose }) {
               <div className="flex gap-2">
                 <button onClick={generateReport} disabled={generating}
                         className="px-4 py-2 rounded text-xs font-bold flex items-center gap-2"
-                        style={{ background: 'var(--aegis-accent)', color: '#fff', opacity: generating ? 0.7 : 1 }}>
+                        style={{ background: 'var(--aegis-accent)', color: 'var(--aegis-on-color)', opacity: generating ? 0.7 : 1 }}>
                   {generating && (
                     <span className="inline-block w-3 h-3 border-2 border-white/30 border-t-white rounded-full"
                           style={{ animation: 'spin 0.8s linear infinite' }} />

@@ -1,15 +1,10 @@
 import { useMemo, useRef, useEffect, useState, useCallback } from 'react'
 import { useEventStore } from '../../stores/eventStore'
 import { EventCard } from './EventCard'
+import { formatRelativeTime } from '../../utils/formatTime'
 
 function formatTimeBlock(ts) {
-  if (!ts) return ''
-  try {
-    const d = new Date(ts)
-    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-  } catch {
-    return String(ts).slice(11, 16)
-  }
+  return formatRelativeTime(ts)
 }
 
 export function EventFeed() {

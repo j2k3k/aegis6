@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { apiFetch } from '../../hooks/useApi'
-
-const SEV_COLORS = { CRITICAL: 'var(--aegis-danger)', HIGH: '#f97316', MEDIUM: 'var(--aegis-warning)', LOW: 'var(--aegis-muted)', INFO: 'var(--aegis-muted)' }
+import { SEVERITY_COLORS as SEV_COLORS } from '../../utils/threatConstants'
 
 export function RulesEngine() {
   const [rules, setRules] = useState([])
@@ -59,7 +58,7 @@ export function RulesEngine() {
 
   return (
     <div className="p-3 text-xs">
-      {msg && <div className="px-2 py-1 rounded mb-2 text-[10px]" style={{ background: 'var(--aegis-accent)', color: '#fff' }}>{msg}</div>}
+      {msg && <div className="px-2 py-1 rounded mb-2 text-[10px]" style={{ background: 'var(--aegis-accent)', color: 'var(--aegis-on-color)' }}>{msg}</div>}
 
       {/* Category filters + reset */}
       <div className="flex items-center gap-1 mb-2 flex-wrap">

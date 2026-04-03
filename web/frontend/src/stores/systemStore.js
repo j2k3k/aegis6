@@ -42,7 +42,9 @@ export const useSystemStore = create((set, get) => ({
             set({ _replayPollTimer: null })
           }
         }
-      } catch { /* ignore */ }
+      } catch (err) {
+        if (import.meta.env.DEV) console.warn('[replay-poll] status fetch failed:', err.message)
+      }
     }, 2000)
     set({ _replayPollTimer: timer })
   },
@@ -69,7 +71,7 @@ export const useSystemStore = create((set, get) => ({
       body: JSON.stringify({ name }),
     }, { retries: 1, confirm: true })
     if (result === null) {
-      console.warn('[systemStore] operator name saved locally but server sync failed')
+      if (import.meta.env.DEV) console.warn('[systemStore] operator name saved locally but server sync failed')
     }
   },
 

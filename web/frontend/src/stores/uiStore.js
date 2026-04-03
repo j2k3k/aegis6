@@ -1,10 +1,29 @@
 import { create } from 'zustand'
+import { firstMac } from '../utils/formatTime'
 
 export const MODES = Object.freeze({
   MONITOR: 'monitor',
   INVESTIGATE: 'investigate',
   HUNT: 'hunt',
+  DASHBOARD: 'dashboard',
+  SYSTEM: 'system',
 })
+
+export const DASHBOARD_TABS = Object.freeze({
+  EVENTS: 'events',
+  ANALYTICS: 'analytics',
+  MAP: 'map',
+  MESH: 'mesh',
+})
+
+// Persist time prefs in localStorage
+function loadTimePrefs() {
+  try {
+    const raw = localStorage.getItem('aegis-time-prefs')
+    if (raw) return JSON.parse(raw)
+  } catch {}
+  return { timezone: 'local', hour12: false, showUTC: false }
+}
 
 export const useUIStore = create((set, get) => ({
   // Mode
@@ -15,8 +34,13 @@ export const useUIStore = create((set, get) => ({
   investigateStack: [],
   investigateTab: 'overview',
 
-  // Settings drawer
-  settingsOpen: false,
+  // Dashboard
+  dashboardTab: DASHBOARD_TABS.EVENTS,
+
+  // Event drawer (slide-out in Monitor mode)
+  eventDrawerOpen: false,
+
+  // Settings tab (used by Dashboard > System)
   settingsTab: 'hardware',
 
   // Setup wizard
@@ -26,6 +50,13 @@ export const useUIStore = create((set, get) => ({
   baselineOpen: false,
   exportOpen: false,
   missionOpen: false,
+
+  // Side panels (available on every page)
+  notesPanelOpen: false,
+  agentPanelOpen: false,
+
+  // Time display preferences
+  timePrefs: loadTimePrefs(),
 
   // Computed: current investigate target (top of stack)
   getCurrentTarget: () => {
@@ -41,7 +72,6 @@ export const useUIStore = create((set, get) => ({
   }),
 
   // Save the current scroll position into the top stack entry.
-  // Called by InvestigateView before navigating away.
   saveScrollPosition: (scrollY) => set(s => {
     const stack = [...s.investigateStack]
     if (stack.length > 0) {
@@ -51,10 +81,12 @@ export const useUIStore = create((set, get) => ({
   }),
 
   // Push a new entity onto the investigate stack.
-  enterInvestigate: (targetType, targetId, tab) => set(s => {
+  enterInvestigate: (targetType, rawId, tab) => set(s => {
+    // Sanitize compound MACs like "AA:BB:CC + 11:22:33"
+    const targetId = targetType === 'device' ? firstMac(rawId) : rawId
     const stack = [...s.investigateStack]
 
-    // Don't push duplicates -- if the same entity is already on top, just switch tab
+    // Don't push duplicates
     const top = stack[stack.length - 1]
     if (top && top.type === targetType && top.id === targetId) {
       return {
@@ -63,10 +95,6 @@ export const useUIStore = create((set, get) => ({
       }
     }
 
-    // No stack depth cap. A real investigation may chain across many devices
-    // (relay chains, mesh networks, Evil Twin + victims). Dropping entries
-    // silently loses context. Stack size is bounded by session length and
-    // each entry is ~100 bytes, so even 100 entries is trivial memory.
     stack.push({ type: targetType, id: targetId, tab: tab || 'overview', scrollY: 0 })
     return {
       mode: MODES.INVESTIGATE,
@@ -90,7 +118,6 @@ export const useUIStore = create((set, get) => ({
   }),
 
   // Jump to a specific entry in the stack (for breadcrumb clicks).
-  // Truncates everything above that index.
   jumpTo: (index) => set(s => {
     if (index < 0 || index >= s.investigateStack.length) return {}
     const stack = s.investigateStack.slice(0, index + 1)
@@ -101,27 +128,41 @@ export const useUIStore = create((set, get) => ({
     }
   }),
 
-  // mac param is unused here (huntStore owns the target MAC) but kept in the
-  // signature so call sites read naturally: enterHunt(mac).
   enterHunt: (_mac) => set({
     mode: MODES.HUNT,
-    // Keep the investigate stack intact -- after hunt, Back returns to investigate
   }),
 
-  // Return from hunt to the investigate stack (or monitor if stack is empty)
   exitHunt: () => set(s => ({
     mode: s.investigateStack.length > 0 ? MODES.INVESTIGATE : MODES.MONITOR,
   })),
 
-  openSettings: (tab) => set({
-    settingsOpen: true,
+  // Dashboard
+  enterDashboard: (tab) => set({
+    mode: MODES.DASHBOARD,
+    dashboardTab: tab || DASHBOARD_TABS.EVENTS,
+  }),
+
+  setDashboardTab: (tab) => set({ dashboardTab: tab }),
+
+  // Event drawer
+  toggleEventDrawer: () => set(s => ({ eventDrawerOpen: !s.eventDrawerOpen })),
+  setEventDrawerOpen: (v) => set({ eventDrawerOpen: v }),
+
+  // System panel
+  enterSystem: (tab) => set({
+    mode: MODES.SYSTEM,
     settingsTab: tab || 'hardware',
   }),
 
-  closeSettings: () => set({ settingsOpen: false }),
+  // Settings (alias for enterSystem)
+  openSettings: (tab) => set({
+    mode: MODES.SYSTEM,
+    settingsTab: tab || 'hardware',
+  }),
+
+  setSettingsTab: (tab) => set({ settingsTab: tab }),
 
   setInvestigateTab: (tab) => set(s => {
-    // Also update the current stack entry so it's preserved on Back
     const stack = [...s.investigateStack]
     if (stack.length > 0) {
       stack[stack.length - 1].tab = tab
@@ -135,4 +176,17 @@ export const useUIStore = create((set, get) => ({
   setBaselineOpen: (v) => set({ baselineOpen: v }),
   setExportOpen: (v) => set({ exportOpen: v }),
   setMissionOpen: (v) => set({ missionOpen: v }),
+
+  // Side panel toggles
+  toggleNotesPanel: () => set(s => ({ notesPanelOpen: !s.notesPanelOpen, agentPanelOpen: false })),
+  toggleAgentPanel: () => set(s => ({ agentPanelOpen: !s.agentPanelOpen, notesPanelOpen: false })),
+  setNotesPanelOpen: (v) => set({ notesPanelOpen: v }),
+  setAgentPanelOpen: (v) => set({ agentPanelOpen: v }),
+
+  // Time preferences
+  setTimePrefs: (patch) => set(s => {
+    const next = { ...s.timePrefs, ...patch }
+    try { localStorage.setItem('aegis-time-prefs', JSON.stringify(next)) } catch {}
+    return { timePrefs: next }
+  }),
 }))

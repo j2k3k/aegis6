@@ -7,12 +7,12 @@ import { RISK_COLORS, SEVERITY_COLORS, axisTickStyle, tooltipStyle } from './Ana
 import { CustomRiskTooltip, CustomSignalTooltip } from './AnalyticsWidgets'
 
 // Memoized chart wrappers — only re-render when their specific data changes
-export const SignalChart = memo(function SignalChart({ data }) {
+export const SignalChart = memo(function SignalChart({ data, height = 120 }) {
   if (data.length === 0) return (
     <div className="text-xs text-center py-6" style={{ color: 'var(--aegis-muted)' }}>No signal data yet</div>
   )
   return (
-    <ResponsiveContainer width="100%" height={120}>
+    <ResponsiveContainer width="100%" height={height}>
       <LineChart data={data}>
         <CartesianGrid strokeDasharray="3 3" stroke="var(--aegis-border)" />
         <XAxis dataKey="time" tick={axisTickStyle} interval="preserveStartEnd" />
@@ -30,12 +30,12 @@ export const SignalChart = memo(function SignalChart({ data }) {
   )
 })
 
-export const RiskChart = memo(function RiskChart({ data, onBarClick }) {
+export const RiskChart = memo(function RiskChart({ data, onBarClick, height = 100 }) {
   if (data.every(d => d.count === 0)) return (
     <div className="text-xs text-center py-6" style={{ color: 'var(--aegis-muted)' }}>No risk data yet</div>
   )
   return (
-    <ResponsiveContainer width="100%" height={100}>
+    <ResponsiveContainer width="100%" height={height}>
       <BarChart data={data}>
         <CartesianGrid strokeDasharray="3 3" stroke="var(--aegis-border)" vertical={false} />
         <XAxis dataKey="range" tick={axisTickStyle}
@@ -56,14 +56,14 @@ export const RiskChart = memo(function RiskChart({ data, onBarClick }) {
   )
 })
 
-export const ChannelChart = memo(function ChannelChart({ data }) {
+export const ChannelChart = memo(function ChannelChart({ data, height = 100 }) {
   if (data.length === 0) return (
     <div className="text-xs text-center py-6" style={{ color: 'var(--aegis-muted)' }}>
       No channel data — MAB scheduler not active
     </div>
   )
   return (
-    <ResponsiveContainer width="100%" height={100}>
+    <ResponsiveContainer width="100%" height={height}>
       <BarChart data={data}>
         <CartesianGrid strokeDasharray="3 3" stroke="var(--aegis-border)" vertical={false} />
         <XAxis dataKey="channel" tick={axisTickStyle} />
@@ -78,12 +78,13 @@ export const ChannelChart = memo(function ChannelChart({ data }) {
   )
 })
 
-export const DetectionChart = memo(function DetectionChart({ data }) {
+export const DetectionChart = memo(function DetectionChart({ data, height }) {
   if (data.length === 0) return (
     <div className="text-xs text-center py-6" style={{ color: 'var(--aegis-muted)' }}>No alerts in this timeframe</div>
   )
+  const chartHeight = height || Math.max(80, data.length * 22 + 20)
   return (
-    <ResponsiveContainer width="100%" height={Math.max(80, data.length * 22 + 20)}>
+    <ResponsiveContainer width="100%" height={chartHeight}>
       <BarChart data={data} layout="vertical" margin={{ left: 10 }}>
         <CartesianGrid strokeDasharray="3 3" stroke="var(--aegis-border)" horizontal={false} />
         <XAxis type="number" tick={axisTickStyle} allowDecimals={false} />

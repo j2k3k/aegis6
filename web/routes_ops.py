@@ -24,12 +24,41 @@ from web.responses import json_ok, json_error, json_page, json_status
 logger = logging.getLogger(__name__)
 
 # ── Magic Number Constants ────────────────────────────────────────
+# Time windows (seconds)
 RECENT_ACTIVITY_WINDOW_10S = 10
 RECENT_ACTIVITY_WINDOW_60S = 60
+BROADCAST_RATE_WINDOW_60S = 60
+
+# Signal and beacon limits
 SIGNAL_HISTORY_DISPLAY_LIMIT = 50
 BEACON_HISTORY_DISPLAY_LIMIT = 100
+BEACON_INTERVAL_SAMPLES_LIMIT = 30
+
+# Thresholds
 SOFTWARE_AP_JITTER_THRESHOLD = 2.0
+CLOCK_SKEW_MATCH_THRESHOLD = 0.8
+RSSI_CORRELATION_THRESHOLD = 0.85
+RSSI_SIGNAL_DIFFERENCE_MAX = 15
+SIBLING_MAC_MAX_DISTANCE = 16
+
+# Data size limits
 MAX_PAGINATION_LIMIT = 1000
+MAX_PROBES_PER_DEVICE = 20
+MAX_SSIDS_PER_DEVICE = 20
+MAX_NOTE_LENGTH = 2000
+MAX_BASELINE_NAME_LENGTH = 64
+MAX_DEVICE_NAME_LENGTH = 128
+MAX_FIRST_BEACON_SIGNAL = -100
+
+# Minimum sample thresholds
+MIN_RSSI_SAMPLES_FOR_CORRELATION = 10
+MIN_BEACON_SAMPLES_FOR_JITTER = 3
+MIN_INTERVALS_FOR_STDEV = 2
+UUID_HEX_TRUNCATE = 8
+MAC_OUI_LENGTH = 8
+MAC_OUI6_LENGTH = 6
+
+# Bandit detection OUI prefixes
 PWNAGOTCHI_OUI_PREFIXES = ('DEADBE', 'DAD00D')
 WIFI_PINEAPPLE_OUI_PREFIXES = ('00C0CA', '1CBFCE')
 FLIPPER_ZERO_OUI_PREFIXES = (
@@ -65,10 +94,10 @@ def api_notes_list():
 
 def api_notes_create():
     data = get_json_body()
-    note = data.get('note', '').strip()[:2000]
+    note = data.get('note', '').strip()[:MAX_NOTE_LENGTH]
     if not note:
         return json_error("note is required", 400)
-    note_id = uuid.uuid4().hex[:8]
+    note_id = uuid.uuid4().hex[:UUID_HEX_TRUNCATE]
     operator = getattr(state, 'operator_name', '')
     mission = state.active_mission.name if state.active_mission else ''
     state.write_queue.put(("note_create", {
@@ -111,7 +140,7 @@ def api_whoami():
 @require_confirmation
 def api_set_operator():
     data = get_json_body()
-    name = data.get('name', '').strip()[:64]
+    name = data.get('name', '').strip()[:MAX_BASELINE_NAME_LENGTH]
     state.operator_name = name
     return json_ok({"operator": name})
 
@@ -157,10 +186,6 @@ def api_latest_report():
 
 # ── Actions (writes via queue) ────────────────────────────────
 
-# Maximum distance in the last 3 MAC bytes to consider two BSSIDs
-# as being from the same physical radio (multi-BSSID allocation).
-_SIBLING_MAC_MAX_DISTANCE = 16  # covers up to 16 virtual BSSIDs per radio
-
 
 def _discover_hardware_siblings(bssid: str) -> list:
     """Find and *verify* hardware siblings of an authorized BSSID.
@@ -192,7 +217,7 @@ def _discover_hardware_siblings(bssid: str) -> list:
     """
     from analysis import compare_clock_skew
 
-    oui = bssid[:8].upper()
+    oui = bssid[:MAC_OUI_LENGTH].upper()
     try:
         target_bytes = bytes.fromhex(bssid.replace(":", ""))
         target_suffix = int.from_bytes(target_bytes[3:], "big")
@@ -206,7 +231,7 @@ def _discover_hardware_siblings(bssid: str) -> list:
         target_dev = state.device_history.get(bssid)
         if target_dev:
             target_signal = getattr(target_dev, 'signal_dbm', None) or getattr(target_dev, 'rssi', None)
-            target_rssi_samples = list(getattr(target_dev, 'signal_history', []))[-60:]
+            target_rssi_samples = list(getattr(target_dev, 'signal_history', []))[-BEACON_HISTORY_DISPLAY_LIMIT:]
 
         # Scan all known devices for candidates
         candidates_raw = []
@@ -215,7 +240,7 @@ def _discover_hardware_siblings(bssid: str) -> list:
                 continue
             if dev_bssid in state.authorized_devices:
                 continue
-            if dev_bssid[:8].upper() != oui:
+            if dev_bssid[:MAC_OUI_LENGTH].upper() != oui:
                 continue
 
             try:
@@ -225,18 +250,18 @@ def _discover_hardware_siblings(bssid: str) -> list:
                 continue
 
             mac_distance = abs(target_suffix - dev_suffix)
-            if mac_distance > _SIBLING_MAC_MAX_DISTANCE:
+            if mac_distance > SIBLING_MAC_MAX_DISTANCE:
                 continue
 
             dev_signal = getattr(dev, 'signal_dbm', None) or getattr(dev, 'rssi', None)
             if target_signal is not None and dev_signal is not None:
-                if abs(target_signal - dev_signal) > 15:
+                if abs(target_signal - dev_signal) > RSSI_SIGNAL_DIFFERENCE_MAX:
                     continue
 
             dev_ssid = getattr(dev, 'ssid', '') or ''
             dev_vendor = getattr(dev, 'vendor', '') or get_vendor(dev_bssid)
             is_hidden = dev_ssid in ('', '<hidden>', '<HIDDEN>')
-            dev_rssi_samples = list(getattr(dev, 'signal_history', []))[-60:]
+            dev_rssi_samples = list(getattr(dev, 'signal_history', []))[-BEACON_HISTORY_DISPLAY_LIMIT:]
 
             candidates_raw.append({
                 "bssid": dev_bssid,
@@ -256,7 +281,7 @@ def _discover_hardware_siblings(bssid: str) -> list:
 
         # Check A: clock skew (strongest — same oscillator = unforgeable)
         skew_sim = compare_clock_skew(bssid, c["bssid"])
-        if skew_sim >= 0.8:
+        if skew_sim >= CLOCK_SKEW_MATCH_THRESHOLD:
             verification = "confirmed"
             evidence.append(f"clock skew match ({skew_sim:.2f})")
         elif skew_sim > 0:
@@ -265,10 +290,10 @@ def _discover_hardware_siblings(bssid: str) -> list:
         # Check B: RSSI correlation (strong — co-located antennas)
         rssi_corr = _rssi_correlation(target_rssi_samples, c["rssi_samples"])
         if rssi_corr is not None:
-            if rssi_corr >= 0.85 and verification != "confirmed":
+            if rssi_corr >= RSSI_CORRELATION_THRESHOLD and verification != "confirmed":
                 verification = "likely"
                 evidence.append(f"RSSI correlated (r={rssi_corr:.2f})")
-            elif rssi_corr >= 0.85:
+            elif rssi_corr >= RSSI_CORRELATION_THRESHOLD:
                 evidence.append(f"RSSI correlated (r={rssi_corr:.2f})")
             else:
                 evidence.append(f"RSSI uncorrelated (r={rssi_corr:.2f})")
@@ -300,7 +325,7 @@ def _rssi_correlation(samples_a: list, samples_b: list) -> float | None:
     producing highly correlated RSSI traces. Different physical locations
     produce uncorrelated fading.
     """
-    if len(samples_a) < 10 or len(samples_b) < 10:
+    if len(samples_a) < MIN_RSSI_SAMPLES_FOR_CORRELATION or len(samples_b) < MIN_RSSI_SAMPLES_FOR_CORRELATION:
         return None
 
     # samples may be (timestamp, rssi) tuples or bare values
@@ -314,7 +339,7 @@ def _rssi_correlation(samples_a: list, samples_b: list) -> float | None:
 
     # Align by taking the last N overlapping samples
     n = min(len(a_vals), len(b_vals))
-    if n < 10:
+    if n < MIN_RSSI_SAMPLES_FOR_CORRELATION:
         return None
     a_vals = a_vals[-n:]
     b_vals = b_vals[-n:]
@@ -408,7 +433,7 @@ def save_mission_log():
     if not note:
         return json_error("note required", 400)
     state.write_queue.put(("mission", note))
-    note_id = uuid.uuid4().hex[:8]
+    note_id = uuid.uuid4().hex[:UUID_HEX_TRUNCATE]
     operator = getattr(state, 'operator_name', '')
     mission = state.active_mission.name if state.active_mission else ''
     state.write_queue.put(("note_create", {
@@ -451,7 +476,7 @@ def api_baselines_list():
     try:
         from baseline import list_baselines
         return jsonify(list_baselines())
-    except Exception as e:
+    except (ImportError, ModuleNotFoundError) as e:
         return json_error("Baseline module not available", 503, exc=e)
 
 
@@ -511,7 +536,7 @@ def api_list_missions():
     try:
         from missions import list_missions
         return jsonify(list_missions())
-    except Exception as e:
+    except (ImportError, ModuleNotFoundError) as e:
         return json_error("Missions module not available", 503, exc=e)
 
 
@@ -772,7 +797,7 @@ def _build_device_detail(mac, device_data):
         result["channel"] = (list(device_data.channels_seen)[-1]
                              if getattr(device_data, 'channels_seen', None) else 0)
         sigs = list(getattr(device_data, 'signal_history', []))
-        result["signal_dbm"] = sigs[-1] if sigs else -100
+        result["signal_dbm"] = sigs[-1] if sigs else MAX_FIRST_BEACON_SIGNAL
     else:
         result["vendor"] = resolve_vendor('', mac)  # OUI fallback even without device data
         result["last_ssid"] = ''
@@ -801,12 +826,13 @@ def _build_device_detail(mac, device_data):
         # Database connection/access errors
         logger.warning(f"Could not fetch alerts from DB for {mac}")
         result["alerts"] = []
-    except Exception as e:
+    except (ValueError, KeyError, TypeError) as e:
+        # JSON/data parsing errors when constructing result
         logger.error(f"Unexpected error fetching alerts for {mac}: {e}", exc_info=True)
         result["alerts"] = []
 
     with state.lock:
-        result["probes"] = list(state.probe_tracker.get(mac, set()))[:20]
+        result["probes"] = list(state.probe_tracker.get(mac, set()))[:MAX_PROBES_PER_DEVICE]
         result["chains"] = []
         for key in state.reported_chains:
             if mac in key:
@@ -824,7 +850,7 @@ def _build_device_detail(mac, device_data):
             "multi_bssid": list(state.mac_bssid_map.get(mac, set())),
             "broadcast_rate_60s": sum(
                 1 for t in state.ap_broadcast_rate.get(mac, [])
-                if time.time() - t < 60
+                if time.time() - t < BROADCAST_RATE_WINDOW_60S
             ),
         }
 
@@ -839,25 +865,25 @@ def _build_device_detail(mac, device_data):
         if device_data:
             result["signal_history"] = list(device_data.signal_history)[-SIGNAL_HISTORY_DISPLAY_LIMIT:]
             result["channels_seen"] = list(device_data.channels_seen)
-            result["ssids_probed"] = list(device_data.ssids_probed)[:20]
+            result["ssids_probed"] = list(device_data.ssids_probed)[:MAX_SSIDS_PER_DEVICE]
             beacon_times = list(getattr(device_data, 'beacon_timestamps', []))[-BEACON_HISTORY_DISPLAY_LIMIT:]
-            if len(beacon_times) >= 3:
+            if len(beacon_times) >= MIN_BEACON_SAMPLES_FOR_JITTER:
                 intervals = [beacon_times[i+1] - beacon_times[i]
                              for i in range(len(beacon_times)-1)]
                 mean_int = statistics.mean(intervals) * 1000
-                std_int = statistics.stdev(intervals) * 1000 if len(intervals) > 1 else 0
+                std_int = statistics.stdev(intervals) * 1000 if len(intervals) > MIN_INTERVALS_FOR_STDEV else 0
                 result["beacon_jitter"] = {
                     "mean_interval_ms": round(mean_int, 2),
                     "std_dev_ms": round(std_int, 2),
                     "sample_count": len(intervals),
-                    "intervals_ms": [round(iv * 1000, 2) for iv in intervals[-30:]],
+                    "intervals_ms": [round(iv * 1000, 2) for iv in intervals[-BEACON_INTERVAL_SAMPLES_LIMIT:]],
                     "is_software_ap": std_int > SOFTWARE_AP_JITTER_THRESHOLD,
                 }
             else:
                 result["beacon_jitter"] = None
 
             result["bandit"] = None
-            oui6 = mac.replace(':', '').replace('-', '')[:6]
+            oui6 = mac.replace(':', '').replace('-', '')[:MAC_OUI6_LENGTH]
             ssid = getattr(device_data, 'last_ssid', '') or ''
             ssid_lower = ssid.lower()
             if oui6 in PWNAGOTCHI_OUI_PREFIXES or 'pwn' in ssid_lower:
@@ -880,7 +906,8 @@ def _build_device_detail(mac, device_data):
         # Database errors
         logger.warning(f"Could not fetch deauth statistics for {mac}")
         result["deauth_stats"] = None
-    except Exception as e:
+    except (ImportError, ModuleNotFoundError, AttributeError) as e:
+        # Module not available or function not found
         logger.error(f"Unexpected error fetching deauth stats for {mac}: {e}", exc_info=True)
         result["deauth_stats"] = None
 
@@ -895,7 +922,8 @@ def _build_device_detail(mac, device_data):
         # Database or engine errors
         logger.warning(f"Could not fetch cross-protocol cluster for {mac}")
         result["cross_protocol"] = None
-    except Exception as e:
+    except (AttributeError, TypeError) as e:
+        # Engine method errors or type mismatches
         logger.error(f"Unexpected error fetching cross-protocol data for {mac}: {e}", exc_info=True)
         result["cross_protocol"] = None
 
@@ -926,7 +954,7 @@ def api_device_names():
 def api_set_device_name():
     data = get_json_body()
     mac = data.get('mac', '').upper()
-    name = data.get('name', '').strip()[:128]
+    name = data.get('name', '').strip()[:MAX_DEVICE_NAME_LENGTH]
     if not mac or not _valid_mac(mac):
         return json_error("Valid MAC address required", 400)
     if not hasattr(state, 'custom_device_names'):

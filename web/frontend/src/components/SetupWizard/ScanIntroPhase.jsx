@@ -25,7 +25,7 @@ export function ScanIntroPhase({
           <div key={step.num} style={{ ...PS.card, padding: '14px 12px', textAlign: 'center' }}>
             <div style={{
               width: 32, height: 32, borderRadius: '50%', background: 'var(--aegis-accent)',
-              color: '#fff', fontWeight: 700, fontSize: 14, display: 'flex',
+              color: 'var(--aegis-on-color)', fontWeight: 700, fontSize: 14, display: 'flex',
               alignItems: 'center', justifyContent: 'center', margin: '0 auto 8px',
             }}>
               {step.num}

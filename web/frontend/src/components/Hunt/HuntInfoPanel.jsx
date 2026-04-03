@@ -124,7 +124,7 @@ export function HuntInfoPanel({ telemetry, rssiHistory, bearingDeg, bearingLock,
           <div className="text-[10px] font-medium" style={{ color: 'var(--aegis-muted)' }}>AI ADVISOR</div>
           <button onClick={getBrief} disabled={briefLoading}
                   className="px-2.5 py-1 rounded text-[10px] font-bold"
-                  style={{ background: 'var(--aegis-accent)', color: '#fff', opacity: briefLoading ? 0.6 : 1 }}>
+                  style={{ background: 'var(--aegis-accent)', color: 'var(--aegis-on-color)', opacity: briefLoading ? 0.6 : 1 }}>
             {briefLoading ? 'Analyzing...' : 'Get Brief'}
           </button>
         </div>
@@ -169,11 +169,11 @@ function BearingScanCard({ telemetry, bearingAngle, bearingDeg, onStart, onFeed,
           </div>
           <div className="flex gap-2">
             <button onClick={onFeed} className="px-3 py-1 rounded text-xs font-medium"
-                    style={{ background: 'var(--aegis-accent)', color: '#fff' }}>
+                    style={{ background: 'var(--aegis-accent)', color: 'var(--aegis-on-color)' }}>
               Mark {bearingAngle} degrees
             </button>
             <button onClick={onStop} className="px-3 py-1 rounded text-xs font-medium"
-                    style={{ background: 'var(--aegis-warning)', color: '#fff' }}>
+                    style={{ background: 'var(--aegis-warning)', color: 'var(--aegis-on-color)' }}>
               Done
             </button>
           </div>
@@ -266,7 +266,7 @@ function BearingLockCard({ bearingDeg, bearingLock, lockActive, onStartLock, onS
           </div>
 
           <button onClick={onStopLock} className="w-full px-3 py-1 rounded text-xs font-medium"
-                  style={{ background: 'var(--aegis-danger)', color: '#fff' }}>
+                  style={{ background: 'var(--aegis-danger)', color: 'var(--aegis-on-color)' }}>
             Release Lock
           </button>
         </div>

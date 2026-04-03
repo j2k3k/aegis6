@@ -3,6 +3,7 @@ import { useDeviceStore } from '../../stores/deviceStore'
 import { useEventStore } from '../../stores/eventStore'
 import { useUIStore } from '../../stores/uiStore'
 import { useSystemStore } from '../../stores/systemStore'
+import { firstMac } from '../../utils/formatTime'
 
 /**
  * CommandPalette: search devices/alerts/notes + quick actions.
@@ -14,6 +15,9 @@ export function CommandPalette() {
   const [results, setResults] = useState([])
   const [open, setOpen] = useState(false)
   const [activeIdx, setActiveIdx] = useState(-1)
+  const [recentSearches, setRecentSearches] = useState(() => {
+    try { return JSON.parse(sessionStorage.getItem('aegis-recent-searches') || '[]') } catch { return [] }
+  })
   const inputRef = useRef(null)
   const containerRef = useRef(null)
   const debounceRef = useRef(null)
@@ -61,16 +65,21 @@ export function CommandPalette() {
       // Search devices by BSSID, SSID, vendor
       for (const d of devices) {
         if (d.bssid?.toLowerCase().includes(q) || d.ssid?.toLowerCase().includes(q) || d.vendor?.toLowerCase().includes(q)) {
-          found.push({ type: 'device', id: d.bssid, label: d.ssid || d.bssid, sub: d.vendor || d.bssid })
+          const parts = [d.vendor, d.bssid].filter(Boolean)
+          found.push({ type: 'device', id: d.bssid, label: d.ssid || d.bssid, sub: parts.join(' · ') })
         }
         if (found.length >= 20) break
       }
 
-      // Search alerts by type, BSSID, details
+      // Search alerts by type, BSSID, details, and associated vendor
+      const deviceMap = new Map(devices.map(d => [d.bssid, d]))
       for (const a of alerts) {
-        if (a.bssid?.toLowerCase().includes(q) || a.anomaly_type?.toLowerCase().includes(q) || a.details?.toLowerCase().includes(q)) {
-          const key = `${a.timestamp}::${a.bssid}::${a.anomaly_type}`
-          found.push({ type: 'alert', id: key, label: a.anomaly_type, sub: a.bssid })
+        const dev = a.bssid ? deviceMap.get(a.bssid) : null
+        const vendor = dev?.vendor
+        if (a.bssid?.toLowerCase().includes(q) || a.anomaly_type?.toLowerCase().includes(q)
+            || a.details?.toLowerCase().includes(q) || vendor?.toLowerCase().includes(q)) {
+          const parts = [vendor, a.details, a.bssid].filter(Boolean)
+          found.push({ type: 'alert', id: a.bssid, label: a.anomaly_type, sub: parts.join(' · ') })
         }
         if (found.length >= 30) break
       }
@@ -98,11 +107,20 @@ export function CommandPalette() {
 
   const selectResult = useCallback((result) => {
     if (result.type === 'device') {
-      enterInvestigate('device', result.id)
+      enterInvestigate('device', firstMac(result.id))
     } else if (result.type === 'alert') {
-      enterInvestigate('alert', result.id)
+      enterInvestigate('device', firstMac(result.id))
     } else if (result.type === 'action' && result.handler) {
       result.handler()
+    }
+    // Save to recent searches (max 5, no duplicates)
+    if (result.type !== 'action') {
+      setRecentSearches(prev => {
+        const entry = { type: result.type, id: result.id, label: result.label, sub: result.sub }
+        const next = [entry, ...prev.filter(r => r.id !== result.id)].slice(0, 5)
+        try { sessionStorage.setItem('aegis-recent-searches', JSON.stringify(next)) } catch {}
+        return next
+      })
     }
     setOpen(false)
     setQuery('')
@@ -148,7 +166,7 @@ export function CommandPalette() {
   }
 
   return (
-    <div className="relative" ref={containerRef} style={{ width: 260, maxWidth: '40vw' }}>
+    <div className="relative w-full" ref={containerRef}>
       <input
         ref={inputRef}
         id="omni-search"
@@ -162,7 +180,13 @@ export function CommandPalette() {
         aria-autocomplete="list"
         value={query}
         onChange={e => search(e.target.value)}
-        onFocus={() => results.length > 0 && setOpen(true)}
+        onFocus={() => {
+          if (results.length > 0) setOpen(true)
+          else if (!query && recentSearches.length > 0) {
+            setResults(recentSearches.map(r => ({ ...r, recent: true })))
+            setOpen(true)
+          }
+        }}
         onKeyDown={handleKeyDown}
         className="w-full px-3 py-1.5 text-xs rounded border outline-none"
         style={{
@@ -178,6 +202,11 @@ export function CommandPalette() {
           className="absolute top-full left-0 right-0 mt-1 rounded border shadow-lg z-50 max-h-72 overflow-auto"
           style={{ background: 'var(--aegis-bg2)', borderColor: 'var(--aegis-border)' }}
         >
+          {results[0]?.recent && (
+            <div className="px-3 py-1 text-[10px] font-medium" style={{ color: 'var(--aegis-muted)', borderBottom: '1px solid var(--aegis-border)' }}>
+              Recent
+            </div>
+          )}
           {results.map((r, i) => (
             <div
               key={`${r.type}:${r.id}:${i}`}
@@ -194,13 +223,13 @@ export function CommandPalette() {
             >
               <span
                 className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase shrink-0"
-                style={{ background: TYPE_COLORS[r.type] || 'var(--aegis-muted)', color: '#fff' }}
+                style={{ background: TYPE_COLORS[r.type] || 'var(--aegis-muted)', color: 'var(--aegis-on-color)' }}
               >
                 {r.type}
               </span>
-              <span className="truncate" style={{ color: 'var(--aegis-text)' }}>{r.label}</span>
+              <span className="font-medium shrink-0" style={{ color: 'var(--aegis-text)' }}>{r.label}</span>
               {r.sub && (
-                <span className="text-[10px] truncate" style={{ color: 'var(--aegis-muted)' }}>{r.sub}</span>
+                <span className="text-[11px] truncate min-w-0" style={{ color: 'var(--aegis-muted)' }}>{r.sub}</span>
               )}
             </div>
           ))}

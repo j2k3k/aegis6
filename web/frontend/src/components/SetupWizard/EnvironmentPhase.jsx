@@ -79,7 +79,7 @@ export function EnvironmentPhase({
                 background: envProfile === profile.key ? 'var(--aegis-accent)' : 'transparent',
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
               }}>
-                {envProfile === profile.key && <IconCheck size={10} style={{ color: '#fff' }} />}
+                {envProfile === profile.key && <IconCheck size={10} style={{ color: 'var(--aegis-on-color)' }} />}
               </div>
             </div>
           </div>
@@ -202,7 +202,9 @@ function OfflineMapTiles() {
       } else {
         showTileMessage('No GPS fix or browser geolocation available', 'error')
       }
-    } catch {}
+    } catch (err) {
+      showTileMessage('GPS lookup failed: ' + (err.message || 'unknown error'), 'error')
+    }
     setGeolocating(false)
   }
 

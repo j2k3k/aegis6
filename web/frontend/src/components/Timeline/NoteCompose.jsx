@@ -85,7 +85,7 @@ export function NoteCompose() {
         </div>
         <div className="flex flex-col gap-1 mt-1 shrink-0">
           <button onClick={handleSave} disabled={saving || !note.trim()}
-                  className="px-3 py-1 text-xs rounded font-medium"
+                  className="px-3 py-1 text-xs rounded font-medium btn-hover-glow"
                   style={{
                     background: note.trim() ? 'var(--aegis-accent)' : 'var(--aegis-bg3)',
                     color: note.trim() ? '#fff' : 'var(--aegis-muted)',
@@ -94,7 +94,7 @@ export function NoteCompose() {
             {saving ? '...' : 'Save'}
           </button>
           <button onClick={() => { setExpanded(false); setNote(''); setTag('') }}
-                  className="px-3 py-1 text-xs rounded font-medium"
+                  className="px-3 py-1 text-xs rounded font-medium btn-hover-glow"
                   style={{
                     background: 'var(--aegis-bg)',
                     color: 'var(--aegis-muted)',

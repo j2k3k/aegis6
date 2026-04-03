@@ -12,6 +12,7 @@ import { useEventStore } from '../../stores/eventStore'
 import { useSystemStore } from '../../stores/systemStore'
 import { ContextMenu } from '../ContextMenu'
 import { ROW_HEIGHT, formatAge, riskColor, SignalBars, RiskTrend, DeviceClassIcon } from './DeviceTableUtils'
+import { severityColor } from '../shared/SeverityBadge'
 import { getContextMenuItems } from './DeviceTableContextMenu'
 import { useDeviceRowClick, muteOui, copyMac } from '../../hooks/useDeviceActions'
 
@@ -96,7 +97,7 @@ export function DeviceTable() {
             <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold text-center"
                   style={{
                     background: bg,
-                    color: '#fff',
+                    color: 'var(--aegis-on-color)',
                     minWidth: '28px',
                     boxShadow: score >= 70 ? `0 0 6px ${bg}` : 'none',
                     animation: score >= 80 ? 'pulse 1.5s infinite' : 'none',
@@ -136,13 +137,13 @@ export function DeviceTable() {
                         style={{
                           background: d.oui_tag === 'banned' ? 'var(--aegis-danger)' :
                                      d.oui_tag === 'suspicious' ? 'var(--aegis-warning)' : 'var(--aegis-success)',
-                          color: '#fff', lineHeight: '12px',
+                          color: 'var(--aegis-on-color)', lineHeight: '12px',
                         }}>{d.oui_tag === 'banned' ? 'B' : d.oui_tag === 'suspicious' ? 'S' : 'T'}</span>
                 )}
                 {hasXProto && (
                   <span className="px-0.5 rounded text-[7px] font-bold shrink-0"
                         title="Cross-protocol link (WiFi ↔ BLE)"
-                        style={{ background: 'var(--aegis-purple)', color: '#fff', lineHeight: '12px' }}>X</span>
+                        style={{ background: 'var(--aegis-purple)', color: 'var(--aegis-on-color)', lineHeight: '12px' }}>X</span>
                 )}
               </div>
               <span className="font-mono text-[10px] cursor-pointer hover:underline whitespace-nowrap"
@@ -175,11 +176,11 @@ export function DeviceTable() {
             )}
             {d.he_capable && (
               <span className="px-1 rounded text-[8px] font-bold shrink-0"
-                    style={{ background: 'var(--aegis-cyan)', color: '#fff' }}>6</span>
+                    style={{ background: 'var(--aegis-cyan)', color: 'var(--aegis-on-color)' }}>6</span>
             )}
             {d.authorized && (
               <span className="px-0.5 rounded text-[8px] font-bold shrink-0 flex items-center"
-                    style={{ background: 'var(--aegis-success)', color: '#fff' }}
+                    style={{ background: 'var(--aegis-success)', color: 'var(--aegis-on-color)' }}
                     title="Authorized">
                 <IconCheck size={12} />
               </span>
@@ -251,14 +252,10 @@ export function DeviceTable() {
             </span>
           )
         }
-        const sevColor = sev === 'CRITICAL' ? 'var(--aegis-risk-critical)'
-          : sev === 'HIGH' ? 'var(--aegis-risk-high)'
-          : sev === 'MEDIUM' ? 'var(--aegis-warning)'
-          : sev === 'LOW' ? 'var(--aegis-muted)'
-          : 'var(--aegis-danger)'
+        const sevColor = severityColor(sev)
         return (
           <span className="px-1.5 py-0.5 rounded text-[9px] font-bold truncate"
-                style={{ background: sevColor, color: '#fff', maxWidth: '90px', display: 'inline-block' }}
+                style={{ background: sevColor, color: 'var(--aegis-on-color)', maxWidth: '90px', display: 'inline-block' }}
                 title={`${v} (${sev || 'N/A'})`}>
             {v}
           </span>

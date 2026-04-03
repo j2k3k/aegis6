@@ -12,7 +12,12 @@ import {
   DetectionChart,
 } from './AnalyticsSubcharts'
 
-export const AnalyticsCharts = memo(function AnalyticsCharts() {
+/**
+ * Analytics Charts — renders in two layouts:
+ *   fullScreen=false (default): vertical stack, compact (for embedded use)
+ *   fullScreen=true: 2x2 grid with taller charts (for Dashboard > Analytics)
+ */
+export const AnalyticsCharts = memo(function AnalyticsCharts({ fullScreen = false }) {
   const signals = useEventStore(s => s.signals)
   const alerts = useEventStore(s => s.alerts)
   const channelStats = useEventStore(s => s.channelStats)
@@ -23,7 +28,6 @@ export const AnalyticsCharts = memo(function AnalyticsCharts() {
   const [alertTimeframe, setAlertTimeframe] = useState(900)
 
   // Signal + jitter data with timeframe filter
-  // Auto-expands to "All" if selected window is empty but data exists
   const signalData = useMemo(() => {
     const now = Date.now() / 1000
     const toChart = (list) => list.slice(0, 100).reverse().map(s => ({
@@ -36,7 +40,6 @@ export const AnalyticsCharts = memo(function AnalyticsCharts() {
       const t = new Date(s.timestamp).getTime() / 1000
       return !isNaN(t) && now - t < signalTimeframe
     })
-    // If nothing in window but raw data exists, show all available
     if (filtered.length === 0 && signals.length > 0) return toChart(signals)
     return toChart(filtered)
   }, [signals, signalTimeframe])
@@ -62,8 +65,6 @@ export const AnalyticsCharts = memo(function AnalyticsCharts() {
   // Channel utilization chart data
   const channelData = useMemo(() => {
     if (!channelStats || typeof channelStats !== 'object') return []
-    // Sprint 2: SSE now sends { mab: {...}, channels: [...], ... }
-    // Fall back to flat format for backwards compat
     const mab = channelStats.mab || channelStats
     if (!mab || typeof mab !== 'object') return []
     return Object.entries(mab)
@@ -90,7 +91,6 @@ export const AnalyticsCharts = memo(function AnalyticsCharts() {
         return !isNaN(t) && now - t < alertTimeframe
       })
     }
-    // Group by anomaly_type with counts
     const typeMap = {}
     filtered.forEach(a => {
       const t = a.anomaly_type || 'unknown'
@@ -107,17 +107,63 @@ export const AnalyticsCharts = memo(function AnalyticsCharts() {
       .slice(0, 10)
   }, [alerts, alertTimeframe])
 
-  // Click on risk bar → select first device in that bucket
   const handleRiskClick = useCallback((data) => {
     if (data?.devices?.length > 0) {
       selectDevice(data.devices[0].bssid)
     }
   }, [selectDevice])
 
+  if (fullScreen) {
+    return (
+      <div className="grid grid-cols-2 gap-4 p-4 h-full" style={{ gridTemplateRows: '1fr 1fr' }}>
+        {/* Top-left: Signal Strength & Jitter */}
+        <div className="flex flex-col min-h-0 rounded-lg p-3" style={{ background: 'var(--aegis-bg2)' }}>
+          <div className="flex items-center justify-between mb-2 shrink-0">
+            <SectionHeader title="Signal Strength & Jitter" subtitle="dBm / ms over time" />
+            <TimeframeSelector value={signalTimeframe} onChange={setSignalTimeframe} />
+          </div>
+          <div className="flex-1 min-h-0 rounded p-2" style={{ background: 'var(--aegis-bg)' }}>
+            <SignalChart data={signalData} height="99%" />
+          </div>
+        </div>
+
+        {/* Top-right: Risk Score Distribution */}
+        <div className="flex flex-col min-h-0 rounded-lg p-3" style={{ background: 'var(--aegis-bg2)' }}>
+          <div className="mb-2 shrink-0">
+            <SectionHeader title="Risk Score Distribution" subtitle="click bar to view device" />
+          </div>
+          <div className="flex-1 min-h-0 rounded p-2" style={{ background: 'var(--aegis-bg)' }}>
+            <RiskChart data={riskDist} onBarClick={handleRiskClick} height="99%" />
+          </div>
+        </div>
+
+        {/* Bottom-left: Channel Activity */}
+        <div className="flex flex-col min-h-0 rounded-lg p-3" style={{ background: 'var(--aegis-bg2)' }}>
+          <div className="mb-2 shrink-0">
+            <SectionHeader title="Channel Activity" subtitle="devices & alerts per channel" />
+          </div>
+          <div className="flex-1 min-h-0 rounded p-2" style={{ background: 'var(--aegis-bg)' }}>
+            <ChannelChart data={channelData} height="99%" />
+          </div>
+        </div>
+
+        {/* Bottom-right: Detection Types */}
+        <div className="flex flex-col min-h-0 rounded-lg p-3" style={{ background: 'var(--aegis-bg2)' }}>
+          <div className="flex items-center justify-between mb-2 shrink-0">
+            <SectionHeader title="Detection Types" subtitle="alert breakdown" />
+            <TimeframeSelector value={alertTimeframe} onChange={setAlertTimeframe} />
+          </div>
+          <div className="flex-1 min-h-0 rounded p-2" style={{ background: 'var(--aegis-bg)' }}>
+            <DetectionChart data={detectionTimeline} height="99%" />
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  // Compact vertical stack (original layout)
   return (
     <div className="px-3 py-3 space-y-4">
-
-      {/* Signal Strength & Jitter */}
       <div>
         <div className="flex items-center justify-between mb-1.5">
           <SectionHeader title="Signal Strength & Jitter" subtitle="dBm / ms over time" />
@@ -128,7 +174,6 @@ export const AnalyticsCharts = memo(function AnalyticsCharts() {
         </div>
       </div>
 
-      {/* Risk Score Distribution */}
       <div>
         <SectionHeader title="Risk Score Distribution" subtitle="click bar to view device" />
         <div className="rounded p-2" style={{ background: 'var(--aegis-bg)' }}>
@@ -136,7 +181,6 @@ export const AnalyticsCharts = memo(function AnalyticsCharts() {
         </div>
       </div>
 
-      {/* Channel Utilization */}
       <div>
         <SectionHeader title="Channel Activity" subtitle="devices & alerts per channel" />
         <div className="rounded p-2" style={{ background: 'var(--aegis-bg)' }}>
@@ -144,7 +188,6 @@ export const AnalyticsCharts = memo(function AnalyticsCharts() {
         </div>
       </div>
 
-      {/* Detection Timeline */}
       <div>
         <div className="flex items-center justify-between mb-1.5">
           <SectionHeader title="Detection Types" subtitle="alert breakdown" />
@@ -154,7 +197,6 @@ export const AnalyticsCharts = memo(function AnalyticsCharts() {
           <DetectionChart data={detectionTimeline} />
         </div>
       </div>
-
     </div>
   )
 })

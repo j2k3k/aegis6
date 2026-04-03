@@ -48,7 +48,7 @@ export function DiscoveryScan() {
 
   return (
     <div className="p-3 text-xs space-y-3">
-      {msg && <div className="px-2 py-1 rounded text-[10px]" style={{ background: 'var(--aegis-accent)', color: '#fff' }}>{msg}</div>}
+      {msg && <div className="px-2 py-1 rounded text-[10px]" style={{ background: 'var(--aegis-accent)', color: 'var(--aegis-on-color)' }}>{msg}</div>}
 
       {/* Status */}
       <div>
@@ -84,7 +84,7 @@ export function DiscoveryScan() {
 
       <button onClick={triggerScan}
               className="px-3 py-1 rounded font-medium"
-              style={{ background: 'var(--aegis-accent)', color: '#fff' }}>
+              style={{ background: 'var(--aegis-accent)', color: 'var(--aegis-on-color)' }}>
         Trigger Discovery Scan
       </button>
     </div>

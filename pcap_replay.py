@@ -285,6 +285,11 @@ class PcapReplayEngine:
             if not loop:
                 break
 
+            # Throttle between loop passes to prevent tight-loop flooding on
+            # small pcaps.  Use the stop_event so we can still cancel quickly.
+            if self._stop_event.wait(timeout=1.0):
+                break
+
         # Clear replay timestamp so background engines don't use stale time
         state.replay_packet_time = 0.0
 

@@ -34,7 +34,7 @@ export const card = {
 
 /** Primary action button. */
 export const btnPrimary = {
-  background: 'var(--aegis-accent)', color: '#fff',
+  background: 'var(--aegis-accent)', color: 'var(--aegis-on-color)',
   border: 'none', borderRadius: 6,
   padding: '10px 20px', fontSize: 12, fontWeight: 600,
   cursor: 'pointer', transition: 'opacity 0.15s',

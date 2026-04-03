@@ -3,13 +3,10 @@ import { useKeyboard } from './hooks/useKeyboard'
 import { apiFetch } from './hooks/useApi'
 import { IconCheck, IconX } from './components/Icons'
 import { StatusBar } from './components/StatusBar/StatusBar'
-import { SettingsDrawer } from './components/Settings/SettingsDrawer'
-import { DevicePanel } from './components/DevicePanel/DevicePanel'
-import { Timeline } from './components/Timeline/Timeline'
+import { MonitorView } from './components/Monitor/MonitorView'
 import { AlertToast } from './components/AlertToast'
 import { ActionToast } from './components/ActionToast'
 import { AlertTicker } from './components/shared/AlertTicker'
-import { ResizeHandle } from './components/ResizeHandle'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { useSoundAlerts } from './components/SoundAlerts'
 import { useSystemStore } from './stores/systemStore'
@@ -18,7 +15,10 @@ import { useEventStore } from './stores/eventStore'
 import { useUIStore, MODES } from './stores/uiStore'
 import { InvestigateView } from './components/Investigate/InvestigateView'
 import { HuntView } from './components/Hunt/HuntView'
-import { useState, useCallback, useEffect, lazy, Suspense } from 'react'
+import { DashboardView } from './components/Dashboard/DashboardView'
+import { SystemView } from './components/Settings/SystemView'
+import { SidePanelToggles, NotesPanel, AgentPanel } from './components/SidePanel'
+import { useState, useEffect, lazy, Suspense } from 'react'
 
 // Lazy-loaded overlay panels (accessible via CommandPalette)
 const BaselinePanel = lazy(() => import('./components/BaselinePanel').then(m => ({ default: m.BaselinePanel })))
@@ -32,14 +32,10 @@ export default function App() {
 
   const connected = useSystemStore(s => s.connected)
   const mode = useUIStore(s => s.mode)
-  const settingsOpen = useUIStore(s => s.settingsOpen)
   const setupWizardOpen = useUIStore(s => s.setupWizardOpen)
   const baselineOpen = useUIStore(s => s.baselineOpen)
   const exportOpen = useUIStore(s => s.exportOpen)
   const missionOpen = useUIStore(s => s.missionOpen)
-  const deviceCollapsed = useDeviceStore(s => s.panelCollapsed)
-  const timelineCollapsed = useEventStore(s => s.panelCollapsed)
-  const [splitPercent, setSplitPercent] = useState(55)
 
   const [soundEnabled, setSoundEnabled] = useState(() => {
     try { return localStorage.getItem('aegis-sound') !== 'false' } catch { return true }
@@ -58,18 +54,13 @@ export default function App() {
           useUIStore.getState().setSetupWizardOpen(true)
           try { sessionStorage.setItem('aegis-setup-dismissed', '1') } catch {}
         }
-      } catch { /* ignore */ }
+      } catch (err) {
+        if (import.meta.env.DEV) console.warn('[setup] needs-setup check failed:', err.message)
+      }
     }
     const timer = setTimeout(checkSetup, 3000)
     return () => clearTimeout(timer)
   }, [])
-
-  const handleResize = useCallback((percent) => {
-    setSplitPercent(Math.min(80, Math.max(20, percent)))
-  }, [])
-
-  const leftWidth = deviceCollapsed ? '48px' : timelineCollapsed ? 'calc(100% - 48px)' : `${splitPercent}%`
-  const rightWidth = timelineCollapsed ? '48px' : deviceCollapsed ? 'calc(100% - 48px)' : `${100 - splitPercent}%`
 
   return (
     <div className="flex flex-col h-screen overflow-hidden">
@@ -79,7 +70,7 @@ export default function App() {
 
       {!connected && (
         <div className="flex items-center justify-center gap-2 px-3 py-1 text-xs font-medium"
-             style={{ background: 'var(--aegis-danger)', color: '#fff' }}
+             style={{ background: 'var(--aegis-danger)', color: 'var(--aegis-on-color)' }}
              role="alert">
           <span style={{ animation: 'statusPulse 1.5s ease-in-out infinite', width: 10, height: 10, borderRadius: '50%', background: '#fff', display: 'inline-block' }} />
           Connection lost -- reconnecting...
@@ -88,32 +79,32 @@ export default function App() {
 
       <ReplayCompleteBanner />
 
-      {/* Mode Router */}
-      <div className="flex flex-1 overflow-hidden" id="main-panels" role="main" aria-live="polite">
+      {/* Mode Router — each mode gets full viewport */}
+      <div className="flex-1 overflow-hidden" id="main-panels" role="main" aria-live="polite">
         {mode === MODES.MONITOR && (
-          <>
-            <div style={{ width: leftWidth, transition: deviceCollapsed || timelineCollapsed ? 'width 0.2s' : 'none' }}
-                 className="overflow-hidden flex flex-col">
-              <ErrorBoundary name="DevicePanel">
-                <DevicePanel />
-              </ErrorBoundary>
-            </div>
-            {!deviceCollapsed && !timelineCollapsed && (
-              <ResizeHandle onResize={handleResize} containerSelector="#main-panels" />
-            )}
-            <div style={{ width: rightWidth, transition: deviceCollapsed || timelineCollapsed ? 'width 0.2s' : 'none' }}
-                 className="overflow-hidden flex flex-col">
-              <ErrorBoundary name="Timeline">
-                <Timeline />
-              </ErrorBoundary>
-            </div>
-          </>
+          <ErrorBoundary name="Monitor">
+            <MonitorView />
+          </ErrorBoundary>
         )}
         {mode === MODES.INVESTIGATE && (
-          <InvestigateView />
+          <ErrorBoundary name="Investigate">
+            <InvestigateView />
+          </ErrorBoundary>
         )}
         {mode === MODES.HUNT && (
-          <HuntView />
+          <ErrorBoundary name="Hunt">
+            <HuntView />
+          </ErrorBoundary>
+        )}
+        {mode === MODES.DASHBOARD && (
+          <ErrorBoundary name="Dashboard">
+            <DashboardView />
+          </ErrorBoundary>
+        )}
+        {mode === MODES.SYSTEM && (
+          <ErrorBoundary name="System">
+            <SystemView />
+          </ErrorBoundary>
         )}
       </div>
 
@@ -121,8 +112,10 @@ export default function App() {
       <AlertToast />
       <ActionToast />
 
-      {/* Settings drawer (replaces SystemTray) */}
-      {settingsOpen && <SettingsDrawer />}
+      {/* Side panels — accessible from every page */}
+      <SidePanelToggles />
+      <NotesPanel />
+      <AgentPanel />
 
       {/* Overlay panels (accessible via CommandPalette) */}
       {baselineOpen && (
@@ -166,6 +159,13 @@ function ReplayCompleteBanner() {
   const dismiss = useSystemStore(s => s.dismissReplayComplete)
   const alerts = useEventStore(s => s.alerts)
   const wifiDevices = useDeviceStore(s => s.wifiDevices)
+
+  // Auto-dismiss after 30 seconds
+  useEffect(() => {
+    if (!replayComplete) return
+    const timer = setTimeout(dismiss, 30000)
+    return () => clearTimeout(timer)
+  }, [replayComplete, dismiss])
 
   if (!replayComplete || !replayStatus) return null
 

@@ -48,7 +48,7 @@ export function JitterSparkline({ jitter }) {
         </span>
         <span className="text-[9px] px-1 py-0.5 rounded" style={{
           background: jitter.is_software_ap ? 'var(--aegis-danger)' : 'var(--aegis-success)',
-          color: '#fff',
+          color: 'var(--aegis-on-color)',
         }}>
           {jitter.is_software_ap ? 'SOFTWARE AP' : 'HARDWARE AP'}
         </span>

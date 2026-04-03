@@ -1,23 +1,38 @@
 import { useEventStore } from '../../stores/eventStore'
 import { useDeviceStore } from '../../stores/deviceStore'
-import { filterChainsByMac, filterAlertsByMac } from '../../utils/investigateFilters'
+import { filterChainsByMac, filterAlertsByMac, filterLinksByMac, filterClustersByMac, filterRotationsByMac } from '../../utils/investigateFilters'
 import { SEVERITY_COLORS, TEMPLATE_LABELS } from '../../utils/threatConstants'
 import { formatAbsoluteTime } from '../../utils/formatTime'
+import { SeverityBadge } from '../shared/SeverityBadge'
 import { DeauthStats } from '../DevicePanel/DetailWidgets'
 import { MacAddress } from '../shared/MacAddress'
 
 /**
- * Deep-dive threat tab: full chain visualization, complete alert timeline, deauth stats.
+ * Deep-dive threat tab: chains, alerts, associations, cross-protocol, identity, deauth.
  */
 export function ThreatDetailPane({ target, onNavigate }) {
   const attackChains = useEventStore(s => s.attackChains)
   const alerts = useEventStore(s => s.alerts)
+  const crossProtocol = useEventStore(s => s.crossProtocol)
+  const bleClusters = useEventStore(s => s.bleClusters)
+  const probeIntel = useEventStore(s => s.probeIntel)
   const detail = useDeviceStore(s => s.selectedDetail)
+  const wifiDevices = useDeviceStore(s => s.wifiDevices)
 
   const mac = target.id
   const chains = filterChainsByMac(attackChains, mac)
   const entityAlerts = filterAlertsByMac(alerts, mac)
+  const entityLinks = filterLinksByMac(crossProtocol, mac)
+  const entityClusters = filterClustersByMac(bleClusters, mac)
+  const entityRotations = filterRotationsByMac(probeIntel, mac)
   const deauth = detail?.deauth_stats
+
+  // Associated / connected devices
+  const associations = detail?.associations ?? detail?.clients ?? []
+
+  const hasData = chains.length > 0 || entityAlerts.length > 0 || associations.length > 0 ||
+    entityLinks.length > 0 || entityClusters.length > 0 || entityRotations.length > 0 ||
+    (deauth && (deauth.rate_1m > 0 || deauth.rate_5m > 0 || deauth.rate_15m > 0))
 
   return (
     <div>
@@ -43,6 +58,110 @@ export function ThreatDetailPane({ target, onNavigate }) {
         </div>
       )}
 
+      {/* Associated / connected devices */}
+      {associations.length > 0 && (
+        <div className="card mb-3">
+          <h3 className="card-title">Associated Devices ({associations.length})</h3>
+          <div style={{ maxHeight: 300, overflowY: 'auto' }}>
+            {associations.map((assoc, i) => {
+              const assocMac = typeof assoc === 'string' ? assoc : (assoc.mac || assoc.bssid)
+              const assocDev = wifiDevices.find(d => (d.bssid || d.mac)?.toUpperCase() === assocMac?.toUpperCase())
+              return (
+                <div key={i}
+                     className="flex items-center gap-2 py-1.5 border-b text-[11px] cursor-pointer"
+                     style={{ borderColor: 'var(--aegis-border)' }}
+                     onClick={() => onNavigate('device', assocMac)}>
+                  <MacAddress mac={assocMac} clickable={false} />
+                  {assocDev?.custom_name && (
+                    <span style={{ color: 'var(--aegis-text)', fontWeight: 500 }}>{assocDev.custom_name}</span>
+                  )}
+                  {assocDev?.ssid && assocDev.ssid !== 'Hidden' && (
+                    <span style={{ color: 'var(--aegis-muted)' }}>{assocDev.ssid}</span>
+                  )}
+                  <span style={{ color: 'var(--aegis-clickable)', marginLeft: 'auto', fontSize: 10 }}>Investigate →</span>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Cross-protocol links (WiFi ↔ BLE) */}
+      {entityLinks.length > 0 && (
+        <div className="card mb-3">
+          <h3 className="card-title">Cross-Protocol Links ({entityLinks.length})</h3>
+          {entityLinks.map((link, i) => {
+            const otherMac = link.wifi_mac?.toUpperCase() === mac.toUpperCase() ? link.ble_mac : link.wifi_mac
+            return (
+              <div key={i}
+                   className="flex items-center gap-2 py-1.5 border-b text-[11px] cursor-pointer"
+                   style={{ borderColor: 'var(--aegis-border)' }}
+                   onClick={() => onNavigate('device', otherMac)}>
+                <span className="px-1 py-0.5 rounded text-[9px] font-bold"
+                      style={{ background: 'var(--aegis-cyan)', color: 'var(--aegis-on-color)' }}>
+                  {link.wifi_mac?.toUpperCase() === mac.toUpperCase() ? 'BLE' : 'WiFi'}
+                </span>
+                <MacAddress mac={otherMac} clickable={false} />
+                <span style={{ color: 'var(--aegis-muted)' }}>
+                  confidence: {Math.round((link.confidence ?? 0) * 100)}%
+                </span>
+                <span style={{ color: 'var(--aegis-clickable)', marginLeft: 'auto', fontSize: 10 }}>Investigate →</span>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {/* BLE Clusters */}
+      {entityClusters.length > 0 && (
+        <div className="card mb-3">
+          <h3 className="card-title">BLE Clusters ({entityClusters.length})</h3>
+          {entityClusters.map((cluster, i) => (
+            <div key={i} className="py-1.5 border-b text-[11px]" style={{ borderColor: 'var(--aegis-border)' }}>
+              <span style={{ color: 'var(--aegis-text)', fontWeight: 500 }}>
+                Cluster: {(cluster.macs ?? []).length} devices
+              </span>
+              <div className="flex flex-wrap gap-1 mt-1">
+                {(cluster.macs ?? []).map((m, j) => (
+                  <span key={j}
+                        className="px-1 rounded text-[9px] cursor-pointer"
+                        style={{ background: 'var(--aegis-bg3)', color: m.toUpperCase() === mac.toUpperCase() ? 'var(--aegis-accent-text)' : 'var(--aegis-muted)' }}
+                        onClick={() => m.toUpperCase() !== mac.toUpperCase() && onNavigate('device', m)}>
+                    {m.slice(-8).toUpperCase()}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Identity Rotations (MAC randomization detected) */}
+      {entityRotations.length > 0 && (
+        <div className="card mb-3">
+          <h3 className="card-title">Identity Rotations ({entityRotations.length})</h3>
+          {entityRotations.map((rot, i) => (
+            <div key={i}
+                 className="flex items-center gap-2 py-1.5 border-b text-[11px]"
+                 style={{ borderColor: 'var(--aegis-border)' }}>
+              <MacAddress mac={rot.old_mac} clickable={false} />
+              <span style={{ color: 'var(--aegis-muted)' }}>→</span>
+              <MacAddress mac={rot.new_mac} clickable={false} />
+              {rot.confidence && (
+                <span style={{ color: 'var(--aegis-muted)' }}>
+                  ({Math.round(rot.confidence * 100)}%)
+                </span>
+              )}
+              {rot.timestamp && (
+                <span style={{ color: 'var(--aegis-muted)', marginLeft: 'auto' }}>
+                  {formatAbsoluteTime(rot.timestamp)}
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* Deauth deep stats */}
       {deauth && (deauth.rate_1m > 0 || deauth.rate_5m > 0 || deauth.rate_15m > 0) && (
         <div className="card">
@@ -51,7 +170,7 @@ export function ThreatDetailPane({ target, onNavigate }) {
         </div>
       )}
 
-      {chains.length === 0 && entityAlerts.length === 0 && (!deauth || deauth.rate_1m === 0) && (
+      {!hasData && (
         <div className="card quiet">
           <p className="empty-state">No threat data for this device</p>
         </div>
@@ -68,10 +187,7 @@ function ChainStepViz({ chain }) {
   return (
     <div className="mb-4">
       <div className="flex items-center gap-2 mb-2">
-        <span className="px-1.5 py-0.5 rounded text-[9px] font-bold"
-              style={{ background: SEVERITY_COLORS[severity], color: '#fff' }}>
-          {severity.toUpperCase()}
-        </span>
+        <SeverityBadge severity={severity} size="xs" />
         <span className="text-xs font-medium" style={{ color: 'var(--aegis-text)' }}>{label}</span>
       </div>
       <div className="flex items-start gap-1">
@@ -113,10 +229,7 @@ function AlertRow({ alert, onNavigate }) {
   return (
     <div className="flex items-center gap-2 py-1.5 border-b text-[11px]"
          style={{ borderColor: 'var(--aegis-border)' }}>
-      <span className="px-1 py-0.5 rounded text-[9px] font-bold"
-            style={{ background: SEVERITY_COLORS[severity], color: '#fff' }}>
-        {severity.toUpperCase()}
-      </span>
+      <SeverityBadge severity={severity} size="xs" />
       <span style={{ color: 'var(--aegis-text)' }}>
         {alert.anomaly_type?.replace(/_/g, ' ')}
       </span>

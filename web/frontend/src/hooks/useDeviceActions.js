@@ -47,6 +47,8 @@ export async function setDeviceName(bssid, name) {
   }
   if (result !== null) {
     showToast('Device named')
+    // Re-fetch device detail so header/UI updates with the new name
+    useDeviceStore.getState().selectDevice(bssid)
     return true
   }
   showToast('Failed to set device name', 'error')

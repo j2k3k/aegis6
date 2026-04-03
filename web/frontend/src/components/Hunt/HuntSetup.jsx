@@ -107,7 +107,7 @@ export function HuntSetup() {
 
           <button onClick={handleStart}
                   className="w-full py-2.5 rounded text-sm font-bold mt-2"
-                  style={{ background: 'var(--aegis-accent)', color: '#fff' }}>
+                  style={{ background: 'var(--aegis-accent)', color: 'var(--aegis-on-color)' }}>
             Start Hunt
           </button>
         </div>

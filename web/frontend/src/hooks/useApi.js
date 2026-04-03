@@ -45,7 +45,7 @@ export async function apiFetch(url, options = {}, {
       if (!res.ok) {
         const body = await parseResponseBody(res).catch(() => '')
         const bodyText = typeof body === 'string' ? body : JSON.stringify(body)
-        console.error(`[apiFetch] ${url} returned ${res.status}: ${bodyText.slice(0, 200)}`)
+        if (import.meta.env.DEV) console.error(`[apiFetch] ${url} returned ${res.status}: ${bodyText.slice(0, 200)}`)
         if (allowHttpError) {
           if (body && typeof body === 'object') {
             return { status: res.status, ...body }
@@ -63,17 +63,17 @@ export async function apiFetch(url, options = {}, {
       clearTimeout(timer)
 
       if (err.name === 'AbortError') {
-        console.error(`[apiFetch] ${url} timed out after ${timeout}ms`)
+        if (import.meta.env.DEV) console.error(`[apiFetch] ${url} timed out after ${timeout}ms`)
         return null
       }
 
       if (attempt < retries) {
-        console.warn(`[apiFetch] ${url} attempt ${attempt + 1} failed, retrying...`)
+        if (import.meta.env.DEV) console.warn(`[apiFetch] ${url} attempt ${attempt + 1} failed, retrying...`)
         await new Promise(r => setTimeout(r, RETRY_DELAY_MS * (attempt + 1)))
         continue
       }
 
-      console.error(`[apiFetch] ${url} failed after ${retries + 1} attempts: ${err.message}`)
+      if (import.meta.env.DEV) console.error(`[apiFetch] ${url} failed after ${retries + 1} attempts: ${err.message}`)
       return null
     }
   }
