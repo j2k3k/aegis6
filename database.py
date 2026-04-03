@@ -23,6 +23,7 @@ ALLOWED_TABLES = frozenset({
     "countermeasure_log", "gps_track", "chain_detections", "p2p_sessions",
     "rule_hits", "device_identities", "autoencoder_state", "rsn_baselines",
     "rsn_changes", "deauth_baselines", "adversarial_detections", "situations",
+    "investigations", "investigation_items", "investigation_timeline",
 })
 
 
@@ -39,6 +40,8 @@ def _safe_table(name: str) -> str:
 _SCHEMA_MIGRATIONS = [
     ("ble_devices", "distance_m", "FLOAT DEFAULT 0.0"),
     ("mission_notes", "tag", "VARCHAR DEFAULT ''"),
+    ("mission_notes", "title", "VARCHAR DEFAULT ''"),
+    ("mission_notes", "investigation_id", "VARCHAR DEFAULT ''"),
     ("signals", "mfp_capable", "BOOLEAN DEFAULT false"),
     ("signals", "is_randomized_mac", "BOOLEAN DEFAULT false"),
 ]
@@ -79,6 +82,7 @@ def _create_metadata_tables(con):
             id          VARCHAR PRIMARY KEY,
             timestamp   TIMESTAMP NOT NULL,
             operator    VARCHAR DEFAULT '',
+            title       VARCHAR DEFAULT '',
             note        TEXT NOT NULL,
             deleted     BOOLEAN DEFAULT false,
             mission     VARCHAR DEFAULT '',
@@ -190,6 +194,44 @@ def _create_engine_tables(con):
     """)
 
 
+def _create_investigation_tables(con):
+    """Create investigation case-file tables."""
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS investigations (
+            id              VARCHAR PRIMARY KEY,
+            title           VARCHAR NOT NULL,
+            description     TEXT DEFAULT '',
+            status          VARCHAR DEFAULT 'open',
+            severity        VARCHAR DEFAULT 'medium',
+            operator        VARCHAR DEFAULT '',
+            created_at      TIMESTAMP NOT NULL,
+            updated_at      TIMESTAMP NOT NULL,
+            closed_at       TIMESTAMP,
+            auto_created    BOOLEAN DEFAULT false,
+            tags            VARCHAR DEFAULT '',
+            mission         VARCHAR DEFAULT ''
+        );
+        CREATE TABLE IF NOT EXISTS investigation_items (
+            id                  VARCHAR PRIMARY KEY,
+            investigation_id    VARCHAR NOT NULL,
+            item_type           VARCHAR NOT NULL,
+            item_id             VARCHAR NOT NULL,
+            item_label          VARCHAR DEFAULT '',
+            item_data           VARCHAR DEFAULT '',
+            added_by            VARCHAR DEFAULT '',
+            added_at            TIMESTAMP NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS investigation_timeline (
+            id                  VARCHAR PRIMARY KEY,
+            investigation_id    VARCHAR NOT NULL,
+            timestamp           TIMESTAMP NOT NULL,
+            action              VARCHAR NOT NULL,
+            operator            VARCHAR DEFAULT '',
+            details             VARCHAR DEFAULT ''
+        );
+    """)
+
+
 def _create_indexes(con):
     """Create all database indexes."""
     con.execute("""
@@ -208,7 +250,16 @@ def _create_indexes(con):
         CREATE INDEX IF NOT EXISTS idx_rule_hits_ts ON rule_hits(timestamp);
         CREATE INDEX IF NOT EXISTS idx_notes_ts ON mission_notes(timestamp);
         CREATE INDEX IF NOT EXISTS idx_identity_mac ON device_identities(primary_mac);
+        CREATE INDEX IF NOT EXISTS idx_inv_status ON investigations(status);
+        CREATE INDEX IF NOT EXISTS idx_inv_items_inv ON investigation_items(investigation_id);
+        CREATE INDEX IF NOT EXISTS idx_inv_items_type ON investigation_items(item_type, item_id);
+        CREATE INDEX IF NOT EXISTS idx_inv_timeline_inv ON investigation_timeline(investigation_id);
     """)
+    # Conditional index — only if migration has added the column
+    try:
+        con.execute("CREATE INDEX IF NOT EXISTS idx_notes_investigation ON mission_notes(investigation_id)")
+    except Exception:
+        pass  # Column may not exist yet on first run with old DB
 
 
 def _migrate_legacy_data(con):
@@ -250,10 +301,13 @@ def init_db():
     _create_metadata_tables(con)
     _create_analysis_tables(con)
     _create_engine_tables(con)
-    _create_indexes(con)
+    _create_investigation_tables(con)
 
     _migrate_legacy_data(con)
     _apply_schema_migrations(con)
+
+    # Indexes AFTER migrations so new columns exist
+    _create_indexes(con)
 
     rows = con.execute("SELECT bssid FROM authorized_devices").fetchall()
     # Use domain object directly to avoid proxy shadowing
@@ -566,14 +620,14 @@ def _handle_ble(con, data):
 
 
 def _handle_note_create(con, data):
-    """Create a new mission note."""
+    """Create a new mission note (optionally scoped to an investigation)."""
     con.execute(
         "INSERT INTO mission_notes "
-        "(id, timestamp, operator, note, deleted, mission, tag) "
-        "VALUES (?, now(), ?, ?, false, ?, ?)",
+        "(id, timestamp, operator, title, note, deleted, mission, tag, investigation_id) "
+        "VALUES (?, now(), ?, ?, ?, false, ?, ?, ?)",
         [data["id"], data["operator"],
-         data["note"], data["mission"],
-         data.get("tag", "")]
+         data.get("title", ""), data["note"], data["mission"],
+         data.get("tag", ""), data.get("investigation_id", "")]
     )
 
 
@@ -728,6 +782,92 @@ def _do_cleanup(con, data=None):
         logger.error(f"Cleanup failed: {e}")
 
 
+def _handle_investigation_upsert(con, data):
+    """Create or update an investigation."""
+    con.execute(
+        """DELETE FROM investigations WHERE id = ?""",
+        [data["id"]]
+    )
+    con.execute(
+        """INSERT INTO investigations
+           (id, title, description, status, severity, operator,
+            created_at, updated_at, closed_at, auto_created, tags, mission)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        [data["id"], data["title"], data.get("description", ""),
+         data.get("status", "open"), data.get("severity", "medium"),
+         data.get("operator", ""),
+         data["created_at"], data["updated_at"],
+         data.get("closed_at"), data.get("auto_created", False),
+         data.get("tags", ""), data.get("mission", "")]
+    )
+
+
+def _handle_investigation_update(con, data):
+    """Update investigation fields without DELETE+INSERT (avoids 404 race)."""
+    fields = []
+    params = []
+    for col in ("title", "description", "status", "severity", "tags",
+                "updated_at", "closed_at"):
+        if col in data:
+            fields.append(f"{col} = ?")
+            params.append(data[col])
+    if fields:
+        params.append(data["id"])
+        con.execute(
+            f"UPDATE investigations SET {', '.join(fields)} WHERE id = ?",
+            params
+        )
+
+
+def _handle_investigation_delete(con, data):
+    """Delete an investigation and all its items/timeline."""
+    inv_id = data["id"]
+    con.execute("DELETE FROM investigation_timeline WHERE investigation_id = ?", [inv_id])
+    con.execute("DELETE FROM investigation_items WHERE investigation_id = ?", [inv_id])
+    con.execute("DELETE FROM investigations WHERE id = ?", [inv_id])
+    # Unlink notes (don't delete them, just clear investigation_id)
+    con.execute(
+        "UPDATE mission_notes SET investigation_id = '' WHERE investigation_id = ?",
+        [inv_id]
+    )
+
+
+def _handle_investigation_add_item(con, data):
+    """Add an item (device, alert, chain, etc.) to an investigation."""
+    con.execute(
+        """INSERT INTO investigation_items
+           (id, investigation_id, item_type, item_id, item_label, item_data, added_by, added_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, now())""",
+        [data["id"], data["investigation_id"], data["item_type"],
+         data["item_id"], data.get("item_label", ""),
+         data.get("item_data", ""), data.get("added_by", "")]
+    )
+    # Also update investigation's updated_at
+    con.execute(
+        "UPDATE investigations SET updated_at = now() WHERE id = ?",
+        [data["investigation_id"]]
+    )
+
+
+def _handle_investigation_remove_item(con, data):
+    """Remove an item from an investigation."""
+    con.execute(
+        "DELETE FROM investigation_items WHERE id = ?",
+        [data["id"]]
+    )
+
+
+def _handle_investigation_log(con, data):
+    """Add an entry to the investigation audit timeline."""
+    con.execute(
+        """INSERT INTO investigation_timeline
+           (id, investigation_id, timestamp, action, operator, details)
+           VALUES (?, ?, now(), ?, ?, ?)""",
+        [data["id"], data["investigation_id"], data["action"],
+         data.get("operator", ""), data.get("details", "")]
+    )
+
+
 def _handle_situation_upsert(con, data):
     """Insert or update a situation record."""
     con.execute(
@@ -790,6 +930,12 @@ ACTION_HANDLERS = {
     "retention_prune": _handle_retention_prune,
     "situation_upsert": _handle_situation_upsert,
     "clear_events": _handle_clear_events,
+    "investigation_upsert": _handle_investigation_upsert,
+    "investigation_update": _handle_investigation_update,
+    "investigation_delete": _handle_investigation_delete,
+    "investigation_add_item": _handle_investigation_add_item,
+    "investigation_remove_item": _handle_investigation_remove_item,
+    "investigation_log": _handle_investigation_log,
 }
 
 

@@ -11,6 +11,7 @@ export const MODES = Object.freeze({
 
 export const DASHBOARD_TABS = Object.freeze({
   EVENTS: 'events',
+  INVESTIGATIONS: 'investigations',
   ANALYTICS: 'analytics',
   MAP: 'map',
   MESH: 'mesh',

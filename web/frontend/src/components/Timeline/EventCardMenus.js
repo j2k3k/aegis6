@@ -1,5 +1,27 @@
 import { apiFetch } from '../../hooks/useApi'
 import { showToast } from '../ActionToast'
+import { addItemToInvestigation } from '../../hooks/useInvestigationActions'
+import { useEventStore } from '../../stores/eventStore'
+
+function buildInvestigationSubmenu(bssid) {
+  const investigations = useEventStore.getState().investigations
+  const open = investigations.filter(i => i.status !== 'closed')
+  if (open.length === 0) return []
+  return [
+    { divider: true },
+    ...open.map(inv => ({
+      label: `→ ${inv.title}`,
+      onClick: async () => {
+        await addItemToInvestigation(inv.id, {
+          item_type: 'device',
+          item_id: bssid,
+          item_label: bssid,
+          gather_correlations: true,
+        })
+      },
+    })),
+  ]
+}
 
 export function getAlertMenuItems({ event, selectDevice, setSelectedMacFilter, toggleAuthorize, toggleMuteSsid }) {
   const bssid = event.bssid
@@ -31,6 +53,8 @@ export function getAlertMenuItems({ event, selectDevice, setSelectedMacFilter, t
       }
     }},
     { label: 'Copy MAC', onClick: () => { navigator.clipboard?.writeText(bssid); showToast('MAC copied') }, disabled: !bssid },
+    // Add to Investigation submenu
+    ...buildInvestigationSubmenu(bssid),
   ]
 }
 

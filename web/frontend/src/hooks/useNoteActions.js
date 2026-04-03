@@ -5,11 +5,11 @@
 import { apiFetch } from './useApi'
 import { showToast } from '../components/ActionToast'
 
-export async function createNote({ note, operator, tag }) {
+export async function createNote({ title, note, operator, tag, investigation_id = '' }) {
   const result = await apiFetch('/api/notes', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ note: note.trim(), operator, tag }),
+    body: JSON.stringify({ title: (title || '').trim(), note: note.trim(), operator, tag, investigation_id }),
   }, { retries: 1, allowHttpError: true })
   if (result?.error) {
     showToast(result.error, 'error')

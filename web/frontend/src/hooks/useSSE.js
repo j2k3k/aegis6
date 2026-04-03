@@ -34,6 +34,7 @@ export function useSSE() {
   const setAttackChains = useEventStore(s => s.setAttackChains)
   const setProbeIntel = useEventStore(s => s.setProbeIntel)
   const setBleClusters = useEventStore(s => s.setBleClusters)
+  const setInvestigations = useEventStore(s => s.setInvestigations)
 
   useEffect(() => {
     // Fetch initial data immediately so the UI isn't empty
@@ -131,6 +132,7 @@ export function useSSE() {
         attack_chains_data: setAttackChains,
         probe_intel: setProbeIntel,
         ble_clusters: setBleClusters,
+        investigations: setInvestigations,
       }
 
       Object.entries(handlers).forEach(([event, handler]) => {

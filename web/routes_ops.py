@@ -72,24 +72,55 @@ FLIPPER_ZERO_OUI_PREFIXES = (
 def api_notes_list():
     limit = _clamp_int(request.args.get('limit', 50), 1, 500, 50)
     mission = request.args.get('mission', '')
-    if mission:
+    investigation_id = request.args.get('investigation_id', '')
+
+    # Column set depends on migration state — try full, fallback to core
+    full_cols = "id, timestamp, operator, title, note, mission, deleted, tag, investigation_id"
+    core_cols = "id, timestamp, operator, note, deleted, mission"
+
+    def _build_rows(rows, full=True):
+        if full:
+            return [{
+                "id": r[0], "timestamp": str(r[1]), "operator": r[2],
+                "title": r[3], "note": r[4], "mission": r[5], "is_deleted": r[6],
+                "tag": r[7], "investigation_id": r[8] if len(r) > 8 else "",
+            } for r in rows]
+        return [{
+            "id": r[0], "timestamp": str(r[1]), "operator": r[2],
+            "title": "", "note": r[3], "mission": r[5], "is_deleted": r[4],
+            "tag": "", "investigation_id": "",
+        } for r in rows]
+
+    try:
+        if investigation_id:
+            rows = db_read(
+                f"SELECT {full_cols} FROM mission_notes "
+                "WHERE deleted = FALSE AND investigation_id = ? "
+                "ORDER BY timestamp DESC LIMIT ?",
+                [investigation_id, limit]
+            )
+        elif mission:
+            rows = db_read(
+                f"SELECT {full_cols} FROM mission_notes "
+                "WHERE deleted = FALSE AND mission = ? "
+                "ORDER BY timestamp DESC LIMIT ?",
+                [mission, limit]
+            )
+        else:
+            rows = db_read(
+                f"SELECT {full_cols} FROM mission_notes "
+                "WHERE deleted = FALSE ORDER BY timestamp DESC LIMIT ?",
+                [limit]
+            )
+        return json_ok(_build_rows(rows, full=True))
+    except Exception:
+        # Fallback for pre-migration DB
         rows = db_read(
-            "SELECT id, timestamp, operator, note, mission, deleted "
-            "FROM mission_notes WHERE deleted = FALSE AND mission = ? "
-            "ORDER BY timestamp DESC LIMIT ?",
-            [mission, limit]
-        )
-    else:
-        rows = db_read(
-            "SELECT id, timestamp, operator, note, mission, deleted "
-            "FROM mission_notes WHERE deleted = FALSE "
-            "ORDER BY timestamp DESC LIMIT ?",
+            f"SELECT {core_cols} FROM mission_notes "
+            "WHERE deleted = FALSE ORDER BY timestamp DESC LIMIT ?",
             [limit]
         )
-    return json_ok([{
-        "id": r[0], "timestamp": str(r[1]), "operator": r[2],
-        "note": r[3], "mission": r[4], "is_deleted": r[5],
-    } for r in rows])
+        return json_ok(_build_rows(rows, full=False))
 
 
 def api_notes_create():
@@ -100,9 +131,14 @@ def api_notes_create():
     note_id = uuid.uuid4().hex[:UUID_HEX_TRUNCATE]
     operator = getattr(state, 'operator_name', '')
     mission = state.active_mission.name if state.active_mission else ''
+    title = data.get('title', '').strip()[:200]
+    tag = data.get('tag', '').strip()[:50]
+    investigation_id = data.get('investigation_id', '').strip()
     state.write_queue.put(("note_create", {
         "id": note_id, "timestamp": datetime.now(),
-        "operator": operator, "note": note, "mission": mission,
+        "operator": operator, "title": title, "note": note,
+        "mission": mission, "tag": tag,
+        "investigation_id": investigation_id,
     }))
     return json_status("created", id=note_id)
 

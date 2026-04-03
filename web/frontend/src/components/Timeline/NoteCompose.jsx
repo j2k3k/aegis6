@@ -11,8 +11,9 @@ const TAG_COLORS = {
   'follow-up': 'var(--aegis-success)',
 }
 
-export function NoteCompose() {
+export function NoteCompose({ investigationId = '' }) {
   const operator = useSystemStore(s => s.operator)
+  const [title, setTitle] = useState('')
   const [note, setNote] = useState('')
   const [tag, setTag] = useState('')
   const [expanded, setExpanded] = useState(false)
@@ -21,9 +22,13 @@ export function NoteCompose() {
   const handleSave = async () => {
     if (!note.trim()) return
     setSaving(true)
-    const ok = await createNote({ note, operator, tag })
-    if (ok) { setNote(''); setTag(''); setExpanded(false) }
+    const ok = await createNote({ title, note, operator, tag, investigation_id: investigationId })
+    if (ok) { setTitle(''); setNote(''); setTag(''); setExpanded(false) }
     setSaving(false)
+  }
+
+  const handleCancel = () => {
+    setExpanded(false); setTitle(''); setNote(''); setTag('')
   }
 
   if (!expanded) {
@@ -48,12 +53,24 @@ export function NoteCompose() {
       )}
       <div className="flex items-start gap-2">
         <div className="flex-1">
+          {/* Title field */}
+          <input
+            value={title}
+            onChange={e => setTitle(e.target.value)}
+            placeholder="Note title (optional)"
+            className="w-full px-2 py-1 text-xs rounded border outline-none mb-1 font-medium"
+            style={{
+              background: 'var(--aegis-bg)',
+              borderColor: 'var(--aegis-border)',
+              color: 'var(--aegis-text)',
+            }}
+            autoFocus
+          />
           <textarea
             value={note}
             onChange={e => setNote(e.target.value)}
             placeholder="Add mission note..."
             rows={2}
-            autoFocus
             className="w-full px-2 py-1 text-xs rounded border outline-none resize-none"
             style={{
               background: 'var(--aegis-bg)',
@@ -62,7 +79,7 @@ export function NoteCompose() {
             }}
             onKeyDown={e => {
               if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleSave()
-              if (e.key === 'Escape') { setExpanded(false); setNote(''); setTag('') }
+              if (e.key === 'Escape') handleCancel()
             }}
           />
           {/* Tag chips */}
@@ -93,7 +110,7 @@ export function NoteCompose() {
                   }}>
             {saving ? '...' : 'Save'}
           </button>
-          <button onClick={() => { setExpanded(false); setNote(''); setTag('') }}
+          <button onClick={handleCancel}
                   className="px-3 py-1 text-xs rounded font-medium btn-hover-glow"
                   style={{
                     background: 'var(--aegis-bg)',

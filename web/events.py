@@ -59,6 +59,7 @@ INTERVALS = {
     "deauth_baselines": 30.0,
     "btrpa_live": 3.0,
     "rpa_resolutions": 10.0,
+    "investigations": 10.0,
 }
 
 
@@ -194,6 +195,7 @@ def _emit_all_events(now: float, last: dict):
         ("deauth_baselines", _emit_deauth_baselines),
         ("btrpa_live", _emit_btrpa_live),
         ("rpa_resolutions", _emit_rpa_resolutions),
+        ("investigations", _emit_investigations),
     ]
 
     for event_type, emitter_func in emitters:
@@ -402,18 +404,39 @@ def _emit_services():
 def _emit_notes():
     """Push mission notes (non-deleted, most recent 50)."""
     try:
+        # Try full query with all columns first
         rows = db_read(
-            "SELECT id, timestamp, operator, note, deleted, mission "
+            "SELECT id, timestamp, operator, title, note, deleted, mission, tag, investigation_id "
             "FROM mission_notes WHERE deleted = false "
             "ORDER BY timestamp DESC LIMIT 50"
         )
-        data = [{
-            "id": r[0], "timestamp": str(r[1]), "operator": r[2],
-            "note": r[3], "deleted": r[4], "mission": r[5],
-        } for r in rows]
-        _broadcast("notes_data", data)
-    except Exception as e:
-        logger.debug(f"Notes emit error: {e}")
+        if rows:
+            data = [{
+                "id": r[0], "timestamp": str(r[1]), "operator": r[2],
+                "title": r[3], "note": r[4], "deleted": r[5],
+                "mission": r[6], "tag": r[7],
+                "investigation_id": r[8] if len(r) > 8 else "",
+            } for r in rows]
+            _broadcast("notes_data", data)
+            return
+        # If no rows, could be empty table — still broadcast empty
+        _broadcast("notes_data", [])
+    except Exception:
+        # Fallback: columns may not exist yet (pre-migration)
+        try:
+            rows = db_read(
+                "SELECT id, timestamp, operator, note, deleted, mission "
+                "FROM mission_notes WHERE deleted = false "
+                "ORDER BY timestamp DESC LIMIT 50"
+            )
+            data = [{
+                "id": r[0], "timestamp": str(r[1]), "operator": r[2],
+                "title": "", "note": r[3], "deleted": r[4],
+                "mission": r[5], "tag": "", "investigation_id": "",
+            } for r in rows]
+            _broadcast("notes_data", data)
+        except Exception as e:
+            logger.debug(f"Notes emit error: {e}")
 
 
 def _emit_agent_findings():
@@ -741,3 +764,36 @@ def _emit_rpa_resolutions():
             _broadcast("rpa_resolutions", entries)
     except Exception as e:
         logger.debug(f"RPA resolutions emit error: {e}")
+
+
+def _emit_investigations():
+    """Push investigation summaries (open + in_progress, most recent 30).
+    Also runs auto-creation check on each emit cycle."""
+    try:
+        # Run auto-creation check (lightweight, returns quickly if disabled)
+        from web.routes_investigations import check_auto_investigations
+        check_auto_investigations()
+    except Exception as e:
+        logger.debug(f"Auto-investigation check error: {e}")
+    try:
+        rows = db_read(
+            "SELECT id, title, status, severity, operator, created_at, updated_at, "
+            "auto_created, tags "
+            "FROM investigations WHERE status != 'closed' "
+            "ORDER BY updated_at DESC LIMIT 30"
+        )
+        data = [{
+            "id": r[0], "title": r[1], "status": r[2], "severity": r[3],
+            "operator": r[4], "created_at": str(r[5]), "updated_at": str(r[6]),
+            "auto_created": r[7], "tags": r[8],
+        } for r in rows]
+        # Also count items per investigation
+        for inv in data:
+            count_rows = db_read(
+                "SELECT count(*) FROM investigation_items WHERE investigation_id = ?",
+                [inv["id"]]
+            )
+            inv["item_count"] = count_rows[0][0] if count_rows else 0
+        _broadcast("investigations", data)
+    except Exception as e:
+        logger.debug(f"Investigations emit error: {e}")

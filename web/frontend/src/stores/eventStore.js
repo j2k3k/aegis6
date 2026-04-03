@@ -14,6 +14,7 @@ export const useEventStore = create((set, get) => ({
   attackChains: null,
   probeIntel: null,
   bleClusters: null,
+  investigations: [],
   timelineFilter: 'all',
   selectedMacFilter: null,
   reviewedAlerts: new Set(), // Set of alert IDs/keys that have been acknowledged
@@ -74,6 +75,7 @@ export const useEventStore = create((set, get) => ({
   setAttackChains: (data) => set({ attackChains: data }),
   setProbeIntel: (data) => set({ probeIntel: data }),
   setBleClusters: (data) => set({ bleClusters: data }),
+  setInvestigations: (data) => set({ investigations: data }),
   setTimelineFilter: (f) => set({ timelineFilter: f }),
   setSelectedMacFilter: (mac) => set({ selectedMacFilter: mac }),
   setNotesSearchQuery: (q) => set({ notesSearchQuery: q }),
@@ -106,7 +108,7 @@ export const useEventStore = create((set, get) => ({
   clearAll: () => set({
     alerts: [], signals: [], channelStats: {}, probes: [], chains: [],
     notes: [], agentFindings: [], p2pSessions: [],
-    crossProtocol: null, attackChains: null, probeIntel: null, bleClusters: null,
+    crossProtocol: null, attackChains: null, probeIntel: null, bleClusters: null, investigations: [],
     huntTelemetry: null, paused: false, pausedSnapshot: null, newEventCount: 0,
   }),
 

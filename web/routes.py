@@ -10,6 +10,7 @@ All routes are organized into domain-specific modules:
   routes_engines.py — autoencoder, adversarial, RSN, deauth, cross-protocol, zones, hunt, identity, alert lifecycle
   routes_ops.py     — notes, auth, reports, actions, baselines, missions, btrpa, IRK, airsnitch, device detail
   routes_agent.py   — AI agent chat, streaming, situations, hunt advisor
+  routes_investigations.py — investigation case files, evidence gathering, report generation
 """
 import logging
 
@@ -26,6 +27,7 @@ def register_routes(app):
     from web.routes_engines import register_engine_routes
     from web.routes_ops import register_ops_routes
     from web.routes_agent import register_agent_routes
+    from web.routes_investigations import register_investigation_routes
 
     register_core_routes(app)
     register_hardware_routes(app)
@@ -35,5 +37,6 @@ def register_routes(app):
     register_engine_routes(app)
     register_ops_routes(app)
     register_agent_routes(app)
+    register_investigation_routes(app)
 
     logger.info("All route groups registered")

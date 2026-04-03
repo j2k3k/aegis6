@@ -3,6 +3,7 @@ import { AnalyticsCharts } from '../Timeline/AnalyticsCharts'
 import { MapView } from '../DevicePanel/MapView'
 import { MeshGraph } from '../DevicePanel/MeshGraph'
 import { EventFeed } from '../Timeline/EventFeed'
+import { InvestigationsTab } from './InvestigationsTab'
 import { ErrorBoundary } from '../ErrorBoundary'
 import { useEventStore } from '../../stores/eventStore'
 
@@ -16,6 +17,8 @@ function TabIcon({ type }) {
       return <svg {...props}><path d="M2 20h.01M7 20v-4M12 20v-8M17 20V8M22 4v16" /></svg>
     case 'map':
       return <svg {...props}><path d="M1 6v16l7-4 8 4 7-4V2l-7 4-8-4-7 4Z" /><path d="M8 2v16" /><path d="M16 6v16" /></svg>
+    case 'investigations':
+      return <svg {...props}><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" /><path d="M14 2v6h6" /><path d="M16 13H8" /><path d="M16 17H8" /><path d="M10 9H8" /></svg>
     case 'mesh':
       return <svg {...props}><circle cx="5" cy="6" r="3" /><circle cx="19" cy="6" r="3" /><circle cx="12" cy="18" r="3" /><path d="M7.5 8l4 7.5M16.5 8l-4 7.5M8 6h8" /></svg>
     default: return null
@@ -24,6 +27,7 @@ function TabIcon({ type }) {
 
 const TABS = [
   { key: DASHBOARD_TABS.EVENTS, label: 'Events' },
+  { key: DASHBOARD_TABS.INVESTIGATIONS, label: 'Investigations' },
   { key: DASHBOARD_TABS.ANALYTICS, label: 'Analytics' },
   { key: DASHBOARD_TABS.MAP, label: 'Map' },
   { key: DASHBOARD_TABS.MESH, label: 'Mesh' },
@@ -37,6 +41,8 @@ export function DashboardView() {
   const tab = useUIStore(s => s.dashboardTab)
   const setTab = useUIStore(s => s.setDashboardTab)
   const alerts = useEventStore(s => s.alerts)
+  const investigations = useEventStore(s => s.investigations)
+  const openInvCount = investigations.filter(i => i.status !== 'closed').length
 
   return (
     <div className="flex flex-col h-full" style={{ background: 'var(--aegis-bg)' }}>
@@ -54,6 +60,12 @@ export function DashboardView() {
               <span className="px-1 py-0.5 rounded text-[9px] font-bold"
                     style={{ background: 'var(--aegis-danger)', color: 'var(--aegis-on-color)' }}>
                 {alerts.length}
+              </span>
+            )}
+            {t.key === DASHBOARD_TABS.INVESTIGATIONS && openInvCount > 0 && (
+              <span className="px-1 py-0.5 rounded text-[9px] font-bold"
+                    style={{ background: 'var(--aegis-accent)', color: 'var(--aegis-on-color)' }}>
+                {openInvCount}
               </span>
             )}
           </button>
@@ -81,6 +93,12 @@ export function DashboardView() {
             <div className="h-full w-full">
               <MeshGraph />
             </div>
+          </ErrorBoundary>
+        )}
+
+        {tab === DASHBOARD_TABS.INVESTIGATIONS && (
+          <ErrorBoundary name="Investigations">
+            <InvestigationsTab />
           </ErrorBoundary>
         )}
 

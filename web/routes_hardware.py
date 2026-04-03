@@ -152,7 +152,7 @@ def api_setup_complete():
             from main import start_deferred_services
             svc_result = start_deferred_services()
             svc_result["mode"] = "live"
-        except (ImportError, ModuleNotFoundError, RuntimeError) as e:
+        except Exception as e:
             logger.error(f"Failed to start deferred services: {e}", exc_info=True)
             svc_result = {"status": "error", "message": _sanitize_error(e), "mode": "live"}
 
