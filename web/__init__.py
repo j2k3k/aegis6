@@ -78,16 +78,38 @@ def create_app() -> Flask:
 
     # ── CSRF/Origin protection middleware ────────────────────────────
     # Build trusted origins allowlist from config (never trust Host header)
-    _bind_host = CONFIG.get("bind_host", "127.0.0.1")
-    _bind_port = CONFIG.get("port", 5000)
+    _bind_host = CONFIG.get("web_host", "127.0.0.1")
+    _bind_port = CONFIG.get("web_port", 5000)
     _csrf_trusted_origins = set(CONFIG.get("csrf_trusted_origins", []))
-    # Always trust the configured bind address
+    # Always trust the configured bind address + localhost
     _csrf_trusted_origins.add(f"http://{_bind_host}:{_bind_port}")
     _csrf_trusted_origins.add(f"http://localhost:{_bind_port}")
     _csrf_trusted_origins.add(f"http://127.0.0.1:{_bind_port}")
-    # Also without port for standard ports
     _csrf_trusted_origins.add(f"http://localhost")
     _csrf_trusted_origins.add(f"http://127.0.0.1")
+    # When binding to all interfaces, auto-trust the machine's real IPs
+    # so the dashboard works from any device on the LAN without manual config
+    if _bind_host in ("0.0.0.0", "::"):
+        try:
+            import socket
+            hostname = socket.gethostname()
+            for info in socket.getaddrinfo(hostname, None, socket.AF_UNSPEC, socket.SOCK_STREAM):
+                ip = info[4][0]
+                if ip not in ("127.0.0.1", "::1"):
+                    _csrf_trusted_origins.add(f"http://{ip}:{_bind_port}")
+        except Exception as e:
+            logger.warning(f"CSRF: Could not auto-detect LAN IPs: {e}")
+        # Also try netifaces-style fallback via /proc on Linux
+        try:
+            import subprocess
+            result = subprocess.run(
+                ["hostname", "-I"], capture_output=True, text=True, timeout=2
+            )
+            if result.returncode == 0:
+                for ip in result.stdout.strip().split():
+                    _csrf_trusted_origins.add(f"http://{ip}:{_bind_port}")
+        except Exception:
+            pass  # hostname -I not available (macOS, Windows)
     logger.debug(f"CSRF trusted origins: {_csrf_trusted_origins}")
 
     @app.before_request
