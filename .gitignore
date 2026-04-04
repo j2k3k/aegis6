@@ -3,8 +3,8 @@ __pycache__/
 *.py[cod]
 *.pyo
 *.egg-info/
-dist/
-build/
+/dist/
+/build/
 *.egg
 .eggs/
 *.whl
@@ -69,8 +69,8 @@ btrpa-scan/
 *.key
 *.env
 
-# Frontend build artifacts (rebuilt on deploy, not committed)
-web/frontend/dist/
+# Frontend build artifacts — committed so clone-and-run works
+# web/frontend/dist/ is tracked (not ignored)
 node_modules/
 web/frontend/node_modules/
 web/frontend/.vite/
