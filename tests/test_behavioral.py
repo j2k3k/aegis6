@@ -5,7 +5,7 @@ Run: python -m pytest tests/test_behavioral.py -v
 
 import time
 import pytest
-from behavioral import BehavioralEngine
+from engines.behavioral import BehavioralEngine
 
 
 @pytest.fixture

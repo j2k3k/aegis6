@@ -337,6 +337,53 @@ class _DetectionState:
         self.reported_chains: Set[Tuple] = set()
         self.detected_chains: deque = deque(maxlen=200)
 
+    def sweep_stale_entries(self, active_bssids: set, max_age: float = 86400):
+        """Remove tracking entries for devices not seen recently.
+
+        Call periodically (e.g. every hour) under state.lock to bound
+        memory growth on long-running deployments.
+
+        Args:
+            active_bssids: Set of BSSIDs/MACs seen within the retention window.
+            max_age: Not used directly — caller determines active set.
+        Returns:
+            Number of entries removed.
+        """
+        removed = 0
+
+        # Dicts keyed by BSSID/MAC that grow unbounded
+        for tracker in (
+            self.mac_bssid_map, self.mac_seq_tracker,
+            self.mesh_beacons, self.mesh_action_sources, self.mesh_clusters,
+            self.mesh_lite_nodes, self.mesh_lite_tree,
+            self.vendor_cluster_tracker, self.dual_role_tracker,
+            self.suspicion_tracker, self.new_ap_tracker,
+            self.detection_hits, self.beacon_hash_baseline,
+            self._beacon_hash_history, self.clock_skew_cache,
+        ):
+            stale = [k for k in tracker if k not in active_bssids]
+            for k in stale:
+                del tracker[k]
+            removed += len(stale)
+
+        # defaultdict trackers (deques/sets keyed by BSSID)
+        for tracker in (
+            self.ap_broadcast_baseline, self.ap_broadcast_rate,
+            self.ap_rssi_baseline, self.broadcast_reflection_tracker,
+            self.tods_burst_tracker, self.near_miss_tracker,
+            self.frame_size_tracker, self.nav_anomaly_hits,
+            self.trigger_frame_stats, self.tsf_tracker,
+            self.reassoc_tracker, self.deauth_source_tracker,
+            self.probe_response_tracker, self.broadcast_relay_tracker,
+            self.periodic_frame_tracker, self.esp_vendor_ies,
+        ):
+            stale = [k for k in tracker if k not in active_bssids]
+            for k in stale:
+                del tracker[k]
+            removed += len(stale)
+
+        return removed
+
 
 class _OperatorConfig:
     """Operator preferences, missions, agent, and learning state."""

@@ -557,7 +557,7 @@ class TestRogueMeshRuleWithVendorCluster(unittest.TestCase):
 
     def test_vendor_cluster_plus_known_mesh_ie_triggers(self):
         """OUI cluster (25) + known mesh vendor bonus (10) + known mesh IE (25) >= 50."""
-        from rules_engine import _eval_rogue_mesh
+        from engines.rules_engine import _eval_rogue_mesh
         bssid = "98:A3:16:8D:FC:08"
         now = time.time()
 
@@ -578,7 +578,7 @@ class TestRogueMeshRuleWithVendorCluster(unittest.TestCase):
 
     def test_vendor_cluster_plus_broadcast_relay_triggers(self):
         """OUI cluster (25) + broadcast relay (25) >= 50."""
-        from rules_engine import _eval_rogue_mesh
+        from engines.rules_engine import _eval_rogue_mesh
         bssid = "98:A3:16:8D:FC:08"
         now = time.time()
 
@@ -604,7 +604,7 @@ class TestRogueMeshRuleWithVendorCluster(unittest.TestCase):
 
     def test_dual_role_plus_hidden_ssid_triggers(self):
         """Dual-role (30) + hidden SSID (25) >= 50."""
-        from rules_engine import _eval_rogue_mesh
+        from engines.rules_engine import _eval_rogue_mesh
         bssid = "98:A3:16:8D:FC:08"
         now = time.time()
 
@@ -627,7 +627,7 @@ class TestRogueMeshRuleWithVendorCluster(unittest.TestCase):
 
     def test_vendor_cluster_three_nodes_triggers(self):
         """3+ same-vendor (25+15) + hidden SSID (25) + known mesh (10) >= 50."""
-        from rules_engine import _eval_rogue_mesh
+        from engines.rules_engine import _eval_rogue_mesh
         bssid = "98:A3:16:8D:FC:08"
         now = time.time()
 
@@ -645,7 +645,7 @@ class TestRogueMeshRuleWithVendorCluster(unittest.TestCase):
         self.assertIn("3-node topology", details)
 
     def test_authorized_device_never_triggers(self):
-        from rules_engine import _eval_rogue_mesh
+        from engines.rules_engine import _eval_rogue_mesh
         bssid = "98:A3:16:8D:FC:08"
         with state.lock:
             state.authorized_devices.add(bssid)
@@ -659,7 +659,7 @@ class TestRogueMeshRuleWithVendorCluster(unittest.TestCase):
             state.authorized_devices.discard(bssid)
 
     def test_no_indicators_no_trigger(self):
-        from rules_engine import _eval_rogue_mesh
+        from engines.rules_engine import _eval_rogue_mesh
         dev = MagicMock()
         dev.he_capable = False
         dev.wds_peers = set()

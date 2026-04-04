@@ -57,16 +57,11 @@ IS_ROOT = True  # Will be checked properly below
 #  Signal Handler — Graceful Shutdown
 # ══════════════════════════════════════════════════════════════════
 
-_shutdown_requested = False
-
-
 def _signal_handler(signum, frame):
-    global _shutdown_requested
     sig_name = signal.Signals(signum).name
-    if _shutdown_requested:
+    if state.shutdown.is_set():
         logger.warning(f"Second {sig_name} — forcing exit")
         sys.exit(1)
-    _shutdown_requested = True
     logger.info(f"\n{sig_name} received — shutting down gracefully...")
     try:
         from database import save_all_engine_state
@@ -81,18 +76,19 @@ def _signal_handler(signum, frame):
 # ══════════════════════════════════════════════════════════════════
 
 _tracked_threads: list = []  # [(name, thread, target_func)]
+_tracked_threads_lock = threading.Lock()
 
 
 def _safe_thread_target(name, target):
     """Wrapper that catches exceptions in thread targets and updates status."""
     def wrapper():
         try:
-            with state.lock:
+            with state.service_lock:
                 state.service_status[name] = {"status": "running", "reason": ""}
             target()
         except Exception as e:
             logger.error(f"Thread '{name}' crashed: {e}")
-            with state.lock:
+            with state.service_lock:
                 state.service_status[name] = {
                     "status": "crashed",
                     "reason": str(e),
@@ -100,37 +96,57 @@ def _safe_thread_target(name, target):
     return wrapper
 
 
+_SWEEP_INTERVAL = 120  # run detection state sweep every ~120 monitor cycles (~1 hour)
+_sweep_counter = 0
+
+
 def _thread_monitor():
     """Periodically check if critical threads are still alive; restart if needed."""
+    global _sweep_counter
     from thread_defs import RESTARTABLE
     while not state.shutdown.is_set():
         state.shutdown.wait(30)
         if state.shutdown.is_set():
             break
-        for i, entry in enumerate(_tracked_threads):
-            name, thread, target = entry
-            if thread.is_alive():
-                continue
-            if name in RESTARTABLE:
-                logger.warning(f"Thread '{name}' died — restarting")
-                wrapped = _safe_thread_target(name, target)
-                t = threading.Thread(target=wrapped, daemon=True, name=name)
-                t.start()
-                _tracked_threads[i] = (name, t, target)
-            else:
-                logger.error(f"Thread '{name}' has died!")
+
+        # Periodic detection state sweep — bound memory on long-running deployments
+        _sweep_counter += 1
+        if _sweep_counter >= _SWEEP_INTERVAL:
+            _sweep_counter = 0
+            try:
                 with state.lock:
-                    state.service_status[name] = {
-                        "status": "dead",
-                        "reason": "Thread exited unexpectedly",
-                    }
+                    active = set(state.device_history.keys())
+                    removed = state._detection.sweep_stale_entries(active)
+                if removed > 0:
+                    logger.info(f"Detection state sweep: removed {removed} stale entries")
+            except Exception as e:
+                logger.warning(f"Detection state sweep failed: {e}")
+
+        with _tracked_threads_lock:
+            for i, entry in enumerate(_tracked_threads):
+                name, thread, target = entry
+                if thread.is_alive():
+                    continue
+                if name in RESTARTABLE:
+                    logger.warning(f"Thread '{name}' died — restarting")
+                    wrapped = _safe_thread_target(name, target)
+                    t = threading.Thread(target=wrapped, daemon=True, name=name)
+                    t.start()
+                    _tracked_threads[i] = (name, t, target)
+                else:
+                    logger.error(f"Thread '{name}' has died!")
+                    with state.service_lock:
+                        state.service_status[name] = {
+                            "status": "dead",
+                            "reason": "Thread exited unexpectedly",
+                        }
 
 
 # ══════════════════════════════════════════════════════════════════
 #  Deferred hardware service startup (called after setup wizard)
 # ══════════════════════════════════════════════════════════════════
 
-_deferred_started = False
+_deferred_started = threading.Event()
 
 
 def start_deferred_services():
@@ -140,10 +156,9 @@ def start_deferred_services():
     Reuses thread_defs.build_* functions — single source of truth for
     which threads run under which conditions.
     """
-    global _deferred_started
-    if _deferred_started:
+    if _deferred_started.is_set():
         return {"status": "already_started"}
-    _deferred_started = True
+    _deferred_started.set()
 
     from thread_defs import (
         build_gps_threads, build_wifi_threads, build_ble_threads,
@@ -158,19 +173,19 @@ def start_deferred_services():
     if not IS_WINDOWS and IS_ROOT:
         thread_defs.append(("DiscoveryScan", _discovery_scan_loop))
 
-    running_names = {n for n, t, _ in _tracked_threads if t.is_alive()}
-
     started = []
-    for name, target in thread_defs:
-        if name in running_names:
-            logger.debug(f"  {name} already running — skipping")
-            continue
-        wrapped = _safe_thread_target(name, target)
-        t = threading.Thread(target=wrapped, daemon=True, name=name)
-        t.start()
-        _tracked_threads.append((name, t, target))
-        started.append(name)
-        logger.info(f"  ▸ {name} (post-setup)")
+    with _tracked_threads_lock:
+        running_names = {n for n, t, _ in _tracked_threads if t.is_alive()}
+        for name, target in thread_defs:
+            if name in running_names:
+                logger.debug(f"  {name} already running — skipping")
+                continue
+            wrapped = _safe_thread_target(name, target)
+            t = threading.Thread(target=wrapped, daemon=True, name=name)
+            t.start()
+            _tracked_threads.append((name, t, target))
+            started.append(name)
+            logger.info(f"  ▸ {name} (post-setup)")
 
     return {"status": "ok", "started": started}
 

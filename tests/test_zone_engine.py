@@ -4,7 +4,7 @@ Run: python -m pytest tests/test_zone_engine.py -v
 """
 
 import pytest
-from zone_engine import (
+from engines.zone_engine import (
     ZoneEngine, Geofence, Zone,
     estimate_distance_ft, classify_zone,
 )

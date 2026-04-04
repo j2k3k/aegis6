@@ -10,6 +10,7 @@ export function getContextMenuItems({
   toggleAuthorize,
   toggleMuteSsid,
   handleMuteOui,
+  onSetName,
 }) {
   const isAuth = device.authorized
   const ssid = device.ssid
@@ -59,9 +60,10 @@ export function getContextMenuItems({
       label: 'Set Name',
       icon: 'edit',
       onClick: () => {
-        const name = window.prompt('Enter display name for device:', device.ssid || '')
-        if (name !== null) {
-          setDeviceName(device.bssid, name.trim())
+        if (onSetName) {
+          onSetName(device)
+        } else {
+          setDeviceName(device.bssid, '')
         }
       },
     },

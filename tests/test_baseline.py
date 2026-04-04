@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from state import state
 from models import DeviceState
-from baseline import (
+from engines.baseline import (
     capture_baseline, load_baseline, list_baselines, delete_baseline,
     activate_baseline, deactivate_baseline, compare_to_baseline,
     _snapshot_device, _get_device_ssid, _get_device_avg_signal,

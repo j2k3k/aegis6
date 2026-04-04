@@ -24,7 +24,7 @@ from dataclasses import dataclass
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from models import DeviceState
-from risk_scoring import (
+from engines.risk_scoring import (
     _score_newness, _score_baseline, _score_security, _score_alerts,
     _score_signal_anomaly, _score_ssid_count, _score_chain_involvement,
     _score_p2p, _score_unauthorized, _score_mac_spoofing,
@@ -122,14 +122,14 @@ class TestScoreNewness(unittest.TestCase):
 
 class TestScoreBaseline(unittest.TestCase):
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_no_baseline_zero_score(self, mock_state):
         mock_state.active_baseline = None
         dev = _make_dev()
         pts, _ = _score_baseline("AA:BB:CC:DD:EE:FF", dev)
         self.assertEqual(pts, 0)
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_device_not_in_baseline(self, mock_state):
         mock_state.active_baseline = {"devices": {}}
         dev = _make_dev()
@@ -137,7 +137,7 @@ class TestScoreBaseline(unittest.TestCase):
         self.assertEqual(pts, 20)
         self.assertIn("Not in baseline", reason)
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_security_changed_from_baseline(self, mock_state):
         mock_state.active_baseline = {
             "devices": {"AA:BB:CC:DD:EE:FF": {"security": "WPA2"}}
@@ -147,7 +147,7 @@ class TestScoreBaseline(unittest.TestCase):
         self.assertEqual(pts, 25)
         self.assertIn("Security changed", reason)
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_device_unchanged_in_baseline(self, mock_state):
         mock_state.active_baseline = {
             "devices": {"AA:BB:CC:DD:EE:FF": {"security": "WPA2"}}
@@ -196,7 +196,7 @@ class TestScoreSecurity(unittest.TestCase):
 
 class TestScoreAlerts(unittest.TestCase):
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_no_alerts(self, mock_state):
         mock_state.recent_alerts = deque()
         mock_state.lock = MagicMock()
@@ -204,7 +204,7 @@ class TestScoreAlerts(unittest.TestCase):
         self.assertEqual(pts, 0)
         self.assertEqual(reason, "")
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_critical_alert(self, mock_state):
         mock_state.recent_alerts = deque([
             FakeAlert("AA:BB:CC:DD:EE:FF", "DEAUTH_FLOOD", "CRITICAL"),
@@ -214,7 +214,7 @@ class TestScoreAlerts(unittest.TestCase):
         self.assertEqual(pts, 15)
         self.assertIn("CRITICAL", reason)
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_mixed_alerts_capped_at_50(self, mock_state):
         mock_state.recent_alerts = deque([
             FakeAlert("AA:BB:CC:DD:EE:FF", "DEAUTH_FLOOD", "CRITICAL"),
@@ -225,7 +225,7 @@ class TestScoreAlerts(unittest.TestCase):
         pts, _ = _score_alerts("AA:BB:CC:DD:EE:FF")
         self.assertEqual(pts, 25)  # 15+15+10=40 capped to 25
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_alerts_for_different_bssid_ignored(self, mock_state):
         mock_state.recent_alerts = deque([
             FakeAlert("11:22:33:44:55:66", "DEAUTH_FLOOD", "CRITICAL"),
@@ -234,7 +234,7 @@ class TestScoreAlerts(unittest.TestCase):
         pts, _ = _score_alerts("AA:BB:CC:DD:EE:FF")
         self.assertEqual(pts, 0)
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_low_alert_scoring(self, mock_state):
         mock_state.recent_alerts = deque([
             FakeAlert("AA:BB:CC:DD:EE:FF", "PROBE_FLOOD", "LOW"),
@@ -309,7 +309,7 @@ class TestScoreSSIDCount(unittest.TestCase):
 
 class TestScoreChainInvolvement(unittest.TestCase):
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_in_chain(self, mock_state):
         mock_state.lock = MagicMock()
         mock_state.chain_candidates = {
@@ -319,7 +319,7 @@ class TestScoreChainInvolvement(unittest.TestCase):
         self.assertEqual(pts, 15)
         self.assertIn("relay chain", reason)
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_not_in_chain(self, mock_state):
         mock_state.lock = MagicMock()
         mock_state.chain_candidates = {}
@@ -333,21 +333,21 @@ class TestScoreChainInvolvement(unittest.TestCase):
 
 class TestScoreP2P(unittest.TestCase):
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_many_peers(self, mock_state):
         mock_state.lock = MagicMock()
         mock_state.p2p_graph = {"X": {"A", "B", "C"}}
         pts, _ = _score_p2p("X")
         self.assertEqual(pts, 15)
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_one_peer(self, mock_state):
         mock_state.lock = MagicMock()
         mock_state.p2p_graph = {"X": {"A"}}
         pts, _ = _score_p2p("X")
         self.assertEqual(pts, 5)
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_no_peers(self, mock_state):
         mock_state.lock = MagicMock()
         mock_state.p2p_graph = {}
@@ -362,7 +362,7 @@ class TestScoreP2P(unittest.TestCase):
 class TestScoreUnauthorized(unittest.TestCase):
 
     @patch("analysis.state")
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_authorized_device_reduction(self, mock_state, mock_analysis_state):
         mock_state.authorized_devices = {"AA:BB:CC:DD:EE:FF"}
         mock_analysis_state.lock = threading.RLock()
@@ -372,7 +372,7 @@ class TestScoreUnauthorized(unittest.TestCase):
         self.assertIn("Authorized", reason)
 
     @patch("analysis.state")
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_not_authorized_zero(self, mock_state, mock_analysis_state):
         mock_state.authorized_devices = set()
         mock_analysis_state.lock = threading.RLock()
@@ -387,7 +387,7 @@ class TestScoreUnauthorized(unittest.TestCase):
 
 class TestScoreMacSpoofing(unittest.TestCase):
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_heavy_spoofing(self, mock_state):
         mock_state.lock = MagicMock()
         mock_state.mac_seq_tracker = {
@@ -398,7 +398,7 @@ class TestScoreMacSpoofing(unittest.TestCase):
         self.assertEqual(pts, 25)
         self.assertIn("MAC spoofing", reason)
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_moderate_spoofing(self, mock_state):
         mock_state.lock = MagicMock()
         mock_state.mac_seq_tracker = {
@@ -408,7 +408,7 @@ class TestScoreMacSpoofing(unittest.TestCase):
         pts, _ = _score_mac_spoofing("AA:BB:CC:DD:EE:FF")
         self.assertEqual(pts, 15)
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_no_anomalies(self, mock_state):
         mock_state.lock = MagicMock()
         mock_state.mac_seq_tracker = {}
@@ -416,7 +416,7 @@ class TestScoreMacSpoofing(unittest.TestCase):
         pts, _ = _score_mac_spoofing("AA:BB:CC:DD:EE:FF")
         self.assertEqual(pts, 0)
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_indirect_via_mac_bssid_map(self, mock_state):
         mock_state.lock = MagicMock()
         mock_state.mac_seq_tracker = {
@@ -433,7 +433,7 @@ class TestScoreMacSpoofing(unittest.TestCase):
 
 class TestScorePortStealing(unittest.TestCase):
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_direct_multi_bssid(self, mock_state):
         mock_state.lock = MagicMock()
         mock_state.mac_bssid_map = {"X": {"AP1", "AP2"}}
@@ -441,7 +441,7 @@ class TestScorePortStealing(unittest.TestCase):
         self.assertEqual(pts, 20)
         self.assertIn("Port stealing", reason)
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_indirect_multi_bssid(self, mock_state):
         mock_state.lock = MagicMock()
         mock_state.mac_bssid_map = {
@@ -451,7 +451,7 @@ class TestScorePortStealing(unittest.TestCase):
         pts, _ = _score_port_stealing("X")
         self.assertEqual(pts, 15)
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_single_bssid_zero(self, mock_state):
         mock_state.lock = MagicMock()
         mock_state.mac_bssid_map = {"X": {"AP1"}}
@@ -465,7 +465,7 @@ class TestScorePortStealing(unittest.TestCase):
 
 class TestScoreIsolationBypass(unittest.TestCase):
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_gtk_abuse(self, mock_state):
         mock_state.lock = MagicMock()
         now = time.time()
@@ -476,8 +476,8 @@ class TestScoreIsolationBypass(unittest.TestCase):
         self.assertEqual(pts, 20)
         self.assertIn("GTK abuse", reason)
 
-    @patch("risk_scoring.state")
-    @patch("risk_scoring.CONFIG", {"broadcast_reflection_threshold": 10})
+    @patch("engines.risk_scoring.state")
+    @patch("engines.risk_scoring.CONFIG", {"broadcast_reflection_threshold": 10})
     def test_broadcast_reflection(self, mock_state):
         mock_state.lock = MagicMock()
         now = time.time()
@@ -489,8 +489,8 @@ class TestScoreIsolationBypass(unittest.TestCase):
         self.assertEqual(pts, 15)
         self.assertIn("Broadcast reflection", reason)
 
-    @patch("risk_scoring.state")
-    @patch("risk_scoring.CONFIG", {"broadcast_reflection_threshold": 10})
+    @patch("engines.risk_scoring.state")
+    @patch("engines.risk_scoring.CONFIG", {"broadcast_reflection_threshold": 10})
     def test_both_capped_at_30(self, mock_state):
         mock_state.lock = MagicMock()
         now = time.time()
@@ -501,7 +501,7 @@ class TestScoreIsolationBypass(unittest.TestCase):
         pts, _ = _score_isolation_bypass("X")
         self.assertEqual(pts, 30)  # 20 + 15 = 35, capped at 30
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_no_indicators_zero(self, mock_state):
         mock_state.lock = MagicMock()
         mock_state.ap_broadcast_rate = {}
@@ -516,7 +516,7 @@ class TestScoreIsolationBypass(unittest.TestCase):
 
 class TestScoreMeshDetection(unittest.TestCase):
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_mesh_beacon(self, mock_state):
         mock_state.lock = MagicMock()
         mock_state.mesh_beacons = {"X": {"mesh_id": "rogue123"}}
@@ -525,7 +525,7 @@ class TestScoreMeshDetection(unittest.TestCase):
         self.assertEqual(pts, 10)
         self.assertIn("Mesh beacon", reason)
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_mesh_action_frames(self, mock_state):
         mock_state.lock = MagicMock()
         mock_state.mesh_beacons = {}
@@ -534,7 +534,7 @@ class TestScoreMeshDetection(unittest.TestCase):
         self.assertEqual(pts, 8)
         self.assertIn("action frames", reason)
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_no_mesh_zero(self, mock_state):
         mock_state.lock = MagicMock()
         mock_state.mesh_beacons = {}
@@ -549,7 +549,7 @@ class TestScoreMeshDetection(unittest.TestCase):
 
 class TestScoreDevice(unittest.TestCase):
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_unknown_device(self, mock_state):
         mock_state.lock = MagicMock()
         mock_state.device_history = {}
@@ -558,7 +558,7 @@ class TestScoreDevice(unittest.TestCase):
         self.assertEqual(result["level"], "unknown")
 
     @patch("analysis.state")
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_normal_device(self, mock_state, mock_analysis_state):
         """Old, authorized, WPA2+MFP device should score low."""
         dev = _make_dev(first_seen=time.time() - 7200, security="WPA2", mfp_capable=True)
@@ -587,7 +587,7 @@ class TestScoreDevice(unittest.TestCase):
         # Score should be 0 (nothing triggers) + (-15 authorized) = clamped to 0
         self.assertEqual(result["score"], 0)
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_critical_device(self, mock_state):
         """New, open, with critical alerts → high score."""
         dev = _make_dev(
@@ -620,7 +620,7 @@ class TestScoreDevice(unittest.TestCase):
         self.assertEqual(result["score"], 70)
         self.assertEqual(result["level"], "high")
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_score_clamped_at_100(self, mock_state):
         """Ensure score never exceeds 100."""
         dev = _make_dev(
@@ -654,7 +654,7 @@ class TestScoreDevice(unittest.TestCase):
         result = score_device("ROGUE")
         self.assertLessEqual(result["score"], 100)
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_factors_sorted_by_abs_points(self, mock_state):
         dev = _make_dev(first_seen=time.time() - 10, security="OPEN")
         mock_state.lock = MagicMock()
@@ -687,8 +687,8 @@ class TestScoreDevice(unittest.TestCase):
 
 class TestScoreAllDevices(unittest.TestCase):
 
-    @patch("risk_scoring.state")
-    @patch("risk_scoring.score_device")
+    @patch("engines.risk_scoring.state")
+    @patch("engines.risk_scoring.score_device")
     def test_filters_deauth_prefixed_keys(self, mock_score, mock_state):
         mock_state.lock = MagicMock()
         mock_state.device_history = {
@@ -702,8 +702,8 @@ class TestScoreAllDevices(unittest.TestCase):
         mock_score.assert_called_once()
         self.assertEqual(mock_score.call_args[0][0], "AA:BB:CC:DD:EE:FF")
 
-    @patch("risk_scoring.state")
-    @patch("risk_scoring.score_device")
+    @patch("engines.risk_scoring.state")
+    @patch("engines.risk_scoring.score_device")
     def test_sorted_highest_first(self, mock_score, mock_state):
         mock_state.lock = MagicMock()
         mock_state.device_history = {"A": _make_dev(), "B": _make_dev()}
@@ -719,13 +719,13 @@ class TestScoreAllDevices(unittest.TestCase):
 
 class TestGetTopRisks(unittest.TestCase):
 
-    @patch("risk_scoring.score_all_devices")
+    @patch("engines.risk_scoring.score_all_devices")
     def test_limits_to_n(self, mock_all):
         mock_all.return_value = [{"score": i} for i in range(20, 0, -1)]
         top = get_top_risks(5)
         self.assertEqual(len(top), 5)
 
-    @patch("risk_scoring.score_all_devices")
+    @patch("engines.risk_scoring.score_all_devices")
     def test_fewer_than_n(self, mock_all):
         mock_all.return_value = [{"score": 50}]
         top = get_top_risks(10)
@@ -739,7 +739,7 @@ class TestGetTopRisks(unittest.TestCase):
 class TestLevelClassification(unittest.TestCase):
     """Test exact boundary values for score → level mapping."""
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def _score_with_newness_only(self, age_sec, mock_state):
         """Helper: device with only newness contributing to score."""
         dev = _make_dev(first_seen=time.time() - age_sec, security="WPA2", mfp_capable=True)
@@ -853,7 +853,7 @@ class TestBanditDevice(unittest.TestCase):
         self.assertEqual(score, 20)
         self.assertIn("OUI", reason)
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_pineapple_oui(self, mock_state):
         mock_state.lock = MagicMock()
         mock_state.lock.__enter__ = MagicMock(return_value=None)
@@ -870,7 +870,7 @@ class TestBanditDevice(unittest.TestCase):
         self.assertEqual(score, 25)
         self.assertIn("Pineapple", reason)
 
-    @patch("risk_scoring.state")
+    @patch("engines.risk_scoring.state")
     def test_normal_device_zero(self, mock_state):
         mock_state.lock = MagicMock()
         mock_state.lock.__enter__ = MagicMock(return_value=None)

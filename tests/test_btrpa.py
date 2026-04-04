@@ -24,7 +24,7 @@ from collections import deque
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from btrpa_bridge import (
+from engines.btrpa_bridge import (
     is_rpa, resolve_rpa, IRKEntry, ResolveResult,
     BtrpaBridge, BtrpaLiveScanner,
 )
@@ -262,7 +262,7 @@ class TestBtrpaBridgeIRKCRUD(unittest.TestCase):
         """Create bridge with no disk I/O."""
         with patch.object(BtrpaBridge, '_load'), \
              patch.object(BtrpaBridge, '_save'), \
-             patch('btrpa_bridge._load_btrpa_module', return_value=False):
+             patch('engines.btrpa_bridge._load_btrpa_module', return_value=False):
             self.bridge = BtrpaBridge()
             self.bridge.irks = {}
             self.bridge._save = MagicMock()
@@ -351,7 +351,7 @@ class TestBtrpaBridgePersistence(unittest.TestCase):
             {"irk_hex": "aabbccdd11223344aabbccdd11223344", "label": "Phone"},
             {"irk_hex": "11223344aabbccdd11223344aabbccdd", "label": "Watch"},
         ]
-        with patch('btrpa_bridge._load_btrpa_module', return_value=False), \
+        with patch('engines.btrpa_bridge._load_btrpa_module', return_value=False), \
              patch('os.path.exists', return_value=True), \
              patch('builtins.open', mock_open(read_data=json.dumps(irk_data))):
             bridge = BtrpaBridge()
@@ -360,14 +360,14 @@ class TestBtrpaBridgePersistence(unittest.TestCase):
 
     def test_load_missing_file(self):
         """No IRK file on disk → empty irks dict."""
-        with patch('btrpa_bridge._load_btrpa_module', return_value=False), \
+        with patch('engines.btrpa_bridge._load_btrpa_module', return_value=False), \
              patch('os.path.exists', return_value=False):
             bridge = BtrpaBridge()
             self.assertEqual(len(bridge.irks), 0)
 
     def test_load_corrupt_file(self):
         """Corrupt JSON → empty irks, no crash."""
-        with patch('btrpa_bridge._load_btrpa_module', return_value=False), \
+        with patch('engines.btrpa_bridge._load_btrpa_module', return_value=False), \
              patch('os.path.exists', return_value=True), \
              patch('builtins.open', mock_open(read_data="NOT VALID JSON")):
             bridge = BtrpaBridge()
@@ -376,7 +376,7 @@ class TestBtrpaBridgePersistence(unittest.TestCase):
     def test_save_writes_json(self):
         """_save() writes current IRKs as JSON."""
         with patch.object(BtrpaBridge, '_load'), \
-             patch('btrpa_bridge._load_btrpa_module', return_value=False):
+             patch('engines.btrpa_bridge._load_btrpa_module', return_value=False):
             bridge = BtrpaBridge()
             bridge.irks = {
                 "aabbccdd11223344aabbccdd11223344": IRKEntry(
@@ -403,7 +403,7 @@ class TestBtrpaBridgeResolve(unittest.TestCase):
     def setUp(self):
         with patch.object(BtrpaBridge, '_load'), \
              patch.object(BtrpaBridge, '_save'), \
-             patch('btrpa_bridge._load_btrpa_module', return_value=False):
+             patch('engines.btrpa_bridge._load_btrpa_module', return_value=False):
             self.bridge = BtrpaBridge()
             self.bridge.irks = {}
 
@@ -423,7 +423,7 @@ class TestBtrpaBridgeResolve(unittest.TestCase):
         self.bridge.available = True
         irk = "aabbccdd11223344aabbccdd11223344"
         self.bridge.irks[irk] = IRKEntry(irk_hex=irk, label="Phone")
-        with patch('btrpa_bridge.resolve_rpa', return_value=False):
+        with patch('engines.btrpa_bridge.resolve_rpa', return_value=False):
             result = self.bridge.resolve("5A:BB:CC:DD:EE:FF")
         self.assertIsNone(result)
 
@@ -433,7 +433,7 @@ class TestBtrpaBridgeResolve(unittest.TestCase):
         irk = "aabbccdd11223344aabbccdd11223344"
         self.bridge.irks[irk] = IRKEntry(irk_hex=irk, label="Phone",
                                           identity_address="11:22:33:44:55:66")
-        with patch('btrpa_bridge.resolve_rpa', return_value=True):
+        with patch('engines.btrpa_bridge.resolve_rpa', return_value=True):
             result = self.bridge.resolve("5A:BB:CC:DD:EE:FF")
         self.assertIsNotNone(result)
         self.assertTrue(result.resolved)
@@ -445,7 +445,7 @@ class TestBtrpaBridgeResolve(unittest.TestCase):
         self.bridge.available = True
         irk = "aabbccdd11223344aabbccdd11223344"
         self.bridge.irks[irk] = IRKEntry(irk_hex=irk, label="Phone")
-        with patch('btrpa_bridge.resolve_rpa', return_value=True), \
+        with patch('engines.btrpa_bridge.resolve_rpa', return_value=True), \
              patch.object(self.bridge, '_save'):
             self.bridge.resolve("5A:BB:CC:DD:EE:FF")
         self.assertEqual(self.bridge.irks[irk].resolve_count, 1)
@@ -458,7 +458,7 @@ class TestBtrpaBridgeResolve(unittest.TestCase):
                                           resolve_count=49)
         save_mock = MagicMock()
         self.bridge._save = save_mock
-        with patch('btrpa_bridge.resolve_rpa', return_value=True):
+        with patch('engines.btrpa_bridge.resolve_rpa', return_value=True):
             self.bridge.resolve("5A:BB:CC:DD:EE:FF")
         save_mock.assert_called_once()
 
@@ -527,7 +527,7 @@ class TestIngestDevice(unittest.TestCase):
             patch.dict('sys.modules', {
                 'database': MagicMock(),
             }),
-            patch('btrpa_bridge.BtrpaLiveScanner._ingest_device',
+            patch('engines.btrpa_bridge.BtrpaLiveScanner._ingest_device',
                   self._make_ingest_device()),
         ]
 
@@ -711,7 +711,7 @@ class TestBtrpaBridgeStatus(unittest.TestCase):
     def setUp(self):
         with patch.object(BtrpaBridge, '_load'), \
              patch.object(BtrpaBridge, '_save'), \
-             patch('btrpa_bridge._load_btrpa_module', return_value=False):
+             patch('engines.btrpa_bridge._load_btrpa_module', return_value=False):
             self.bridge = BtrpaBridge()
             self.bridge.irks = {}
 
@@ -729,7 +729,7 @@ class TestBtrpaBridgeStatus(unittest.TestCase):
         self.assertEqual(status["irk_count"], 1)
 
     def test_is_primary_false_by_default(self):
-        with patch('btrpa_bridge.typed_config', _mock_typed_config({"btrpa_scan_primary": False})):
+        with patch('engines.btrpa_bridge.typed_config', _mock_typed_config({"btrpa_scan_primary": False})):
             self.assertFalse(self.bridge.is_primary)
 
 
@@ -743,7 +743,7 @@ class TestThreadSafety(unittest.TestCase):
     def setUp(self):
         with patch.object(BtrpaBridge, '_load'), \
              patch.object(BtrpaBridge, '_save'), \
-             patch('btrpa_bridge._load_btrpa_module', return_value=False):
+             patch('engines.btrpa_bridge._load_btrpa_module', return_value=False):
             self.bridge = BtrpaBridge()
             self.bridge.irks = {}
             self.bridge._save = MagicMock()
@@ -804,7 +804,7 @@ class TestResolveRPAFunction(unittest.TestCase):
 
     def test_no_module_returns_false(self):
         """Without btrpa-scan module, resolve_rpa always returns False."""
-        import btrpa_bridge
+        import engines.btrpa_bridge as btrpa_bridge
         old_avail = btrpa_bridge._btrpa_available
         old_mod = btrpa_bridge._btrpa_module
         try:
@@ -817,7 +817,7 @@ class TestResolveRPAFunction(unittest.TestCase):
 
     def test_with_mock_module_resolve_rpa_func(self):
         """With mock btrpa module that has resolve_rpa()."""
-        import btrpa_bridge
+        import engines.btrpa_bridge as btrpa_bridge
         old_avail = btrpa_bridge._btrpa_available
         old_mod = btrpa_bridge._btrpa_module
         try:
@@ -833,7 +833,7 @@ class TestResolveRPAFunction(unittest.TestCase):
 
     def test_with_mock_module_ah_func(self):
         """With mock btrpa module that has _ah() but not resolve_rpa()."""
-        import btrpa_bridge
+        import engines.btrpa_bridge as btrpa_bridge
         old_avail = btrpa_bridge._btrpa_available
         old_mod = btrpa_bridge._btrpa_module
         try:
@@ -851,7 +851,7 @@ class TestResolveRPAFunction(unittest.TestCase):
 
     def test_resolve_rpa_exception_returns_false(self):
         """Exception during resolution → False, not crash."""
-        import btrpa_bridge
+        import engines.btrpa_bridge as btrpa_bridge
         old_avail = btrpa_bridge._btrpa_available
         old_mod = btrpa_bridge._btrpa_module
         try:
@@ -875,7 +875,7 @@ class TestLoadBtrpaModule(unittest.TestCase):
 
     def test_load_returns_false_when_not_found(self):
         """When btrpa-scan.py doesn't exist anywhere, returns False."""
-        import btrpa_bridge
+        import engines.btrpa_bridge as btrpa_bridge
         # Reset init state
         old_init = btrpa_bridge._init_done
         old_avail = btrpa_bridge._btrpa_available
@@ -894,7 +894,7 @@ class TestLoadBtrpaModule(unittest.TestCase):
 
     def test_load_skips_if_already_done(self):
         """Second call returns cached result without re-scanning."""
-        import btrpa_bridge
+        import engines.btrpa_bridge as btrpa_bridge
         old_init = btrpa_bridge._init_done
         old_avail = btrpa_bridge._btrpa_available
         try:
@@ -926,7 +926,7 @@ class TestBtrpaLiveScannerLifecycle(unittest.TestCase):
         def isfile_side(path):
             return "btrpa-scan.py" in path and "/opt/" in path
         with patch('os.path.isfile', side_effect=isfile_side), \
-             patch('btrpa_bridge.typed_config', _mock_typed_config({"btrpa_scan_path": ""})):
+             patch('engines.btrpa_bridge.typed_config', _mock_typed_config({"btrpa_scan_path": ""})):
             result = self.scanner._find_script()
             self.assertIsNotNone(result)
             self.assertIn("btrpa-scan.py", result)
@@ -955,7 +955,7 @@ class TestBtrpaLiveScannerLifecycle(unittest.TestCase):
         mock_popen.return_value = mock_proc
         with patch.object(self.scanner, '_find_script', return_value="/opt/btrpa-scan/btrpa-scan.py"), \
              patch('os.makedirs'), \
-             patch('btrpa_bridge.typed_config', _mock_typed_config({
+             patch('engines.btrpa_bridge.typed_config', _mock_typed_config({
                  "btrpa_scan_path": "", "baseline_dir": "/tmp/baselines",
                  "btrpa_gui_port": 8089, "btrpa_gui_host": "0.0.0.0",
                  "btrpa_environment": "outdoor", "btrpa_rssi_window": 5,
@@ -1004,7 +1004,7 @@ class TestBtrpaBridgeScanOps(unittest.TestCase):
     def setUp(self):
         with patch.object(BtrpaBridge, '_load'), \
              patch.object(BtrpaBridge, '_save'), \
-             patch('btrpa_bridge._load_btrpa_module', return_value=False):
+             patch('engines.btrpa_bridge._load_btrpa_module', return_value=False):
             self.bridge = BtrpaBridge()
             self.bridge.irks = {}
 
@@ -1040,16 +1040,16 @@ class TestBtrpaBridgeScanOps(unittest.TestCase):
         self.assertIn("--irk", call_args)
 
     def test_is_primary_true_when_configured(self):
-        with patch('btrpa_bridge.typed_config', _mock_typed_config({"btrpa_scan_primary": True})):
+        with patch('engines.btrpa_bridge.typed_config', _mock_typed_config({"btrpa_scan_primary": True})):
             self.bridge.available = True
             self.assertTrue(self.bridge.is_primary)
 
     def test_is_primary_false_when_not_configured(self):
-        with patch('btrpa_bridge.typed_config', _mock_typed_config({"btrpa_scan_primary": False})):
+        with patch('engines.btrpa_bridge.typed_config', _mock_typed_config({"btrpa_scan_primary": False})):
             self.assertFalse(self.bridge.is_primary)
 
     def test_start_live_scanner_when_not_primary(self):
-        with patch('btrpa_bridge.typed_config', _mock_typed_config({"btrpa_scan_primary": False})):
+        with patch('engines.btrpa_bridge.typed_config', _mock_typed_config({"btrpa_scan_primary": False})):
             result = self.bridge.start_live_scanner()
         self.assertFalse(result)
 

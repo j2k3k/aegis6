@@ -151,7 +151,7 @@ function InvestigationDetail({ invId, onBack }) {
   const load = useCallback(async (retries = 5) => {
     setLoading(true)
     for (let i = 0; i < retries; i++) {
-      const data = await fetchInvestigationDetail(invId, { silent: i < retries - 1 })
+      const data = await fetchInvestigationDetail(invId, { silent: true })
       if (data && !data.error) {
         setDetail(data)
         setLoading(false)
@@ -189,7 +189,10 @@ function InvestigationDetail({ invId, onBack }) {
 
   const handleGenerateReport = async () => {
     const path = await generateInvestigationReport(invId)
-    if (path) showToast(`Report: ${path}`)
+    if (path) {
+      // Open the just-generated report (it's now the latest)
+      window.open('/api/reports/latest', '_blank', 'noopener')
+    }
   }
 
   const handleDelete = async () => {

@@ -22,7 +22,7 @@ from analysis import (
     parse_trigger_frame,
     track_trigger_patterns,
 )
-from countermeasures import execute_countermeasure
+from engines.countermeasures import execute_countermeasure
 from handlers.shared import airsnitch_throttled, enqueue_alert_nowait
 
 logger = logging.getLogger(__name__)
@@ -96,7 +96,7 @@ def handle_deauth(pkt):
     # ── Attack chain: deauth event ───────────────────────────────
     if state.attack_chain_engine:
         try:
-            from attack_chains import ChainEvent, EventType
+            from engines.attack_chains import ChainEvent, EventType
             flood_detected = check_deauth_flood(bssid, timestamp)
             # Use DEAUTH_BURST if flood was detected, else DEAUTH_SINGLE
             with state.lock:
@@ -118,7 +118,7 @@ def handle_deauth(pkt):
     # ── Attack chain: disassociation (shared handler) ─────────
     if state.attack_chain_engine and pkt.haslayer(Dot11Disas):
         try:
-            from attack_chains import ChainEvent, EventType
+            from engines.attack_chains import ChainEvent, EventType
             evt = ChainEvent(
                 event_type=EventType.DISASSOC, timestamp=timestamp,
                 mac=src_mac or bssid, bssid=bssid,
@@ -293,7 +293,7 @@ def handle_eapol(pkt):
     # ── Attack chain: EAPOL event (PMKID sweep detection) ─────
     if state.attack_chain_engine:
         try:
-            from attack_chains import ChainEvent, EventType
+            from engines.attack_chains import ChainEvent, EventType
             # Single EAPOL msg1 with no completion = PMKID harvesting indicator
             chain_mac = pkt.addr2 or pkt.addr1
             evt = ChainEvent(
@@ -359,7 +359,7 @@ def handle_action_frame(pkt):
     if hasattr(pkt, 'load') and len(pkt.load) >= 5:
         if len(pkt.load) >= 4 and pkt.load[1:4] == b'\x50\x6f\x9a':
             action_type = pkt.load[4] if len(pkt.load) > 4 else 0
-            from correlation import p2p_detector
+            from engines.correlation import p2p_detector
             p2p_detector.handle_p2p_action(src, dst, action_type, timestamp)
 
 
@@ -466,7 +466,7 @@ def handle_association(pkt):
     # ── Attack chain: client association event ────────────────
     if state.attack_chain_engine and subtype in (0, 2):
         try:
-            from attack_chains import ChainEvent, EventType
+            from engines.attack_chains import ChainEvent, EventType
             # Check if client is associating to an open network (crypto downgrade)
             sec = ""
             with state.lock:

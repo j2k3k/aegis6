@@ -67,7 +67,7 @@ class TestPcapRingBuffer(unittest.TestCase):
 
     def test_ring_buffer_respects_maxlen(self):
         try:
-            from pcap_on_alert import AlertPcapCapture
+            from engines.pcap_on_alert import AlertPcapCapture
         except ImportError:
             self.skipTest("pcap_on_alert not available")
 
@@ -80,7 +80,7 @@ class TestPcapRingBuffer(unittest.TestCase):
 
     def test_ring_buffer_default_size(self):
         try:
-            from pcap_on_alert import AlertPcapCapture
+            from engines.pcap_on_alert import AlertPcapCapture
         except ImportError:
             self.skipTest("pcap_on_alert not available")
 
@@ -93,7 +93,7 @@ class TestAlertDedupMemory(unittest.TestCase):
 
     def test_groups_flush_after_window(self):
         try:
-            from alert_dedup import AlertDeduplicator
+            from engines.alert_dedup import AlertDeduplicator
         except ImportError:
             self.skipTest("alert_dedup not available")
 
@@ -109,7 +109,7 @@ class TestAlertDedupMemory(unittest.TestCase):
 
     def test_many_unique_keys_bounded_after_flush(self):
         try:
-            from alert_dedup import AlertDeduplicator
+            from engines.alert_dedup import AlertDeduplicator
         except ImportError:
             self.skipTest("alert_dedup not available")
 
@@ -129,7 +129,7 @@ class TestEscalatorMemory(unittest.TestCase):
 
     def test_prune_clears_old_history(self):
         try:
-            from alert_escalation import AlertEscalator
+            from engines.alert_escalation import AlertEscalator
         except ImportError:
             self.skipTest("alert_escalation not available")
 
@@ -150,7 +150,7 @@ class TestQuarantineMemory(unittest.TestCase):
 
     def test_expired_entries_pruned(self):
         try:
-            from auto_quarantine import AutoQuarantine
+            from engines.auto_quarantine import AutoQuarantine
         except ImportError:
             self.skipTest("auto_quarantine not available")
 
@@ -167,7 +167,7 @@ class TestQuarantineMemory(unittest.TestCase):
                 q.on_alert(bssid, "EVIL_TWIN", "HIGH")
             # Mock time to simulate expiry without sleeping
             future = time.time() + 1.0
-            with patch("auto_quarantine.time.time", return_value=future):
+            with patch("engines.auto_quarantine.time.time", return_value=future):
                 q._prune_expired()
             self.assertEqual(len(q._quarantined), 0)
 

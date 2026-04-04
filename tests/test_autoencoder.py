@@ -16,7 +16,7 @@ from unittest.mock import MagicMock, patch
 import threading
 
 # Import the modules we're testing
-from autoencoder import (
+from engines.autoencoder import (
     Autoencoder,
     AutoencoderEngine,
     extract_features,
@@ -477,8 +477,8 @@ class TestAutoencoderSerialization:
 class TestAutoencoderEngine:
     """Test AutoencoderEngine lifecycle management."""
 
-    @patch('autoencoder.CONFIG')
-    @patch('autoencoder.state')
+    @patch('engines.autoencoder.CONFIG')
+    @patch('engines.autoencoder.state')
     def test_engine_initialization(self, mock_state, mock_config):
         """Engine should initialize with correct state."""
         mock_config.get.side_effect = lambda key, default: default
@@ -491,8 +491,8 @@ class TestAutoencoderEngine:
         assert engine._total_checks == 0
         assert isinstance(engine._model, Autoencoder)
 
-    @patch('autoencoder.CONFIG')
-    @patch('autoencoder.state')
+    @patch('engines.autoencoder.CONFIG')
+    @patch('engines.autoencoder.state')
     def test_start_collection(self, mock_state, mock_config):
         """start_collection should set collecting flag."""
         mock_config.get.side_effect = lambda key, default: default
@@ -503,9 +503,9 @@ class TestAutoencoderEngine:
         assert engine._collecting is True
         assert len(engine._training_data) == 0
 
-    @patch('autoencoder.extract_features')
-    @patch('autoencoder.CONFIG')
-    @patch('autoencoder.state')
+    @patch('engines.autoencoder.extract_features')
+    @patch('engines.autoencoder.CONFIG')
+    @patch('engines.autoencoder.state')
     def test_collect_sample_when_collecting(self, mock_state, mock_config, mock_extract):
         """collect_sample should append features when collecting."""
         mock_config.get.side_effect = lambda key, default: default
@@ -519,9 +519,9 @@ class TestAutoencoderEngine:
 
         assert len(engine._training_data) == 5
 
-    @patch('autoencoder.extract_features')
-    @patch('autoencoder.CONFIG')
-    @patch('autoencoder.state')
+    @patch('engines.autoencoder.extract_features')
+    @patch('engines.autoencoder.CONFIG')
+    @patch('engines.autoencoder.state')
     def test_collect_sample_when_not_collecting(self, mock_state, mock_config, mock_extract):
         """collect_sample should not append when not collecting."""
         mock_config.get.side_effect = lambda key, default: default
@@ -535,8 +535,8 @@ class TestAutoencoderEngine:
 
         assert len(engine._training_data) == 0
 
-    @patch('autoencoder.CONFIG')
-    @patch('autoencoder.state')
+    @patch('engines.autoencoder.CONFIG')
+    @patch('engines.autoencoder.state')
     def test_train_insufficient_data(self, mock_state, mock_config):
         """train() should fail with insufficient samples."""
         mock_config.get.side_effect = lambda key, default: default
@@ -550,8 +550,8 @@ class TestAutoencoderEngine:
 
         assert "error" in result
 
-    @patch('autoencoder.CONFIG')
-    @patch('autoencoder.state')
+    @patch('engines.autoencoder.CONFIG')
+    @patch('engines.autoencoder.state')
     def test_train_sufficient_data(self, mock_state, mock_config):
         """train() should succeed with sufficient samples."""
         mock_config.get.side_effect = lambda key, default: default
@@ -567,8 +567,8 @@ class TestAutoencoderEngine:
         assert engine._model.trained is True
         assert engine._collecting is False
 
-    @patch('autoencoder.CONFIG')
-    @patch('autoencoder.state')
+    @patch('engines.autoencoder.CONFIG')
+    @patch('engines.autoencoder.state')
     def test_train_stops_collection(self, mock_state, mock_config):
         """train() should stop collection."""
         mock_config.get.side_effect = lambda key, default: default
@@ -581,9 +581,9 @@ class TestAutoencoderEngine:
         engine.train()
         assert engine._collecting is False
 
-    @patch('autoencoder.extract_features')
-    @patch('autoencoder.CONFIG')
-    @patch('autoencoder.state')
+    @patch('engines.autoencoder.extract_features')
+    @patch('engines.autoencoder.CONFIG')
+    @patch('engines.autoencoder.state')
     def test_check_before_training(self, mock_state, mock_config, mock_extract):
         """check() should return None before training."""
         mock_config.get.side_effect = lambda key, default: default
@@ -594,9 +594,9 @@ class TestAutoencoderEngine:
 
         assert result is None
 
-    @patch('autoencoder.extract_features')
-    @patch('autoencoder.CONFIG')
-    @patch('autoencoder.state')
+    @patch('engines.autoencoder.extract_features')
+    @patch('engines.autoencoder.CONFIG')
+    @patch('engines.autoencoder.state')
     def test_check_throttling(self, mock_state, mock_config, mock_extract):
         """check() should be throttled."""
         mock_config.get.side_effect = lambda key, default: 30  # 30s check interval
@@ -614,9 +614,9 @@ class TestAutoencoderEngine:
         result2 = engine.check()
         assert result2 is None
 
-    @patch('autoencoder.extract_features')
-    @patch('autoencoder.CONFIG')
-    @patch('autoencoder.state')
+    @patch('engines.autoencoder.extract_features')
+    @patch('engines.autoencoder.CONFIG')
+    @patch('engines.autoencoder.state')
     def test_check_updates_statistics(self, mock_state, mock_config, mock_extract):
         """check() should update statistics."""
         mock_config.get.side_effect = lambda key, default: 0  # No throttling
@@ -631,9 +631,9 @@ class TestAutoencoderEngine:
         engine.check()
         assert engine._total_checks == 1
 
-    @patch('autoencoder.extract_features')
-    @patch('autoencoder.CONFIG')
-    @patch('autoencoder.state')
+    @patch('engines.autoencoder.extract_features')
+    @patch('engines.autoencoder.CONFIG')
+    @patch('engines.autoencoder.state')
     def test_check_detects_anomalies(self, mock_state, mock_config, mock_extract):
         """check() should detect anomalies."""
         mock_config.get.side_effect = lambda key, default: 0
@@ -652,9 +652,9 @@ class TestAutoencoderEngine:
         # Should return anomaly info
         assert result is not None or engine._total_checks > 0
 
-    @patch('autoencoder.extract_features')
-    @patch('autoencoder.CONFIG')
-    @patch('autoencoder.state')
+    @patch('engines.autoencoder.extract_features')
+    @patch('engines.autoencoder.CONFIG')
+    @patch('engines.autoencoder.state')
     def test_get_statistics(self, mock_state, mock_config, mock_extract):
         """get_statistics() should return engine state."""
         mock_config.get.side_effect = lambda key, default: 0
@@ -674,8 +674,8 @@ class TestAutoencoderEngine:
         assert "anomaly_rate" in stats
         assert stats["trained"] is True
 
-    @patch('autoencoder.CONFIG')
-    @patch('autoencoder.state')
+    @patch('engines.autoencoder.CONFIG')
+    @patch('engines.autoencoder.state')
     def test_get_model_info(self, mock_state, mock_config):
         """get_model_info() should return architecture info."""
         mock_config.get.side_effect = lambda key, default: default
@@ -691,8 +691,8 @@ class TestAutoencoderEngine:
         assert info["feature_count"] == NUM_FEATURES
         assert len(info["features"]) == NUM_FEATURES
 
-    @patch('autoencoder.CONFIG')
-    @patch('autoencoder.state')
+    @patch('engines.autoencoder.CONFIG')
+    @patch('engines.autoencoder.state')
     def test_explain_anomaly(self, mock_state, mock_config):
         """_explain_anomaly should identify deviating features."""
         mock_config.get.side_effect = lambda key, default: default
@@ -723,8 +723,8 @@ class TestAutoencoderEngine:
 class TestFeatureExtraction:
     """Test feature extraction from state."""
 
-    @patch('autoencoder.state')
-    @patch('autoencoder.CONFIG')
+    @patch('engines.autoencoder.state')
+    @patch('engines.autoencoder.CONFIG')
     def test_extract_features_shape(self, mock_config, mock_state):
         """extract_features should return correct shape."""
         # Mock state and config
@@ -742,8 +742,8 @@ class TestFeatureExtraction:
         assert features.shape == (NUM_FEATURES,)
         assert features.dtype == np.float64
 
-    @patch('autoencoder.state')
-    @patch('autoencoder.CONFIG')
+    @patch('engines.autoencoder.state')
+    @patch('engines.autoencoder.CONFIG')
     def test_extract_features_dtype(self, mock_config, mock_state):
         """extract_features should return float64 array."""
         mock_config.get.side_effect = lambda key, default: default
@@ -759,8 +759,8 @@ class TestFeatureExtraction:
 
         assert features.dtype == np.float64
 
-    @patch('autoencoder.state')
-    @patch('autoencoder.CONFIG')
+    @patch('engines.autoencoder.state')
+    @patch('engines.autoencoder.CONFIG')
     def test_extract_features_with_devices(self, mock_config, mock_state):
         """extract_features should count devices."""
         mock_config.get.side_effect = lambda key, default: default
@@ -807,9 +807,9 @@ class TestFeatureExtraction:
 class TestThreadSafety:
     """Test thread safety of AutoencoderEngine."""
 
-    @patch('autoencoder.extract_features')
-    @patch('autoencoder.CONFIG')
-    @patch('autoencoder.state')
+    @patch('engines.autoencoder.extract_features')
+    @patch('engines.autoencoder.CONFIG')
+    @patch('engines.autoencoder.state')
     def test_concurrent_collection(self, mock_state, mock_config, mock_extract):
         """Multiple threads collecting samples should work."""
         mock_config.get.side_effect = lambda key, default: default
@@ -831,9 +831,9 @@ class TestThreadSafety:
         # Should have collected samples from all threads
         assert len(engine._training_data) == 30
 
-    @patch('autoencoder.extract_features')
-    @patch('autoencoder.CONFIG')
-    @patch('autoencoder.state')
+    @patch('engines.autoencoder.extract_features')
+    @patch('engines.autoencoder.CONFIG')
+    @patch('engines.autoencoder.state')
     def test_concurrent_checks(self, mock_state, mock_config, mock_extract):
         """Multiple threads checking should not crash."""
         mock_config.get.side_effect = lambda key, default: 0  # No throttling
@@ -895,8 +895,8 @@ class TestEdgeCases:
 
         assert error1 == error2
 
-    @patch('autoencoder.CONFIG')
-    @patch('autoencoder.state')
+    @patch('engines.autoencoder.CONFIG')
+    @patch('engines.autoencoder.state')
     def test_check_anomaly_count_increments(self, mock_state, mock_config):
         """Anomaly count should increment on detection."""
         mock_config.get.side_effect = lambda key, default: 0
@@ -934,8 +934,8 @@ class TestEdgeCases:
         assert result[0] < 1e-10
         assert result[-1] > 1 - 1e-10
 
-    @patch('autoencoder.CONFIG')
-    @patch('autoencoder.state')
+    @patch('engines.autoencoder.CONFIG')
+    @patch('engines.autoencoder.state')
     def test_engine_with_empty_state(self, mock_state, mock_config):
         """Engine should handle empty state."""
         mock_config.get.side_effect = lambda key, default: 0
@@ -954,9 +954,9 @@ class TestEdgeCases:
 class TestIntegration:
     """Integration tests for full workflow."""
 
-    @patch('autoencoder.extract_features')
-    @patch('autoencoder.CONFIG')
-    @patch('autoencoder.state')
+    @patch('engines.autoencoder.extract_features')
+    @patch('engines.autoencoder.CONFIG')
+    @patch('engines.autoencoder.state')
     def test_full_workflow(self, mock_state, mock_config, mock_extract):
         """Test full training and detection workflow."""
         mock_config.get.side_effect = lambda key, default: 0
@@ -1034,8 +1034,8 @@ class TestIntegration:
 class TestAdaptiveThreshold:
     """Test EWMA-based adaptive threshold in AutoencoderEngine."""
 
-    @patch("autoencoder.state")
-    @patch("autoencoder.CONFIG", new_callable=lambda: type("", (), {"get": staticmethod(lambda k, d=None: {
+    @patch("engines.autoencoder.state")
+    @patch("engines.autoencoder.CONFIG", new_callable=lambda: type("", (), {"get": staticmethod(lambda k, d=None: {
         "autoencoder_check_interval": 0,
         "autoencoder_epochs": 50,
         "autoencoder_lr": 0.001,
@@ -1048,8 +1048,8 @@ class TestAdaptiveThreshold:
         assert engine._ewma_error == 0.0
         assert engine._adaptive_threshold is True
 
-    @patch("autoencoder.state")
-    @patch("autoencoder.CONFIG", new_callable=lambda: type("", (), {"get": staticmethod(lambda k, d=None: {
+    @patch("engines.autoencoder.state")
+    @patch("engines.autoencoder.CONFIG", new_callable=lambda: type("", (), {"get": staticmethod(lambda k, d=None: {
         "autoencoder_check_interval": 0,
         "autoencoder_epochs": 50,
         "autoencoder_lr": 0.001,
@@ -1065,7 +1065,7 @@ class TestAdaptiveThreshold:
         engine._model.std = np.ones(NUM_FEATURES)
 
         # Mock extract_features to return zeros (low error)
-        with patch("autoencoder.extract_features", return_value=np.zeros(NUM_FEATURES)):
+        with patch("engines.autoencoder.extract_features", return_value=np.zeros(NUM_FEATURES)):
             # Force model to return a known error
             with patch.object(engine._model, "is_anomalous", return_value=(False, 0.3)):
                 engine.check()  # First check: _total_checks goes 0→1, EWMA skipped
@@ -1073,8 +1073,8 @@ class TestAdaptiveThreshold:
 
         assert engine._ewma_error > 0  # EWMA should have been updated
 
-    @patch("autoencoder.state")
-    @patch("autoencoder.CONFIG", new_callable=lambda: type("", (), {"get": staticmethod(lambda k, d=None: {
+    @patch("engines.autoencoder.state")
+    @patch("engines.autoencoder.CONFIG", new_callable=lambda: type("", (), {"get": staticmethod(lambda k, d=None: {
         "autoencoder_check_interval": 0,
         "autoencoder_epochs": 50,
         "autoencoder_lr": 0.001,
@@ -1090,7 +1090,7 @@ class TestAdaptiveThreshold:
         engine._model.mean = np.zeros(NUM_FEATURES)
         engine._model.std = np.ones(NUM_FEATURES)
 
-        with patch("autoencoder.extract_features", return_value=np.zeros(NUM_FEATURES)):
+        with patch("engines.autoencoder.extract_features", return_value=np.zeros(NUM_FEATURES)):
             with patch.object(engine._model, "is_anomalous", return_value=(False, 0.5)):
                 engine.check()
 
@@ -1100,8 +1100,8 @@ class TestAdaptiveThreshold:
 class TestModelPersistence:
     """Test save_model/load_model for AutoencoderEngine."""
 
-    @patch("autoencoder.state")
-    @patch("autoencoder.CONFIG", new_callable=lambda: type("", (), {"get": staticmethod(lambda k, d=None: {
+    @patch("engines.autoencoder.state")
+    @patch("engines.autoencoder.CONFIG", new_callable=lambda: type("", (), {"get": staticmethod(lambda k, d=None: {
         "autoencoder_check_interval": 30,
         "autoencoder_epochs": 50,
         "autoencoder_lr": 0.001,
@@ -1133,8 +1133,8 @@ class TestModelPersistence:
         errors2 = engine2._model.reconstruction_error(test_data)
         np.testing.assert_array_almost_equal(errors1, errors2, decimal=5)
 
-    @patch("autoencoder.state")
-    @patch("autoencoder.CONFIG", new_callable=lambda: type("", (), {"get": staticmethod(lambda k, d=None: {
+    @patch("engines.autoencoder.state")
+    @patch("engines.autoencoder.CONFIG", new_callable=lambda: type("", (), {"get": staticmethod(lambda k, d=None: {
         "autoencoder_check_interval": 30,
         "autoencoder_epochs": 50,
         "autoencoder_lr": 0.001,
@@ -1146,8 +1146,8 @@ class TestModelPersistence:
         engine = AutoencoderEngine()
         assert engine.save_model("/tmp/nope.json") is False
 
-    @patch("autoencoder.state")
-    @patch("autoencoder.CONFIG", new_callable=lambda: type("", (), {"get": staticmethod(lambda k, d=None: {
+    @patch("engines.autoencoder.state")
+    @patch("engines.autoencoder.CONFIG", new_callable=lambda: type("", (), {"get": staticmethod(lambda k, d=None: {
         "autoencoder_check_interval": 30,
         "autoencoder_epochs": 50,
         "autoencoder_lr": 0.001,
@@ -1159,8 +1159,8 @@ class TestModelPersistence:
         engine = AutoencoderEngine()
         assert engine.load_model("/tmp/does_not_exist_12345.json") is False
 
-    @patch("autoencoder.state")
-    @patch("autoencoder.CONFIG", new_callable=lambda: type("", (), {"get": staticmethod(lambda k, d=None: {
+    @patch("engines.autoencoder.state")
+    @patch("engines.autoencoder.CONFIG", new_callable=lambda: type("", (), {"get": staticmethod(lambda k, d=None: {
         "autoencoder_check_interval": 30,
         "autoencoder_epochs": 50,
         "autoencoder_lr": 0.001,

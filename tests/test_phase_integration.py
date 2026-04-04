@@ -682,13 +682,13 @@ class TestNewConfig(unittest.TestCase):
 class TestRelayScore(unittest.TestCase):
     def test_compute_relay_score_method_exists(self):
         """CorrelationEngine should have _compute_relay_score."""
-        from correlation import CorrelationEngine
+        from engines.correlation import CorrelationEngine
         engine = CorrelationEngine()
         self.assertTrue(hasattr(engine, '_compute_relay_score'))
 
     def test_relay_score_basic(self):
         """Basic relay score computation."""
-        from correlation import CorrelationEngine
+        from engines.correlation import CorrelationEngine
         engine = CorrelationEngine()
         # Populate with enough events
         now = time.time()

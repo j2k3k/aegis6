@@ -11,7 +11,7 @@ from state import state
 from database import db_read
 from oui import get_vendor, resolve_vendor
 from analysis import serialize_device, normalize_oui_prefix
-from risk_scoring import score_all_devices, get_top_risks
+from engines.risk_scoring import score_all_devices, get_top_risks
 from web.responses import json_error, json_status, json_page
 from web.middleware import require_confirmation
 from web.route_constants import (
@@ -46,7 +46,7 @@ def api_health():
         db_read("SELECT 1")
         db_ok = True
     except Exception as e:
-        logger.warning(f"Database health check failed: {e}")
+        logger.warning(f"Database health check failed: {e}", exc_info=True)
 
     write_queue_depth = state.write_queue.qsize()
     if write_queue_depth > WRITE_QUEUE_DEGRADED_THRESHOLD:

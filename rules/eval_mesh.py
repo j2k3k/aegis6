@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 def _set_rogue_mesh_severity(level: str):
     """Dynamically set ROGUE_MESH severity based on score decomposition."""
     try:
-        from rules_engine import Severity
+        from engines.rules_engine import Severity
         if hasattr(state, 'rules_engine') and state.rules_engine:
             rule = state.rules_engine.rules.get("ROGUE_MESH")
             if rule:

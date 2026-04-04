@@ -34,7 +34,7 @@ from analysis import (
     parse_radiotap_he, is_mac_randomized,
     record_detection_hit, check_duration_nav_anomaly,
 )
-from countermeasures import execute_countermeasure
+from engines.countermeasures import execute_countermeasure
 from handlers.shared import airsnitch_throttled, enqueue_alert_nowait
 
 logger = logging.getLogger(__name__)

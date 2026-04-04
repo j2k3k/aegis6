@@ -82,7 +82,7 @@ export async function deleteInvestigation(id) {
 export async function fetchInvestigationDetail(id, { silent = false } = {}) {
   const result = await apiFetch(`/api/investigations/${id}`, {
     method: 'GET',
-  }, { retries: 0, allowHttpError: true })
+  }, { retries: 0, allowHttpError: true, silent })
   if (result?.error) {
     if (!silent) showToast(result.error, 'error')
     return { error: result.error }

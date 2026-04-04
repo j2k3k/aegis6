@@ -12,8 +12,8 @@ class TestDeviceSwapDetection(unittest.TestCase):
     """Test _analyze_all device swap detection."""
 
     def setUp(self):
-        import clock_skew
-        self.mod = clock_skew
+        import engines.clock_skew
+        self.mod = engines.clock_skew
         self.mod._previous_skew.clear()
         with state.lock:
             state.tsf_tracker.clear()
@@ -83,8 +83,8 @@ class TestWarmSkewCache(unittest.TestCase):
             state.tsf_tracker["aa:bb:cc:00:00:01"] = deque()
             state.tsf_tracker["aa:bb:cc:00:00:02"] = deque()
 
-        with patch("clock_skew.compute_clock_skew", return_value={}) as mock:
-            import clock_skew
+        with patch("engines.clock_skew.compute_clock_skew", return_value={}) as mock:
+            import engines.clock_skew as clock_skew
             clock_skew._previous_skew.clear()
             clock_skew._analyze_all()
             self.assertEqual(mock.call_count, 2)
@@ -94,7 +94,7 @@ class TestPrune(unittest.TestCase):
     """Test prune() removes stale entries."""
 
     def test_prune_stale_bssids(self):
-        import clock_skew
+        import engines.clock_skew as clock_skew
         clock_skew._previous_skew.clear()
         clock_skew._previous_skew["stale:00:00:00:00:01"] = 5.0
         clock_skew._previous_skew["active:00:00:00:00:02"] = 3.0

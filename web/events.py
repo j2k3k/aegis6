@@ -16,7 +16,7 @@ from system_control import get_system_status
 from database import db_read
 from oui import get_vendor, resolve_vendor
 from analysis import normalize_oui_prefix, serialize_device
-from risk_scoring import get_top_risks
+from engines.risk_scoring import get_top_risks
 
 logger = logging.getLogger(__name__)
 

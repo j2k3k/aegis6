@@ -700,7 +700,7 @@ class RulesEngine:
         logger.info(f"Rules evaluation loop started (interval={interval}s)")
         while not state.shutdown.is_set():
             try:
-                from pcap_replay import should_engines_run
+                from engines.pcap_replay import should_engines_run
                 if should_engines_run():
                     triggered = self.evaluate_all_devices()
                     if triggered:

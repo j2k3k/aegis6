@@ -59,7 +59,7 @@ def _try_resolve_rpa(mac: str) -> Tuple[bool, str, str]:
         return False, "", ""
 
     try:
-        from btrpa_bridge import is_rpa
+        from engines.btrpa_bridge import is_rpa
     except ImportError:
         return False, "", ""
 

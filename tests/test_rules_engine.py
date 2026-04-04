@@ -25,7 +25,7 @@ from collections import deque
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 # Import after path setup
-from rules_engine import (
+from engines.rules_engine import (
     RulesEngine, Rule, Severity, RuleCategory,
     DEFAULT_RULES,
     _eval_evil_twin, _eval_deauth_flood, _eval_karma_attack,
@@ -229,7 +229,7 @@ class TestRuleCooldown(unittest.TestCase):
         self.assertFalse(self.rule.can_fire(bssid))
 
         # Mock time to simulate cooldown expiry instead of sleeping
-        with patch("rules_engine.time.time") as mock_time:
+        with patch("engines.rules_engine.time.time") as mock_time:
             # First call: current time when marked_fired (0.0)
             # Second call: time for can_fire check before expiry (0.05)
             # Third call: time for can_fire check after expiry (0.2)
@@ -600,7 +600,7 @@ class TestEvaluateAllDevices(unittest.TestCase):
         self.engine = RulesEngine()
         self.mock_state = MockState()
 
-    @patch('rules_engine.state')
+    @patch('engines.rules_engine.state')
     def test_evaluate_all_devices_processes_all(self, mock_state_module):
         """Should evaluate all tracked devices."""
         mock_state_module.lock = self.mock_state.lock
@@ -620,7 +620,7 @@ class TestEvaluateAllDevices(unittest.TestCase):
         # Should have processed devices (may or may not have triggered rules)
         self.assertIsInstance(results, list)
 
-    @patch('rules_engine.state')
+    @patch('engines.rules_engine.state')
     def test_evaluate_all_devices_skips_deauth_keys(self, mock_state_module):
         """Should skip deauth_* keys in device_history."""
         mock_state_module.lock = self.mock_state.lock
@@ -653,7 +653,7 @@ class TestAlertQueueIntegration(unittest.TestCase):
         self.mock_state = MockState()
         self.bssid = "AA:BB:CC:DD:EE:FF"
 
-    @patch('rules_engine.state')
+    @patch('engines.rules_engine.state')
     def test_alert_queued_on_rule_fire(self, mock_state_module):
         """Should queue AlertRecord to state.alert_queue when rule fires."""
         mock_state_module.lock = self.mock_state.lock
@@ -684,7 +684,7 @@ class TestAlertQueueIntegration(unittest.TestCase):
             self.assertEqual(alert.anomaly_type, "OPEN_NETWORK")
             self.assertIn("Open network", alert.details)
 
-    @patch('rules_engine.state')
+    @patch('engines.rules_engine.state')
     def test_alert_fields_correct(self, mock_state_module):
         """Alert should have all required fields."""
         mock_state_module.lock = self.mock_state.lock
@@ -722,7 +722,7 @@ class TestStatsTracking(unittest.TestCase):
         self.mock_state = MockState()
         self.bssid = "AA:BB:CC:DD:EE:FF"
 
-    @patch('rules_engine.state')
+    @patch('engines.rules_engine.state')
     def test_stats_increment_on_fire(self, mock_state_module):
         """Stats should increment when rule fires."""
         mock_state_module.lock = self.mock_state.lock
@@ -779,7 +779,7 @@ class TestRuleEvaluationWithMockedState(unittest.TestCase):
         self.engine = RulesEngine()
         self.mock_state = MockState()
 
-    @patch('rules_engine.state')
+    @patch('engines.rules_engine.state')
     def test_multiple_rules_evaluate_same_device(self, mock_state_module):
         """Multiple rules should all evaluate same device."""
         mock_state_module.lock = self.mock_state.lock

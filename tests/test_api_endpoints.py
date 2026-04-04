@@ -587,12 +587,18 @@ class TestApiKeyAuthMode(unittest.TestCase):
         authorized = self.client.get("/api/devices", headers={"X-API-Key": "secret-key"})
         self.assertEqual(authorized.status_code, 200)
 
-    def test_sse_accepts_query_param_or_last_event_id(self):
+    def test_sse_rejects_query_param_requires_header(self):
+        """SSE no longer accepts API key as query param (security fix)."""
         resp = self.client.get("/api/stream?key=secret-key", buffered=False)
+        self.assertEqual(resp.status_code, 401)
+        resp.close()
+
+    def test_sse_accepts_last_event_id_or_header(self):
+        resp = self.client.get("/api/stream", headers={"Last-Event-ID": "secret-key"}, buffered=False)
         self.assertEqual(resp.status_code, 200)
         resp.close()
 
-        resp = self.client.get("/api/stream", headers={"Last-Event-ID": "secret-key"}, buffered=False)
+        resp = self.client.get("/api/stream", headers={"X-API-Key": "secret-key"}, buffered=False)
         self.assertEqual(resp.status_code, 200)
         resp.close()
 
@@ -605,7 +611,7 @@ class TestHuntEndpoints(APITestBase):
         super().tearDown()
 
     def test_hunt_start_preserves_selected_antenna_mode(self):
-        from hunt_mode import HuntModeEngine
+        from engines.hunt_mode import HuntModeEngine
 
         state.hunt_mode = HuntModeEngine()
         resp = self.client.post(
@@ -625,7 +631,7 @@ class TestHuntEndpoints(APITestBase):
         self.assertEqual(data["antenna_mode"], "directional")
 
     def test_hunt_start_returns_409_when_hunt_already_active(self):
-        from hunt_mode import HuntModeEngine
+        from engines.hunt_mode import HuntModeEngine
 
         state.hunt_mode = HuntModeEngine()
         first = self.client.post(
@@ -647,7 +653,7 @@ class TestHuntEndpoints(APITestBase):
         self.assertEqual(data["error"], "Hunt already active. Stop first.")
 
     def test_hunt_bearing_stop_returns_400_when_not_enough_samples(self):
-        from hunt_mode import HuntModeEngine
+        from engines.hunt_mode import HuntModeEngine
 
         state.hunt_mode = HuntModeEngine()
         start = self.client.post(
@@ -675,7 +681,7 @@ class TestHuntEndpoints(APITestBase):
         self.assertEqual(data["error"], "Not enough samples (need 8+ readings around 360°)")
 
     def test_hunt_bearing_lock_start_returns_400_without_completed_scan(self):
-        from hunt_mode import HuntModeEngine
+        from engines.hunt_mode import HuntModeEngine
 
         state.hunt_mode = HuntModeEngine()
         start = self.client.post(

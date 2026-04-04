@@ -13,7 +13,7 @@ from unittest.mock import patch
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from heatmap_export import (
+from engines.heatmap_export import (
     export_heatmap_csv, export_heatmap_geojson, export_heatmap_kml,
     get_signal_summary, _signal_to_kml_color, _xml_escape,
     _query_signal_data,
@@ -29,7 +29,7 @@ SAMPLE_ROWS = [
 
 
 class TestQuerySignalData(unittest.TestCase):
-    @patch("heatmap_export.db_read", return_value=SAMPLE_ROWS)
+    @patch("engines.heatmap_export.db_read", return_value=SAMPLE_ROWS)
     def test_returns_dicts(self, mock_db):
         data = _query_signal_data()
         self.assertEqual(len(data), 3)
@@ -37,7 +37,7 @@ class TestQuerySignalData(unittest.TestCase):
         self.assertEqual(data[0]["signal_dbm"], -55)
         self.assertEqual(data[0]["lat"], 37.7749)
 
-    @patch("heatmap_export.db_read", return_value=[])
+    @patch("engines.heatmap_export.db_read", return_value=[])
     def test_empty_data(self, mock_db):
         data = _query_signal_data()
         self.assertEqual(len(data), 0)
@@ -50,14 +50,14 @@ class TestExportCSV(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmpdir, ignore_errors=True)
 
-    @patch("heatmap_export.db_read", return_value=SAMPLE_ROWS)
+    @patch("engines.heatmap_export.db_read", return_value=SAMPLE_ROWS)
     def test_csv_created(self, mock_db):
         path = os.path.join(self.tmpdir, "test.csv")
         result = export_heatmap_csv(filepath=path)
         self.assertEqual(result, path)
         self.assertTrue(os.path.exists(path))
 
-    @patch("heatmap_export.db_read", return_value=SAMPLE_ROWS)
+    @patch("engines.heatmap_export.db_read", return_value=SAMPLE_ROWS)
     def test_csv_content(self, mock_db):
         path = os.path.join(self.tmpdir, "test.csv")
         export_heatmap_csv(filepath=path)
@@ -69,7 +69,7 @@ class TestExportCSV(unittest.TestCase):
         self.assertIn("lat", rows[0])
         self.assertIn("signal_dbm", rows[0])
 
-    @patch("heatmap_export.db_read", return_value=[])
+    @patch("engines.heatmap_export.db_read", return_value=[])
     def test_csv_empty_data(self, mock_db):
         result = export_heatmap_csv(filepath=os.path.join(self.tmpdir, "empty.csv"))
         self.assertEqual(result, "")
@@ -82,7 +82,7 @@ class TestExportGeoJSON(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmpdir, ignore_errors=True)
 
-    @patch("heatmap_export.db_read", return_value=SAMPLE_ROWS)
+    @patch("engines.heatmap_export.db_read", return_value=SAMPLE_ROWS)
     def test_geojson_structure(self, mock_db):
         path = os.path.join(self.tmpdir, "test.geojson")
         export_heatmap_geojson(filepath=path)
@@ -91,7 +91,7 @@ class TestExportGeoJSON(unittest.TestCase):
         self.assertEqual(data["type"], "FeatureCollection")
         self.assertEqual(len(data["features"]), 3)
 
-    @patch("heatmap_export.db_read", return_value=SAMPLE_ROWS)
+    @patch("engines.heatmap_export.db_read", return_value=SAMPLE_ROWS)
     def test_geojson_feature_format(self, mock_db):
         path = os.path.join(self.tmpdir, "test.geojson")
         export_heatmap_geojson(filepath=path)
@@ -104,7 +104,7 @@ class TestExportGeoJSON(unittest.TestCase):
         # GeoJSON uses [lon, lat]
         self.assertAlmostEqual(feat["geometry"]["coordinates"][1], 37.7749)
 
-    @patch("heatmap_export.db_read", return_value=SAMPLE_ROWS)
+    @patch("engines.heatmap_export.db_read", return_value=SAMPLE_ROWS)
     def test_geojson_properties(self, mock_db):
         path = os.path.join(self.tmpdir, "test.geojson")
         export_heatmap_geojson(filepath=path)
@@ -115,7 +115,7 @@ class TestExportGeoJSON(unittest.TestCase):
         self.assertIn("signal_dbm", props)
         self.assertIn("security", props)
 
-    @patch("heatmap_export.db_read", return_value=[])
+    @patch("engines.heatmap_export.db_read", return_value=[])
     def test_geojson_empty(self, mock_db):
         result = export_heatmap_geojson(filepath=os.path.join(self.tmpdir, "e.geojson"))
         self.assertEqual(result, "")
@@ -128,13 +128,13 @@ class TestExportKML(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmpdir, ignore_errors=True)
 
-    @patch("heatmap_export.db_read", return_value=SAMPLE_ROWS)
+    @patch("engines.heatmap_export.db_read", return_value=SAMPLE_ROWS)
     def test_kml_created(self, mock_db):
         path = os.path.join(self.tmpdir, "test.kml")
         result = export_heatmap_kml(filepath=path)
         self.assertEqual(result, path)
 
-    @patch("heatmap_export.db_read", return_value=SAMPLE_ROWS)
+    @patch("engines.heatmap_export.db_read", return_value=SAMPLE_ROWS)
     def test_kml_contains_placemarks(self, mock_db):
         path = os.path.join(self.tmpdir, "test.kml")
         export_heatmap_kml(filepath=path)
@@ -144,14 +144,14 @@ class TestExportKML(unittest.TestCase):
         self.assertIn("<coordinates>", content)
         self.assertEqual(content.count("<Placemark>"), 3)
 
-    @patch("heatmap_export.db_read", return_value=[])
+    @patch("engines.heatmap_export.db_read", return_value=[])
     def test_kml_empty(self, mock_db):
         result = export_heatmap_kml(filepath=os.path.join(self.tmpdir, "e.kml"))
         self.assertEqual(result, "")
 
 
 class TestSignalSummary(unittest.TestCase):
-    @patch("heatmap_export.db_read", return_value=SAMPLE_ROWS)
+    @patch("engines.heatmap_export.db_read", return_value=SAMPLE_ROWS)
     def test_summary_structure(self, mock_db):
         s = get_signal_summary()
         self.assertEqual(s["count"], 3)
@@ -159,7 +159,7 @@ class TestSignalSummary(unittest.TestCase):
         self.assertEqual(s["signal_min"], -75)
         self.assertEqual(s["signal_max"], -55)
 
-    @patch("heatmap_export.db_read", return_value=[])
+    @patch("engines.heatmap_export.db_read", return_value=[])
     def test_summary_empty(self, mock_db):
         s = get_signal_summary()
         self.assertEqual(s["count"], 0)

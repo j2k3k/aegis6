@@ -7,8 +7,8 @@ import time
 from unittest.mock import Mock, patch, MagicMock
 from collections import deque
 
-import trilateration
-from trilateration import (
+import engines.trilateration as trilateration
+from engines.trilateration import (
     BearingObs, register_sensor, remove_sensor, get_sensors,
     get_sensor_position, record_bearing, get_observations,
     compute_trilateration, get_trilaterated_devices,
@@ -93,7 +93,7 @@ class TestSensorPositionManagement:
 
     def test_get_sensor_position_fallback_to_gps(self):
         """Should fallback to GPS cache if sensor not registered."""
-        with patch('trilateration.state') as mock_state:
+        with patch('engines.trilateration.state') as mock_state:
             mock_state.sensor_positions = {}
             mock_state.gps_cache = {"lat": 40.0, "lon": -74.0}
 
@@ -102,7 +102,7 @@ class TestSensorPositionManagement:
 
     def test_get_sensor_position_no_gps_cache(self):
         """Should return None if neither sensor nor GPS available."""
-        with patch('trilateration.state') as mock_state:
+        with patch('engines.trilateration.state') as mock_state:
             mock_state.sensor_positions = {}
             mock_state.gps_cache = {}
 
@@ -148,9 +148,9 @@ class TestHaversineDistance:
 class TestBearingRecording:
     """Test bearing observation recording."""
 
-    @patch('trilateration.state')
-    @patch('trilateration.get_sensor_position')
-    @patch('trilateration._try_trilaterate')
+    @patch('engines.trilateration.state')
+    @patch('engines.trilateration.get_sensor_position')
+    @patch('engines.trilateration._try_trilaterate')
     def test_record_bearing_adds_observation(self, mock_tril, mock_pos, mock_state):
         """Should record bearing observation."""
         mock_pos.return_value = (40.0, -74.0)
@@ -164,9 +164,9 @@ class TestBearingRecording:
         assert obs_list[0].bearing_deg == 45.0
         assert obs_list[0].confidence == 0.95
 
-    @patch('trilateration.state')
-    @patch('trilateration.get_sensor_position')
-    @patch('trilateration._try_trilaterate')
+    @patch('engines.trilateration.state')
+    @patch('engines.trilateration.get_sensor_position')
+    @patch('engines.trilateration._try_trilaterate')
     def test_record_bearing_normalizes_bssid(self, mock_tril, mock_pos, mock_state):
         """Should normalize BSSID to uppercase."""
         mock_pos.return_value = (40.0, -74.0)
@@ -177,9 +177,9 @@ class TestBearingRecording:
 
         assert "AA:BB:CC:DD:EE:FF" in trilateration._observations
 
-    @patch('trilateration.state')
-    @patch('trilateration.get_sensor_position')
-    @patch('trilateration._try_trilaterate')
+    @patch('engines.trilateration.state')
+    @patch('engines.trilateration.get_sensor_position')
+    @patch('engines.trilateration._try_trilaterate')
     def test_record_bearing_no_sensor_position(self, mock_tril, mock_pos, mock_state):
         """Should skip recording if sensor position unavailable."""
         mock_pos.return_value = None
@@ -189,9 +189,9 @@ class TestBearingRecording:
 
         assert "AA:BB:CC:DD:EE:FF" not in trilateration._observations
 
-    @patch('trilateration.state')
-    @patch('trilateration.get_sensor_position')
-    @patch('trilateration._try_trilaterate')
+    @patch('engines.trilateration.state')
+    @patch('engines.trilateration.get_sensor_position')
+    @patch('engines.trilateration._try_trilaterate')
     def test_record_bearing_trims_old_observations(self, mock_tril, mock_pos, mock_state):
         """Should keep only latest _MAX_OBS observations."""
         mock_pos.return_value = (40.0, -74.0)
@@ -205,9 +205,9 @@ class TestBearingRecording:
         obs_list = trilateration._observations["AA:BB:CC:DD:EE:FF"]
         assert len(obs_list) <= trilateration._MAX_OBS
 
-    @patch('trilateration.state')
-    @patch('trilateration.get_sensor_position')
-    @patch('trilateration._try_trilaterate')
+    @patch('engines.trilateration.state')
+    @patch('engines.trilateration.get_sensor_position')
+    @patch('engines.trilateration._try_trilaterate')
     def test_record_bearing_triggers_trilateration(self, mock_tril, mock_pos, mock_state):
         """Should trigger trilateration attempt."""
         mock_pos.return_value = (40.0, -74.0)
@@ -223,9 +223,9 @@ class TestBearingRecording:
 class TestGetObservations:
     """Test observation retrieval."""
 
-    @patch('trilateration.state')
-    @patch('trilateration.get_sensor_position')
-    @patch('trilateration._try_trilaterate')
+    @patch('engines.trilateration.state')
+    @patch('engines.trilateration.get_sensor_position')
+    @patch('engines.trilateration._try_trilaterate')
     def test_get_observations_returns_valid(self, mock_tril, mock_pos, mock_state):
         """Should return recent observations."""
         mock_pos.return_value = (40.0, -74.0)
@@ -239,9 +239,9 @@ class TestGetObservations:
         assert obs[0]["bearing_deg"] == 45.0
         assert "age_sec" in obs[0]
 
-    @patch('trilateration.state')
-    @patch('trilateration.get_sensor_position')
-    @patch('trilateration._try_trilaterate')
+    @patch('engines.trilateration.state')
+    @patch('engines.trilateration.get_sensor_position')
+    @patch('engines.trilateration._try_trilaterate')
     def test_get_observations_filters_old(self, mock_tril, mock_pos, mock_state):
         """Should filter out observations older than _OBS_MAX_AGE."""
         mock_pos.return_value = (40.0, -74.0)
@@ -326,7 +326,7 @@ class TestFilterDistinctPositions:
 class TestTrilaterationComputation:
     """Test trilateration calculation and position estimation."""
 
-    @patch('trilateration.state')
+    @patch('engines.trilateration.state')
     def test_try_trilaterate_insufficient_observations(self, mock_state):
         """Should not trilaterate with < 2 observations."""
         mock_state.lock.__enter__ = Mock()
@@ -338,12 +338,12 @@ class TestTrilaterationComputation:
             BearingObs(40.0, -74.0, "sensor1", 45.0, 0.95)
         )
 
-        with patch('antenna_profile.triangulate_from_bearings') as mock_triangle:
+        with patch('engines.antenna_profile.triangulate_from_bearings') as mock_triangle:
             trilateration._try_trilaterate("AA:BB:CC:DD:EE:FF")
             # Should not call triangulation function
             mock_triangle.assert_not_called()
 
-    @patch('trilateration.state')
+    @patch('engines.trilateration.state')
     def test_try_trilaterate_colinear_points(self, mock_state):
         """Should handle colinear sensor positions gracefully."""
         mock_state.lock.__enter__ = Mock()
@@ -359,12 +359,12 @@ class TestTrilaterationComputation:
             BearingObs(40.0, -74.0, "sensor2", 90.0, 0.95)
         )
 
-        with patch('antenna_profile.triangulate_from_bearings', return_value=None) as mock_triangle:
+        with patch('engines.antenna_profile.triangulate_from_bearings', return_value=None) as mock_triangle:
             trilateration._try_trilaterate("AA:BB:CC:DD:EE:FF")
             # Should call triangulation but handle None result
             assert True
 
-    @patch('trilateration.state')
+    @patch('engines.trilateration.state')
     def test_try_trilaterate_updates_device_state(self, mock_state):
         """Should update DeviceState with estimated position."""
         dev = MagicMock()
@@ -383,7 +383,7 @@ class TestTrilaterationComputation:
             BearingObs(41.0, -75.0, "sensor2", 90.0, 0.90)
         )
 
-        with patch('antenna_profile.triangulate_from_bearings', return_value={
+        with patch('engines.antenna_profile.triangulate_from_bearings', return_value={
             "lat": 40.7, "lon": -74.0, "accuracy_m": 50.0
         }):
             trilateration._try_trilaterate("AA:BB:CC:DD:EE:FF")
@@ -392,7 +392,7 @@ class TestTrilaterationComputation:
             assert dev.estimated_pos == (40.7, -74.0)
             assert dev.position_accuracy_m == 50.0
 
-    @patch('trilateration.state')
+    @patch('engines.trilateration.state')
     def test_compute_trilateration_on_demand(self, mock_state):
         """compute_trilateration() should run one-off calculation."""
         dev = MagicMock()
@@ -411,7 +411,7 @@ class TestTrilaterationComputation:
             BearingObs(41.0, -75.0, "sensor2", 90.0, 0.90)
         )
 
-        with patch('antenna_profile.triangulate_from_bearings', return_value={
+        with patch('engines.antenna_profile.triangulate_from_bearings', return_value={
             "lat": 40.7, "lon": -74.0, "accuracy_m": 50.0
         }):
             result = compute_trilateration("AA:BB:CC:DD:EE:FF")
@@ -422,7 +422,7 @@ class TestTrilaterationComputation:
             assert result["lon"] == -74.0
             assert result["accuracy_m"] == 50.0
 
-    @patch('trilateration.state')
+    @patch('engines.trilateration.state')
     def test_compute_trilateration_missing_device(self, mock_state):
         """compute_trilateration() should return None for missing device."""
         mock_state.lock.__enter__ = Mock()
@@ -433,7 +433,7 @@ class TestTrilaterationComputation:
 
         assert result is None
 
-    @patch('trilateration.state')
+    @patch('engines.trilateration.state')
     def test_compute_trilateration_no_position_yet(self, mock_state):
         """compute_trilateration() should return None if no position estimated."""
         dev = MagicMock()
@@ -454,7 +454,7 @@ class TestTrilaterationComputation:
 class TestGetTrilateratedDevices:
     """Test retrieval of all trilaterated devices."""
 
-    @patch('trilateration.state')
+    @patch('engines.trilateration.state')
     def test_get_trilaterated_devices_filters_deauth_entries(self, mock_state):
         """Should skip deauth_* entries."""
         dev = MagicMock()
@@ -479,7 +479,7 @@ class TestGetTrilateratedDevices:
         assert "AA:BB:CC:DD:EE:FF" in bssids
         assert "deauth_flooders" not in bssids
 
-    @patch('trilateration.state')
+    @patch('engines.trilateration.state')
     def test_get_trilaterated_devices_only_with_position(self, mock_state):
         """Should only include devices with estimated positions."""
         dev_with_pos = MagicMock()
@@ -506,7 +506,7 @@ class TestGetTrilateratedDevices:
         assert len(result) >= 1
         assert result[0]["bssid"] == "AA:BB:CC:DD:EE:FF"
 
-    @patch('trilateration.state')
+    @patch('engines.trilateration.state')
     def test_get_trilaterated_devices_includes_metadata(self, mock_state):
         """Should include vendor, signal, bearing metadata."""
         dev = MagicMock()
@@ -530,7 +530,7 @@ class TestGetTrilateratedDevices:
         assert device["bearing_deg"] == 45.0
         assert device["bearing_confidence"] == 0.95
 
-    @patch('trilateration.state')
+    @patch('engines.trilateration.state')
     def test_get_trilaterated_devices_empty(self, mock_state):
         """Should return empty list when no devices trilaterated."""
         mock_state.lock.__enter__ = Mock()
@@ -545,9 +545,9 @@ class TestGetTrilateratedDevices:
 class TestObservationAging:
     """Test observation age filtering and cleanup."""
 
-    @patch('trilateration.state')
-    @patch('trilateration.get_sensor_position')
-    @patch('trilateration._try_trilaterate')
+    @patch('engines.trilateration.state')
+    @patch('engines.trilateration.get_sensor_position')
+    @patch('engines.trilateration._try_trilaterate')
     def test_observations_expire_after_max_age(self, mock_tril, mock_pos, mock_state):
         """Observations older than _OBS_MAX_AGE should be filtered."""
         mock_pos.return_value = (40.0, -74.0)
@@ -563,9 +563,9 @@ class TestObservationAging:
         # Old observation should be filtered
         assert len(obs_list) == 0
 
-    @patch('trilateration.state')
-    @patch('trilateration.get_sensor_position')
-    @patch('trilateration._try_trilaterate')
+    @patch('engines.trilateration.state')
+    @patch('engines.trilateration.get_sensor_position')
+    @patch('engines.trilateration._try_trilaterate')
     def test_observations_fresh_within_max_age(self, mock_tril, mock_pos, mock_state):
         """Recent observations should be included."""
         mock_pos.return_value = (40.0, -74.0)

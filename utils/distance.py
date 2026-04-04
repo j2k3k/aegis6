@@ -34,7 +34,9 @@ def estimate_distance_ft(signal_dbm: int, freq_mhz: int = 2437) -> Optional[floa
     For the full version with antenna gain, use calculate_distance().
     """
     try:
+        if signal_dbm is None:
+            return None
         dist_m = 10 ** ((27.55 - 20 * math.log10(freq_mhz) + abs(signal_dbm)) / 20)
         return round(dist_m * 3.281, 1)
-    except (ValueError, ZeroDivisionError):
+    except (ValueError, ZeroDivisionError, TypeError):
         return None

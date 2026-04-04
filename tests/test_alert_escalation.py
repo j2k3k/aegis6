@@ -10,7 +10,7 @@ import sys, os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from state import state
-from alert_escalation import AlertEscalator
+from engines.alert_escalation import AlertEscalator
 
 
 class TestAlertEscalator(unittest.TestCase):

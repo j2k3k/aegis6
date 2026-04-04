@@ -14,7 +14,7 @@ from web.middleware import require_engine, get_json_body, require_confirmation
 from web.responses import json_ok, json_error
 from web.route_constants import (
     SUSPICIOUS_DEAUTH_CODES, MAX_SSID_LENGTH, MAX_REASON_LENGTH,
-    WIFI_6G_CHANNEL_MAX, MAX_OFFSET,
+    WIFI_6G_CHANNEL_MAX, MAX_OFFSET, LAT_MIN, LAT_MAX, LON_MIN, LON_MAX,
 )
 
 logger = logging.getLogger(__name__)
@@ -282,7 +282,7 @@ def api_channel_state():
     analyzer = getattr(state, 'channel_analyzer', None)
     if not analyzer:
         # Create on-demand if not initialized
-        from channel_analysis import ChannelAnalyzer
+        from engines.channel_analysis import ChannelAnalyzer
         analyzer = ChannelAnalyzer()
         state.channel_analyzer = analyzer
         analyzer.learn_expected_from_baseline()
@@ -293,7 +293,7 @@ def api_channel_timeline(mac):
     """Per-device channel hopping timeline."""
     analyzer = getattr(state, 'channel_analyzer', None)
     if not analyzer:
-        from channel_analysis import ChannelAnalyzer
+        from engines.channel_analysis import ChannelAnalyzer
         analyzer = ChannelAnalyzer()
         state.channel_analyzer = analyzer
     return jsonify(analyzer.get_device_channel_timeline(mac))
@@ -317,7 +317,7 @@ def api_channel_expected():
             return json_error("ssid required", 400)
         analyzer = getattr(state, 'channel_analyzer', None)
         if not analyzer:
-            from channel_analysis import ChannelAnalyzer
+            from engines.channel_analysis import ChannelAnalyzer
             analyzer = ChannelAnalyzer()
             state.channel_analyzer = analyzer
         analyzer.set_expected_channels(ssid, set(channels))
@@ -402,7 +402,7 @@ def api_geofences_add(engine):
     if not data or 'name' not in data or 'zone' not in data or 'policy' not in data:
         return json_error("JSON body with name, zone, policy required", 400)
     try:
-        from zone_engine import Geofence, Zone
+        from engines.zone_engine import Geofence, Zone
         zone = Zone(data['zone'])
         fence = Geofence(
             fence_id=data.get('fence_id', f"fence-{int(time.time())}"),
@@ -445,7 +445,7 @@ def api_hunt_start(engine):
     if device_type not in ('WIFI', 'BLE'):
         device_type = 'WIFI'
     antenna_mode = 'directional' if str(data.get('antenna_mode', 'omni')).strip().lower() == 'directional' else 'omni'
-    from hunt_mode import HuntTarget, lock_channel
+    from engines.hunt_mode import HuntTarget, lock_channel
     target = HuntTarget(
         mac=mac, channel=channel, device_type=device_type,
         ssid=str(data.get('ssid', ''))[:MAX_SSID_LENGTH],
@@ -529,7 +529,7 @@ def api_hunt_bearing_stop():
 
             # Sprint 9: Record observation for trilateration
             try:
-                from trilateration import record_bearing
+                from engines.trilateration import record_bearing
                 record_bearing(
                     target_mac,
                     result["bearing_deg"],
@@ -580,7 +580,7 @@ def api_hunt_bearing_lock_state():
 
 def api_sensor_positions():
     """List all registered sensor positions."""
-    from trilateration import get_sensors
+    from engines.trilateration import get_sensors
     return jsonify(get_sensors())
 
 
@@ -596,9 +596,9 @@ def api_sensor_register():
         alt = float(data.get('alt', 0))
     except (ValueError, TypeError):
         return json_error("lat, lon, alt must be numeric", 400)
-    if not (-90 <= lat <= 90) or not (-180 <= lon <= 180):
-        return json_error("lat must be [-90,90], lon must be [-180,180]", 400)
-    from trilateration import register_sensor
+    if not (LAT_MIN <= lat <= LAT_MAX) or not (LON_MIN <= lon <= LON_MAX):
+        return json_error(f"lat must be [{LAT_MIN},{LAT_MAX}], lon must be [{LON_MIN},{LON_MAX}]", 400)
+    from engines.trilateration import register_sensor
     adapter_id = data.get('adapter_id', 'default')
     register_sensor(adapter_id, lat, lon, alt, data.get('label', ''))
     return jsonify({"status": "ok", "adapter_id": adapter_id})
@@ -610,7 +610,7 @@ def api_sensor_remove():
     data = get_json_body()
     if not data or 'adapter_id' not in data:
         return json_error("adapter_id required", 400)
-    from trilateration import remove_sensor
+    from engines.trilateration import remove_sensor
     remove_sensor(data['adapter_id'])
     return jsonify({"status": "ok"})
 
@@ -619,7 +619,7 @@ def api_trilaterate(mac):
     """Compute or retrieve trilaterated position for a device."""
     if not _valid_mac(mac):
         return json_error("Invalid MAC", 400)
-    from trilateration import compute_trilateration
+    from engines.trilateration import compute_trilateration
     result = compute_trilateration(mac)
     if result:
         return jsonify(result)
@@ -628,7 +628,7 @@ def api_trilaterate(mac):
 
 def api_trilaterated_devices():
     """List all devices with estimated positions."""
-    from trilateration import get_trilaterated_devices
+    from engines.trilateration import get_trilaterated_devices
     return jsonify(get_trilaterated_devices())
 
 
@@ -636,7 +636,7 @@ def api_bearing_observations(mac):
     """Get bearing observations for a device."""
     if not _valid_mac(mac):
         return json_error("Invalid MAC", 400)
-    from trilateration import get_observations
+    from engines.trilateration import get_observations
     return jsonify(get_observations(mac))
 
 

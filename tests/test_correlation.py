@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from state import state
 from models import TransmitEvent
 from config import CONFIG
-from correlation import CorrelationEngine, DistributedBurstDetector, P2PChainDetector
+from engines.correlation import CorrelationEngine, DistributedBurstDetector, P2PChainDetector
 
 
 class CorrelationTestBase(unittest.TestCase):

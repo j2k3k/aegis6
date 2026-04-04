@@ -7,7 +7,7 @@ import time
 import pytest
 from unittest.mock import patch, MagicMock
 
-from adversarial_detect import AdversarialDetector
+from engines.adversarial_detect import AdversarialDetector
 
 
 @pytest.fixture
@@ -55,7 +55,7 @@ class TestAdversarialDetectorInitialization:
         """Detector creates threading lock."""
         assert detector._lock is not None
 
-    @patch("adversarial_detect.CONFIG")
+    @patch("engines.adversarial_detect.CONFIG")
     def test_init_loads_analysis_interval(self, mock_cfg, detector):
         """Analysis interval loaded from config."""
         mock_cfg.get.return_value = 20
@@ -63,7 +63,7 @@ class TestAdversarialDetectorInitialization:
         assert detector2._analysis_interval == 20
         mock_cfg.get.assert_called_with("adversarial_analysis_interval", 15)
 
-    @patch("adversarial_detect.CONFIG")
+    @patch("engines.adversarial_detect.CONFIG")
     def test_init_uses_default_interval(self, mock_cfg, detector):
         """Uses default interval if config not set."""
         mock_cfg.get.side_effect = lambda key, default: default
@@ -209,7 +209,7 @@ class TestScoreDevice:
         assert score == 0
         assert len(indicators) == 0
 
-    @patch("adversarial_detect.CONFIG")
+    @patch("engines.adversarial_detect.CONFIG")
     def test_score_short_observation(self, mock_cfg, detector):
         """Device observed < min_observation_sec scores 0."""
         mock_cfg.get.side_effect = lambda k, d: {
@@ -224,7 +224,7 @@ class TestScoreDevice:
         assert score == 0
         assert len(indicators) == 0
 
-    @patch("adversarial_detect.CONFIG")
+    @patch("engines.adversarial_detect.CONFIG")
     def test_score_channel_hopping_30pts(self, mock_cfg, detector):
         """8+ channels in 10s window → 30 pts."""
         mock_cfg.get.side_effect = lambda k, d: {
@@ -254,7 +254,7 @@ class TestScoreDevice:
         assert isinstance(score, int)
         assert isinstance(indicators, list)
 
-    @patch("adversarial_detect.CONFIG")
+    @patch("engines.adversarial_detect.CONFIG")
     def test_score_no_association_25pts(self, mock_cfg, detector):
         """No association + no probes + 10+ frames + 30s → 25 pts."""
         mock_cfg.get.side_effect = lambda k, d: {
@@ -283,7 +283,7 @@ class TestScoreDevice:
         assert len(no_assoc) > 0
         assert no_assoc[0]["points"] == 25
 
-    @patch("adversarial_detect.CONFIG")
+    @patch("engines.adversarial_detect.CONFIG")
     def test_score_ack_leakage_20pts(self, mock_cfg, detector):
         """3+ ACK leaks → 20 pts."""
         mock_cfg.get.side_effect = lambda k, d: {
@@ -315,7 +315,7 @@ class TestScoreDevice:
         assert len(ack) > 0
         assert ack[0]["points"] >= 20
 
-    @patch("adversarial_detect.CONFIG")
+    @patch("engines.adversarial_detect.CONFIG")
     def test_score_ack_leakage_minor_10pts(self, mock_cfg, detector):
         """1-2 ACK leaks → 10 pts."""
         mock_cfg.get.side_effect = lambda k, d: {
@@ -346,7 +346,7 @@ class TestScoreDevice:
         assert len(ack) > 0
         assert ack[0]["points"] == 10
 
-    @patch("adversarial_detect.CONFIG")
+    @patch("engines.adversarial_detect.CONFIG")
     def test_score_frame_type_anomaly_15pts(self, mock_cfg, detector):
         """Data/null frames only (no beacon/probe) → 15 pts."""
         mock_cfg.get.side_effect = lambda k, d: {
@@ -373,7 +373,7 @@ class TestScoreDevice:
         anomaly = [ind for ind in indicators if "anomaly" in ind["name"]]
         assert len(anomaly) > 0
 
-    @patch("adversarial_detect.CONFIG")
+    @patch("engines.adversarial_detect.CONFIG")
     def test_score_high_null_ratio_10pts(self, mock_cfg, detector):
         """>50% null frames → 10 pts."""
         mock_cfg.get.side_effect = lambda k, d: {
@@ -405,7 +405,7 @@ class TestScoreDevice:
         null_ratio = [ind for ind in indicators if "null" in ind["name"]]
         assert len(null_ratio) > 0
 
-    @patch("adversarial_detect.CONFIG")
+    @patch("engines.adversarial_detect.CONFIG")
     def test_score_stable_strong_signal_10pts(self, mock_cfg, detector):
         """Low RSSI std + strong mean → 10 pts."""
         mock_cfg.get.side_effect = lambda k, d: {
@@ -436,7 +436,7 @@ class TestScoreDevice:
         assert isinstance(score, int)
         assert isinstance(indicators, list)
 
-    @patch("adversarial_detect.CONFIG")
+    @patch("engines.adversarial_detect.CONFIG")
     def test_score_regular_hopping_10pts(self, mock_cfg, detector):
         """Low CV in channel hop intervals → 10 pts."""
         mock_cfg.get.side_effect = lambda k, d: {
@@ -466,7 +466,7 @@ class TestScoreDevice:
         assert isinstance(score, int)
         assert isinstance(indicators, list)
 
-    @patch("adversarial_detect.CONFIG")
+    @patch("engines.adversarial_detect.CONFIG")
     def test_score_caps_at_100(self, mock_cfg, detector):
         """Score capped at 100."""
         mock_cfg.get.side_effect = lambda k, d: {
@@ -499,8 +499,8 @@ class TestScoreDevice:
 class TestAnalyze:
     """Test analyze() method."""
 
-    @patch("adversarial_detect.CONFIG")
-    @patch("adversarial_detect.state")
+    @patch("engines.adversarial_detect.CONFIG")
+    @patch("engines.adversarial_detect.state")
     def test_analyze_throttled(self, mock_state, mock_cfg, detector):
         """Analyze throttled to analysis_interval."""
         mock_cfg.get.side_effect = lambda k, d: {
@@ -532,8 +532,8 @@ class TestAnalyze:
         result = detector.analyze()
         assert result == []
 
-    @patch("adversarial_detect.CONFIG")
-    @patch("adversarial_detect.state")
+    @patch("engines.adversarial_detect.CONFIG")
+    @patch("engines.adversarial_detect.state")
     def test_analyze_returns_detections_above_threshold(self, mock_state, mock_cfg, detector):
         """Analyze returns detections >= threshold."""
         mock_cfg.get.side_effect = lambda k, d: {
@@ -570,8 +570,8 @@ class TestAnalyze:
         # May or may not have detections depending on scoring
         assert isinstance(result, list)
 
-    @patch("adversarial_detect.CONFIG")
-    @patch("adversarial_detect.state")
+    @patch("engines.adversarial_detect.CONFIG")
+    @patch("engines.adversarial_detect.state")
     def test_analyze_stores_detections(self, mock_state, mock_cfg, detector):
         """Analyze stores detections in _detections deque."""
         mock_cfg.get.side_effect = lambda k, d: {
@@ -606,8 +606,8 @@ class TestAnalyze:
         if len(result) > 0:
             assert len(detector._detections) > 0
 
-    @patch("adversarial_detect.CONFIG")
-    @patch("adversarial_detect.state")
+    @patch("engines.adversarial_detect.CONFIG")
+    @patch("engines.adversarial_detect.state")
     def test_analyze_emits_alerts(self, mock_state, mock_cfg, detector):
         """Analyze emits alerts for detections."""
         mock_cfg.get.side_effect = lambda k, d: {
@@ -642,8 +642,8 @@ class TestAnalyze:
         # Check if emit_alert was potentially called
         # (depends on whether detection threshold was met)
 
-    @patch("adversarial_detect.CONFIG")
-    @patch("adversarial_detect.state")
+    @patch("engines.adversarial_detect.CONFIG")
+    @patch("engines.adversarial_detect.state")
     def test_analyze_severity_levels(self, mock_state, mock_cfg, detector):
         """Analyze assigns severity levels correctly."""
         mock_cfg.get.side_effect = lambda k, d: {
@@ -684,8 +684,8 @@ class TestGetDetections:
         detections = detector.get_detections()
         assert detections == []
 
-    @patch("adversarial_detect.CONFIG")
-    @patch("adversarial_detect.state")
+    @patch("engines.adversarial_detect.CONFIG")
+    @patch("engines.adversarial_detect.state")
     def test_get_detections_returns_copy(self, mock_state, mock_cfg, detector):
         """get_detections returns list copy."""
         mock_cfg.get.side_effect = lambda k, d: {
@@ -724,7 +724,7 @@ class TestGetDetections:
 class TestGetStatistics:
     """Test get_statistics() method."""
 
-    @patch("adversarial_detect.CONFIG")
+    @patch("engines.adversarial_detect.CONFIG")
     def test_get_statistics_structure(self, mock_cfg, detector):
         """Statistics return expected keys."""
         mock_cfg.get.side_effect = lambda k, d: {
@@ -737,7 +737,7 @@ class TestGetStatistics:
         assert "analysis_interval" in stats
         assert "threshold" in stats
 
-    @patch("adversarial_detect.CONFIG")
+    @patch("engines.adversarial_detect.CONFIG")
     def test_get_statistics_tracked_count(self, mock_cfg, detector):
         """Statistics show correct tracked device count."""
         mock_cfg.get.side_effect = lambda k, d: {
@@ -750,7 +750,7 @@ class TestGetStatistics:
         stats = detector.get_statistics()
         assert stats["tracked_devices"] == 2
 
-    @patch("adversarial_detect.CONFIG")
+    @patch("engines.adversarial_detect.CONFIG")
     def test_get_statistics_detection_count(self, mock_cfg, detector):
         """Statistics show correct detection count."""
         mock_cfg.get.side_effect = lambda k, d: {
@@ -847,7 +847,7 @@ class TestThreadSafety:
 
     def test_analyze_uses_lock(self, detector):
         """analyze acquires lock."""
-        with patch("adversarial_detect.CONFIG") as mock_cfg:
+        with patch("engines.adversarial_detect.CONFIG") as mock_cfg:
             mock_cfg.get.side_effect = lambda k, d: {
                 "adversarial_analysis_interval": 15,
                 "adversarial_threshold": 40,
@@ -879,7 +879,7 @@ class TestThreadSafety:
 
     def test_get_statistics_uses_lock(self, detector):
         """get_statistics acquires lock."""
-        with patch("adversarial_detect.CONFIG") as mock_cfg:
+        with patch("engines.adversarial_detect.CONFIG") as mock_cfg:
             mock_cfg.get.return_value = 40
             detector.get_statistics()
 
@@ -939,8 +939,8 @@ class TestEdgeCases:
 
     def test_boundary_threshold_detection(self):
         """Device exactly at threshold detected."""
-        with patch("adversarial_detect.CONFIG") as mock_cfg:
-            with patch("adversarial_detect.state"):
+        with patch("engines.adversarial_detect.CONFIG") as mock_cfg:
+            with patch("engines.adversarial_detect.state"):
                 mock_cfg.get.side_effect = lambda k, d: {
                     "adversarial_analysis_interval": 0,
                     "adversarial_threshold": 40,
@@ -974,7 +974,7 @@ class TestEdgeCases:
         ts = time.time()
         detector.record_frame("AA:BB:CC:DD:EE:FF", 6, "beacon", timestamp=ts)
 
-        with patch("adversarial_detect.CONFIG") as mock_cfg:
+        with patch("engines.adversarial_detect.CONFIG") as mock_cfg:
             mock_cfg.get.side_effect = lambda k, d: {
                 "adversarial_min_observation_sec": 10,
                 "adversarial_min_channels": 10,
@@ -1013,13 +1013,13 @@ class TestEdgeCases:
 class TestCoordinatedDetection:
     """Test check_coordinated() for synchronized channel hopping."""
 
-    @patch("adversarial_detect.state")
+    @patch("engines.adversarial_detect.state")
     def test_no_devices_returns_none(self, mock_state, detector):
         """No tracked devices should return None."""
         result = detector.check_coordinated()
         assert result is None
 
-    @patch("adversarial_detect.state")
+    @patch("engines.adversarial_detect.state")
     def test_single_device_returns_none(self, mock_state, detector):
         """Single device cannot be coordinated."""
         now = time.time()
@@ -1028,7 +1028,7 @@ class TestCoordinatedDetection:
         result = detector.check_coordinated()
         assert result is None
 
-    @patch("adversarial_detect.state")
+    @patch("engines.adversarial_detect.state")
     def test_synchronized_hopping_detected(self, mock_state, detector):
         """Two devices hopping in sync on different channels should be detected."""
         mock_state.emit_alert = MagicMock()
@@ -1053,7 +1053,7 @@ class TestCoordinatedDetection:
         assert group["sync_ratio"] > 0.5
         mock_state.emit_alert.assert_called()
 
-    @patch("adversarial_detect.state")
+    @patch("engines.adversarial_detect.state")
     def test_unsynchronized_hopping_not_detected(self, mock_state, detector):
         """Two devices hopping at different times should not trigger."""
         now = time.time()
@@ -1071,7 +1071,7 @@ class TestCoordinatedDetection:
         result = detector.check_coordinated()
         assert result is None
 
-    @patch("adversarial_detect.state")
+    @patch("engines.adversarial_detect.state")
     def test_same_channels_not_detected(self, mock_state, detector):
         """Two devices on the same channels are not split coverage."""
         now = time.time()

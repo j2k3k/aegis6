@@ -4,7 +4,7 @@ Run: python -m pytest tests/test_channel_scheduler.py -v
 """
 
 import pytest
-from channel_scheduler import ChannelScheduler
+from engines.channel_scheduler import ChannelScheduler
 
 
 @pytest.fixture

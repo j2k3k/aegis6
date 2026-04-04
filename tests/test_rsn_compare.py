@@ -19,7 +19,7 @@ import sys
 import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from rsn_compare import (
+from engines.rsn_compare import (
     RSNFingerprint,
     RSNCompareEngine,
     DeauthBaseline,
@@ -543,7 +543,7 @@ class TestDeauthBaseline(unittest.TestCase):
         result = self.baseline.check_anomaly(source)
         self.assertIsNone(result)
 
-    @patch('rsn_compare.CONFIG')
+    @patch('engines.rsn_compare.CONFIG')
     def test_check_anomaly_exceeds_threshold(self, mock_config):
         """check_anomaly should detect when rate exceeds mean + 3σ."""
         mock_config.get.side_effect = lambda key, default: {
@@ -571,7 +571,7 @@ class TestDeauthBaseline(unittest.TestCase):
         self.assertEqual(result["source"], source.upper())
         self.assertIn("sigma_deviation", result)
 
-    @patch('rsn_compare.CONFIG')
+    @patch('engines.rsn_compare.CONFIG')
     def test_check_anomaly_distinguishes_broadcast_targeted(self, mock_config):
         """check_anomaly should distinguish broadcast vs targeted deauths."""
         mock_config.get.side_effect = lambda key, default: {
@@ -600,7 +600,7 @@ class TestDeauthBaseline(unittest.TestCase):
             # Within the 60-second window, only targeted deauths should be counted
             self.assertGreaterEqual(result["targeted_count"], result["broadcast_count"])
 
-    @patch('rsn_compare.CONFIG')
+    @patch('engines.rsn_compare.CONFIG')
     def test_check_anomaly_detects_spike(self, mock_config):
         """check_anomaly should detect deauth rate spikes."""
         mock_config.get.side_effect = lambda key, default: {
@@ -666,7 +666,7 @@ class TestDeauthBaseline(unittest.TestCase):
         self.assertIn("std", baseline_info)
         self.assertIn("samples", baseline_info)
 
-    @patch('rsn_compare.CONFIG')
+    @patch('engines.rsn_compare.CONFIG')
     def test_compute_baselines_respects_interval(self, mock_config):
         """compute_baselines should only recompute after interval elapses."""
         mock_config.get.side_effect = lambda key, default: {
@@ -770,7 +770,7 @@ class TestEdgeCases(unittest.TestCase):
 class TestRSNBeaconProbeDivergence(unittest.TestCase):
     """Test beacon vs probe response RSN divergence detection."""
 
-    @patch("rsn_compare.state")
+    @patch("engines.rsn_compare.state")
     def test_matching_rsn_no_alert(self, mock_state):
         """Probe response with same RSN as beacon should not alert."""
         mock_state.emit_alert = MagicMock()
@@ -784,7 +784,7 @@ class TestRSNBeaconProbeDivergence(unittest.TestCase):
         engine.record_rsn_probe_resp("AA:BB:CC:DD:EE:FF", rsn_data)
         mock_state.emit_alert.assert_not_called()
 
-    @patch("rsn_compare.state")
+    @patch("engines.rsn_compare.state")
     def test_different_rsn_triggers_alert(self, mock_state):
         """Probe response with different RSN should alert."""
         mock_state.emit_alert = MagicMock()
@@ -803,7 +803,7 @@ class TestRSNBeaconProbeDivergence(unittest.TestCase):
         call_args = mock_state.emit_alert.call_args
         assert "RSN_BEACON_PROBE_DIVERGENCE" in str(call_args)
 
-    @patch("rsn_compare.state")
+    @patch("engines.rsn_compare.state")
     def test_no_beacon_baseline_no_alert(self, mock_state):
         """Probe response for unknown BSSID should not alert."""
         mock_state.emit_alert = MagicMock()
@@ -817,7 +817,7 @@ class TestRSNBeaconProbeDivergence(unittest.TestCase):
 class TestDeauthRSNCorrelation(unittest.TestCase):
     """Test deauth→RSN change temporal correlation (evil twin sequence)."""
 
-    @patch("rsn_compare.state")
+    @patch("engines.rsn_compare.state")
     def test_deauth_then_rsn_change_detected(self, mock_state):
         """Deauth spike followed by RSN change should trigger evil twin alert."""
         mock_state.emit_alert = MagicMock()
@@ -845,7 +845,7 @@ class TestDeauthRSNCorrelation(unittest.TestCase):
         assert result["pattern"] == "DEAUTH_THEN_RSN_CHANGE"
         assert result["deauths_before_change"] >= 3
 
-    @patch("rsn_compare.state")
+    @patch("engines.rsn_compare.state")
     def test_no_deauths_no_correlation(self, mock_state):
         """RSN change without deauths should not trigger correlation."""
         mock_state.emit_alert = MagicMock()
@@ -864,7 +864,7 @@ class TestDeauthRSNCorrelation(unittest.TestCase):
         result = engine.correlate_deauth_rsn_change("AA:BB:CC:DD:EE:FF")
         assert result is None
 
-    @patch("rsn_compare.state")
+    @patch("engines.rsn_compare.state")
     def test_no_rsn_change_no_correlation(self, mock_state):
         """No RSN changes means no correlation."""
         mock_state.emit_alert = MagicMock()

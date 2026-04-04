@@ -1,6 +1,6 @@
 """Tests for BLEClusterEngine — identity clustering through MAC randomization."""
 import time
-from ble_cluster import BLEClusterEngine, BLEFingerprint
+from engines.ble_cluster import BLEClusterEngine, BLEFingerprint
 
 
 class TestRecording:

@@ -447,7 +447,7 @@ class TestRulesEngineIntegration(AdvancedMeshTestBase):
 
     def test_suspicion_bonus_lowers_effective_threshold(self):
         """Previously-suspicious device should trigger more easily."""
-        from rules_engine import _eval_rogue_mesh
+        from engines.rules_engine import _eval_rogue_mesh
         bssid = "AA:BB:CC:DD:EE:01"
         now = time.time()
 
@@ -469,7 +469,7 @@ class TestRulesEngineIntegration(AdvancedMeshTestBase):
 
     def test_near_miss_recorded_on_sub_threshold(self):
         """Sub-threshold evaluation should record a near-miss."""
-        from rules_engine import _eval_rogue_mesh
+        from engines.rules_engine import _eval_rogue_mesh
         bssid = "AA:BB:CC:DD:EE:01"
 
         # Hidden SSID = 25 points (above 50*0.4=20, should record)
@@ -486,7 +486,7 @@ class TestRulesEngineIntegration(AdvancedMeshTestBase):
 
     def test_cross_detection_bonus_in_rules(self):
         """Cross-detection hits should add score in rules engine."""
-        from rules_engine import _eval_rogue_mesh
+        from engines.rules_engine import _eval_rogue_mesh
         bssid = "AA:BB:CC:DD:EE:01"
         now = time.time()
 

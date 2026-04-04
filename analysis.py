@@ -157,6 +157,8 @@ def serialize_device(bssid: str, dev, now: float, authorized_set: set) -> Dict[s
             pass
 
     signal_dbm = list(dev.signal_history)[-1] if dev.signal_history else -100
+    if signal_dbm is None:
+        signal_dbm = -100
 
     # OUI classification
     from oui import classify_device

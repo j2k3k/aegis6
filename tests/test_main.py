@@ -23,6 +23,7 @@ or reset between tests.
 
 import pytest
 import signal
+import threading
 import time
 from unittest.mock import MagicMock, patch
 import thread_defs
@@ -119,18 +120,13 @@ class Test_signal_handler:
         """Test that first signal sets shutdown and saves state."""
         import main
 
-        # Mock the module-level variables and imports
-        with patch("main._shutdown_requested", False):
-            with patch("main.state", mock_state):
-                with patch.dict("sys.modules", {"database": MagicMock()}):
-                    with patch("main.logger") as mock_logger:
-                        # Call signal handler
-                        main._signal_handler(signal.SIGINT, None)
-
-                        # Verify shutdown event was set
-                        mock_state.shutdown.set.assert_called_once()
-                        # Verify logger was called
-                        assert mock_logger.info.called
+        mock_state.shutdown.is_set.return_value = False
+        with patch("main.state", mock_state):
+            with patch.dict("sys.modules", {"database": MagicMock()}):
+                with patch("main.logger") as mock_logger:
+                    main._signal_handler(signal.SIGINT, None)
+                    mock_state.shutdown.set.assert_called_once()
+                    assert mock_logger.info.called
 
     def test_signal_handler_first_signal_saves_engine_state(self, mock_state):
         """Test that first signal attempts to save engine state."""
@@ -138,44 +134,35 @@ class Test_signal_handler:
 
         mock_db = MagicMock()
         mock_db.save_all_engine_state = MagicMock()
+        mock_state.shutdown.is_set.return_value = False
 
-        with patch("main._shutdown_requested", False):
-            with patch("main.state", mock_state):
-                with patch.dict("sys.modules", {"database": mock_db}):
-                    with patch("main.logger"):
-                        with patch("main.signal.Signals") as mock_signals:
-                            mock_signals.return_value.name = "SIGINT"
-                            main._signal_handler(signal.SIGINT, None)
-                            # Verify save was called (may fail if module not found, but attempt made)
+        with patch("main.state", mock_state):
+            with patch.dict("sys.modules", {"database": mock_db}):
+                with patch("main.logger"):
+                    main._signal_handler(signal.SIGINT, None)
 
     def test_signal_handler_second_signal_exits(self, mock_state):
         """Test that second signal causes exit."""
         import main
 
-        # Set up first signal to trigger shutdown
-        with patch("main._shutdown_requested", True):
-            with patch("main.state", mock_state):
-                with patch("main.logger"):
-                    with patch("main.signal.Signals") as mock_signals:
-                        mock_signals.return_value.name = "SIGINT"
-                        with patch("main.sys.exit") as mock_exit:
-                            main._signal_handler(signal.SIGINT, None)
-                            # Verify exit was called with code 1
-                            mock_exit.assert_called_once_with(1)
+        # shutdown already set → second signal
+        mock_state.shutdown.is_set.return_value = True
+        with patch("main.state", mock_state):
+            with patch("main.logger"):
+                with patch("main.sys.exit") as mock_exit:
+                    main._signal_handler(signal.SIGINT, None)
+                    mock_exit.assert_called_once_with(1)
 
     def test_signal_handler_graceful_shutdown_flow(self, mock_state):
         """Test complete graceful shutdown flow."""
         import main
 
-        with patch("main._shutdown_requested", False):
-            with patch("main.state", mock_state):
-                with patch.dict("sys.modules", {"database": MagicMock()}):
-                    with patch("main.logger"):
-                        with patch("main.signal.Signals") as mock_signals:
-                            mock_signals.return_value.name = "SIGTERM"
-                            # First call should set shutdown
-                            main._signal_handler(signal.SIGTERM, None)
-                            assert mock_state.shutdown.set.called
+        mock_state.shutdown.is_set.return_value = False
+        with patch("main.state", mock_state):
+            with patch.dict("sys.modules", {"database": MagicMock()}):
+                with patch("main.logger"):
+                    main._signal_handler(signal.SIGTERM, None)
+                    assert mock_state.shutdown.set.called
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -249,7 +236,7 @@ class Test_safe_thread_target:
                 assert mock_state.service_status["ValueError_Service"]["status"] == "crashed"
 
     def test_safe_thread_target_updates_status_atomically(self, mock_state):
-        """Test that status updates use state.lock."""
+        """Test that status updates use state.service_lock."""
         import main
 
         with patch("main.state", mock_state):
@@ -259,8 +246,8 @@ class Test_safe_thread_target:
             wrapper = main._safe_thread_target("LockTest", simple_target)
             wrapper()
 
-            # Verify lock context manager was used
-            assert mock_state.lock.__enter__.called
+            # Verify service_lock context manager was used
+            assert mock_state.service_lock.__enter__.called
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -365,8 +352,11 @@ class Test_start_deferred_services:
     def test_start_deferred_services_already_started(self):
         """Test that calling start_deferred_services twice returns already_started."""
         import main
+        import threading
 
-        with patch("main._deferred_started", True):
+        already_set = threading.Event()
+        already_set.set()
+        with patch("main._deferred_started", already_set):
             result = main.start_deferred_services()
             assert result == {"status": "already_started"}
 
@@ -374,7 +364,7 @@ class Test_start_deferred_services:
         """Test that first call to start_deferred_services starts threads."""
         import main
 
-        with patch("main._deferred_started", False):
+        with patch("main._deferred_started", threading.Event()):
             with patch("main._tracked_threads", []):
                 with patch("main.state", mock_state):
                     with patch("main.CONFIG", mock_config):
@@ -400,7 +390,7 @@ class Test_start_deferred_services:
         """Test that start_deferred_services sets the global flag."""
         import main
 
-        with patch("main._deferred_started", False):
+        with patch("main._deferred_started", threading.Event()):
             with patch("main._tracked_threads", []):
                 with patch("main.state"):
                     with patch("main.CONFIG", {}):
@@ -414,7 +404,7 @@ class Test_start_deferred_services:
         """Test that start_deferred_services skips services on Windows."""
         import main
 
-        with patch("main._deferred_started", False):
+        with patch("main._deferred_started", threading.Event()):
             with patch("main._tracked_threads", []):
                 with patch("main.state", mock_state):
                     with patch("main.CONFIG", {}):
@@ -432,7 +422,7 @@ class Test_start_deferred_services:
         existing_thread = MagicMock()
         existing_thread.is_alive = MagicMock(return_value=True)
 
-        with patch("main._deferred_started", False):
+        with patch("main._deferred_started", threading.Event()):
             with patch("main._tracked_threads", [("GPS", existing_thread, lambda: None)]):
                 with patch("main.state", mock_state):
                     with patch("main.CONFIG", {"ble_enabled": False}):
@@ -623,19 +613,16 @@ class Test_integration:
         """Test signal handler interacts correctly with thread monitor."""
         import main
 
-        with patch("main._shutdown_requested", False):
-            with patch("main.state", mock_state):
-                with patch("main._tracked_threads", []):
-                    with patch.dict("sys.modules", {"database": MagicMock()}):
-                        with patch("main.logger"):
-                            with patch("main.signal.Signals") as mock_signals:
-                                mock_signals.return_value.name = "SIGINT"
+        mock_state.shutdown.is_set.return_value = False
+        with patch("main.state", mock_state):
+            with patch("main._tracked_threads", []):
+                with patch.dict("sys.modules", {"database": MagicMock()}):
+                    with patch("main.logger"):
+                        # Trigger shutdown
+                        main._signal_handler(signal.SIGINT, None)
 
-                                # Trigger shutdown
-                                main._signal_handler(signal.SIGINT, None)
-
-                                # Verify shutdown.set was called
-                                assert mock_state.shutdown.set.called
+                        # Verify shutdown.set was called
+                        assert mock_state.shutdown.set.called
 
     def test_thread_monitor_with_safe_thread_target(self, mock_state):
         """Test that _thread_monitor works with threads created by _safe_thread_target."""
@@ -660,7 +647,7 @@ class Test_integration:
         """Test start_deferred_services with mocked thread creation."""
         import main
 
-        with patch("main._deferred_started", False):
+        with patch("main._deferred_started", threading.Event()):
             with patch("main._tracked_threads", []):
                 with patch("main.state", mock_state):
                     with patch("main.CONFIG", {"ble_enabled": True}):

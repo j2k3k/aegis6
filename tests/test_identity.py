@@ -5,7 +5,7 @@ Run: python -m pytest tests/test_identity.py -v
 
 import time
 import pytest
-from identity import (
+from engines.identity import (
     IdentityEngine, IdentityStore,
     hash_ie_order, _gen_identity_id,
 )

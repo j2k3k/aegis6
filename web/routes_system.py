@@ -28,7 +28,7 @@ from web.route_constants import (
     DISTANCE_MAP_DISPLAY, SECURITY_SCORE_BASE, SECURITY_SCORE_MIN,
     SECURITY_SCORE_MAX, PENALTY_OPEN_NETWORK, PENALTY_WEP_NETWORK,
     PENALTY_NO_MFP, PENALTY_NO_SETUP, MIN_AUTHORIZED_FOR_SETUP,
-    THRESHOLD_VALUE_MIN, THRESHOLD_VALUE_MAX,
+    THRESHOLD_VALUE_MIN, THRESHOLD_VALUE_MAX, WIFI_2G_CHANNEL_MAX, WIFI_5G_CHANNEL_MAX,
 )
 
 logger = logging.getLogger(__name__)
@@ -61,7 +61,7 @@ def _ensure_scan_services():
                 logger.warning(f"Monitor mode failed for infrastructure scan: {msg}")
         except (ImportError, ModuleNotFoundError, RuntimeError) as e:
             mon_msg = f"error: {e}"
-            logger.warning(f"Could not enable monitor mode: {e}")
+            logger.warning(f"Could not enable monitor mode: {e}", exc_info=True)
 
     # 2. Start sniffer + channel hopper if not already running
     try:
@@ -70,7 +70,7 @@ def _ensure_scan_services():
         if svc.get("started"):
             logger.info(f"Started scan services: {svc['started']}")
     except (ImportError, ModuleNotFoundError, RuntimeError) as e:
-        logger.warning(f"Could not start scan services: {e}")
+        logger.warning(f"Could not start scan services: {e}", exc_info=True)
 
     return mon_msg
 
@@ -394,7 +394,7 @@ def api_infra_environment_apply():
     Body: {"profile": "secure_facility" | "corporate" | "conference" | "field_ops" | "home_lab"}
     """
     from config import config_update, resolve_thresholds
-    from threshold_resolver import ENV_MULTIPLIERS
+    from engines.threshold_resolver import ENV_MULTIPLIERS
 
     data = request.get_json(silent=True) or {}
     profile_key = data.get("profile", "")
@@ -425,7 +425,7 @@ def api_infra_environment_apply():
 
     # Field validation snapshot
     try:
-        from threshold_resolver import log_resolution_snapshot, compute_baseline_context
+        from engines.threshold_resolver import log_resolution_snapshot, compute_baseline_context
         ctx = compute_baseline_context(baseline)
         from config import DEFAULTS
         log_resolution_snapshot(CONFIG, DEFAULTS, profile_key, ctx, trigger="environment_change")
@@ -452,7 +452,7 @@ def api_thresholds_list():
     """Return all detection thresholds with effective values and provenance."""
     tc = typed_config()
     from config import DEFAULTS
-    from threshold_resolver import get_all_threshold_details
+    from engines.threshold_resolver import get_all_threshold_details
     details = get_all_threshold_details(CONFIG, DEFAULTS)
     return json_ok({
         "environment": tc.setup.environment,
@@ -464,7 +464,7 @@ def api_thresholds_list():
 def api_thresholds_detail(key):
     """Return detail for a single threshold."""
     from config import DEFAULTS
-    from threshold_resolver import get_threshold_detail, THRESHOLD_REGISTRY
+    from engines.threshold_resolver import get_threshold_detail, THRESHOLD_REGISTRY
     if key not in THRESHOLD_REGISTRY:
         return json_error(f"Unknown threshold: {key}", 404)
     detail = get_threshold_detail(key, CONFIG, DEFAULTS)
@@ -477,7 +477,7 @@ def api_thresholds_override(key):
     Body: {"value": <int|float>}
     """
     from config import config_update
-    from threshold_resolver import THRESHOLD_REGISTRY
+    from engines.threshold_resolver import THRESHOLD_REGISTRY
     if key not in THRESHOLD_REGISTRY:
         return json_error(f"Unknown threshold: {key}", 404)
 
@@ -521,7 +521,7 @@ def api_thresholds_reset(key):
     Body: (none)
     """
     from config import clear_user_override, resolve_thresholds
-    from threshold_resolver import THRESHOLD_REGISTRY
+    from engines.threshold_resolver import THRESHOLD_REGISTRY
     if key not in THRESHOLD_REGISTRY:
         return json_error(f"Unknown threshold: {key}", 404)
 
@@ -544,7 +544,7 @@ def api_thresholds_preview():
     Query: ?env=secure_facility
     """
     from config import DEFAULTS
-    from threshold_resolver import preview_environment, compute_baseline_context
+    from engines.threshold_resolver import preview_environment, compute_baseline_context
 
     env = request.args.get("env", "corporate")
     if env not in _ENVIRONMENT_DESCRIPTIONS:
@@ -568,7 +568,7 @@ def api_thresholds_snapshot():
     """
     tc = typed_config()
     from config import DEFAULTS
-    from threshold_resolver import resolution_snapshot, compute_baseline_context
+    from engines.threshold_resolver import resolution_snapshot, compute_baseline_context
 
     baseline = getattr(state, 'active_baseline', None)
     ctx = compute_baseline_context(baseline)
@@ -608,9 +608,9 @@ def _compute_security_posture(devices):
 
     def _channel_to_band(ch: int) -> str:
         """Map WiFi channel number to band label."""
-        if ch <= 14:
+        if ch <= WIFI_2G_CHANNEL_MAX:
             return "2.4GHz"
-        elif ch <= 177:
+        elif ch <= WIFI_5G_CHANNEL_MAX:
             return "5GHz"
         return "6GHz"
 

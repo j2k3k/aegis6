@@ -10,7 +10,7 @@ import time
 import unittest
 from unittest.mock import patch, MagicMock
 
-from btrpa_bridge import BtrpaBridge, IRKEntry
+from engines.btrpa_bridge import BtrpaBridge, IRKEntry
 
 
 # ── IRK Import Tests ─────────────────────────────────────────────

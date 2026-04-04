@@ -232,7 +232,7 @@ class TestPcapReplayAPI(PcapAPIBase):
 
     _confirm = {"X-Confirm": "yes"}
 
-    @patch("pcap_replay.replay_engine")
+    @patch("engines.pcap_replay.replay_engine")
     def test_replay_start_with_filename(self, mock_engine):
         mock_engine.start_queue.return_value = (True, "Replay started")
         fname = self._upload_file()
@@ -248,7 +248,7 @@ class TestPcapReplayAPI(PcapAPIBase):
         called_paths = call_args[0][0]  # start_queue receives a list
         self.assertTrue(all(p.startswith(self.upload_dir) for p in called_paths))
 
-    @patch("pcap_replay.replay_engine")
+    @patch("engines.pcap_replay.replay_engine")
     def test_replay_start_rejects_path_traversal(self, mock_engine):
         """A filename like ../../etc/passwd should be sanitized by secure_filename.
         The traversal is stripped, resulting in 'etc_passwd' which doesn't exist.
@@ -263,7 +263,7 @@ class TestPcapReplayAPI(PcapAPIBase):
         # start_queue should never be called for a missing file
         mock_engine.start_queue.assert_not_called()
 
-    @patch("pcap_replay.replay_engine")
+    @patch("engines.pcap_replay.replay_engine")
     def test_replay_start_accepts_capture_directory_file(self, mock_engine):
         mock_engine.start_queue.return_value = (True, "Replay started")
         capture_path = os.path.join(CONFIG["pcap_dir"], "capture_only.pcap")
@@ -287,13 +287,13 @@ class TestPcapReplayAPI(PcapAPIBase):
                                 headers=self._confirm)
         self.assertEqual(resp.status_code, 400)
 
-    @patch("pcap_replay.replay_engine")
+    @patch("engines.pcap_replay.replay_engine")
     def test_replay_stop(self, mock_engine):
         mock_engine.stop.return_value = (True, "Replay stopped")
         resp = self.client.post("/api/pcap/replay/stop", headers=self._confirm)
         self.assertEqual(resp.status_code, 200)
 
-    @patch("pcap_replay.replay_engine")
+    @patch("engines.pcap_replay.replay_engine")
     def test_replay_status(self, mock_engine):
         mock_engine.get_status.return_value = {
             "running": False, "finished": False, "pcap_path": "",
@@ -388,7 +388,7 @@ class TestIngestMode(PcapAPIBase):
 class TestPcapReplayEngine(unittest.TestCase):
 
     def test_magic_byte_validation_rejects_non_pcap(self):
-        from pcap_replay import PcapReplayEngine
+        from engines.pcap_replay import PcapReplayEngine
         engine = PcapReplayEngine()
 
         import tempfile
@@ -401,7 +401,7 @@ class TestPcapReplayEngine(unittest.TestCase):
         self.assertIn("valid PCAP", msg)
 
     def test_magic_byte_validation_accepts_pcap(self):
-        from pcap_replay import PcapReplayEngine
+        from engines.pcap_replay import PcapReplayEngine
         engine = PcapReplayEngine()
 
         import tempfile
@@ -418,21 +418,21 @@ class TestPcapReplayEngine(unittest.TestCase):
         self.assertTrue(ok)
 
     def test_start_rejects_missing_file(self):
-        from pcap_replay import PcapReplayEngine
+        from engines.pcap_replay import PcapReplayEngine
         engine = PcapReplayEngine()
         ok, msg = engine.start("/nonexistent/path.pcap")
         self.assertFalse(ok)
         self.assertIn("not found", msg)
 
     def test_stop_when_not_running(self):
-        from pcap_replay import PcapReplayEngine
+        from engines.pcap_replay import PcapReplayEngine
         engine = PcapReplayEngine()
         ok, msg = engine.stop()
         self.assertFalse(ok)
         self.assertIn("No replay", msg)
 
     def test_status_initial_state(self):
-        from pcap_replay import PcapReplayEngine
+        from engines.pcap_replay import PcapReplayEngine
         engine = PcapReplayEngine()
         s = engine.get_status()
         self.assertFalse(s["running"])
@@ -440,7 +440,7 @@ class TestPcapReplayEngine(unittest.TestCase):
         self.assertEqual(s["packets_replayed"], 0)
 
     def test_double_start_rejected(self):
-        from pcap_replay import PcapReplayEngine
+        from engines.pcap_replay import PcapReplayEngine
         engine = PcapReplayEngine()
 
         import tempfile
@@ -465,14 +465,14 @@ class TestPcapReplayEngine(unittest.TestCase):
 class TestPcapStateReset(unittest.TestCase):
 
     def test_reset_clears_device_history(self):
-        from pcap_replay import PcapReplayEngine
+        from engines.pcap_replay import PcapReplayEngine
         engine = PcapReplayEngine()
         state.device_history["aa:bb:cc:dd:ee:ff"] = "dummy"
         engine.reset_state()
         self.assertEqual(len(state.device_history), 0)
 
     def test_reset_clears_alerts(self):
-        from pcap_replay import PcapReplayEngine
+        from engines.pcap_replay import PcapReplayEngine
         engine = PcapReplayEngine()
         state.recent_alerts.append("dummy_alert")
         state._alert_cooldowns["key"] = 12345.0
@@ -481,7 +481,7 @@ class TestPcapStateReset(unittest.TestCase):
         self.assertEqual(len(state._alert_cooldowns), 0)
 
     def test_reset_preserves_alert_callbacks(self):
-        from pcap_replay import PcapReplayEngine
+        from engines.pcap_replay import PcapReplayEngine
         engine = PcapReplayEngine()
         cb = lambda x: x
         state._alert_callbacks.append(cb)
@@ -489,7 +489,7 @@ class TestPcapStateReset(unittest.TestCase):
         self.assertIn(cb, state._alert_callbacks)
 
     def test_reset_clears_detection_state(self):
-        from pcap_replay import PcapReplayEngine
+        from engines.pcap_replay import PcapReplayEngine
         engine = PcapReplayEngine()
         state.mac_bssid_map["aa:bb"].add("test_bssid")
         state.chain_candidates[("a", "b")] = "dummy"
@@ -505,7 +505,7 @@ class TestPcapStateReset(unittest.TestCase):
 class TestPcapReplayLifecycle(unittest.TestCase):
 
     def test_start_launches_thread(self):
-        from pcap_replay import PcapReplayEngine
+        from engines.pcap_replay import PcapReplayEngine
         engine = PcapReplayEngine()
 
         import tempfile
@@ -524,7 +524,7 @@ class TestPcapReplayLifecycle(unittest.TestCase):
         os.unlink(f.name)
 
     def test_stop_ends_running_replay(self):
-        from pcap_replay import PcapReplayEngine
+        from engines.pcap_replay import PcapReplayEngine
         engine = PcapReplayEngine()
 
         import tempfile
@@ -550,7 +550,7 @@ class TestPcapReplayLifecycle(unittest.TestCase):
         os.unlink(f.name)
 
     def test_status_reflects_progress(self):
-        from pcap_replay import PcapReplayEngine
+        from engines.pcap_replay import PcapReplayEngine
         engine = PcapReplayEngine()
 
         import tempfile

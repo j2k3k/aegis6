@@ -186,7 +186,7 @@ export const useHuntStore = create((set, get) => ({
   updateRssiHistory: (telemetry) => {
     if (!telemetry) return
     const filteredRssi = Number(telemetry.filtered_rssi)
-    if (Number.isFinite(filteredRssi) && filteredRssi > -100) {
+    if (Number.isFinite(filteredRssi) && filteredRssi > -100 && filteredRssi <= 0) {
       set(s => ({
         rssiHistory: [...s.rssiHistory.slice(-59), filteredRssi],
       }))

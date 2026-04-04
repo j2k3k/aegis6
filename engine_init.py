@@ -161,7 +161,7 @@ def _init_manifest_engines():
 def _init_burst_detector():
     """Initialize distributed burst detector (second class from correlation module)."""
     try:
-        from correlation import DistributedBurstDetector
+        from engines.correlation import DistributedBurstDetector
         state.burst_detector = DistributedBurstDetector()
         logger.info("Burst detector initialized")
     except Exception as e:
@@ -172,7 +172,7 @@ def _init_burst_detector():
 def _init_rsn_deauth():
     """Initialize RSN comparison + deauth baseline (two classes, one module)."""
     try:
-        from rsn_compare import RSNCompareEngine, DeauthBaseline
+        from engines.rsn_compare import RSNCompareEngine, DeauthBaseline
         state.rsn_compare_engine = RSNCompareEngine()
         state.deauth_baseline = DeauthBaseline()
         logger.info("RSN comparison + deauth baseline engines initialized")
@@ -187,7 +187,7 @@ def _init_rsn_deauth():
 def _init_btrpa_bridge():
     """Initialize btrpa-scan bridge for BLE RPA resolution."""
     try:
-        from btrpa_bridge import BtrpaBridge
+        from engines.btrpa_bridge import BtrpaBridge
         bridge = BtrpaBridge()
         state.btrpa_bridge = bridge
         irk_count = len(bridge.irks)
@@ -209,7 +209,7 @@ def _init_btrpa_bridge():
     except ImportError:
         logger.warning("btrpa_bridge module not found — RPA features disabled")
         state.btrpa_bridge = None
-        state.set_service_status("btrpa-scan", {"status": "unavailable", "reason": "btrpa_bridge.py missing from project"})
+        state.set_service_status("btrpa-scan", {"status": "unavailable", "reason": "engines.btrpa_bridge.py missing from project"})
     except Exception as e:
         logger.error(f"btrpa-scan bridge init error: {e}")
         state.btrpa_bridge = None
@@ -219,7 +219,7 @@ def _init_btrpa_bridge():
 def _init_identity_engine():
     """Initialize device identity engine with persistence."""
     try:
-        from identity import IdentityEngine, IdentityStore
+        from engines.identity import IdentityEngine, IdentityStore
         state.identity_engine = IdentityEngine()
         store = IdentityStore()
         persisted = store.load_all()
@@ -240,7 +240,7 @@ def _init_channel_scheduler():
     tc = typed_config()
     if tc.scan.mab_enabled:
         try:
-            from channel_scheduler import ChannelScheduler
+            from engines.channel_scheduler import ChannelScheduler
             from analysis import CHANNELS_2G, CHANNELS_5GHZ, CHANNELS_6GHZ
             all_channels = CHANNELS_2G + CHANNELS_5GHZ + CHANNELS_6GHZ
             state.channel_scheduler = ChannelScheduler(
@@ -268,7 +268,7 @@ def _init_monitored_networks():
 def _init_zone_engine():
     """Initialize zone estimation engine."""
     try:
-        from zone_engine import ZoneEngine, Geofence, Zone
+        from engines.zone_engine import ZoneEngine, Geofence, Zone
         state.zone_engine = ZoneEngine()
         if CONFIG.get("zone_suppress_distant", True):
             state.zone_engine.add_geofence(Geofence(
@@ -288,7 +288,7 @@ def _init_zone_engine():
 def _init_rules_engine():
     """Initialize rules engine."""
     try:
-        from rules_engine import RulesEngine
+        from engines.rules_engine import RulesEngine
         state.rules_engine = RulesEngine()
         logger.info(f"Rules engine: {len(state.rules_engine.rules)} rules loaded")
     except Exception as e:
@@ -345,7 +345,7 @@ def init_all_engines():
                     f"baseline={'active' if baseline else 'none'}, "
                     f"{adjusted} thresholds adjusted")
         from config import DEFAULTS
-        from threshold_resolver import log_resolution_snapshot, compute_baseline_context
+        from engines.threshold_resolver import log_resolution_snapshot, compute_baseline_context
         ctx = compute_baseline_context(baseline)
         log_resolution_snapshot(CONFIG, DEFAULTS, env, ctx, trigger="startup")
     except Exception as e:

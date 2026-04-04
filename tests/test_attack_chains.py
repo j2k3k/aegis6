@@ -1,6 +1,6 @@
 """Tests for AttackChainEngine — multi-stage attack detection."""
 import time
-from attack_chains import (
+from engines.attack_chains import (
     AttackChainEngine, ChainEvent, EventType,
 )
 

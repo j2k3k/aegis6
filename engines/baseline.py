@@ -141,7 +141,7 @@ def activate_baseline(name: str) -> bool:
         logger.info(f"Thresholds recomputed with baseline context "
                     f"({len(data.get('devices', {}))} devices)")
         # Field validation snapshot
-        from threshold_resolver import log_resolution_snapshot, compute_baseline_context
+        from engines.threshold_resolver import log_resolution_snapshot, compute_baseline_context
         ctx = compute_baseline_context(data)
         env = CONFIG.get("deployment_environment", "corporate")
         log_resolution_snapshot(CONFIG, DEFAULTS, env, ctx, trigger="baseline_activate")
@@ -161,7 +161,7 @@ def deactivate_baseline():
         from config import resolve_thresholds, CONFIG, DEFAULTS
         resolve_thresholds(None)
         logger.info("Thresholds recomputed without baseline context")
-        from threshold_resolver import log_resolution_snapshot
+        from engines.threshold_resolver import log_resolution_snapshot
         env = CONFIG.get("deployment_environment", "corporate")
         log_resolution_snapshot(CONFIG, DEFAULTS, env, None, trigger="baseline_deactivate")
     except Exception as e:

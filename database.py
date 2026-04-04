@@ -998,12 +998,12 @@ def _prune_external(now):
 
     # Prune clock skew tracking for BSSIDs no longer observed
     try:
-        from clock_skew import prune
+        from engines.clock_skew import prune
         prune()
     except ImportError:
         pass
     except (RuntimeError, ValueError, OSError, KeyError, TypeError) as e:
-        logger.error(f"clock_skew.prune() failed: {e}")
+        logger.error(f"engines.clock_skew.prune() failed: {e}")
 
     return pruned
 
@@ -1148,7 +1148,7 @@ def load_rsn_baselines():
         rows = db_read("SELECT bssid, rsn_hash, rsn_bytes FROM rsn_baselines")
         if not rows:
             return False
-        from rsn_compare import RSNFingerprint
+        from engines.rsn_compare import RSNFingerprint
         restored = 0
         with engine._lock:
             for bssid, _rsn_hash, rsn_hex in rows:

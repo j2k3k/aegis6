@@ -295,7 +295,9 @@ def _eval_mac_spoofing(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, s
 
 
 # Track mesh cluster hashes to suppress re-alerts when membership hasn't changed
+import threading as _threading
 _mesh_cluster_hashes = {}  # bssid -> last_cluster_hash
+_mesh_cluster_lock = _threading.Lock()
 
 
 def _eval_mesh_beacon(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
@@ -342,9 +344,10 @@ def _eval_mesh_beacon(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, st
             for ob in state.mesh_action_sources:
                 cluster_members.add(ob)
         cluster_hash = hashlib.md5(",".join(sorted(cluster_members)).encode()).hexdigest()[:12]
-        prev_hash = _mesh_cluster_hashes.get(bssid)
-        if prev_hash == cluster_hash:
-            return False, ""  # Cluster unchanged — suppress
-        _mesh_cluster_hashes[bssid] = cluster_hash
+        with _mesh_cluster_lock:
+            prev_hash = _mesh_cluster_hashes.get(bssid)
+            if prev_hash == cluster_hash:
+                return False, ""  # Cluster unchanged — suppress
+            _mesh_cluster_hashes[bssid] = cluster_hash
         return True, f"Unauthorized mesh network: {'; '.join(indicators)} [cluster={len(cluster_members)} nodes]"
     return False, ""

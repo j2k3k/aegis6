@@ -6,7 +6,7 @@ Run: python -m pytest tests/test_channel_analysis.py -v --tb=short
 from unittest.mock import Mock, patch, MagicMock
 from collections import deque, defaultdict
 
-from channel_analysis import (
+from engines.channel_analysis import (
     ChannelAnalyzer, channel_band, is_dfs
 )
 
@@ -104,7 +104,7 @@ class TestExpectedChannelManagement:
         """Should auto-learn expected channels from baseline."""
         analyzer = ChannelAnalyzer()
 
-        with patch('channel_analysis.state') as mock_state:
+        with patch('engines.channel_analysis.state') as mock_state:
             mock_state.active_baseline = {
                 "devices": {
                     "AA:BB:CC:DD:EE:FF": {
@@ -128,7 +128,7 @@ class TestExpectedChannelManagement:
         """Should handle missing baseline gracefully."""
         analyzer = ChannelAnalyzer()
 
-        with patch('channel_analysis.state') as mock_state:
+        with patch('engines.channel_analysis.state') as mock_state:
             mock_state.active_baseline = None
             # Should not raise
             analyzer.learn_expected_from_baseline()
@@ -312,7 +312,7 @@ class TestChannelCongestionCalculation:
 class TestChannelStateComputation:
     """Test compute_state() comprehensive channel analysis."""
 
-    @patch('channel_analysis.state')
+    @patch('engines.channel_analysis.state')
     def test_compute_state_returns_expected_structure(self, mock_state):
         """compute_state() should return complete state structure."""
         analyzer = ChannelAnalyzer()
@@ -331,7 +331,7 @@ class TestChannelStateComputation:
         assert "congestion_heatmap" in result
         assert "total_channels_active" in result
 
-    @patch('channel_analysis.state')
+    @patch('engines.channel_analysis.state')
     def test_compute_state_caching(self, mock_state):
         """compute_state() should cache results for 5 seconds."""
         analyzer = ChannelAnalyzer()
@@ -349,7 +349,7 @@ class TestChannelStateComputation:
         # Should be same cached object
         assert result1 is result2
 
-    @patch('channel_analysis.state')
+    @patch('engines.channel_analysis.state')
     def test_compute_state_force_refresh(self, mock_state):
         """force=True should bypass cache."""
         analyzer = ChannelAnalyzer()
@@ -367,7 +367,7 @@ class TestChannelStateComputation:
         # Should be different objects
         assert result1 is not result2
 
-    @patch('channel_analysis.state')
+    @patch('engines.channel_analysis.state')
     def test_compute_state_band_summary(self, mock_state):
         """Band summary should aggregate channel statistics."""
         analyzer = ChannelAnalyzer()
@@ -394,7 +394,7 @@ class TestChannelStateComputation:
         assert "2.4GHz" in band_summary
         assert band_summary["2.4GHz"]["channels_active"] >= 1
 
-    @patch('channel_analysis.state')
+    @patch('engines.channel_analysis.state')
     def test_compute_state_detects_unexpected_channels(self, mock_state):
         """compute_state() should detect and report unexpected channels."""
         analyzer = ChannelAnalyzer()
@@ -424,7 +424,7 @@ class TestChannelStateComputation:
 class TestDeviceChannelTimeline:
     """Test channel hopping timeline retrieval."""
 
-    @patch('channel_analysis.state')
+    @patch('engines.channel_analysis.state')
     def test_get_device_channel_timeline(self, mock_state):
         """Should return chronological channel history for device."""
         analyzer = ChannelAnalyzer()
@@ -448,7 +448,7 @@ class TestDeviceChannelTimeline:
         assert result[2]["channel"] == 11
         assert "band" in result[0]
 
-    @patch('channel_analysis.state')
+    @patch('engines.channel_analysis.state')
     def test_get_device_channel_timeline_max_entries(self, mock_state):
         """Should respect max_entries parameter."""
         analyzer = ChannelAnalyzer()
@@ -464,7 +464,7 @@ class TestDeviceChannelTimeline:
 
         assert len(result) == 10
 
-    @patch('channel_analysis.state')
+    @patch('engines.channel_analysis.state')
     def test_get_device_channel_timeline_missing_device(self, mock_state):
         """Should return empty list for missing device."""
         analyzer = ChannelAnalyzer()

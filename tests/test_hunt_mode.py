@@ -19,7 +19,7 @@ from unittest.mock import patch, MagicMock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from hunt_mode import (
+from engines.hunt_mode import (
     SimpleKalman2D, HuntModeEngine, HuntTarget, HuntState,
     ProximityZone, classify_proximity,
     BearingScan, HeatmapTrail, AudioClicker,
@@ -164,7 +164,7 @@ class TestAudioClicker(unittest.TestCase):
 class TestHuntModeLifecycle(unittest.TestCase):
 
     def _make_engine(self):
-        with patch("hunt_mode.CONFIG", {
+        with patch("engines.hunt_mode.CONFIG", {
             "hunt_kalman_q_rssi": 0.01,
             "hunt_kalman_q_vel": 0.1,
             "hunt_kalman_r": 4.0,
@@ -257,7 +257,7 @@ class TestHuntModeLifecycle(unittest.TestCase):
 class TestHuntModeRSSIPipeline(unittest.TestCase):
 
     def _make_hunting_engine(self, mac="AA:BB:CC:DD:EE:FF"):
-        with patch("hunt_mode.CONFIG", {
+        with patch("engines.hunt_mode.CONFIG", {
             "hunt_kalman_q_rssi": 0.01,
             "hunt_kalman_q_vel": 0.1,
             "hunt_kalman_r": 4.0,
@@ -297,7 +297,7 @@ class TestHuntModeRSSIPipeline(unittest.TestCase):
         self.assertEqual(engine._state, HuntState.TRACKING)
 
     def test_feed_rssi_idle_ignored(self):
-        with patch("hunt_mode.CONFIG", {
+        with patch("engines.hunt_mode.CONFIG", {
             "hunt_kalman_q_rssi": 0.01, "hunt_kalman_q_vel": 0.1,
             "hunt_kalman_r": 4.0, "hunt_hysteresis_db_per_sec": 0.5,
             "hunt_convergence_rssi": -40, "hunt_convergence_stable_sec": 5.0,
@@ -330,7 +330,7 @@ class TestHuntModeRSSIPipeline(unittest.TestCase):
 class TestHuntModeConvergence(unittest.TestCase):
 
     def _make_hunting_engine(self):
-        with patch("hunt_mode.CONFIG", {
+        with patch("engines.hunt_mode.CONFIG", {
             "hunt_kalman_q_rssi": 0.01,
             "hunt_kalman_q_vel": 0.1,
             "hunt_kalman_r": 4.0,
@@ -370,7 +370,7 @@ class TestHuntModeConvergence(unittest.TestCase):
         self.assertEqual(engine._state, HuntState.LOST)
 
     def test_check_lost_idle_noop(self):
-        with patch("hunt_mode.CONFIG", {
+        with patch("engines.hunt_mode.CONFIG", {
             "hunt_kalman_q_rssi": 0.01, "hunt_kalman_q_vel": 0.1,
             "hunt_kalman_r": 4.0, "hunt_hysteresis_db_per_sec": 0.5,
             "hunt_convergence_rssi": -40, "hunt_convergence_stable_sec": 5.0,
@@ -388,7 +388,7 @@ class TestHuntModeConvergence(unittest.TestCase):
 class TestHuntModeTelemetry(unittest.TestCase):
 
     def test_telemetry_idle(self):
-        with patch("hunt_mode.CONFIG", {
+        with patch("engines.hunt_mode.CONFIG", {
             "hunt_kalman_q_rssi": 0.01, "hunt_kalman_q_vel": 0.1,
             "hunt_kalman_r": 4.0, "hunt_hysteresis_db_per_sec": 0.5,
             "hunt_convergence_rssi": -40, "hunt_convergence_stable_sec": 5.0,
@@ -400,7 +400,7 @@ class TestHuntModeTelemetry(unittest.TestCase):
         self.assertIsNone(t.target)
 
     def test_telemetry_active(self):
-        with patch("hunt_mode.CONFIG", {
+        with patch("engines.hunt_mode.CONFIG", {
             "hunt_kalman_q_rssi": 0.01, "hunt_kalman_q_vel": 0.1,
             "hunt_kalman_r": 4.0, "hunt_hysteresis_db_per_sec": 0.5,
             "hunt_convergence_rssi": -40, "hunt_convergence_stable_sec": 5.0,
@@ -416,7 +416,7 @@ class TestHuntModeTelemetry(unittest.TestCase):
         self.assertEqual(t.target["ssid"], "EvilTwin")
 
     def test_telemetry_dict(self):
-        with patch("hunt_mode.CONFIG", {
+        with patch("engines.hunt_mode.CONFIG", {
             "hunt_kalman_q_rssi": 0.01, "hunt_kalman_q_vel": 0.1,
             "hunt_kalman_r": 4.0, "hunt_hysteresis_db_per_sec": 0.5,
             "hunt_convergence_rssi": -40, "hunt_convergence_stable_sec": 5.0,
@@ -492,7 +492,7 @@ class TestBearingScan(unittest.TestCase):
 class TestBearingLock(unittest.TestCase):
 
     def _make_hunting_engine(self):
-        with patch("hunt_mode.CONFIG", {
+        with patch("engines.hunt_mode.CONFIG", {
             "hunt_kalman_q_rssi": 0.01,
             "hunt_kalman_q_vel": 0.1,
             "hunt_kalman_r": 4.0,

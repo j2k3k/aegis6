@@ -6,7 +6,7 @@ Tracks alert frequency per (anomaly_type, bssid) and emits grouped
 summaries like "EVIL_TWIN on AA:BB:CC:DD:EE:01 — seen 12 times in last 5m".
 
 Usage:
-    from alert_dedup import AlertDeduplicator, alert_dedup
+    from engines.alert_dedup import AlertDeduplicator, alert_dedup
 
     # Instead of directly emitting:
     alert_dedup.record(anomaly_type, bssid, severity, details)

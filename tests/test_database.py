@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from config import CONFIG
 from state import state
 from database import init_db, db_read, queue_ble, db_batch_writer, _read_local
-from correlation import CorrelationEngine
+from engines.correlation import CorrelationEngine
 from models import (
     BLEDevice, TransmitEvent
 )

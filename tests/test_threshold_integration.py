@@ -8,7 +8,7 @@ import unittest
 from copy import deepcopy
 
 from config import DEFAULTS, CONFIG, _user_overrides
-from threshold_resolver import (
+from engines.threshold_resolver import (
     THRESHOLD_REGISTRY, resolve_all, compute_baseline_context,
     get_all_threshold_details, preview_environment,
     resolution_snapshot, log_resolution_snapshot,

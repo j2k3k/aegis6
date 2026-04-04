@@ -121,13 +121,13 @@ def build_hunt_and_lifecycle_threads():
     thread_defs = []
     if state.hunt_mode:
         try:
-            from hunt_mode import hunt_lost_checker
+            from engines.hunt_mode import hunt_lost_checker
             thread_defs.append(("HuntLostChecker", hunt_lost_checker))
         except ImportError:
             pass
     if state.alert_lifecycle:
         try:
-            from alert_lifecycle import lifecycle_timeout_checker
+            from engines.alert_lifecycle import lifecycle_timeout_checker
             thread_defs.append(("LifecycleTimeout", lifecycle_timeout_checker))
             func_name = getattr(lifecycle_timeout_checker, '__name__', '')
             if func_name in _RESTARTABLE_TARGETS:
@@ -143,7 +143,7 @@ def build_engine_threads():
 
     if state.identity_engine:
         def _identity_saver():
-            from identity import IdentityStore
+            from engines.identity import IdentityStore
             store = IdentityStore()
             while not state.shutdown.is_set():
                 state.shutdown.wait(60)
@@ -164,7 +164,7 @@ def build_engine_threads():
                 if state.shutdown.is_set():
                     break
                 try:
-                    from pcap_replay import should_engines_run
+                    from engines.pcap_replay import should_engines_run
                     if not should_engines_run():
                         continue
                     new_links = state.cross_protocol_engine.analyze()
@@ -184,7 +184,7 @@ def build_engine_threads():
                 if state.shutdown.is_set():
                     break
                 try:
-                    from pcap_replay import should_engines_run
+                    from engines.pcap_replay import should_engines_run
                     if not should_engines_run():
                         continue
                     findings = state.probe_intel_engine.analyze()
@@ -205,7 +205,7 @@ def build_engine_threads():
                 if state.shutdown.is_set():
                     break
                 try:
-                    from pcap_replay import should_engines_run
+                    from engines.pcap_replay import should_engines_run
                     if not should_engines_run():
                         continue
                     events = state.ble_cluster_engine.analyze()
@@ -223,7 +223,7 @@ def build_engine_threads():
                 if state.shutdown.is_set():
                     break
                 try:
-                    from pcap_replay import should_engines_run
+                    from engines.pcap_replay import should_engines_run
                     if not should_engines_run():
                         continue
                     if state._operator.learning_mode:
@@ -243,7 +243,7 @@ def build_engine_threads():
                 if state.shutdown.is_set():
                     break
                 try:
-                    from pcap_replay import should_engines_run
+                    from engines.pcap_replay import should_engines_run
                     if not should_engines_run():
                         continue
                     detections = state.adversarial_detector.analyze()
@@ -261,7 +261,7 @@ def build_engine_threads():
                 if state.shutdown.is_set():
                     break
                 try:
-                    from pcap_replay import should_engines_run
+                    from engines.pcap_replay import should_engines_run
                     if not should_engines_run():
                         continue
                     state.deauth_baseline.compute_baselines()
@@ -281,7 +281,7 @@ def build_engine_threads():
             RESTARTABLE.add("RulesEngine")
 
     try:
-        from clock_skew import clock_skew_loop
+        from engines.clock_skew import clock_skew_loop
         thread_defs.append(("ClockSkew", clock_skew_loop))
     except ImportError:
         logger.warning("Clock skew module not available")

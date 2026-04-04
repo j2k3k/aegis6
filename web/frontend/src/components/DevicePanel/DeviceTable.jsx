@@ -1,4 +1,4 @@
-import { useMemo, useCallback, useState, useRef } from 'react'
+import { useMemo, useCallback, useState, useRef, useEffect } from 'react'
 import {
   useReactTable,
   getCoreRowModel,
@@ -14,7 +14,7 @@ import { ContextMenu } from '../ContextMenu'
 import { ROW_HEIGHT } from './DeviceTableUtils'
 import { buildColumns } from './DeviceTableColumns'
 import { getContextMenuItems } from './DeviceTableContextMenu'
-import { useDeviceRowClick, muteOui, copyMac } from '../../hooks/useDeviceActions'
+import { useDeviceRowClick, muteOui, copyMac, setDeviceName } from '../../hooks/useDeviceActions'
 
 export function DeviceTable() {
   const getUnifiedDevices = useDeviceStore(s => s.getUnifiedDevices)
@@ -49,6 +49,7 @@ export function DeviceTable() {
   }, [crossProtocol])
 
   const [ctxMenu, setCtxMenu] = useState(null) // { x, y, device }
+  const [nameModal, setNameModal] = useState(null) // { bssid, currentName }
   const [focusedIdx, setFocusedIdx] = useState(-1)   // keyboard focus
   const [hoveredIdx, setHoveredIdx] = useState(-1)    // mouse hover (separate from keyboard)
 
@@ -69,11 +70,16 @@ export function DeviceTable() {
 
   const handleMuteOui = useCallback((bssid) => muteOui(bssid), [])
 
+  const handleSetName = useCallback((device) => {
+    setNameModal({ bssid: device.bssid, currentName: device.ssid || '' })
+  }, [])
+
   const getContextMenuItemsWrapper = useCallback((device) => {
     return getContextMenuItems({
       device,
       selectDevice,
       setSelectedMacFilter,
+      onSetName: handleSetName,
       toggleAuthorize,
       toggleMuteSsid,
       handleMuteOui,
@@ -213,6 +219,77 @@ export function DeviceTable() {
           items={getContextMenuItemsWrapper(ctxMenu.device)}
         />
       )}
+
+      {/* Set Name Modal */}
+      {nameModal && (
+        <NameModal
+          bssid={nameModal.bssid}
+          currentName={nameModal.currentName}
+          onClose={() => setNameModal(null)}
+          onSave={(name) => {
+            setDeviceName(nameModal.bssid, name.trim())
+            setNameModal(null)
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+/** Inline modal for setting device display name (replaces window.prompt) */
+function NameModal({ bssid, currentName, onClose, onSave }) {
+  const [value, setValue] = useState(currentName)
+  const inputRef = useRef(null)
+
+  useEffect(() => {
+    inputRef.current?.focus()
+    inputRef.current?.select()
+  }, [])
+
+  useEffect(() => {
+    const handler = (e) => { if (e.key === 'Escape') onClose() }
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
+  }, [onClose])
+
+  const handleSubmit = (e) => {
+    e.preventDefault()
+    onSave(value)
+  }
+
+  return (
+    <div className="fixed inset-0 z-[10000] flex items-center justify-center"
+         style={{ background: 'rgba(0,0,0,0.5)' }}
+         onClick={onClose}>
+      <form onSubmit={handleSubmit}
+            onClick={e => e.stopPropagation()}
+            className="rounded-lg p-4 shadow-xl border min-w-[300px]"
+            style={{ background: 'var(--aegis-bg2)', borderColor: 'var(--aegis-border)' }}>
+        <div className="text-xs font-bold mb-1" style={{ color: 'var(--aegis-text)' }}>
+          Set Display Name
+        </div>
+        <div className="text-[10px] mb-3 font-mono" style={{ color: 'var(--aegis-muted)' }}>
+          {bssid}
+        </div>
+        <input ref={inputRef}
+               type="text" value={value}
+               onChange={e => setValue(e.target.value)}
+               placeholder="Enter display name..."
+               className="w-full px-3 py-1.5 rounded border text-xs outline-none mb-3"
+               style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-text)' }} />
+        <div className="flex gap-2 justify-end">
+          <button type="button" onClick={onClose}
+                  className="px-3 py-1 rounded text-[10px] font-medium"
+                  style={{ background: 'var(--aegis-bg3)', color: 'var(--aegis-muted)', border: '1px solid var(--aegis-border)' }}>
+            Cancel
+          </button>
+          <button type="submit"
+                  className="px-3 py-1 rounded text-[10px] font-medium"
+                  style={{ background: 'var(--aegis-accent)', color: 'var(--aegis-on-color)' }}>
+            Save
+          </button>
+        </div>
+      </form>
     </div>
   )
 }

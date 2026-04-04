@@ -18,7 +18,7 @@ from typing import List, Dict
 from config import CONFIG
 from state import state
 from database import db_read
-from alerts_human import get_alert_info
+from engines.alerts_human import get_alert_info
 
 logger = logging.getLogger(__name__)
 

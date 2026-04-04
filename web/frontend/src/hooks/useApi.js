@@ -43,6 +43,7 @@ export async function apiFetch(url, options = {}, {
   timeout = DEFAULT_TIMEOUT_MS,
   confirm = false,
   allowHttpError = false,
+  silent = false,
 } = {}) {
   if (confirm) {
     options.headers = { ...options.headers, 'X-Confirm': 'yes' }
@@ -58,7 +59,7 @@ export async function apiFetch(url, options = {}, {
       if (!res.ok) {
         const body = await parseResponseBody(res).catch(() => '')
         const bodyText = typeof body === 'string' ? body : JSON.stringify(body)
-        console.error(`[apiFetch] ${url} returned ${res.status}: ${bodyText.slice(0, 200)}`)
+        if (import.meta.env.DEV && !silent) console.error(`[apiFetch] ${url} returned ${res.status}: ${bodyText.slice(0, 200)}`)
         if (allowHttpError) {
           if (body && typeof body === 'object') {
             return { status: res.status, ...body }
@@ -76,7 +77,7 @@ export async function apiFetch(url, options = {}, {
       clearTimeout(timer)
 
       if (err.name === 'AbortError') {
-        console.error(`[apiFetch] ${url} timed out after ${timeout}ms`)
+        if (import.meta.env.DEV) console.error(`[apiFetch] ${url} timed out after ${timeout}ms`)
         return null
       }
 
@@ -86,7 +87,7 @@ export async function apiFetch(url, options = {}, {
         continue
       }
 
-      console.error(`[apiFetch] ${url} failed after ${retries + 1} attempts: ${err.message}`)
+      if (import.meta.env.DEV) console.error(`[apiFetch] ${url} failed after ${retries + 1} attempts: ${err.message}`)
       return null
     }
   }

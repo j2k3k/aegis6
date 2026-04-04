@@ -18,7 +18,7 @@ from unittest.mock import patch, MagicMock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from btrpa_bridge import (
+from engines.btrpa_bridge import (
     is_rpa, IRKEntry, BtrpaBridge, BtrpaLiveScanner,
 )
 from config import DEFAULTS
@@ -310,7 +310,7 @@ class TestBtrpaBridgeAddRemoveIRK(unittest.TestCase):
         """Create bridge with mocked I/O and no actual btrpa module."""
         with patch.object(BtrpaBridge, '_load'), \
              patch.object(BtrpaBridge, '_save'), \
-             patch('btrpa_bridge._load_btrpa_module', return_value=False):
+             patch('engines.btrpa_bridge._load_btrpa_module', return_value=False):
             self.bridge = BtrpaBridge()
             self.bridge.irks = {}
             self.bridge._save = MagicMock()
@@ -420,7 +420,7 @@ class TestBtrpaBridgeResolve(unittest.TestCase):
         """Create bridge with mocked I/O."""
         with patch.object(BtrpaBridge, '_load'), \
              patch.object(BtrpaBridge, '_save'), \
-             patch('btrpa_bridge._load_btrpa_module', return_value=False):
+             patch('engines.btrpa_bridge._load_btrpa_module', return_value=False):
             self.bridge = BtrpaBridge()
             self.bridge.irks = {}
             self.bridge._save = MagicMock()
@@ -447,7 +447,7 @@ class TestBtrpaBridgeResolve(unittest.TestCase):
         self.bridge.available = True
         irk = "aabbccdd11223344aabbccdd11223344"
         self.bridge.irks[irk] = IRKEntry(irk_hex=irk, label="Phone")
-        with patch('btrpa_bridge.resolve_rpa', return_value=False):
+        with patch('engines.btrpa_bridge.resolve_rpa', return_value=False):
             result = self.bridge.resolve("5A:BB:CC:DD:EE:FF")
         self.assertIsNone(result)
 
@@ -459,7 +459,7 @@ class TestBtrpaBridgeResolve(unittest.TestCase):
             irk_hex=irk, label="Phone",
             identity_address="11:22:33:44:55:66"
         )
-        with patch('btrpa_bridge.resolve_rpa', return_value=True):
+        with patch('engines.btrpa_bridge.resolve_rpa', return_value=True):
             result = self.bridge.resolve("5A:BB:CC:DD:EE:FF")
         self.assertIsNotNone(result)
         self.assertTrue(result.resolved)
@@ -472,7 +472,7 @@ class TestBtrpaBridgeResolve(unittest.TestCase):
         self.bridge.available = True
         irk = "aabbccdd11223344aabbccdd11223344"
         self.bridge.irks[irk] = IRKEntry(irk_hex=irk, label="Phone", resolve_count=0)
-        with patch('btrpa_bridge.resolve_rpa', return_value=True):
+        with patch('engines.btrpa_bridge.resolve_rpa', return_value=True):
             self.bridge.resolve("5A:BB:CC:DD:EE:FF")
         self.assertEqual(self.bridge.irks[irk].resolve_count, 1)
 
@@ -482,7 +482,7 @@ class TestBtrpaBridgeResolve(unittest.TestCase):
         irk = "aabbccdd11223344aabbccdd11223344"
         self.bridge.irks[irk] = IRKEntry(irk_hex=irk, label="Phone", last_resolved=0.0)
         before = time.time()
-        with patch('btrpa_bridge.resolve_rpa', return_value=True):
+        with patch('engines.btrpa_bridge.resolve_rpa', return_value=True):
             self.bridge.resolve("5A:BB:CC:DD:EE:FF")
         after = time.time()
         self.assertGreaterEqual(self.bridge.irks[irk].last_resolved, before)
@@ -495,7 +495,7 @@ class TestBtrpaBridgeResolve(unittest.TestCase):
         # Set resolve_count to 49, so next resolve will be the 50th
         self.bridge.irks[irk] = IRKEntry(irk_hex=irk, label="Phone", resolve_count=49)
         self.bridge._save.reset_mock()
-        with patch('btrpa_bridge.resolve_rpa', return_value=True):
+        with patch('engines.btrpa_bridge.resolve_rpa', return_value=True):
             self.bridge.resolve("5A:BB:CC:DD:EE:FF")
         # Should save after 50th resolution
         self.bridge._save.assert_called_once()
@@ -506,7 +506,7 @@ class TestBtrpaBridgeResolve(unittest.TestCase):
         irk = "aabbccdd11223344aabbccdd11223344"
         self.bridge.irks[irk] = IRKEntry(irk_hex=irk, label="Phone", resolve_count=0)
         self.bridge._save.reset_mock()
-        with patch('btrpa_bridge.resolve_rpa', return_value=True):
+        with patch('engines.btrpa_bridge.resolve_rpa', return_value=True):
             self.bridge.resolve("5A:BB:CC:DD:EE:FF")
         # Should not save for count=1
         self.bridge._save.assert_not_called()
@@ -520,7 +520,7 @@ class TestBtrpaBridgeResolve(unittest.TestCase):
         self.bridge.irks[irk2] = IRKEntry(irk_hex=irk2, label="Watch")
 
         resolve_mock = MagicMock(side_effect=[False, True])
-        with patch('btrpa_bridge.resolve_rpa', resolve_mock):
+        with patch('engines.btrpa_bridge.resolve_rpa', resolve_mock):
             result = self.bridge.resolve("5A:BB:CC:DD:EE:FF")
 
         self.assertIsNotNone(result)
@@ -536,7 +536,7 @@ class TestBtrpaLiveScannerStatus(unittest.TestCase):
 
     def setUp(self):
         """Create scanner instance with typed_config mocked."""
-        with patch('btrpa_bridge.typed_config', _mock_typed_config({'btrpa_gui_port': 8089, 'btrpa_gui_host': '0.0.0.0'})):
+        with patch('engines.btrpa_bridge.typed_config', _mock_typed_config({'btrpa_gui_port': 8089, 'btrpa_gui_host': '0.0.0.0'})):
             self.scanner = BtrpaLiveScanner()
 
     def test_running_false_by_default(self):
@@ -600,13 +600,13 @@ class TestBtrpaLiveScannerStatus(unittest.TestCase):
 
     def test_gui_port_from_config(self):
         """Scanner should read gui_port from typed_config."""
-        with patch('btrpa_bridge.typed_config', _mock_typed_config({'btrpa_gui_port': 9999, 'btrpa_gui_host': '0.0.0.0'})):
+        with patch('engines.btrpa_bridge.typed_config', _mock_typed_config({'btrpa_gui_port': 9999, 'btrpa_gui_host': '0.0.0.0'})):
             scanner = BtrpaLiveScanner()
             self.assertEqual(scanner._gui_port, 9999)
 
     def test_gui_host_from_config(self):
         """Scanner should read gui_host from typed_config."""
-        with patch('btrpa_bridge.typed_config', _mock_typed_config({'btrpa_gui_port': 8089, 'btrpa_gui_host': '192.168.1.1'})):
+        with patch('engines.btrpa_bridge.typed_config', _mock_typed_config({'btrpa_gui_port': 8089, 'btrpa_gui_host': '192.168.1.1'})):
             scanner = BtrpaLiveScanner()
             self.assertEqual(scanner._gui_host, '192.168.1.1')
 

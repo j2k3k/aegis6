@@ -10,7 +10,7 @@ import sys, os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from state import state
-from auto_quarantine import AutoQuarantine, QuarantineEntry
+from engines.auto_quarantine import AutoQuarantine, QuarantineEntry
 
 
 class TestQuarantineEntry(unittest.TestCase):
@@ -22,7 +22,7 @@ class TestQuarantineEntry(unittest.TestCase):
 
     def test_expired_after_duration(self):
         # Mock time.time to simulate expiry without sleeping
-        with patch("auto_quarantine.time.time") as mock_time:
+        with patch("engines.auto_quarantine.time.time") as mock_time:
             # First call: creation time (0.0)
             # Second call: check time after duration (0.1)
             mock_time.side_effect = [0.0, 0.1]
@@ -121,7 +121,7 @@ class TestAutoQuarantine(unittest.TestCase):
     def test_is_quarantined_prunes_expired(self):
         bssid = "AA:BB:CC:DD:EE:04"
         # Mock time.time to simulate expiry without sleeping
-        with patch("auto_quarantine.time.time") as mock_time:
+        with patch("engines.auto_quarantine.time.time") as mock_time:
             # First call: creation time (0.0)
             # Second call: check time after duration (0.1)
             mock_time.side_effect = [0.0, 0.1]
@@ -161,7 +161,7 @@ class TestAutoQuarantine(unittest.TestCase):
             original_expiry = self.q._quarantined[bssid].expires_at
             # Mock time to simulate time passing without sleeping
             future_time = time.time() + 5.0
-            with patch("auto_quarantine.time.time", return_value=future_time):
+            with patch("engines.auto_quarantine.time.time", return_value=future_time):
                 self.q.on_alert("Y", bssid, "HIGH")
             new_expiry = self.q._quarantined[bssid].expires_at
             self.assertGreaterEqual(new_expiry, original_expiry)

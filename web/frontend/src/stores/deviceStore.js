@@ -200,19 +200,22 @@ export const useDeviceStore = create((set, get) => ({
     const isMuted = mutedSsids.has(ssid)
     const url = isMuted ? '/api/ssid/unmute' : '/api/ssid/mute'
     set({ mutationLoading: { ...get().mutationLoading, toggleMuteSsid: true } })
-    const result = await apiFetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ssid }),
-    }, { retries: 1, confirm: true })
-    set({ mutationLoading: { ...get().mutationLoading, toggleMuteSsid: false } })
-    if (result !== null) {
-      const next = new Set(mutedSsids)
-      isMuted ? next.delete(ssid) : next.add(ssid)
-      set({ mutedSsids: next })
-      return true
+    try {
+      const result = await apiFetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ssid }),
+      }, { retries: 1, confirm: true })
+      if (result !== null) {
+        const next = new Set(mutedSsids)
+        isMuted ? next.delete(ssid) : next.add(ssid)
+        set({ mutedSsids: next })
+        return true
+      }
+      return false
+    } finally {
+      set({ mutationLoading: { ...get().mutationLoading, toggleMuteSsid: false } })
     }
-    return false
   },
 
   /**
@@ -222,15 +225,14 @@ export const useDeviceStore = create((set, get) => ({
     const { authorizedBssids } = get()
     const isAuth = authorizedBssids.has(bssid?.toUpperCase())
     set({ mutationLoading: { ...get().mutationLoading, toggleAuthorize: true } })
+    try {
+      const result = await apiFetch('/api/authorize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bssid, authorized: !isAuth }),
+      }, { retries: 1, confirm: true })
 
-    const result = await apiFetch('/api/authorize', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ bssid, authorized: !isAuth }),
-    }, { retries: 1, confirm: true })
-
-    set({ mutationLoading: { ...get().mutationLoading, toggleAuthorize: false } })
-    if (result !== null) {
+      if (result !== null) {
       const next = new Set(authorizedBssids)
       const key = bssid?.toUpperCase()
       if (isAuth) {
@@ -267,6 +269,9 @@ export const useDeviceStore = create((set, get) => ({
       return true
     }
     return false
+    } finally {
+      set({ mutationLoading: { ...get().mutationLoading, toggleAuthorize: false } })
+    }
   },
 
   toggleFilter: (filter) => set((s) => {
@@ -289,7 +294,7 @@ export const useDeviceStore = create((set, get) => ({
       set({ selectedDetail: data })
     } catch (err) {
       if (err.name !== 'AbortError') {
-        console.error('[deviceStore] fetch device detail failed:', err.message)
+        if (import.meta.env.DEV) console.error('[deviceStore] fetch device detail failed:', err.message)
       }
     }
   },

@@ -35,26 +35,19 @@ def sys_path_setup():
 #  Test-level: Reset global state between tests
 # ═══════════════════════════════════════════════════════════════════
 
-@pytest.fixture(autouse=True)
-def reset_state():
+def _do_state_reset():
     """
-    Autouse fixture that fully resets global state after each test.
+    Full reset of global state singleton.
 
-    Replaces all six domain instances with fresh objects, guaranteeing
-    complete isolation. Also clears any instance-dict shadows that
-    tests may have written directly onto the state singleton, and
-    drains the queues.
+    Replaces all six domain instances with fresh objects, clears shadow
+    attributes, drains queues, and resets start_time to 5 minutes ago
+    (so startup grace period never suppresses alerts in tests).
     """
-    yield
-
-    try:
-        from state import state
-        from state_domains import (
-            _DeviceTracking, _EngineRegistry, _SensorHardware,
-            _AlertState, _DetectionState, _OperatorConfig,
-        )
-    except ImportError:
-        return
+    from state import state
+    from state_domains import (
+        _DeviceTracking, _EngineRegistry, _SensorHardware,
+        _AlertState, _DetectionState, _OperatorConfig,
+    )
 
     # Replace all domain instances with fresh objects
     with state.lock:
@@ -97,6 +90,23 @@ def reset_state():
     # Reset shutdown event and replay timestamp
     state.shutdown.clear()
     state.replay_packet_time = 0.0
+
+    # Reset start_time to 5 min ago so startup grace period never fires
+    state.start_time = time.time() - 300
+
+
+@pytest.fixture(autouse=True)
+def reset_state():
+    """
+    Autouse fixture that resets global state BEFORE and AFTER each test.
+
+    Runs reset before the test so the first test in a suite sees clean
+    state (not just whatever module-level imports left behind), and
+    again after so the next test is isolated even if this one crashes.
+    """
+    _do_state_reset()
+    yield
+    _do_state_reset()
 
 
 # ═══════════════════════════════════════════════════════════════════

@@ -16,7 +16,7 @@ from analysis import (
     parse_he_capabilities_full, ie_fingerprint_hash, check_sn_continuity,
     extract_wps_uuid,
 )
-from countermeasures import execute_countermeasure
+from engines.countermeasures import execute_countermeasure
 
 logger = logging.getLogger(__name__)
 
@@ -156,7 +156,7 @@ def _run_probe_detections(client_mac, meta, pkt, fp=None, uuid_e=None):
     # ── Identity Engine: observe client ───────────────────────────
     if state.identity_engine:
         try:
-            from identity import extract_ie_type_order
+            from engines.identity import extract_ie_type_order
             ie_types = extract_ie_type_order(pkt)
             state.identity_engine.observe(
                 mac=client_mac,
@@ -282,7 +282,7 @@ def handle_probe_response(pkt):
     # ── Identity Engine: observe AP from probe response ───────────
     if state.identity_engine:
         try:
-            from identity import extract_ie_type_order
+            from engines.identity import extract_ie_type_order
             ie_types = extract_ie_type_order(pkt)
             _fp = fp if 'fp' in locals() else None
             state.identity_engine.observe(
@@ -303,7 +303,7 @@ def handle_probe_response(pkt):
             with state.lock:
                 resp_ssids = state.probe_response_tracker.get(bssid, set())
             if len(resp_ssids) > 2:
-                from attack_chains import ChainEvent, EventType
+                from engines.attack_chains import ChainEvent, EventType
                 evt = ChainEvent(
                     event_type=EventType.PROBE_RESPONSE_MULTI,
                     timestamp=timestamp, mac=bssid, bssid=bssid,

@@ -1,6 +1,6 @@
 """Tests for ProbeIntelEngine — probe request intelligence."""
 import time
-from probe_intel import ProbeIntelEngine, _categorize_ssid
+from engines.probe_intel import ProbeIntelEngine, _categorize_ssid
 
 
 class TestSSIDCategorization:

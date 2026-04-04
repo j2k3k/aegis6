@@ -12,13 +12,13 @@ from unittest.mock import MagicMock, patch
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from pcap_on_alert import AlertPcapCapture
+from engines.pcap_on_alert import AlertPcapCapture
 
 
 class TestAlertPcapCapture(unittest.TestCase):
     def setUp(self):
         self.tmpdir = tempfile.mkdtemp()
-        self.config_patch = patch("pcap_on_alert.CONFIG", {
+        self.config_patch = patch("engines.pcap_on_alert.CONFIG", {
             "alert_pcap_enabled": True,
             "alert_pcap_ring_size": 100,
             "alert_pcap_dir": self.tmpdir,
@@ -58,7 +58,7 @@ class TestAlertPcapCapture(unittest.TestCase):
         self.assertEqual(stats["ring_size"], 100)
 
     def test_feed_disabled(self):
-        with patch("pcap_on_alert.CONFIG", {"alert_pcap_enabled": False, "pcap_dir": self.tmpdir}):
+        with patch("engines.pcap_on_alert.CONFIG", {"alert_pcap_enabled": False, "pcap_dir": self.tmpdir}):
             cap = AlertPcapCapture()
             cap.feed(self._make_pkt())
             self.assertEqual(cap.get_stats()["total_fed"], 0)
@@ -150,7 +150,7 @@ class TestDumpPackets(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmpdir, ignore_errors=True)
 
-    @patch("pcap_on_alert.CONFIG", {
+    @patch("engines.pcap_on_alert.CONFIG", {
         "alert_pcap_enabled": True,
         "alert_pcap_ring_size": 100,
         "alert_pcap_pre_sec": 10.0,

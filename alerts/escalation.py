@@ -6,7 +6,7 @@ CRITICAL severity and emit a meta-alert. This catches sustained attacks
 that individual detectors might only rate as HIGH.
 
 Usage:
-    from alert_escalation import AlertEscalator, alert_escalator
+    from engines.alert_escalation import AlertEscalator, alert_escalator
 
     # Register as alert callback:
     state._alert_callbacks.append(alert_escalator.on_alert)

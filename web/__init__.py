@@ -74,8 +74,9 @@ def create_app() -> Flask:
         # Get the expected origin (scheme + netloc from the request Host header)
         host = flask_request.headers.get('Host', 'localhost')
         # Determine scheme - check X-Forwarded-Proto for proxy scenarios,
-        # fall back to request scheme (respects actual protocol in use)
-        scheme = flask_request.headers.get('X-Forwarded-Proto', flask_request.scheme)
+        # fall back to request scheme. Validate to prevent injection.
+        forwarded_proto = flask_request.headers.get('X-Forwarded-Proto', '')
+        scheme = forwarded_proto if forwarded_proto in ('http', 'https') else flask_request.scheme
         expected_origin = f"{scheme}://{host}"
 
         # Try Origin header first (browsers send this for cross-origin requests)
@@ -204,11 +205,9 @@ def create_app() -> Flask:
                 return None
             key = flask_request.headers.get("X-API-Key", "")
             if flask_request.path == "/api/stream":
-                key = (
-                    key
-                    or flask_request.args.get("key", "")
-                    or flask_request.headers.get("Last-Event-ID", "")
-                )
+                # SSE auth: header only. Query param auth removed — leaks key
+                # to server logs, proxies, and referrer headers.
+                key = key or flask_request.headers.get("Last-Event-ID", "")
             if not hmac.compare_digest(key, api_key):
                 return json_error("Unauthorized. Provide X-API-Key header.", 401)
 

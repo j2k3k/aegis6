@@ -12,7 +12,7 @@ from datetime import datetime
 # Import the module to test
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from alerts_human import (
+from engines.alerts_human import (
     ALERT_INFO,
     _DEFAULT,
     get_alert_info,

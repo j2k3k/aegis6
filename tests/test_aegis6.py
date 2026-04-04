@@ -373,7 +373,7 @@ class TestConfig:
 
 class TestAlertsHuman:
     def test_known_alert(self):
-        from alerts_human import get_alert_info
+        from engines.alerts_human import get_alert_info
         info = get_alert_info("EVIL_TWIN")
         assert "title" in info
         assert "icon" in info
@@ -382,12 +382,12 @@ class TestAlertsHuman:
         assert "Evil" in info["title"] or "Twin" in info["title"]
 
     def test_unknown_alert_fallback(self):
-        from alerts_human import get_alert_info
+        from engines.alerts_human import get_alert_info
         info = get_alert_info("TOTALLY_FAKE_ALERT_TYPE")
         assert info["title"] == "Unknown Alert"
 
     def test_all_severity_types_have_info(self):
-        from alerts_human import get_alert_info
+        from engines.alerts_human import get_alert_info
         known_types = [
             "EVIL_TWIN", "DEAUTH_FLOOD", "KARMA_ATTACK",
             "BURST_EXFIL", "CHAIN_EXFIL_MULTI_HOP",
@@ -403,14 +403,14 @@ class TestAlertsHuman:
 
 class TestRuleCooldown:
     def test_can_fire_initially(self):
-        from rules_engine import Rule, Severity, RuleCategory
+        from engines.rules_engine import Rule, Severity, RuleCategory
         r = Rule(id="TEST", name="Test", description="",
                  category=RuleCategory.ANOMALY, severity=Severity.HIGH,
                  cooldown_sec=60.0)
         assert r.can_fire("AA:BB:CC:DD:EE:FF") is True
 
     def test_cooldown_blocks(self):
-        from rules_engine import Rule, Severity, RuleCategory
+        from engines.rules_engine import Rule, Severity, RuleCategory
         r = Rule(id="TEST", name="Test", description="",
                  category=RuleCategory.ANOMALY, severity=Severity.HIGH,
                  cooldown_sec=60.0)
@@ -418,7 +418,7 @@ class TestRuleCooldown:
         assert r.can_fire("AA:BB:CC:DD:EE:FF") is False
 
     def test_cooldown_per_bssid(self):
-        from rules_engine import Rule, Severity, RuleCategory
+        from engines.rules_engine import Rule, Severity, RuleCategory
         r = Rule(id="TEST", name="Test", description="",
                  category=RuleCategory.ANOMALY, severity=Severity.HIGH,
                  cooldown_sec=60.0)
@@ -426,7 +426,7 @@ class TestRuleCooldown:
         assert r.can_fire("11:22:33:44:55:66") is True
 
     def test_reset_cooldowns(self):
-        from rules_engine import Rule, Severity, RuleCategory
+        from engines.rules_engine import Rule, Severity, RuleCategory
         r = Rule(id="TEST", name="Test", description="",
                  category=RuleCategory.ANOMALY, severity=Severity.HIGH,
                  cooldown_sec=60.0)
@@ -437,12 +437,12 @@ class TestRuleCooldown:
 
 class TestRulesEngine:
     def test_initialization(self):
-        from rules_engine import RulesEngine
+        from engines.rules_engine import RulesEngine
         engine = RulesEngine()
         assert len(engine.rules) > 0
 
     def test_get_stats(self):
-        from rules_engine import RulesEngine
+        from engines.rules_engine import RulesEngine
         engine = RulesEngine()
         stats = engine.get_stats()
         assert "total_rules" in stats
@@ -451,7 +451,7 @@ class TestRulesEngine:
         assert stats["total_rules"] > 0
 
     def test_toggle_rule(self):
-        from rules_engine import RulesEngine
+        from engines.rules_engine import RulesEngine
         engine = RulesEngine()
         rule_id = list(engine.rules.keys())[0]
         original = engine.rules[rule_id].enabled
@@ -459,7 +459,7 @@ class TestRulesEngine:
         assert result["enabled"] != original
 
     def test_toggle_nonexistent(self):
-        from rules_engine import RulesEngine
+        from engines.rules_engine import RulesEngine
         engine = RulesEngine()
         result = engine.toggle_rule("FAKE_RULE_999")
         assert "error" in result
@@ -471,13 +471,13 @@ class TestRulesEngine:
 
 class TestCorrelationEngine:
     def test_init(self):
-        from correlation import CorrelationEngine
+        from engines.correlation import CorrelationEngine
         ce = CorrelationEngine()
         assert ce.analysis_interval > 0
         assert len(ce.tx_events) == 0
 
     def test_add_event(self):
-        from correlation import CorrelationEngine
+        from engines.correlation import CorrelationEngine
         from models import TransmitEvent
         ce = CorrelationEngine()
         evt = TransmitEvent(timestamp=time.time(), bssid="AA:BB:CC:DD:EE:FF",
@@ -486,7 +486,7 @@ class TestCorrelationEngine:
         assert len(ce.tx_events["AA:BB:CC:DD:EE:FF"]) == 1
 
     def test_prune_old_events(self):
-        from correlation import CorrelationEngine
+        from engines.correlation import CorrelationEngine
         from models import TransmitEvent
         ce = CorrelationEngine()
         old_time = time.time() - 300  # 5 min ago (beyond default window)
@@ -501,19 +501,19 @@ class TestCorrelationEngine:
 
 class TestDistributedBurstDetector:
     def test_init(self):
-        from correlation import DistributedBurstDetector
+        from engines.correlation import DistributedBurstDetector
         dbd = DistributedBurstDetector()
         assert dbd._total_bytes == 0
 
     def test_add_frame(self):
-        from correlation import DistributedBurstDetector
+        from engines.correlation import DistributedBurstDetector
         dbd = DistributedBurstDetector()
         dbd.add_frame("AA:BB:CC:DD:EE:FF", time.time(), 1000)
         assert dbd._total_bytes == 1000
         assert dbd._device_bytes["AA:BB:CC:DD:EE:FF"] == 1000
 
     def test_check_device_no_burst(self):
-        from correlation import DistributedBurstDetector
+        from engines.correlation import DistributedBurstDetector
         dbd = DistributedBurstDetector()
         dbd.add_frame("AA:BB:CC:DD:EE:FF", time.time(), 100)
         result = dbd.check_device("AA:BB:CC:DD:EE:FF")
@@ -521,7 +521,7 @@ class TestDistributedBurstDetector:
         assert result["triggered"] is False
 
     def test_check_unknown_device(self):
-        from correlation import DistributedBurstDetector
+        from engines.correlation import DistributedBurstDetector
         dbd = DistributedBurstDetector()
         result = dbd.check_device("UNKNOWN")
         assert result is None
@@ -533,19 +533,19 @@ class TestDistributedBurstDetector:
 
 class TestRPADetection:
     def test_is_rpa_true(self):
-        from btrpa_bridge import is_rpa
+        from engines.btrpa_bridge import is_rpa
         # First octet bits 7-6 = 01 → RPA
         assert is_rpa("4A:11:22:33:44:55") is True
         assert is_rpa("7F:11:22:33:44:55") is True
 
     def test_is_rpa_false(self):
-        from btrpa_bridge import is_rpa
+        from engines.btrpa_bridge import is_rpa
         assert is_rpa("00:11:22:33:44:55") is False
         assert is_rpa("FF:11:22:33:44:55") is False
         assert is_rpa("80:11:22:33:44:55") is False
 
     def test_is_rpa_invalid(self):
-        from btrpa_bridge import is_rpa
+        from engines.btrpa_bridge import is_rpa
         assert is_rpa("") is False
         assert is_rpa("not-a-mac") is False
 

@@ -30,7 +30,7 @@ from detection.esp_mesh import (
     parse_phy_capabilities, record_mesh_lite_beacon,
     reconstruct_mesh_topology, check_reparenting,
 )
-from countermeasures import execute_countermeasure
+from engines.countermeasures import execute_countermeasure
 from handlers.shared import airsnitch_throttled, enqueue_alert_nowait
 
 logger = logging.getLogger(__name__)
@@ -427,7 +427,7 @@ def _record_engines(bssid, meta, timestamp, signal_dbm, channel, pkt, is_new, ve
     """Record data to identity, behavioral, zone, cross-protocol, adversarial, and attack-chain engines."""
     if state.identity_engine:
         try:
-            from identity import extract_ie_type_order
+            from engines.identity import extract_ie_type_order
             ie_types = extract_ie_type_order(pkt)
             state.identity_engine.observe(
                 mac=bssid, fingerprint=None,
@@ -470,7 +470,7 @@ def _record_engines(bssid, meta, timestamp, signal_dbm, channel, pkt, is_new, ve
 
     if state.attack_chain_engine and is_new:
         try:
-            from attack_chains import ChainEvent, EventType
+            from engines.attack_chains import ChainEvent, EventType
             evt = ChainEvent(
                 event_type=EventType.NEW_AP, timestamp=timestamp,
                 mac=bssid, bssid=bssid, details=f"New AP: {meta['ssid']}")

@@ -84,3 +84,35 @@ PCAP_SNIFF_MAX_PACKETS = 200
 
 # ── Health ───────────────────────────────────────────────────────────────
 WRITE_QUEUE_DEGRADED_THRESHOLD = 1000
+
+# ── Investigation Query Limits ──────────────────────────────────────────
+INVESTIGATION_ALERTS_QUERY_LIMIT = 50
+INVESTIGATION_EVENT_QUERY_LIMIT = 20       # cross-protocol, rotations, countermeasures
+INVESTIGATION_ANOMALY_QUERY_LIMIT = 10     # adversarial, RSN changes
+INVESTIGATION_ITEMS_QUERY_LIMIT = 100
+INVESTIGATION_TIMELINE_QUERY_LIMIT = 100
+INVESTIGATION_NOTES_EXPORT_LIMIT = 50
+INVESTIGATION_ALERTS_EXPORT_MAX = 100
+
+# ── Investigation Report HTML Truncation ────────────────────────────────
+HTML_DETAIL_TRUNCATE = 120
+HTML_DATA_TRUNCATE = 200
+HTML_ALERT_TRUNCATE = 200
+
+# ── Auto-Investigation Defaults ─────────────────────────────────────────
+AUTO_INVESTIGATION_LOOKBACK_MINUTES = 30
+AUTO_INVESTIGATION_COOLDOWN_MINUTES = 60
+AUTO_INVESTIGATION_MIN_ALERTS = 5
+AUTO_INVESTIGATION_MIN_SEVERITY = "high"
+AUTO_INVESTIGATION_TOP_DEVICES = 10
+
+# ── Device Detail ────────────────────────────────────────────────────────
+DEVICE_ALERTS_QUERY_LIMIT = 20
+MAX_SSIDS_PER_DEVICE = 10
+MAX_TAG_LENGTH = 50
+
+# ── Geographic Bounds (WGS84) ───────────────────────────────────────────
+LAT_MIN = -90
+LAT_MAX = 90
+LON_MIN = -180
+LON_MAX = 180

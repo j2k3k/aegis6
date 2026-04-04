@@ -16,10 +16,11 @@ from config import CONFIG
 from state import state
 from database import db_read
 from oui import get_vendor, resolve_vendor
-from risk_scoring import score_all_devices
+from engines.risk_scoring import score_all_devices
 from web.validators import _valid_mac, _valid_baseline_name, _clamp_int, require_live_mode
 from web.middleware import require_engine, require_bridge, get_json_body, require_confirmation
 from web.responses import json_ok, json_error, json_page, json_status
+from web.route_constants import DEVICE_ALERTS_QUERY_LIMIT, MAX_TAG_LENGTH
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,7 @@ SIBLING_MAC_MAX_DISTANCE = 16
 
 # Data size limits
 MAX_PAGINATION_LIMIT = 1000
+MAX_PAGINATION_OFFSET = 100000
 MAX_PROBES_PER_DEVICE = 20
 MAX_SSIDS_PER_DEVICE = 20
 MAX_NOTE_LENGTH = 2000
@@ -113,8 +115,9 @@ def api_notes_list():
                 [limit]
             )
         return json_ok(_build_rows(rows, full=True))
-    except Exception:
-        # Fallback for pre-migration DB
+    except Exception as e:
+        # Fallback for pre-migration DB (schema may lack newer columns)
+        logger.warning("Notes query failed (falling back to core columns): %s", e)
         rows = db_read(
             f"SELECT {core_cols} FROM mission_notes "
             "WHERE deleted = FALSE ORDER BY timestamp DESC LIMIT ?",
@@ -132,7 +135,7 @@ def api_notes_create():
     operator = getattr(state, 'operator_name', '')
     mission = state.active_mission.name if state.active_mission else ''
     title = data.get('title', '').strip()[:200]
-    tag = data.get('tag', '').strip()[:50]
+    tag = data.get('tag', '').strip()[:MAX_TAG_LENGTH]
     investigation_id = data.get('investigation_id', '').strip()
     state.write_queue.put(("note_create", {
         "id": note_id, "timestamp": datetime.now(),
@@ -220,6 +223,22 @@ def api_latest_report():
     return send_file(real_path, mimetype="text/html")
 
 
+def api_get_report(filename):
+    """Serve a specific report by filename."""
+    reports_dir = os.path.abspath(CONFIG["reports_dir"])
+    safe_name = os.path.basename(filename)
+    if not safe_name.endswith(".html"):
+        return json_error("Invalid filename", 400)
+    filepath = os.path.join(reports_dir, safe_name)
+    real_path = os.path.realpath(filepath)
+    real_dir = os.path.realpath(reports_dir)
+    if not real_path.startswith(real_dir + os.sep) and real_path != real_dir:
+        return json_error("Invalid filename", 400)
+    if not os.path.isfile(real_path) or os.path.islink(filepath):
+        return json_error("File not found", 404)
+    return send_file(real_path, mimetype="text/html")
+
+
 # ── Actions (writes via queue) ────────────────────────────────
 
 
@@ -257,7 +276,8 @@ def _discover_hardware_siblings(bssid: str) -> list:
     try:
         target_bytes = bytes.fromhex(bssid.replace(":", ""))
         target_suffix = int.from_bytes(target_bytes[3:], "big")
-    except (ValueError, IndexError):
+    except (ValueError, IndexError) as e:
+        logger.debug(f"Failed to parse target BSSID {bssid}: {e}")
         return []
 
     # Get the authorized device's signal for comparison
@@ -282,7 +302,8 @@ def _discover_hardware_siblings(bssid: str) -> list:
             try:
                 dev_bytes = bytes.fromhex(dev_bssid.replace(":", ""))
                 dev_suffix = int.from_bytes(dev_bytes[3:], "big")
-            except (ValueError, IndexError):
+            except (ValueError, IndexError) as e:
+                logger.debug(f"Failed to parse device BSSID {dev_bssid}: {e}")
                 continue
 
             mac_distance = abs(target_suffix - dev_suffix)
@@ -391,7 +412,8 @@ def _rssi_correlation(samples_a: list, samples_b: list) -> float | None:
         if denom == 0:
             return None
         return cov / denom
-    except (ValueError, ZeroDivisionError):
+    except (ValueError, ZeroDivisionError) as e:
+        logger.debug(f"Correlation calculation error: {e}")
         return None
 
 
@@ -510,7 +532,7 @@ def toggle_countermeasures():
 
 def api_baselines_list():
     try:
-        from baseline import list_baselines
+        from engines.baseline import list_baselines
         return jsonify(list_baselines())
     except (ImportError, ModuleNotFoundError) as e:
         return json_error("Baseline module not available", 503, exc=e)
@@ -518,7 +540,7 @@ def api_baselines_list():
 
 @require_confirmation
 def api_baselines_capture():
-    from baseline import capture_baseline
+    from engines.baseline import capture_baseline
     data = get_json_body()
     name = data.get('name') or f'baseline-{int(time.time())}'
     if not _valid_baseline_name(name):
@@ -533,7 +555,7 @@ def api_baselines_capture():
 def api_baselines_activate(name):
     if not _valid_baseline_name(name):
         return json_error("Invalid baseline name", 400)
-    from baseline import activate_baseline
+    from engines.baseline import activate_baseline
     ok = activate_baseline(name)
     if not ok:
         return json_error("Baseline not found", 404)
@@ -542,13 +564,13 @@ def api_baselines_activate(name):
 
 @require_confirmation
 def api_baselines_deactivate():
-    from baseline import deactivate_baseline
+    from engines.baseline import deactivate_baseline
     deactivate_baseline()
     return json_ok()
 
 
 def api_baselines_compare():
-    from baseline import compare_to_baseline
+    from engines.baseline import compare_to_baseline
     result = compare_to_baseline()
     if result is None:
         return json_error("No active baseline", 400)
@@ -559,7 +581,7 @@ def api_baselines_compare():
 def api_baselines_delete(name):
     if not _valid_baseline_name(name):
         return json_error("Invalid baseline name", 400)
-    from baseline import delete_baseline
+    from engines.baseline import delete_baseline
     ok = delete_baseline(name)
     if not ok:
         return json_error("Baseline not found", 404)
@@ -669,7 +691,7 @@ def api_irk_resolve_log():
     offset = request.args.get('offset', 0, type=int)
 
     limit = max(1, min(limit, MAX_PAGINATION_LIMIT))
-    offset = max(0, offset)
+    offset = max(0, min(offset, MAX_PAGINATION_OFFSET))
 
     with state.lock:
         all_logs = list(state.rpa_resolve_log)
@@ -767,7 +789,7 @@ def api_airsnitch_seq_tracker():
     offset = request.args.get('offset', 0, type=int)
 
     limit = max(1, min(limit, MAX_PAGINATION_LIMIT))
-    offset = max(0, offset)
+    offset = max(0, min(offset, MAX_PAGINATION_OFFSET))
 
     with state.lock:
         result = []
@@ -852,8 +874,8 @@ def _build_device_detail(mac, device_data):
 
     try:
         alerts = db_read(
-            "SELECT timestamp, anomaly_type, severity, details "
-            "FROM alerts WHERE bssid = ? ORDER BY timestamp DESC LIMIT 20",
+            f"SELECT timestamp, anomaly_type, severity, details "
+            f"FROM alerts WHERE bssid = ? ORDER BY timestamp DESC LIMIT {DEVICE_ALERTS_QUERY_LIMIT}",
             [mac]
         )
         result["alerts"] = [{"timestamp": str(r[0]), "anomaly_type": r[1],
@@ -1065,6 +1087,7 @@ def register_ops_routes(app):
     app.add_url_rule('/api/reports/generate', 'api_generate_report', api_generate_report, methods=['POST'])
     app.add_url_rule('/api/reports', 'api_list_reports', api_list_reports)
     app.add_url_rule('/api/reports/latest', 'api_latest_report', api_latest_report)
+    app.add_url_rule('/api/reports/<filename>', 'api_get_report', api_get_report)
 
     # Actions
     app.add_url_rule('/api/authorize', 'authorize_device', authorize_device, methods=['POST'])

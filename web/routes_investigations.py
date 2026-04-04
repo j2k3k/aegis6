@@ -17,6 +17,15 @@ from database import db_read, db_read_dict
 from web.middleware import get_json_body, require_confirmation
 from web.responses import json_ok, json_error, json_status
 from web.validators import _valid_mac, _clamp_int
+from web.route_constants import (
+    INVESTIGATION_ALERTS_QUERY_LIMIT, INVESTIGATION_EVENT_QUERY_LIMIT,
+    INVESTIGATION_ANOMALY_QUERY_LIMIT, INVESTIGATION_ITEMS_QUERY_LIMIT,
+    INVESTIGATION_TIMELINE_QUERY_LIMIT, INVESTIGATION_NOTES_EXPORT_LIMIT,
+    INVESTIGATION_ALERTS_EXPORT_MAX, HTML_DETAIL_TRUNCATE, HTML_DATA_TRUNCATE,
+    HTML_ALERT_TRUNCATE, AUTO_INVESTIGATION_LOOKBACK_MINUTES,
+    AUTO_INVESTIGATION_COOLDOWN_MINUTES, AUTO_INVESTIGATION_MIN_ALERTS,
+    AUTO_INVESTIGATION_MIN_SEVERITY, AUTO_INVESTIGATION_TOP_DEVICES
+)
 
 logger = logging.getLogger(__name__)
 
@@ -60,9 +69,9 @@ def _gather_correlations(mac):
     # Alerts for this device
     try:
         rows = db_read(
-            "SELECT timestamp, bssid, anomaly_type, severity, details "
-            "FROM alerts WHERE UPPER(bssid) = ? "
-            "ORDER BY timestamp DESC LIMIT 50",
+            f"SELECT timestamp, bssid, anomaly_type, severity, details "
+            f"FROM alerts WHERE UPPER(bssid) = ? "
+            f"ORDER BY timestamp DESC LIMIT {INVESTIGATION_ALERTS_QUERY_LIMIT}",
             [mac_upper]
         )
         for r in rows:
@@ -133,9 +142,9 @@ def _gather_correlations(mac):
     # Chain detections involving this device
     try:
         rows = db_read(
-            "SELECT timestamp, chain_type, devices, correlation_score, details "
-            "FROM chain_detections WHERE devices LIKE ? "
-            "ORDER BY timestamp DESC LIMIT 20",
+            f"SELECT timestamp, chain_type, devices, correlation_score, details "
+            f"FROM chain_detections WHERE devices LIKE ? "
+            f"ORDER BY timestamp DESC LIMIT {INVESTIGATION_EVENT_QUERY_LIMIT}",
             [f"%{mac_upper}%"]
         )
         for r in rows:
@@ -152,9 +161,9 @@ def _gather_correlations(mac):
     # P2P sessions
     try:
         rows = db_read(
-            "SELECT timestamp, device_a, device_b, action_type, duration_sec "
-            "FROM p2p_sessions WHERE UPPER(device_a) = ? OR UPPER(device_b) = ? "
-            "ORDER BY timestamp DESC LIMIT 20",
+            f"SELECT timestamp, device_a, device_b, action_type, duration_sec "
+            f"FROM p2p_sessions WHERE UPPER(device_a) = ? OR UPPER(device_b) = ? "
+            f"ORDER BY timestamp DESC LIMIT {INVESTIGATION_EVENT_QUERY_LIMIT}",
             [mac_upper, mac_upper]
         )
         for r in rows:
@@ -172,9 +181,9 @@ def _gather_correlations(mac):
     # Adversarial detections
     try:
         rows = db_read(
-            "SELECT timestamp, mac, score, indicators, details "
-            "FROM adversarial_detections WHERE UPPER(mac) = ? "
-            "ORDER BY timestamp DESC LIMIT 10",
+            f"SELECT timestamp, mac, score, indicators, details "
+            f"FROM adversarial_detections WHERE UPPER(mac) = ? "
+            f"ORDER BY timestamp DESC LIMIT {INVESTIGATION_ANOMALY_QUERY_LIMIT}",
             [mac_upper]
         )
         for r in rows:
@@ -191,9 +200,9 @@ def _gather_correlations(mac):
     # RSN changes
     try:
         rows = db_read(
-            "SELECT timestamp, bssid, old_hash, new_hash, similarity, is_downgrade, differences "
-            "FROM rsn_changes WHERE UPPER(bssid) = ? "
-            "ORDER BY timestamp DESC LIMIT 10",
+            f"SELECT timestamp, bssid, old_hash, new_hash, similarity, is_downgrade, differences "
+            f"FROM rsn_changes WHERE UPPER(bssid) = ? "
+            f"ORDER BY timestamp DESC LIMIT {INVESTIGATION_ANOMALY_QUERY_LIMIT}",
             [mac_upper]
         )
         for r in rows:
@@ -212,9 +221,9 @@ def _gather_correlations(mac):
     # Countermeasure log
     try:
         rows = db_read(
-            "SELECT timestamp, target_bssid, action, packets_sent "
-            "FROM countermeasure_log WHERE UPPER(target_bssid) = ? "
-            "ORDER BY timestamp DESC LIMIT 20",
+            f"SELECT timestamp, target_bssid, action, packets_sent "
+            f"FROM countermeasure_log WHERE UPPER(target_bssid) = ? "
+            f"ORDER BY timestamp DESC LIMIT {INVESTIGATION_EVENT_QUERY_LIMIT}",
             [mac_upper]
         )
         for r in rows:
@@ -292,13 +301,14 @@ def api_investigation_detail(inv_id):
             "ORDER BY timestamp DESC",
             [inv_id]
         )
-    except Exception:
+    except Exception as e:
+        logger.debug(f"Failed to query investigation notes: {e}")
         investigation['notes'] = []
 
     # Audit timeline
     investigation['timeline'] = db_read_dict(
-        "SELECT * FROM investigation_timeline WHERE investigation_id = ? "
-        "ORDER BY timestamp DESC LIMIT 100",
+        f"SELECT * FROM investigation_timeline WHERE investigation_id = ? "
+        f"ORDER BY timestamp DESC LIMIT {INVESTIGATION_TIMELINE_QUERY_LIMIT}",
         [inv_id]
     )
 
@@ -477,7 +487,7 @@ def api_investigation_generate_report(inv_id):
     from datetime import datetime
     from html import escape as _esc
     from reports import _reports_dir, _ascii_safe_html
-    from alerts_human import get_alert_info
+    from engines.alerts_human import get_alert_info
 
     rows = db_read_dict("SELECT * FROM investigations WHERE id = ?", [inv_id])
     if not rows:
@@ -499,8 +509,8 @@ def api_investigation_generate_report(inv_id):
             "FROM mission_notes WHERE investigation_id = ? AND deleted = false "
             "ORDER BY timestamp ASC", [inv_id]
         )
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug(f"Failed to query investigation notes for report: {e}")
 
     # ── Audit timeline ───────────────────────────────────────────
     timeline = db_read_dict(
@@ -515,9 +525,9 @@ def api_investigation_generate_report(inv_id):
     for mac in device_macs:
         try:
             arows = db_read(
-                "SELECT timestamp, bssid, anomaly_type, severity, details "
-                "FROM alerts WHERE UPPER(bssid) = ? "
-                "ORDER BY timestamp DESC LIMIT 50",
+                f"SELECT timestamp, bssid, anomaly_type, severity, details "
+                f"FROM alerts WHERE UPPER(bssid) = ? "
+                f"ORDER BY timestamp DESC LIMIT {INVESTIGATION_ALERTS_QUERY_LIMIT}",
                 [mac.upper()]
             )
             for r in arows:
@@ -527,8 +537,8 @@ def api_investigation_generate_report(inv_id):
                     "type": r[2], "severity": r[3],
                     "details": r[4], "title": info["title"], "icon": info["icon"],
                 })
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"Failed to query alerts for device {mac}: {e}")
 
     # Also include alert-type items that were added directly
     alert_items = [it for it in items if it['item_type'] == 'alert']
@@ -634,10 +644,11 @@ ul{{padding-left:20px;margin:8px 0}}li{{margin:4px 0}}
                             detail_parts = []
                             for k, v in list(parsed.items())[:6]:
                                 if v and str(v).strip():
-                                    detail_parts.append(f"<strong>{_esc(k)}</strong>: {_esc(str(v)[:120])}")
+                                    detail_parts.append(f"<strong>{_esc(k)}</strong>: {_esc(str(v)[:HTML_DETAIL_TRUNCATE])}")
                             item_data_str = " · ".join(detail_parts)
-                    except Exception:
-                        item_data_str = _esc(str(it['item_data'])[:200])
+                    except Exception as e:
+                        logger.debug(f"Failed to parse item_data for report: {e}")
+                        item_data_str = _esc(str(it['item_data'])[:HTML_DATA_TRUNCATE])
                 html += f"""<div class="item-card">
     <div class="item-label">{_esc(it.get('item_label', it['item_id']))}</div>
     <div class="item-meta">ID: <span class="mono">{_esc(it['item_id'])}</span> · Added: {_esc(str(it.get('added_at','')))}</div>
@@ -651,13 +662,13 @@ ul{{padding-left:20px;margin:8px 0}}li{{margin:4px 0}}
     if inv_alerts:
         html += "<h2>Related Security Alerts</h2>\n"
         html += '<table><thead><tr><th>Severity</th><th>Alert</th><th>Device</th><th>Details</th><th>Time</th></tr></thead><tbody>\n'
-        for a in inv_alerts[:100]:
+        for a in inv_alerts[:INVESTIGATION_ALERTS_EXPORT_MAX]:
             sev_class = f"sev-{_esc(a['severity'].lower())}"
             html += f"""<tr class="{sev_class}">
             <td>{_esc(a['severity'])}</td>
             <td>{_esc(a['title'])}</td>
             <td class="mono">{_esc(a['bssid'])}</td>
-            <td>{_esc(str(a['details'])[:200])}</td>
+            <td>{_esc(str(a['details'])[:HTML_ALERT_TRUNCATE])}</td>
             <td>{_esc(a['timestamp'])}</td>
         </tr>\n"""
         html += "</tbody></table>\n"
@@ -711,10 +722,10 @@ ul{{padding-left:20px;margin:8px 0}}li{{margin:4px 0}}
 # Configurable thresholds (can be updated via API)
 _auto_config = {
     "enabled": False,
-    "min_alerts": 5,           # Minimum alerts for a device to trigger
-    "min_severity": "high",    # Minimum severity level (high, critical)
-    "lookback_minutes": 30,    # Look at alerts within this window
-    "cooldown_minutes": 60,    # Don't re-create for same device within this window
+    "min_alerts": AUTO_INVESTIGATION_MIN_ALERTS,
+    "min_severity": AUTO_INVESTIGATION_MIN_SEVERITY,
+    "lookback_minutes": AUTO_INVESTIGATION_LOOKBACK_MINUTES,
+    "cooldown_minutes": AUTO_INVESTIGATION_COOLDOWN_MINUTES,
 }
 _auto_cooldowns = {}  # device_mac -> last_auto_create_time
 
@@ -751,12 +762,12 @@ def check_auto_investigations():
     try:
         # Find devices with clustered high-severity alerts in the lookback window
         rows = db_read(
-            "SELECT bssid, count(*) as cnt, max(severity) as max_sev "
-            "FROM alerts "
-            "WHERE timestamp > now() - interval ? minute "
-            "GROUP BY bssid "
-            "HAVING count(*) >= ? "
-            "ORDER BY cnt DESC LIMIT 10",
+            f"SELECT bssid, count(*) as cnt, max(severity) as max_sev "
+            f"FROM alerts "
+            f"WHERE timestamp > now() - interval ? minute "
+            f"GROUP BY bssid "
+            f"HAVING count(*) >= ? "
+            f"ORDER BY cnt DESC LIMIT {AUTO_INVESTIGATION_TOP_DEVICES}",
             [_auto_config["lookback_minutes"], _auto_config["min_alerts"]]
         )
 
@@ -828,7 +839,7 @@ def check_auto_investigations():
             logger.info(f"Auto-created investigation {inv_id} for {bssid} ({cnt} alerts)")
 
     except Exception as e:
-        logger.debug(f"Auto-investigation check error: {e}")
+        logger.warning(f"Auto-investigation check error: {e}", exc_info=True)
 
 
 # ── Route Registration ───────────────────────────────────────────

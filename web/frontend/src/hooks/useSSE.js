@@ -12,6 +12,7 @@ export function useSSE() {
   const esRef = useRef(null)
   const retryRef = useRef(0)
   const keepaliveTimer = useRef(null)
+  const handlersRef = useRef({}) // stored references for cleanup
   const setConnected = useSystemStore(s => s.setConnected)
   const setStatus = useSystemStore(s => s.setStatus)
   const setServices = useSystemStore(s => s.setServices)
@@ -135,20 +136,32 @@ export function useSSE() {
         investigations: setInvestigations,
       }
 
+      // Store named handler references so we can remove them on cleanup
+      const boundHandlers = {}
       Object.entries(handlers).forEach(([event, handler]) => {
-        es.addEventListener(event, (e) => {
+        const listener = (e) => {
           resetKeepaliveTimer() // any data = connection alive
           try { handler(JSON.parse(e.data)) } catch (err) {
             if (import.meta.env.DEV) console.warn(`[useSSE] Failed to parse ${event} event: ${err.message}`)
           }
-        })
+        }
+        boundHandlers[event] = listener
+        es.addEventListener(event, listener)
       })
+      handlersRef.current = boundHandlers
     }
 
     connect()
     return () => {
       clearTimeout(keepaliveTimer.current)
-      esRef.current?.close()
+      const es = esRef.current
+      if (es) {
+        // Remove all named listeners before closing
+        Object.entries(handlersRef.current).forEach(([event, listener]) => {
+          es.removeEventListener(event, listener)
+        })
+        es.close()
+      }
     }
   // All setter functions are stable Zustand selectors — safe to omit from deps.
   // This effect should only run once on mount.

@@ -576,7 +576,7 @@ def load_config() -> dict[str, object]:
             # Track which keys the user explicitly set in yaml.
             # Import threshold registry to filter — only detection thresholds
             # that differ from defaults are considered user overrides.
-            from threshold_resolver import THRESHOLD_REGISTRY
+            from engines.threshold_resolver import THRESHOLD_REGISTRY
             for k, v in user_cfg.items():
                 if k in _SYSTEM_MANAGED_KEYS:
                     continue
@@ -680,7 +680,7 @@ def resolve_thresholds(baseline=None) -> dict:
     Returns:
         Provenance dict {key: source}.
     """
-    from threshold_resolver import resolve_all, compute_baseline_context
+    from engines.threshold_resolver import resolve_all, compute_baseline_context
     env = CONFIG.get("deployment_environment", "corporate")
     ctx = compute_baseline_context(baseline)
     return resolve_all(CONFIG, DEFAULTS, _user_overrides, env, ctx)

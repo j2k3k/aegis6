@@ -166,7 +166,7 @@ def _try_trilaterate(bssid: str):
         return
 
     # Build input for triangulate_from_bearings
-    from antenna_profile import triangulate_from_bearings
+    from engines.antenna_profile import triangulate_from_bearings
     bearing_inputs = [
         (o.sensor_lat, o.sensor_lon, o.bearing_deg, o.confidence)
         for o in distinct

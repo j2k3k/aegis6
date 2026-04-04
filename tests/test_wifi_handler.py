@@ -227,7 +227,7 @@ class TestHandleDeauth(unittest.TestCase):
             state.alert_queue.get_nowait()
         # Clear escalator state to prevent SUSTAINED_ATTACK meta-alerts
         try:
-            from alert_escalation import alert_escalator
+            from engines.alert_escalation import alert_escalator
             alert_escalator.clear()
         except ImportError:
             pass

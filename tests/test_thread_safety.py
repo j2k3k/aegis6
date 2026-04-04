@@ -60,7 +60,7 @@ class TestStateLockSafety(unittest.TestCase):
         state.start_time = time.time() - 300
         # Clear escalator to prevent SUSTAINED_ATTACK meta-alerts from prior tests
         try:
-            from alert_escalation import alert_escalator
+            from engines.alert_escalation import alert_escalator
             alert_escalator.clear()
         except ImportError:
             pass
@@ -150,7 +150,7 @@ class TestGracefulShutdown(unittest.TestCase):
 
 class TestAlertDedupThreadSafety(unittest.TestCase):
     def test_concurrent_record(self):
-        from alert_dedup import AlertDeduplicator
+        from engines.alert_dedup import AlertDeduplicator
         dedup = AlertDeduplicator()
         errors = []
 
@@ -172,7 +172,7 @@ class TestAlertDedupThreadSafety(unittest.TestCase):
         self.assertEqual(dedup.get_stats()["total_recorded"], 200)
 
     def test_concurrent_flush(self):
-        from alert_dedup import AlertDeduplicator
+        from engines.alert_dedup import AlertDeduplicator
         dedup = AlertDeduplicator()
         for i in range(100):
             dedup.record("X", f"B{i % 10}", "HIGH")
@@ -197,7 +197,7 @@ class TestAlertDedupThreadSafety(unittest.TestCase):
 
 class TestAlertEscalatorThreadSafety(unittest.TestCase):
     def test_concurrent_alerts(self):
-        from alert_escalation import AlertEscalator
+        from engines.alert_escalation import AlertEscalator
         esc = AlertEscalator()
         errors = []
 
@@ -220,7 +220,7 @@ class TestAlertEscalatorThreadSafety(unittest.TestCase):
 
 class TestQuarantineThreadSafety(unittest.TestCase):
     def test_concurrent_quarantine_checks(self):
-        from auto_quarantine import AutoQuarantine
+        from engines.auto_quarantine import AutoQuarantine
         q = AutoQuarantine()
         q.quarantine_manual("AA:BB")
         errors = []
@@ -245,8 +245,8 @@ class TestQuarantineThreadSafety(unittest.TestCase):
 
 class TestPcapOnAlertThreadSafety(unittest.TestCase):
     def test_concurrent_feed(self):
-        from pcap_on_alert import AlertPcapCapture
-        with patch("pcap_on_alert.CONFIG", {
+        from engines.pcap_on_alert import AlertPcapCapture
+        with patch("engines.pcap_on_alert.CONFIG", {
             "alert_pcap_enabled": True,
             "alert_pcap_ring_size": 500,
             "pcap_dir": "/tmp",
@@ -277,7 +277,7 @@ class TestPcapOnAlertThreadSafety(unittest.TestCase):
 
 class TestCorrelationThreadSafety(unittest.TestCase):
     def test_concurrent_add_event(self):
-        from correlation import CorrelationEngine
+        from engines.correlation import CorrelationEngine
         from models import TransmitEvent
         ce = CorrelationEngine()
         errors = []

@@ -1,30 +1,30 @@
 const SESSION_STORAGE_KEY = 'aegis6.apiKey'
 
-function syncApiKeyFromUrl() {
-  if (typeof window === 'undefined') return ''
-  const url = new URL(window.location.href)
-  const key = url.searchParams.get('key') || ''
-  if (!key) {
-    return ''
-  }
-  try {
-    window.sessionStorage?.setItem(SESSION_STORAGE_KEY, key)
-  } catch {}
-  url.searchParams.delete('key')
-  const cleaned = `${url.pathname}${url.search}${url.hash}`
-  window.history.replaceState({}, document.title, cleaned)
-  return key
-}
-
+/**
+ * Get API key from sessionStorage.
+ * Key must be set explicitly via setApiKey() — never extracted from URL params.
+ */
 export function getApiKey() {
-  const urlKey = syncApiKeyFromUrl()
-  if (urlKey) return urlKey
   if (typeof window === 'undefined') return ''
   try {
     return window.sessionStorage?.getItem(SESSION_STORAGE_KEY) || ''
   } catch {
     return ''
   }
+}
+
+/**
+ * Store API key in sessionStorage. Called from a settings UI or initial config.
+ * @param {string} key
+ */
+export function setApiKey(key) {
+  try {
+    if (key) {
+      window.sessionStorage?.setItem(SESSION_STORAGE_KEY, key)
+    } else {
+      window.sessionStorage?.removeItem(SESSION_STORAGE_KEY)
+    }
+  } catch {}
 }
 
 export function withApiKeyHeaders(headers = {}) {
@@ -36,12 +36,15 @@ export function withApiKeyHeaders(headers = {}) {
   return Object.fromEntries(merged.entries())
 }
 
+/**
+ * Build SSE stream URL. API key is sent via header in authFetch,
+ * NOT as a query param (which leaks to logs/proxies/referrers).
+ * For EventSource (which doesn't support custom headers), the backend
+ * falls back to Last-Event-ID header or cookie-based auth.
+ */
 export function buildEventStreamUrl(path) {
-  const key = getApiKey()
-  if (!key || typeof window === 'undefined') return path
-  const url = new URL(path, window.location.origin)
-  url.searchParams.set('key', key)
-  return `${url.pathname}${url.search}${url.hash}`
+  if (typeof window === 'undefined') return path
+  return path
 }
 
 export function authFetch(url, options = {}) {
@@ -70,5 +73,5 @@ export async function downloadApiFile(url, fallbackName) {
 }
 
 export function openApiDocument(url) {
-  window.open(buildEventStreamUrl(url), '_blank', 'noopener')
+  window.open(url, '_blank', 'noopener')
 }

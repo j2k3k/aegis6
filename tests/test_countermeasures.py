@@ -24,32 +24,32 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 class TestCanTransmit(unittest.TestCase):
 
-    @patch("countermeasures.state")
+    @patch("engines.countermeasures.state")
     def test_both_active(self, mock_state):
         mock_state.countermeasures_active = True
         mock_state.monitor_mode_active = True
-        from countermeasures import _can_transmit
+        from engines.countermeasures import _can_transmit
         self.assertTrue(_can_transmit())
 
-    @patch("countermeasures.state")
+    @patch("engines.countermeasures.state")
     def test_countermeasures_off(self, mock_state):
         mock_state.countermeasures_active = False
         mock_state.monitor_mode_active = True
-        from countermeasures import _can_transmit
+        from engines.countermeasures import _can_transmit
         self.assertFalse(_can_transmit())
 
-    @patch("countermeasures.state")
+    @patch("engines.countermeasures.state")
     def test_monitor_mode_off(self, mock_state):
         mock_state.countermeasures_active = True
         mock_state.monitor_mode_active = False
-        from countermeasures import _can_transmit
+        from engines.countermeasures import _can_transmit
         self.assertFalse(_can_transmit())
 
-    @patch("countermeasures.state")
+    @patch("engines.countermeasures.state")
     def test_both_off(self, mock_state):
         mock_state.countermeasures_active = False
         mock_state.monitor_mode_active = False
-        from countermeasures import _can_transmit
+        from engines.countermeasures import _can_transmit
         self.assertFalse(_can_transmit())
 
 
@@ -59,16 +59,16 @@ class TestCanTransmit(unittest.TestCase):
 
 class TestExecuteCountermeasure(unittest.TestCase):
 
-    @patch("countermeasures.scapy")
-    @patch("countermeasures.CONFIG", {"deauth_response_count": 3, "wifi_interface": "wlan1mon"})
-    @patch("countermeasures.state")
+    @patch("engines.countermeasures.scapy")
+    @patch("engines.countermeasures.CONFIG", {"deauth_response_count": 3, "wifi_interface": "wlan1mon"})
+    @patch("engines.countermeasures.state")
     def test_sends_deauth_packets(self, mock_state, mock_scapy):
         mock_state.countermeasures_active = True
         mock_state.monitor_mode_active = True
         mock_state.write_queue = Queue()
         mock_state.attack_sources = set()
 
-        from countermeasures import execute_countermeasure
+        from engines.countermeasures import execute_countermeasure
         execute_countermeasure("AA:BB:CC:DD:EE:FF", "DEAUTH_FLOOD")
 
         # Should send 3 deauth packets
@@ -81,21 +81,21 @@ class TestExecuteCountermeasure(unittest.TestCase):
         self.assertEqual(item[1]["bssid"], "AA:BB:CC:DD:EE:FF")
         self.assertEqual(item[1]["packets"], 3)
 
-    @patch("countermeasures.scapy")
-    @patch("countermeasures.CONFIG", {"deauth_response_count": 5, "wifi_interface": "wlan1mon"})
-    @patch("countermeasures.state")
+    @patch("engines.countermeasures.scapy")
+    @patch("engines.countermeasures.CONFIG", {"deauth_response_count": 5, "wifi_interface": "wlan1mon"})
+    @patch("engines.countermeasures.state")
     def test_skipped_when_not_transmittable(self, mock_state, mock_scapy):
         mock_state.countermeasures_active = False
         mock_state.monitor_mode_active = True
 
-        from countermeasures import execute_countermeasure
+        from engines.countermeasures import execute_countermeasure
         execute_countermeasure("AA:BB:CC:DD:EE:FF", "DEAUTH_FLOOD")
 
         mock_scapy.sendp.assert_not_called()
 
-    @patch("countermeasures.scapy")
-    @patch("countermeasures.CONFIG", {"deauth_response_count": 1, "wifi_interface": "wlan1mon"})
-    @patch("countermeasures.state")
+    @patch("engines.countermeasures.scapy")
+    @patch("engines.countermeasures.CONFIG", {"deauth_response_count": 1, "wifi_interface": "wlan1mon"})
+    @patch("engines.countermeasures.state")
     def test_handles_sendp_exception(self, mock_state, mock_scapy):
         mock_state.countermeasures_active = True
         mock_state.monitor_mode_active = True
@@ -103,7 +103,7 @@ class TestExecuteCountermeasure(unittest.TestCase):
         mock_state.attack_sources = set()
         mock_scapy.sendp.side_effect = OSError("Interface down")
 
-        from countermeasures import execute_countermeasure
+        from engines.countermeasures import execute_countermeasure
         # Should not raise
         execute_countermeasure("AA:BB:CC:DD:EE:FF", "EVIL_TWIN")
         # Write queue should be empty (exception before queueing)
@@ -116,15 +116,15 @@ class TestExecuteCountermeasure(unittest.TestCase):
 
 class TestSendCSA(unittest.TestCase):
 
-    @patch("countermeasures.scapy")
-    @patch("countermeasures.CONFIG", {"wifi_interface": "wlan1mon"})
-    @patch("countermeasures.state")
+    @patch("engines.countermeasures.scapy")
+    @patch("engines.countermeasures.CONFIG", {"wifi_interface": "wlan1mon"})
+    @patch("engines.countermeasures.state")
     def test_sends_csa(self, mock_state, mock_scapy):
         mock_state.countermeasures_active = True
         mock_state.monitor_mode_active = True
         mock_state.write_queue = Queue()
 
-        from countermeasures import send_csa_announcement
+        from engines.countermeasures import send_csa_announcement
         send_csa_announcement("AA:BB:CC:DD:EE:FF", target_channel=11)
 
         # Should call sendp once with count=10
@@ -138,28 +138,28 @@ class TestSendCSA(unittest.TestCase):
         self.assertEqual(item[0], "countermeasure")
         self.assertIn("CSA_CH11", item[1]["action"])
 
-    @patch("countermeasures.scapy")
-    @patch("countermeasures.CONFIG", {"wifi_interface": "wlan1mon"})
-    @patch("countermeasures.state")
+    @patch("engines.countermeasures.scapy")
+    @patch("engines.countermeasures.CONFIG", {"wifi_interface": "wlan1mon"})
+    @patch("engines.countermeasures.state")
     def test_csa_skipped_without_transmit(self, mock_state, mock_scapy):
         mock_state.countermeasures_active = True
         mock_state.monitor_mode_active = False
 
-        from countermeasures import send_csa_announcement
+        from engines.countermeasures import send_csa_announcement
         send_csa_announcement("AA:BB:CC:DD:EE:FF", target_channel=1)
 
         mock_scapy.sendp.assert_not_called()
 
-    @patch("countermeasures.scapy")
-    @patch("countermeasures.CONFIG", {"wifi_interface": "wlan1mon"})
-    @patch("countermeasures.state")
+    @patch("engines.countermeasures.scapy")
+    @patch("engines.countermeasures.CONFIG", {"wifi_interface": "wlan1mon"})
+    @patch("engines.countermeasures.state")
     def test_csa_handles_exception(self, mock_state, mock_scapy):
         mock_state.countermeasures_active = True
         mock_state.monitor_mode_active = True
         mock_state.write_queue = Queue()
         mock_scapy.sendp.side_effect = Exception("RF error")
 
-        from countermeasures import send_csa_announcement
+        from engines.countermeasures import send_csa_announcement
         # Should not raise
         send_csa_announcement("AA:BB:CC:DD:EE:FF", target_channel=6)
 
