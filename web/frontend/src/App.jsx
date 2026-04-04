@@ -66,7 +66,8 @@ function AuthenticatedApp() {
         const data = await apiFetch('/api/infrastructure/needs-setup', {}, { retries: 1 })
         if (data && data.needs_setup) {
           useUIStore.getState().setSetupWizardOpen(true)
-          try { sessionStorage.setItem('aegis-setup-dismissed', '1') } catch {}
+          // Don't set dismiss flag here — set it on wizard completion
+          // so the wizard re-opens if the user refreshes without finishing
         }
       } catch (err) {
         if (import.meta.env.DEV) console.warn('[setup] needs-setup check failed:', err.message)
@@ -158,8 +159,14 @@ function AuthenticatedApp() {
         <ErrorBoundary name="SetupWizard">
           <Suspense fallback={null}>
             <SetupWizard
-              onClose={() => useUIStore.getState().setSetupWizardOpen(false)}
-              onComplete={() => useUIStore.getState().setSetupWizardOpen(false)}
+              onClose={() => {
+                useUIStore.getState().setSetupWizardOpen(false)
+                try { sessionStorage.setItem('aegis-setup-dismissed', '1') } catch {}
+              }}
+              onComplete={() => {
+                useUIStore.getState().setSetupWizardOpen(false)
+                try { sessionStorage.setItem('aegis-setup-dismissed', '1') } catch {}
+              }}
             />
           </Suspense>
         </ErrorBoundary>

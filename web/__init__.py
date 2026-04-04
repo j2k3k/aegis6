@@ -3,6 +3,7 @@ Aegis-6 Web Application Factory
 Flask + Server-Sent Events for real-time dashboard updates.
 """
 import os
+import hashlib
 import hmac
 import time
 import secrets
@@ -266,6 +267,7 @@ def create_app() -> Flask:
         session.clear()
         session["authenticated"] = True
         session["session_id"] = secrets.token_hex(16)
+        session["key_fingerprint"] = hashlib.sha256(current_key.encode()).hexdigest()[:16]
         return jsonify({"authenticated": True})
 
     @app.route("/api/auth/logout", methods=["POST"])
@@ -306,6 +308,7 @@ def create_app() -> Flask:
         session.clear()
         session["authenticated"] = True
         session["session_id"] = secrets.token_hex(16)
+        session["key_fingerprint"] = hashlib.sha256(new_key.encode()).hexdigest()[:16]
         logger.info("API key rotated — all previous sessions invalidated")
         return jsonify({"key": new_key})
 
@@ -323,9 +326,14 @@ def create_app() -> Flask:
         header_key = flask_request.headers.get("X-API-Key", "")
         if header_key and hmac.compare_digest(header_key, current_key):
             return True
-        # Check session cookie
+        # Check session cookie — must match the current API key's fingerprint
+        # to invalidate stale sessions after key rotation or fresh install
         if session.get("authenticated"):
-            return True
+            key_fp = hashlib.sha256(current_key.encode()).hexdigest()[:16]
+            if session.get("key_fingerprint") == key_fp:
+                return True
+            # Stale session from a different API key — clear it
+            session.clear()
         return False
 
     if api_key:
