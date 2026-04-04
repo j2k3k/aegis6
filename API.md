@@ -1,6 +1,6 @@
 # Aegis-6 API Reference
 
-All endpoints return JSON. Authentication via `X-API-Key` header (or `?key=` query param for SSE) when `api_key` is set in `aegis6.yaml`. Rate limited per-IP (configurable via `api_rate_limit`/`api_rate_burst`).
+All endpoints return JSON. Authentication via `X-API-Key` header or session cookie when `api_key` is configured. Rate limited per-IP (configurable via `api_rate_limit`/`api_rate_burst`).
 
 ## Core (`routes_core.py`)
 
@@ -274,11 +274,34 @@ Event types: `signal`, `alert`, `device_update`, `ble_update`, `gps_update`, `st
 
 ## Authentication
 
-Set `api_key` in `aegis6.yaml`. Provide via:
-- Header: `X-API-Key: <key>`
-- Query param: `?key=<key>` (SSE stream only)
+Aegis-6 supports two authentication methods:
 
-Without `api_key` configured, the API is unauthenticated (suitable for localhost-only).
+- **Session cookie** (browser): `POST /api/auth/login` with `{"key": "<api_key>"}` sets an `HttpOnly` session cookie. SSE (`EventSource`) and report viewing (`window.open`) use this cookie automatically.
+- **`X-API-Key` header** (programmatic): Include `X-API-Key: <key>` on each request.
+
+### Key management
+
+An API key is auto-generated on first run and saved to `~/.aegis6/api_key`. Override with:
+- Environment variable: `AEGIS6_API_KEY`
+- Config file: `api_key` in `aegis6.yaml`
+
+### Auth endpoints
+
+| Endpoint | Method | Description |
+|---|---|---|
+| `/api/auth/login` | POST | Authenticate with API key, receive session cookie |
+| `/api/auth/logout` | POST | Clear session cookie |
+| `/api/auth/check` | GET | Check if auth is required and session validity |
+| `/api/auth/rotate` | POST | Generate new API key, invalidate all sessions |
+| `/api/auth/current_key` | GET | Retrieve current API key (authenticated only) |
+| `/api/auth/whoami` | GET | Current operator name |
+
+### Security defaults
+
+- Default bind: `127.0.0.1` (loopback only)
+- Non-loopback bind (`0.0.0.0`) requires `api_key` to be configured — startup is refused otherwise
+- Session cookies: `HttpOnly`, `SameSite=Strict`
+- Query-param auth is not supported (leaks to logs/proxies/referrers)
 
 ## Rate Limiting
 

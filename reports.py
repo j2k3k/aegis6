@@ -147,7 +147,57 @@ def generate_report(title: str = None, notes: str = "") -> str:
         f.write(html)
 
     logger.info(f"Report generated: {filepath}")
+    _prune_reports()
     return filepath
+
+
+def _prune_reports() -> None:
+    """Prune old reports based on max count and max age."""
+    d = _reports_dir()
+    if not os.path.exists(d):
+        return
+    max_count = CONFIG.get("reports_max_count", 50)
+    max_age_days = CONFIG.get("reports_max_age_days", 30)
+    max_age_sec = max_age_days * 86400
+    now = time.time()
+
+    # Gather all report files sorted oldest first
+    reports = []
+    for f in os.listdir(d):
+        if f.endswith(".html"):
+            path = os.path.join(d, f)
+            try:
+                mtime = os.path.getmtime(path)
+                reports.append((path, f, mtime))
+            except OSError:
+                pass
+    reports.sort(key=lambda r: r[2])  # oldest first
+
+    removed = 0
+    # Remove reports older than max_age_days
+    for path, fname, mtime in reports:
+        if now - mtime > max_age_sec:
+            try:
+                os.remove(path)
+                removed += 1
+                logger.info("Pruned old report: %s (age: %dd)", fname,
+                            int((now - mtime) / 86400))
+            except OSError:
+                pass
+
+    # If still over max_count, remove oldest until under limit
+    remaining = [r for r in reports if os.path.exists(r[0])]
+    while len(remaining) > max_count:
+        path, fname, _ = remaining.pop(0)
+        try:
+            os.remove(path)
+            removed += 1
+            logger.info("Pruned excess report: %s (over %d limit)", fname, max_count)
+        except OSError:
+            pass
+
+    if removed:
+        logger.info("Report pruning complete: %d removed", removed)
 
 
 def list_reports() -> List[dict]:

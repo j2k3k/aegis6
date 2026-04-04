@@ -46,14 +46,26 @@ def api_pcap_upload():
     if not f.filename:
         return json_error("Empty filename", 400)
 
-    # Cap total uploads to prevent inode exhaustion
+    # Cap total uploads to prevent inode and disk exhaustion
     upload_dir = os.path.abspath(tc.storage.pcap_upload_dir)
     max_files = CONFIG.get("pcap_max_files", 100)
+    quota_bytes = CONFIG.get("pcap_upload_quota_gb", 10) * 1024 * 1024 * 1024
     if os.path.isdir(upload_dir):
-        existing = sum(1 for n in os.listdir(upload_dir)
-                       if n.lower().endswith(('.pcap', '.pcapng', '.cap')))
-        if existing >= max_files:
+        existing_count = 0
+        existing_bytes = 0
+        for n in os.listdir(upload_dir):
+            if n.lower().endswith(('.pcap', '.pcapng', '.cap')):
+                existing_count += 1
+                try:
+                    existing_bytes += os.path.getsize(os.path.join(upload_dir, n))
+                except OSError:
+                    pass
+        if existing_count >= max_files:
             return json_error(f"Upload limit reached ({max_files} files). Delete old captures first.", 400)
+        if existing_bytes >= quota_bytes:
+            used_gb = round(existing_bytes / (1024 ** 3), 1)
+            quota_gb = CONFIG.get("pcap_upload_quota_gb", 10)
+            return json_error(f"Storage quota reached ({used_gb}/{quota_gb} GB). Delete old captures first.", 400)
 
     # Sanitize filename first (werkzeug handles unicode, path separators, dot-files)
     safe_name = secure_filename(f.filename)

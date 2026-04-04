@@ -6,6 +6,7 @@ import { ServiceHealth } from './ServiceHealth'
 import { DiscoveryScan } from './DiscoveryScan'
 import { DebugPanel } from './DebugPanel'
 import { TimeSettings } from './TimeSettings'
+import { SecurityPanel } from './SecurityPanel'
 import { ErrorBoundary } from '../ErrorBoundary'
 
 const SYSTEM_SUBTABS = [
@@ -15,6 +16,7 @@ const SYSTEM_SUBTABS = [
   { id: 'services', label: 'Services' },
   { id: 'discovery', label: 'Discovery' },
   { id: 'display', label: 'Display' },
+  { id: 'security', label: 'Security' },
   { id: 'debug', label: 'Debug' },
 ]
 
@@ -45,6 +47,7 @@ export function SystemView() {
           {subtab === 'services' && <ServiceHealth />}
           {subtab === 'discovery' && <DiscoveryScan />}
           {subtab === 'display' && <TimeSettings />}
+          {subtab === 'security' && <SecurityPanel />}
           {subtab === 'debug' && <DebugPanel />}
         </ErrorBoundary>
       </div>

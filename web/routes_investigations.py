@@ -711,6 +711,9 @@ ul{{padding-left:20px;margin:8px 0}}li{{margin:4px 0}}
         filepath = os.path.join(_reports_dir(), filename)
         with open(filepath, "w", encoding="utf-8") as f:
             f.write(html)
+        # Prune old reports to enforce retention limits
+        from reports import _prune_reports
+        _prune_reports()
         _log_action(inv_id, "report_generated", f"Report: {title}")
         return json_ok({"path": filename})
     except Exception as e:

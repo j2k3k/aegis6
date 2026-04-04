@@ -8,6 +8,7 @@ import { AlertToast } from './components/AlertToast'
 import { ActionToast } from './components/ActionToast'
 import { AlertTicker } from './components/shared/AlertTicker'
 import { ErrorBoundary } from './components/ErrorBoundary'
+import { LoginGate } from './components/LoginGate'
 import { useSoundAlerts } from './components/SoundAlerts'
 import { useSystemStore } from './stores/systemStore'
 import { useDeviceStore } from './stores/deviceStore'
@@ -28,6 +29,18 @@ const MissionPanel = lazy(() => import('./components/MissionPanel').then(m => ({
 const SetupWizard = lazy(() => import('./components/SetupWizard').then(m => ({ default: m.SetupWizard })))
 
 export default function App() {
+  return (
+    <LoginGate>
+      <AuthenticatedApp />
+    </LoginGate>
+  )
+}
+
+/**
+ * Main app shell — only mounts after LoginGate confirms authentication.
+ * This ensures useSSE() and other hooks don't fire before we have a session.
+ */
+function AuthenticatedApp() {
   useSSE()
   useKeyboard()
 

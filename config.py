@@ -115,7 +115,7 @@ DEFAULTS = {
     "map_default_zoom": 17,
 
     # Web
-    "web_host": "0.0.0.0",
+    "web_host": "127.0.0.1",
     "web_port": 5000,
     "api_key": "",              # set to require X-API-Key header on all API requests
     "log_json": False,          # set to true for structured JSON log output
@@ -131,7 +131,10 @@ DEFAULTS = {
     "pcap_replay_speed": 0,       # 0=max, 1=realtime, 2=2x
     "pcap_replay_loop": False,
     "pcap_upload_dir": "uploads",
-    "pcap_max_upload_mb": 500,    # max PCAP upload size in MB
+    "pcap_max_upload_mb": 500,    # max PCAP upload size in MB per file
+    "pcap_upload_quota_gb": 10,   # aggregate byte quota for upload directory (GB)
+    "reports_max_count": 50,      # max number of report files before pruning oldest
+    "reports_max_age_days": 30,   # auto-prune reports older than this
 
     # Webhook
     "alert_webhook": None,
@@ -489,19 +492,76 @@ def _validate_config(cfg: dict[str, object]) -> dict[str, object]:
     return cfg
 
 
+def _generate_api_key() -> str:
+    """Generate a cryptographically secure API key."""
+    import secrets
+    return secrets.token_urlsafe(32)
+
+
+def _get_key_file_path() -> str:
+    """Return the path to the persistent API key file."""
+    key_dir = os.path.join(os.path.expanduser("~"), ".aegis6")
+    return os.path.join(key_dir, "api_key")
+
+
+def save_api_key(key: str) -> None:
+    """Write an API key to the persistent key file."""
+    key_path = _get_key_file_path()
+    os.makedirs(os.path.dirname(key_path), exist_ok=True)
+    with open(key_path, "w") as f:
+        f.write(key)
+    # Set restrictive permissions on Unix (no-op on Windows)
+    try:
+        os.chmod(key_path, 0o600)
+        os.chmod(os.path.dirname(key_path), 0o700)
+    except OSError:
+        pass  # Windows doesn't support Unix permissions
+    logger.info("API key saved to %s", key_path)
+
+
+def load_api_key() -> str:
+    """Load API key from the persistent key file, or empty string."""
+    key_path = _get_key_file_path()
+    try:
+        with open(key_path, "r") as f:
+            return f.read().strip()
+    except FileNotFoundError:
+        return ""
+
+
 def _apply_secret_overrides(cfg: dict[str, object]) -> None:
-    """Apply environment variable overrides for secrets, with logging."""
-    # api_key: env var → yaml value → empty string
+    """Apply environment variable overrides for secrets, with logging.
+
+    Priority: env var > yaml > key file > auto-generate.
+    """
+    # api_key: env var → yaml value → key file → auto-generate
     api_key_env = os.environ.get("AEGIS6_API_KEY")
     if api_key_env is not None:
         if not isinstance(api_key_env, str):
             logger.error("AEGIS6_API_KEY must be a string — ignoring")
         else:
             cfg["api_key"] = api_key_env
-    elif cfg.get("api_key") == "":
-        logger.warning("Security: api_key not set. Set AEGIS6_API_KEY environment variable or configure in aegis6.yaml")
-    else:
+    elif cfg.get("api_key") not in ("", None):
         logger.warning("Security: api_key loaded from aegis6.yaml instead of AEGIS6_API_KEY environment variable")
+    else:
+        # Try persistent key file
+        stored_key = load_api_key()
+        if stored_key:
+            cfg["api_key"] = stored_key
+            logger.info("Security: api_key loaded from %s", _get_key_file_path())
+        else:
+            # Auto-generate and persist
+            try:
+                new_key = _generate_api_key()
+                save_api_key(new_key)
+                cfg["api_key"] = new_key
+                logger.info(
+                    "Security: No API key configured — auto-generated and saved to %s",
+                    _get_key_file_path()
+                )
+            except Exception as e:
+                logger.error("Failed to auto-generate API key: %s", e)
+                logger.warning("Security: Running without API key — set AEGIS6_API_KEY or configure in aegis6.yaml")
 
     # wifi_geo_api_key: env var → yaml value → empty string
     geo_key_env = os.environ.get("AEGIS6_GEO_API_KEY")
@@ -521,11 +581,20 @@ def _check_startup_warnings(cfg: dict[str, object]) -> None:
     api_key = cfg.get("api_key", "")
     web_host = cfg.get("web_host", "")
 
-    # Warning: api_key empty AND web_host is 0.0.0.0
-    if not api_key and web_host == "0.0.0.0":
+    # Refuse non-loopback bind without auth
+    if not api_key and web_host not in ("127.0.0.1", "localhost", "::1"):
         logger.error(
-            "SECURITY: API is exposed on 0.0.0.0 without authentication! "
-            "Set api_key or change web_host to 127.0.0.1"
+            "SECURITY: Refusing to bind to %s without authentication. "
+            "Set api_key or use web_host=127.0.0.1", web_host
+        )
+        raise SystemExit(
+            f"Aegis-6 will not start on {web_host} without an API key. "
+            "Set AEGIS6_API_KEY or configure api_key in aegis6.yaml."
+        )
+
+    if web_host not in ("127.0.0.1", "localhost", "::1"):
+        logger.warning(
+            "Security: Binding to %s (non-loopback). Ensure network is trusted.", web_host
         )
 
 

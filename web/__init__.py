@@ -5,9 +5,10 @@ Flask + Server-Sent Events for real-time dashboard updates.
 import os
 import hmac
 import time
+import secrets
 import threading
 import logging
-from flask import Flask, request as flask_request, jsonify
+from flask import Flask, request as flask_request, jsonify, session
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +53,24 @@ def create_app() -> Flask:
 
     app = Flask(__name__)
     app.config["JSON_SORT_KEYS"] = False
-    app.config["SECRET_KEY"] = os.urandom(24)
+    # Persistent secret key so sessions survive restarts
+    from config import _get_key_file_path
+    secret_path = os.path.join(os.path.dirname(_get_key_file_path()), "session_secret")
+    if os.path.exists(secret_path):
+        with open(secret_path, "r") as f:
+            app.config["SECRET_KEY"] = f.read().strip()
+    else:
+        sk = secrets.token_hex(32)
+        os.makedirs(os.path.dirname(secret_path), exist_ok=True)
+        with open(secret_path, "w") as f:
+            f.write(sk)
+        try:
+            os.chmod(secret_path, 0o600)
+        except OSError:
+            pass  # Windows doesn't support Unix permissions
+        app.config["SECRET_KEY"] = sk
+    app.config["SESSION_COOKIE_HTTPONLY"] = True
+    app.config["SESSION_COOKIE_SAMESITE"] = "Strict"
     app.config["MAX_CONTENT_LENGTH"] = CONFIG.get("pcap_max_upload_mb", 500) * 1024 * 1024
 
     # ── CSRF/Origin protection middleware ────────────────────────────
@@ -163,12 +181,17 @@ def create_app() -> Flask:
 
         @app.before_request
         def check_rate_limit():
-            # Don't rate-limit SSE stream, static assets, or tile requests
+            # Don't rate-limit SSE stream, static assets, or read-only tile fetches.
+            # State-changing tile routes (download, cache clear) ARE rate-limited.
             p = flask_request.path
             if (p == "/api/stream"
                     or p == "/"
-                    or p.startswith("/assets/")
-                    or p.startswith("/api/tiles/")):
+                    or p.startswith("/assets/")):
+                return None
+            # Exempt only read-only tile serving (GET /api/tiles/<z>/<x>/<y>.png)
+            if (p.startswith("/api/tiles/")
+                    and flask_request.method == "GET"
+                    and p.endswith(".png")):
                 return None
             ip = flask_request.remote_addr or "unknown"
             # Prune stale buckets every ~500 requests to bound memory
@@ -182,8 +205,11 @@ def create_app() -> Flask:
         logger.info(f"API rate limiting enabled: {rate_limit}/s burst={rate_burst}")
 
     # ── Optional API key authentication ──────────────────────────
-    # Set api_key in aegis6.yaml to require authentication.
-    # Without it, the API is open (suitable for localhost-only use).
+    # ── Authentication middleware ──────────────────────────────────
+    # Supports three auth methods (checked in order):
+    #   1. X-API-Key header (for programmatic API access)
+    #   2. Session cookie (for browser — set by POST /api/auth/login)
+    #   3. Unauthenticated (only when no api_key configured)
     api_key = CONFIG.get("api_key", "")
 
     if not api_key:
@@ -192,26 +218,101 @@ def create_app() -> Flask:
             "Set 'api_key' in aegis6.yaml for production deployments."
         )
 
+    # Login / logout / key rotation routes (registered before the auth gate)
+    @app.route("/api/auth/login", methods=["POST"])
+    def api_auth_login():
+        """Validate API key and set session cookie."""
+        current_key = CONFIG.get("api_key", "")
+        if not current_key:
+            return json_error("Authentication not configured", 400)
+        data = flask_request.get_json(silent=True) or {}
+        provided = data.get("key", "")
+        if not provided or not hmac.compare_digest(provided, current_key):
+            return json_error("Invalid API key", 401)
+        session.clear()
+        session["authenticated"] = True
+        session["session_id"] = secrets.token_hex(16)
+        return jsonify({"authenticated": True})
+
+    @app.route("/api/auth/logout", methods=["POST"])
+    def api_auth_logout():
+        """Clear session cookie."""
+        session.clear()
+        return jsonify({"authenticated": False})
+
+    @app.route("/api/auth/check", methods=["GET"])
+    def api_auth_check():
+        """Check if auth is required and whether current session is valid."""
+        current_key = CONFIG.get("api_key", "")
+        if not current_key:
+            return jsonify({"auth_required": False, "authenticated": True})
+        is_authed = bool(session.get("authenticated"))
+        # Also accept X-API-Key header
+        header_key = flask_request.headers.get("X-API-Key", "")
+        if header_key and hmac.compare_digest(header_key, current_key):
+            is_authed = True
+        return jsonify({"auth_required": True, "authenticated": is_authed})
+
+    @app.route("/api/auth/rotate", methods=["POST"])
+    def api_auth_rotate():
+        """Generate a new API key, persist it, and invalidate sessions."""
+        from config import _generate_api_key, save_api_key
+        new_key = _generate_api_key()
+        save_api_key(new_key)
+        CONFIG["api_key"] = new_key
+        # Invalidate all browser sessions by rotating the Flask secret key
+        new_secret = secrets.token_hex(32)
+        app.config["SECRET_KEY"] = new_secret
+        with open(secret_path, "w") as f:
+            f.write(new_secret)
+        try:
+            os.chmod(secret_path, 0o600)
+        except OSError:
+            pass
+        session.clear()
+        session["authenticated"] = True
+        session["session_id"] = secrets.token_hex(16)
+        logger.info("API key rotated — all previous sessions invalidated")
+        return jsonify({"key": new_key})
+
+    @app.route("/api/auth/current_key", methods=["GET"])
+    def api_auth_current_key():
+        """Return the current API key (only for authenticated sessions)."""
+        return jsonify({"key": CONFIG.get("api_key", "")})
+
+    def _is_authenticated():
+        """Check if the current request is authenticated via header or session."""
+        current_key = CONFIG.get("api_key", "")
+        if not current_key:
+            return True
+        # Check X-API-Key header
+        header_key = flask_request.headers.get("X-API-Key", "")
+        if header_key and hmac.compare_digest(header_key, current_key):
+            return True
+        # Check session cookie
+        if session.get("authenticated"):
+            return True
+        return False
+
     if api_key:
         @app.before_request
         def check_api_key():
-            # Allow static assets and the dashboard itself without auth
-            if (flask_request.path == "/"
-                    or flask_request.path.startswith("/assets/")
-                    or flask_request.path.endswith(".css")
-                    or flask_request.path.endswith(".js")
-                    or flask_request.path.endswith(".png")
-                    or flask_request.path.endswith(".ico")):
+            # Allow static assets, the dashboard SPA, and auth endpoints
+            path = flask_request.path
+            if (path == "/"
+                    or path.startswith("/assets/")
+                    or path.endswith(".css")
+                    or path.endswith(".js")
+                    or path.endswith(".png")
+                    or path.endswith(".ico")
+                    or path in ("/api/auth/login", "/api/auth/check")):
                 return None
-            key = flask_request.headers.get("X-API-Key", "")
-            if flask_request.path == "/api/stream":
-                # SSE auth: header only. Query param auth removed — leaks key
-                # to server logs, proxies, and referrer headers.
-                key = key or flask_request.headers.get("Last-Event-ID", "")
-            if not hmac.compare_digest(key, api_key):
-                return json_error("Unauthorized. Provide X-API-Key header.", 401)
+            if not _is_authenticated():
+                logger.warning("Auth rejected: %s %s from %s",
+                               flask_request.method, path, flask_request.remote_addr)
+                return json_error("Unauthorized", 401)
 
-        logger.info("API key authentication enabled")
+        logger.info("API key authentication enabled (header + session cookie)")
 
     # Register REST API routes
     from web.routes import register_routes
