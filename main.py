@@ -422,6 +422,15 @@ def _parse_args():
         "--debug", action="store_true",
         help="Enable debug logging (verbose engine init, thresholds, threads)",
     )
+    parser.add_argument(
+        "--host", type=str, default=None,
+        help="Bind address (default: web_host from config, or 127.0.0.1). "
+             "Use 0.0.0.0 to allow LAN access.",
+    )
+    parser.add_argument(
+        "--port", type=int, default=None,
+        help="Web server port (default: web_port from config, or 5000)",
+    )
     return parser.parse_args()
 
 
@@ -432,6 +441,17 @@ def main():
 
     args = _parse_args()
     _configure_logging(debug=args.debug)
+
+    # CLI overrides — applied before anything reads CONFIG for host/port,
+    # and persisted to aegis6.yaml so the user never needs the flag again
+    if args.host is not None or args.port is not None:
+        if args.host is not None:
+            CONFIG["web_host"] = args.host
+        if args.port is not None:
+            CONFIG["web_port"] = args.port
+        from config import save_config
+        save_config(CONFIG)
+
     _init_platform()
     init_database_and_oui()
 
