@@ -20,7 +20,7 @@ import { useEventStore } from '../../stores/eventStore'
 import { addItemToInvestigation } from '../../hooks/useInvestigationActions'
 import {
   EDGE_COLORS, EDGE_LABELS, NODE_RADIUS, LABEL_OFFSET, GROUP_PAD,
-  RISK_COLORS, NODE_RADIUS_BASE, nodeRadius,
+  RISK_COLORS, NODE_RADIUS_BASE, nodeRadius, ssidColor,
   buildGraph, layoutNodes,
 } from './meshGraphUtils'
 import { MeshToolbar } from './MeshToolbar'
@@ -300,13 +300,25 @@ export function MeshGraph() {
   // Edge type filtering: chains hidden by default (they clutter the view)
   const [hiddenEdgeTypes, setHiddenEdgeTypes] = useState(new Set(['chain']))
 
+  // Pause/freeze: data stops updating but interaction still works
+  const [meshPaused, setMeshPaused] = useState(false)
+  const frozenGraph = useRef(null)
+
   // Context menu
   const [ctxMenu, setCtxMenu] = useState(null) // { x, y, nodeId, nodeData }
 
-  const { nodes, edges, groups } = useMemo(
+  const liveGraph = useMemo(
     () => buildGraph(meshStatus, wifiDevices, bleDevices, riskScores, alerts),
     [meshStatus, wifiDevices, bleDevices, riskScores, alerts]
   )
+
+  // When paused, freeze the graph; when unpaused, use live data
+  if (meshPaused && !frozenGraph.current) {
+    frozenGraph.current = liveGraph
+  } else if (!meshPaused) {
+    frozenGraph.current = null
+  }
+  const { nodes, edges, groups } = meshPaused && frozenGraph.current ? frozenGraph.current : liveGraph
 
   const positioned = useMemo(() => {
     const result = layoutNodes(nodes, edges, canvasW, canvasH, positionsRef.current, groups)
@@ -388,74 +400,20 @@ export function MeshGraph() {
     }
   }, [visibleNodes, canvasW, canvasH])
 
-  // Group bounding boxes — spatially subclustered to avoid giant rectangles
-  const groupBoxes = useMemo(() => {
-    const boxes = []
-    // Skip SSIDs that are meaningless for grouping
-    const SKIP_SSIDS = new Set(['_ungrouped', 'HIDDEN', '<HIDDEN>', ''])
-    // Max distance between nodes to be in the same spatial subcluster
-    const CLUSTER_DIST = 200
-
+  // Build SSID color map for the legend (only SSIDs with 2+ visible members)
+  const ssidLegendItems = useMemo(() => {
+    const SKIP = new Set(['_ungrouped', 'HIDDEN', '<HIDDEN>', ''])
+    const items = []
     Object.entries(groups).forEach(([ssid, memberIds]) => {
-      if (SKIP_SSIDS.has(ssid)) return
-      // Skip SSIDs that look hidden (case-insensitive)
+      if (SKIP.has(ssid)) return
       if (/^hidden$/i.test(ssid) || ssid.startsWith('<')) return
-
-      const visMembers = memberIds
-        .filter(id => visibleNodeIds.has(id))
-        .map(id => nodeMap[id])
-        .filter(Boolean)
-      if (visMembers.length < 2) return
-
-      // Spatial subclustering: greedy single-linkage with CLUSTER_DIST threshold
-      const assigned = new Array(visMembers.length).fill(-1)
-      let clusterCount = 0
-
-      for (let i = 0; i < visMembers.length; i++) {
-        if (assigned[i] >= 0) continue
-        // Start a new subcluster
-        const cid = clusterCount++
-        assigned[i] = cid
-        const stack = [i]
-        while (stack.length > 0) {
-          const cur = stack.pop()
-          for (let j = 0; j < visMembers.length; j++) {
-            if (assigned[j] >= 0) continue
-            const dx = visMembers[cur].x - visMembers[j].x
-            const dy = visMembers[cur].y - visMembers[j].y
-            if (Math.sqrt(dx * dx + dy * dy) < CLUSTER_DIST) {
-              assigned[j] = cid
-              stack.push(j)
-            }
-          }
-        }
-      }
-
-      // Create a box for each subcluster with 2+ members
-      for (let c = 0; c < clusterCount; c++) {
-        const members = visMembers.filter((_, i) => assigned[i] === c)
-        if (members.length < 2) continue
-
-        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
-        members.forEach(n => {
-          minX = Math.min(minX, n.x); minY = Math.min(minY, n.y)
-          maxX = Math.max(maxX, n.x); maxY = Math.max(maxY, n.y)
-        })
-
-        const bw = maxX - minX + GROUP_PAD * 2
-        const bh = maxY - minY + GROUP_PAD * 2
-        // Skip boxes that cover more than 25% of canvas (still too big)
-        if (bw * bh > canvasW * canvasH * 0.25) continue
-
-        boxes.push({
-          ssid,
-          x: minX - GROUP_PAD, y: minY - GROUP_PAD,
-          w: bw, h: bh,
-        })
-      }
+      const visCount = memberIds.filter(id => visibleNodeIds.has(id)).length
+      if (visCount < 2) return
+      items.push({ ssid, color: ssidColor(ssid), count: visCount })
     })
-    return boxes
-  }, [groups, nodeMap, visibleNodeIds, canvasW, canvasH])
+    items.sort((a, b) => b.count - a.count)
+    return items
+  }, [groups, visibleNodeIds])
 
   // Active edge types for legend / toggles
   const edgeTypes = useMemo(() => {
@@ -762,7 +720,49 @@ export function MeshGraph() {
             Show {hiddenNodes.size} hidden
           </button>
         )}
+
+        {/* Pause / freeze toggle */}
+        <button className="text-[10px] px-2 py-0.5 rounded"
+                style={{
+                  background: meshPaused ? 'var(--aegis-warning)' : 'var(--aegis-bg3)',
+                  color: meshPaused ? '#000' : 'var(--aegis-muted)',
+                  border: `1px solid ${meshPaused ? 'var(--aegis-warning)' : 'var(--aegis-border)'}`,
+                  cursor: 'pointer', fontWeight: meshPaused ? 600 : 400,
+                }}
+                onClick={() => setMeshPaused(p => !p)}
+                title={meshPaused ? 'Resume live updates' : 'Freeze graph for analysis'}>
+          {meshPaused ? '▶ Resume' : '⏸ Freeze'}
+        </button>
       </div>
+
+      {/* SSID color legend — compact scrollable list */}
+      {ssidLegendItems.length > 0 && showLegend && (
+        <div className="absolute bottom-14 left-2 z-10 rounded overflow-y-auto"
+             style={{
+               background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)',
+               padding: '4px 6px', maxHeight: 160, maxWidth: 180,
+               scrollbarWidth: 'thin',
+             }}>
+          <div className="text-[8px] mb-1" style={{ color: 'var(--aegis-muted)', fontWeight: 600 }}>
+            SSID Groups
+          </div>
+          {ssidLegendItems.map(item => (
+            <div key={item.ssid} className="flex items-center gap-1.5 py-0.5">
+              <span style={{
+                width: 8, height: 8, borderRadius: '50%',
+                border: `2px solid ${item.color}`,
+                display: 'inline-block', flexShrink: 0,
+              }} />
+              <span className="text-[9px] truncate" style={{ color: 'var(--aegis-text)', maxWidth: 120 }}>
+                {item.ssid}
+              </span>
+              <span className="text-[8px]" style={{ color: 'var(--aegis-muted)', marginLeft: 'auto' }}>
+                {item.count}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
 
       {showMinimap && (
         <MeshMinimap
@@ -784,6 +784,18 @@ export function MeshGraph() {
         />
       )}
 
+      {/* Frozen overlay indicator */}
+      {meshPaused && (
+        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 text-[10px] px-3 py-1 rounded-full"
+             style={{
+               background: 'var(--aegis-warning)', color: '#000',
+               fontWeight: 600, opacity: 0.85,
+               pointerEvents: 'none',
+             }}>
+          ⏸ FROZEN — interact freely, data paused
+        </div>
+      )}
+
       {/* SVG Canvas */}
       <svg
         ref={containerRef}
@@ -802,19 +814,7 @@ export function MeshGraph() {
         <rect x={vb.x - 500} y={vb.y - 500} width={vb.w + 1000} height={vb.h + 1000}
               fill="url(#mesh-grid)" />
 
-        {/* SSID group bounding boxes — stronger fills + larger labels */}
-        {groupBoxes.map(g => (
-          <g key={`group-${g.ssid}`}>
-            <rect x={g.x} y={g.y} width={g.w} height={g.h}
-                  rx="10" ry="10" fill="var(--aegis-accent)" fillOpacity="0.08"
-                  stroke="var(--aegis-accent)" strokeWidth="1.2" strokeOpacity="0.25"
-                  strokeDasharray="6 3" />
-            <text x={g.x + 8} y={g.y + 14} fontSize="11"
-                  fill="var(--aegis-accent)" opacity="0.6" fontWeight="600">
-              {g.ssid}
-            </text>
-          </g>
-        ))}
+        {/* SSID group boxes removed — replaced by per-node color rings */}
 
         {/* Edges */}
         {visibleEdges.map((e, i) => {
@@ -875,9 +875,21 @@ export function MeshGraph() {
           const r = nodeRadius(n.riskScore)
           const labelY = r + 8
 
+          // SSID color ring
+          const ssidRingColor = n.ssid && !/^hidden$/i.test(n.ssid) && !n.ssid.startsWith('<')
+            ? ssidColor(n.ssid) : null
+
           return (
             <g key={n.id} className="mesh-node-group" data-node-id={n.id}
                style={{ cursor: 'grab' }}>
+              {/* SSID membership ring — subtle outer halo */}
+              {ssidRingColor && (
+                <circle cx={n.x} cy={n.y} r={r + 5}
+                        fill="none" stroke={ssidRingColor}
+                        strokeWidth="2.5" strokeDasharray="4 2"
+                        opacity={isDimmed ? 0.12 : 0.55}
+                        style={{ transition: 'opacity 0.15s' }} />
+              )}
               {/* Hover ring */}
               {isHovered && (
                 <circle cx={n.x} cy={n.y} r={r + 4}

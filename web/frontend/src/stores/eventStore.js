@@ -31,6 +31,7 @@ import { create } from 'zustand'
 
 export const useEventStore = create((set, get) => ({
   alerts: [],
+  severityCounts: {},   // {CRITICAL: n, HIGH: n, ...} from backend COUNT(*)
   signals: [],
   channelStats: {},
   huntTelemetry: null,
@@ -99,16 +100,24 @@ export const useEventStore = create((set, get) => ({
 
   /**
    * Set alerts array (respects paused state).
-   * @param {Object[]} data - Alert objects.
+   * Accepts either a flat array (initial fetch / legacy) or
+   * {items: [...], severity_counts: {...}} from SSE.
+   * @param {Object[]|Object} data - Alert objects or wrapped payload.
    * @returns {void}
    */
   setAlerts: (data) => {
     const { paused, newEventCount, alerts: prev } = get()
+    // Unwrap new SSE format: {items, severity_counts}
+    const items = Array.isArray(data) ? data : (data.items ?? data.data ?? [])
+    const counts = Array.isArray(data) ? null : (data.severity_counts ?? null)
+    const patch = { alerts: items }
+    if (counts) patch.severityCounts = counts
     if (paused) {
-      const newCount = Math.max(0, data.length - prev.length)
-      set({ alerts: data, newEventCount: newEventCount + newCount })
+      const newCount = Math.max(0, items.length - prev.length)
+      patch.newEventCount = newEventCount + newCount
+      set(patch)
     } else {
-      set({ alerts: data })
+      set(patch)
     }
   },
 

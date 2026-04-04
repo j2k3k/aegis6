@@ -342,7 +342,17 @@ def _emit_alerts():
         except Exception as e:
             logger.debug(f"Alert dedup calculation failed: {e}", exc_info=True)
 
-        _broadcast("alerts", alerts)
+        # Include total severity counts so the context bar is accurate
+        # (the alerts list is LIMIT 30 but the bar needs the real totals)
+        sev_rows = db_read(
+            "SELECT severity, COUNT(*) FROM alerts GROUP BY severity"
+        )
+        sev_counts = {r[0]: r[1] for r in (sev_rows or [])}
+
+        _broadcast("alerts", {
+            "items": alerts,
+            "severity_counts": sev_counts,
+        })
     except Exception as e:
         logger.debug(f"Alert emit error: {e}")
 

@@ -237,22 +237,26 @@ class TestEmitAlerts(EmitterTestBase):
     @patch("web.events.db_read")
     def test_emits_alerts_from_db(self, mock_db):
         from web.events import _emit_alerts
-        mock_db.return_value = [
-            ("2024-01-01 12:00:00", "AA:BB:CC:DD:EE:01", "EVIL_TWIN", "CRITICAL", "dup SSID"),
+        # db_read is called twice: once for alert rows, once for severity counts
+        mock_db.side_effect = [
+            [("2024-01-01 12:00:00", "AA:BB:CC:DD:EE:01", "EVIL_TWIN", "CRITICAL", "dup SSID")],
+            [("CRITICAL", 1)],
         ]
         _emit_alerts()
         event, data = self.get_broadcast()
         self.assertEqual(event, "alerts")
-        self.assertEqual(len(data), 1)
-        self.assertEqual(data[0]["anomaly_type"], "EVIL_TWIN")
+        self.assertEqual(len(data["items"]), 1)
+        self.assertEqual(data["items"][0]["anomaly_type"], "EVIL_TWIN")
+        self.assertEqual(data["severity_counts"]["CRITICAL"], 1)
 
     @patch("web.events.db_read")
     def test_emits_empty_alerts(self, mock_db):
         from web.events import _emit_alerts
-        mock_db.return_value = []
+        mock_db.side_effect = [[], []]
         _emit_alerts()
         event, data = self.get_broadcast()
-        self.assertEqual(data, [])
+        self.assertEqual(data["items"], [])
+        self.assertEqual(data["severity_counts"], {})
 
 
 class TestEmitSignals(EmitterTestBase):

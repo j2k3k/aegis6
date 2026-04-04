@@ -40,6 +40,41 @@ export function nodeRadius(riskScore) {
 export const NODE_RADIUS = 16
 export const LABEL_OFFSET = 24
 export const GROUP_PAD = 30
+
+// ── SSID color palette ────────────────────────────────────────
+// 16 distinct hues for SSID ring coloring, deterministically assigned
+const SSID_PALETTE = [
+  '#38bdf8', // sky
+  '#a78bfa', // violet
+  '#fb923c', // orange
+  '#4ade80', // green
+  '#f472b6', // pink
+  '#facc15', // yellow
+  '#2dd4bf', // teal
+  '#c084fc', // purple
+  '#f87171', // red
+  '#818cf8', // indigo
+  '#34d399', // emerald
+  '#fbbf24', // amber
+  '#22d3ee', // cyan
+  '#e879f9', // fuchsia
+  '#a3e635', // lime
+  '#fb7185', // rose
+]
+
+const _ssidColorCache = {}
+
+/** Get a stable, deterministic color for an SSID string. */
+export function ssidColor(ssid) {
+  if (!ssid) return null
+  if (_ssidColorCache[ssid]) return _ssidColorCache[ssid]
+  // Simple hash → palette index
+  let h = 0
+  for (let i = 0; i < ssid.length; i++) h = ((h << 5) - h + ssid.charCodeAt(i)) | 0
+  const color = SSID_PALETTE[Math.abs(h) % SSID_PALETTE.length]
+  _ssidColorCache[ssid] = color
+  return color
+}
 export const MINIMAP_W = 150
 export const MINIMAP_H = 100
 
@@ -180,6 +215,18 @@ export function layoutNodes(nodes, edges, width, height, savedPos, groups) {
   const nodeMap = {}
   positioned.forEach(n => { nodeMap[n.id] = n })
 
+  // Build SSID → member node list for gravity wells
+  const SKIP_SSIDS = new Set(['_ungrouped', 'HIDDEN', '<HIDDEN>', ''])
+  const ssidMembers = {} // ssid → [node refs]
+  if (groups) {
+    Object.entries(groups).forEach(([ssid, ids]) => {
+      if (SKIP_SSIDS.has(ssid) || /^hidden$/i.test(ssid) || ssid.startsWith('<')) return
+      const members = ids.map(id => nodeMap[id]).filter(Boolean)
+      if (members.length >= 2) ssidMembers[ssid] = members
+    })
+  }
+  const GROUP_GRAVITY = 0.012  // pull toward SSID centroid
+
   const hasNewNodes = positioned.some(n => !savedPos[n.id])
   if (hasNewNodes && positioned.length > 1) {
     for (let iter = 0; iter < ITERATIONS; iter++) {
@@ -211,6 +258,16 @@ export function layoutNodes(nodes, edges, width, height, savedPos, groups) {
         const fy = (dy / dist) * force
         s.vx += fx; s.vy += fy
         t.vx -= fx; t.vy -= fy
+      })
+      // SSID gravity wells — pull each node toward its SSID group centroid
+      Object.values(ssidMembers).forEach(members => {
+        let cx = 0, cy = 0
+        members.forEach(m => { cx += m.x; cy += m.y })
+        cx /= members.length; cy /= members.length
+        members.forEach(m => {
+          m.vx += (cx - m.x) * GROUP_GRAVITY
+          m.vy += (cy - m.y) * GROUP_GRAVITY
+        })
       })
       // Centering + integration + clamping
       positioned.forEach(n => {

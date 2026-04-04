@@ -79,9 +79,9 @@ class TestAlertEmissionBasics:
         assert gs.recent_alerts[-1].anomaly_type == "TEST_ALERT"
 
     def test_alert_queue_maxlen(self, alert_state):
-        """Verify alert_queue respects maxsize=5000."""
+        """Verify alert_queue respects maxsize=50000."""
         gs = alert_state
-        assert gs.alert_queue.maxsize == 5000
+        assert gs.alert_queue.maxsize == 50000
 
     def test_recent_alerts_maxlen(self, alert_state):
         """Verify recent_alerts respects maxlen=500."""

@@ -7,6 +7,7 @@ import { riskColor as getRiskColor } from '../shared/SeverityBadge'
 
 export function ContextBar() {
   const alerts = useEventStore(s => s.alerts)
+  const severityCounts = useEventStore(s => s.severityCounts)
   const wifiDevices = useDeviceStore(s => s.wifiDevices)
   const bleDevices = useDeviceStore(s => s.bleDevices)
   const riskScores = useDeviceStore(s => s.riskScores)
@@ -23,8 +24,9 @@ export function ContextBar() {
     return () => clearInterval(id)
   }, [timePrefs])
 
-  const critCount = alerts.filter(a => a.severity === 'CRITICAL').length
-  const highCount = alerts.filter(a => a.severity === 'HIGH').length
+  // Use backend severity_counts (full DB count) when available, fall back to filtering local array
+  const critCount = severityCounts?.CRITICAL ?? alerts.filter(a => a.severity === 'CRITICAL').length
+  const highCount = severityCounts?.HIGH ?? alerts.filter(a => a.severity === 'HIGH').length
   const deviceCount = wifiDevices.length + bleDevices.length
 
   // Aggregate risk
