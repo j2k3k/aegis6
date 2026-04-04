@@ -23,8 +23,8 @@ export function ContextBar() {
     return () => clearInterval(id)
   }, [timePrefs])
 
-  const critCount = alerts.filter(a => a.severity === 'critical').length
-  const highCount = alerts.filter(a => a.severity === 'high').length
+  const critCount = alerts.filter(a => a.severity === 'CRITICAL').length
+  const highCount = alerts.filter(a => a.severity === 'HIGH').length
   const deviceCount = wifiDevices.length + bleDevices.length
 
   // Aggregate risk

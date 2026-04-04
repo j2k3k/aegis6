@@ -189,8 +189,10 @@ export function MapView() {
           shadowUrl: '/assets/marker-shadow.png',
         })
 
+        // Default center: use GPS status if available, otherwise a neutral fallback
+        const defaultCenter = [39.0997, -94.5786] // overridden once GPS data arrives
         const map = L.map(containerRef.current, { background: false })
-          .setView([39.0997, -94.5786], 17)
+          .setView(defaultCenter, 17)
         containerRef.current.style.background = 'var(--aegis-bg3)'
 
         const providers = theme === 'dark' ? DARK_TILE_PROVIDERS : LIGHT_TILE_PROVIDERS
@@ -265,6 +267,15 @@ export function MapView() {
     const interval = setInterval(fetchTrilat, 15000)
     return () => clearInterval(interval)
   }, [])
+
+  // Center map on GPS fix when available (before track data arrives)
+  useEffect(() => {
+    if (!mapRef.current || hasFittedRef.current) return
+    if (gpsStatus && gpsStatus.lat && gpsStatus.lon && gpsStatus.mode >= 2) {
+      mapRef.current.setView([gpsStatus.lat, gpsStatus.lon], 17)
+      hasFittedRef.current = true
+    }
+  }, [gpsStatus])
 
   // Draw GPS track
   useEffect(() => {
@@ -407,6 +418,58 @@ export function MapView() {
       sensorLayersRef.current.push(marker)
     })
   }, [sensors])
+
+  // Draw estimated device positions (RSSI-based distance from GPS center)
+  useEffect(() => {
+    if (!mapRef.current || !leafletRef.current) return
+    deviceMarkerLayersRef.current.forEach(layer => {
+      try { mapRef.current.removeLayer(layer) } catch {}
+    })
+    deviceMarkerLayersRef.current = []
+
+    if (!showDeviceMarkers) return
+
+    // Need a GPS center to place devices around
+    const trackPoints = track.filter(p => p.lat && p.lon)
+    const lastGps = trackPoints.length > 0 ? trackPoints[trackPoints.length - 1] : null
+    const center = lastGps || (gpsStatus && gpsStatus.lat && gpsStatus.lon ? gpsStatus : null)
+    if (!center) return
+
+    const L = leafletRef.current
+    const cosLat = Math.cos(center.lat * Math.PI / 180)
+
+    wifiDevices.forEach((dev, i) => {
+      if (!dev.bssid) return
+      // Skip devices already shown by trilateration
+      if (trilateratedDevices.some(t => t.bssid === dev.bssid)) return
+
+      // Estimate distance from signal strength (log-distance path loss)
+      const rssi = dev.signal_dbm ?? dev.rssi ?? -70
+      const distMeters = Math.min(Math.max(Math.pow(10, (-40 - rssi) / 25) * 3, 3), 500)
+
+      // Spread devices in a circle using golden angle for even distribution
+      const angle = (i * 2.399963) // golden angle in radians
+      const dLat = (distMeters / 111320) * Math.cos(angle)
+      const dLon = (distMeters / (111320 * cosLat)) * Math.sin(angle)
+
+      const risk = riskMap[(dev.bssid || '').toUpperCase()] || 0
+      const color = dev.authorized ? '#30d158' : riskColor(risk)
+
+      const marker = L.circleMarker([center.lat + dLat, center.lon + dLon], {
+        radius: 5, color, fillColor: color,
+        fillOpacity: dev.authorized ? 0.4 : 0.7, weight: 1.5,
+      }).addTo(mapRef.current)
+
+      marker.bindTooltip(
+        `${esc(dev.vendor || dev.bssid)} ${esc(dev.ssid || '')}` +
+        `<br>${rssi} dBm · ~${Math.round(distMeters)}m` +
+        (dev.authorized ? '<br><em>Authorized</em>' : ''),
+        { permanent: false, direction: 'top' }
+      )
+      marker.on('click', () => selectDevice(dev.bssid))
+      deviceMarkerLayersRef.current.push(marker)
+    })
+  }, [wifiDevices, track, gpsStatus, trilateratedDevices, showDeviceMarkers, riskScores, selectDevice])
 
   // ── No GPS empty state ──────────────────────────────────────
 

@@ -13,7 +13,7 @@ from datetime import datetime
 from flask import request, jsonify
 
 from state import state
-from database import db_read, db_read_dict
+from database import db_read, db_read_dict, db_write_sync
 from web.middleware import get_json_body, require_confirmation
 from web.responses import json_ok, json_error, json_status
 from web.validators import _valid_mac, _clamp_int
@@ -341,20 +341,17 @@ def api_investigation_create():
     mission = state.active_mission.name if state.active_mission else ''
     now = datetime.now()
 
-    state.write_queue.put(("investigation_upsert", {
-        "id": inv_id,
-        "title": title,
-        "description": data.get('description', '').strip()[:MAX_DESC_LENGTH],
-        "status": "open",
-        "severity": data.get('severity', 'medium'),
-        "operator": operator,
-        "created_at": now,
-        "updated_at": now,
-        "closed_at": None,
-        "auto_created": data.get('auto_created', False),
-        "tags": data.get('tags', ''),
-        "mission": mission,
-    }))
+    # Synchronous write — investigation must be readable immediately after creation
+    db_write_sync(
+        """INSERT OR REPLACE INTO investigations
+           (id, title, description, status, severity, operator,
+            created_at, updated_at, closed_at, auto_created, tags, mission)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        [inv_id, title, data.get('description', '').strip()[:MAX_DESC_LENGTH],
+         "open", data.get('severity', 'medium'), operator,
+         now, now, None, data.get('auto_created', False),
+         data.get('tags', ''), mission]
+    )
 
     _log_action(inv_id, "created", f"Investigation created: {title}")
 

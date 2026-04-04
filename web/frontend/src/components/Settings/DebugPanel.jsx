@@ -28,7 +28,7 @@ function StatusDot({ status }) {
   return (
     <span style={{
       width: '8px', height: '8px', borderRadius: '50%', display: 'inline-block',
-      background: color, flexShrink: 0,
+      verticalAlign: 'middle', background: color, flexShrink: 0,
       opacity: status === 'running' || status === 'active' || status === 'connected'
         ? 1 : 0.5,
     }} />

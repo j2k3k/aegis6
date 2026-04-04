@@ -96,7 +96,7 @@ export function ScanIntroPhase({
         lineHeight: 1.5,
       }}>
         <strong style={{ color: 'var(--aegis-text)', display: 'block', marginBottom: 4 }}>Tip:</strong>
-        Try {Math.round(duration / 2)}s to start, then re-run with longer duration if needed.
+        60s is a good starting point — re-run with a longer duration if needed.
       </div>
     </div>
   )

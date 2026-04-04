@@ -226,6 +226,7 @@ def api_service_status():
 # Allowlisted install commands — only these exact prefixes are permitted
 _ALLOWED_INSTALL_PREFIXES = (
     "git clone https://github.com/HackingDave/btrpa-scan",
+    "pip install --break-system-packages ",
     "pip install ",
 )
 

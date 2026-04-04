@@ -68,9 +68,13 @@ def enqueue_alert_nowait(alert, anomaly_name: str = "UNKNOWN"):
     try:
         state.alert_queue.put_nowait(alert)
     except queue.Full:
-        logger.warning(f"Alert queue full ({anomaly_name}), dropping oldest alert")
+        # Rate-limited logging — counter is on state to avoid per-module tracking
+        state._alert_queue_full_count += 1
+        if state._alert_queue_full_count <= 1 or state._alert_queue_full_count % 100 == 0:
+            logger.warning("Alert queue full (%s, dropped %d so far)",
+                           anomaly_name, state._alert_queue_full_count)
         try:
             state.alert_queue.get_nowait()
             state.alert_queue.put_nowait(alert)
         except queue.Empty:
-            logger.warning(f"Could not retry {anomaly_name} alert (queue empty)")
+            pass

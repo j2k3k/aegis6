@@ -69,6 +69,7 @@ export function StatusDot({ active, label, warn, title: titleProp }) {
           height: 10,
           borderRadius: '50%',
           display: 'inline-block',
+          verticalAlign: 'middle',
           background: color,
           opacity: active ? 1 : 0.6,
           animation: active ? 'statusPulse 2s ease-in-out infinite' : 'none',

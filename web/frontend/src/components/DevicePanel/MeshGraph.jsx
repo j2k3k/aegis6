@@ -2,9 +2,13 @@
  * MeshGraph — interactive SVG graph of device mesh relationships.
  *
  * Features:
+ *   - Risk-based node sizing + coloring (from riskScores in deviceStore)
+ *   - Edge type filtering (cluster/chain toggles)
+ *   - Stronger SSID group boxes with larger labels
+ *   - Smart labels: only threat nodes show labels by default, rest on hover
+ *   - Threat summary strip at top with click-to-focus
  *   - Force-directed layout with collision resolution
  *   - Right-click context menu: Dim, Hide, Add to Investigation, Authorize/Deauthorize
- *   - Authorized devices rendered dimmed by default (toggleable)
  *   - Node drag, pan, zoom, minimap
  *
  * Subcomponents: MeshToolbar, MeshLegend, MeshMinimap
@@ -16,11 +20,104 @@ import { useEventStore } from '../../stores/eventStore'
 import { addItemToInvestigation } from '../../hooks/useInvestigationActions'
 import {
   EDGE_COLORS, EDGE_LABELS, NODE_RADIUS, LABEL_OFFSET, GROUP_PAD,
+  RISK_COLORS, NODE_RADIUS_BASE, nodeRadius,
   buildGraph, layoutNodes,
 } from './meshGraphUtils'
 import { MeshToolbar } from './MeshToolbar'
 import { MeshLegend } from './MeshLegend'
 import { MeshMinimap } from './MeshMinimap'
+
+// ── Risk color helper ──────────────────────────────────────────
+function riskColor(level) {
+  return RISK_COLORS[level] || RISK_COLORS.normal
+}
+
+// ── Threat Summary Strip ─────────────────────────────────────
+function ThreatStrip({ nodes, onFocusNode }) {
+  // Only show nodes with elevated+ risk
+  const threats = useMemo(() =>
+    nodes
+      .filter(n => n.riskScore >= 40)
+      .sort((a, b) => b.riskScore - a.riskScore)
+      .slice(0, 8),
+    [nodes]
+  )
+
+  if (threats.length === 0) return null
+
+  return (
+    <div className="absolute top-9 left-2 right-16 z-10 flex items-center gap-1 overflow-x-auto"
+         style={{ scrollbarWidth: 'none' }}>
+      <span className="text-[9px] shrink-0 mr-1" style={{ color: 'var(--aegis-danger)' }}>THREATS</span>
+      {threats.map(n => {
+        const color = riskColor(n.riskLevel)
+        return (
+          <button key={n.id}
+                  onClick={() => onFocusNode(n.id)}
+                  className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] shrink-0 hover:opacity-80 transition-opacity"
+                  style={{
+                    background: `${color}18`,
+                    border: `1px solid ${color}40`,
+                    color,
+                    cursor: 'pointer',
+                  }}
+                  title={`${n.vendor || n.id} — Risk: ${n.riskScore} (${n.riskLevel})${n.alertCount ? ` — ${n.alertCount} alert(s)` : ''}`}>
+            <span style={{
+              width: 6, height: 6, borderRadius: '50%',
+              background: color, display: 'inline-block',
+            }} />
+            <span className="truncate" style={{ maxWidth: 80 }}>
+              {n.vendor && n.vendor !== 'Unknown' ? n.vendor : n.id.slice(-8)}
+            </span>
+            <span style={{ fontWeight: 700 }}>{n.riskScore}</span>
+            {n.alertCount > 0 && (
+              <span style={{ fontSize: 8, opacity: 0.7 }}>⚠{n.alertCount}</span>
+            )}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+// ── Edge Type Toggles ────────────────────────────────────────
+function EdgeTypeToggles({ edgeTypes, hiddenEdgeTypes, setHiddenEdgeTypes }) {
+  const allTypes = ['cluster', 'chain', 'multi_bssid', 'probe']
+  const activeTypes = allTypes.filter(t => edgeTypes.has(t))
+  if (activeTypes.length === 0) return null
+
+  return (
+    <div className="flex items-center gap-1">
+      {activeTypes.map(type => {
+        const hidden = hiddenEdgeTypes.has(type)
+        return (
+          <button key={type}
+                  onClick={() => {
+                    setHiddenEdgeTypes(prev => {
+                      const next = new Set(prev)
+                      if (next.has(type)) next.delete(type)
+                      else next.add(type)
+                      return next
+                    })
+                  }}
+                  className="text-[9px] px-1.5 py-0.5 rounded transition-opacity"
+                  style={{
+                    background: hidden ? 'var(--aegis-bg3)' : `${EDGE_COLORS[type]}20`,
+                    color: hidden ? 'var(--aegis-muted)' : EDGE_COLORS[type],
+                    border: `1px solid ${hidden ? 'var(--aegis-border)' : EDGE_COLORS[type]}`,
+                    opacity: hidden ? 0.5 : 1,
+                    cursor: 'pointer',
+                    textDecoration: hidden ? 'line-through' : 'none',
+                  }}
+                  title={`${hidden ? 'Show' : 'Hide'} ${EDGE_LABELS[type]} edges`}>
+            {EDGE_LABELS[type]}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 
 // ── Context Menu ──────────────────────────────────────────────
 
@@ -53,10 +150,20 @@ function NodeContextMenu({ x, y, nodeId, nodeData, onClose, onDim, onHide, onInv
 
   const hoverClass = 'mesh-ctx-item'
 
+  // Show risk info in header
+  const riskLabel = nodeData?.riskScore > 0
+    ? `${nodeData.riskLevel?.toUpperCase()} (${nodeData.riskScore})`
+    : null
+
   return (
     <div className="mesh-ctx-menu" style={menuStyle}>
       <div className="text-[9px] px-3 py-1 truncate" style={{ color: 'var(--aegis-muted)', borderBottom: '1px solid var(--aegis-border)', marginBottom: 2 }}>
         {nodeData?.vendor || nodeId}
+        {riskLabel && (
+          <span className="ml-2" style={{ color: riskColor(nodeData.riskLevel), fontWeight: 600 }}>
+            {riskLabel}
+          </span>
+        )}
       </div>
 
       <div className={hoverClass} style={itemStyle}
@@ -75,38 +182,52 @@ function NodeContextMenu({ x, y, nodeId, nodeData, onClose, onDim, onHide, onInv
 
       <div style={{ borderTop: '1px solid var(--aegis-border)', margin: '2px 0' }} />
 
-      <div className={hoverClass} style={itemStyle}
+      <div className={hoverClass} style={{ ...itemStyle, position: 'relative' }}
            onMouseEnter={e => { e.currentTarget.style.background = 'var(--aegis-bg3)'; setShowInvSub(true) }}
            onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; setShowInvSub(false) }}
            onClick={() => setShowInvSub(!showInvSub)}>
         <span style={{ opacity: 0.5 }}>📋</span> Add to Investigation
         <span style={{ marginLeft: 'auto', fontSize: 9, opacity: 0.4 }}>▸</span>
         {showInvSub && openInvestigations.length > 0 && (
-          <div style={{
-            position: 'absolute', left: '100%', top: 0, marginLeft: 2,
-            background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)',
-            borderRadius: 8, padding: '4px 0', minWidth: 160,
-            boxShadow: '0 8px 24px rgba(0,0,0,0.3)',
-          }}>
-            {openInvestigations.map(inv => (
-              <div key={inv.id} style={{ ...itemStyle, fontSize: 10 }}
-                   onMouseEnter={e => e.currentTarget.style.background = 'var(--aegis-bg3)'}
-                   onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
-                   onClick={(e) => { e.stopPropagation(); onInvestigate(nodeId, inv.id); onClose() }}>
-                {inv.title || inv.id}
-              </div>
-            ))}
+          <div
+            onMouseEnter={() => setShowInvSub(true)}
+            onMouseLeave={() => setShowInvSub(false)}
+            style={{
+              position: 'absolute', left: '100%', top: -4, marginLeft: 0,
+              paddingLeft: 6,
+            }}>
+            <div style={{
+              background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)',
+              borderRadius: 8, padding: '4px 0', minWidth: 160,
+              boxShadow: '0 8px 24px rgba(0,0,0,0.3)',
+            }}>
+              {openInvestigations.map(inv => (
+                <div key={inv.id} style={{ ...itemStyle, fontSize: 10 }}
+                     onMouseEnter={e => e.currentTarget.style.background = 'var(--aegis-bg3)'}
+                     onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+                     onClick={(e) => { e.stopPropagation(); onInvestigate(nodeId, inv.id); onClose() }}>
+                  {inv.title || inv.id}
+                </div>
+              ))}
+            </div>
           </div>
         )}
         {showInvSub && openInvestigations.length === 0 && (
-          <div style={{
-            position: 'absolute', left: '100%', top: 0, marginLeft: 2,
-            background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)',
-            borderRadius: 8, padding: '8px 12px', minWidth: 140,
-            boxShadow: '0 8px 24px rgba(0,0,0,0.3)',
-            color: 'var(--aegis-muted)', fontSize: 10,
-          }}>
-            No open investigations
+          <div
+            onMouseEnter={() => setShowInvSub(true)}
+            onMouseLeave={() => setShowInvSub(false)}
+            style={{
+              position: 'absolute', left: '100%', top: -4, marginLeft: 0,
+              paddingLeft: 6,
+            }}>
+            <div style={{
+              background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)',
+              borderRadius: 8, padding: '8px 12px', minWidth: 140,
+              boxShadow: '0 8px 24px rgba(0,0,0,0.3)',
+              color: 'var(--aegis-muted)', fontSize: 10,
+            }}>
+              No open investigations
+            </div>
           </div>
         )}
       </div>
@@ -135,6 +256,8 @@ export function MeshGraph() {
   const toggleAuthorize = useDeviceStore(s => s.toggleAuthorize)
   const wifiDevices = useDeviceStore(s => s.wifiDevices)
   const bleDevices = useDeviceStore(s => s.bleDevices)
+  const riskScores = useDeviceStore(s => s.riskScores)
+  const alerts = useEventStore(s => s.alerts)
 
   // Responsive container size
   const [containerSize, setContainerSize] = useState({ w: 800, h: 500 })
@@ -174,12 +297,15 @@ export function MeshGraph() {
   const [dimmedNodes, setDimmedNodes] = useState(new Set())
   const [hiddenNodes, setHiddenNodes] = useState(new Set())
 
+  // Edge type filtering: chains hidden by default (they clutter the view)
+  const [hiddenEdgeTypes, setHiddenEdgeTypes] = useState(new Set(['chain']))
+
   // Context menu
   const [ctxMenu, setCtxMenu] = useState(null) // { x, y, nodeId, nodeData }
 
   const { nodes, edges, groups } = useMemo(
-    () => buildGraph(meshStatus, wifiDevices, bleDevices),
-    [meshStatus, wifiDevices, bleDevices]
+    () => buildGraph(meshStatus, wifiDevices, bleDevices, riskScores, alerts),
+    [meshStatus, wifiDevices, bleDevices, riskScores, alerts]
   )
 
   const positioned = useMemo(() => {
@@ -191,7 +317,15 @@ export function MeshGraph() {
   // Filter out hidden nodes for rendering
   const visibleNodes = useMemo(() => positioned.filter(n => !hiddenNodes.has(n.id)), [positioned, hiddenNodes])
   const visibleNodeIds = useMemo(() => new Set(visibleNodes.map(n => n.id)), [visibleNodes])
-  const visibleEdges = useMemo(() => edges.filter(e => visibleNodeIds.has(e.source) && visibleNodeIds.has(e.target)), [edges, visibleNodeIds])
+  // Apply edge type filter + hidden node filter
+  const visibleEdges = useMemo(() =>
+    edges.filter(e =>
+      visibleNodeIds.has(e.source) &&
+      visibleNodeIds.has(e.target) &&
+      !hiddenEdgeTypes.has(e.type)
+    ),
+    [edges, visibleNodeIds, hiddenEdgeTypes]
+  )
 
   const nodeMap = useMemo(() => {
     const m = {}
@@ -279,12 +413,13 @@ export function MeshGraph() {
     return boxes
   }, [groups, nodeMap, visibleNodeIds])
 
-  // Active edge types for legend
+  // Active edge types for legend / toggles
   const edgeTypes = useMemo(() => {
     const types = new Set()
-    visibleEdges.forEach(e => types.add(e.type))
+    // Show all types that exist in graph (not just visible), so user can toggle them
+    edges.forEach(e => types.add(e.type))
     return types
-  }, [visibleEdges])
+  }, [edges])
 
   // ── Node actions ──────────────────────────────────────────────
 
@@ -319,6 +454,23 @@ export function MeshGraph() {
     setHiddenNodes(new Set())
     setDimmedNodes(new Set())
   }, [])
+
+  // Focus on a specific node (used by threat strip)
+  const handleFocusNode = useCallback((nodeId) => {
+    const pos = positionsRef.current[nodeId]
+    if (!pos) return
+    userHasInteracted.current = true
+    setViewBox(prev => {
+      const p = prev || { x: 0, y: 0, w: canvasW, h: canvasH }
+      // Zoom in to ~400x300 area centered on node
+      const zoomW = Math.min(p.w, 400)
+      const zoomH = Math.min(p.h, 300)
+      return { x: pos.x - zoomW / 2, y: pos.y - zoomH / 2, w: zoomW, h: zoomH }
+    })
+    setHoveredNode(nodeId)
+    // Clear hover after 2s
+    setTimeout(() => setHoveredNode(null), 2000)
+  }, [canvasW, canvasH])
 
   // ── Interaction handlers ──────────────────────────────────────
 
@@ -378,8 +530,10 @@ export function MeshGraph() {
       // Direct DOM update for smoothness
       const nodeG = svg.querySelector(`[data-node-id="${drag.nodeId}"]`)
       if (nodeG) {
-        nodeG.querySelector('circle')?.setAttribute('cx', nx)
-        nodeG.querySelector('circle')?.setAttribute('cy', ny)
+        nodeG.querySelectorAll('circle').forEach(c => {
+          c.setAttribute('cx', nx)
+          c.setAttribute('cy', ny)
+        })
         const texts = nodeG.querySelectorAll('text')
         if (texts[0]) { texts[0].setAttribute('x', nx); texts[0].setAttribute('y', ny + LABEL_OFFSET) }
         if (texts[1]) { texts[1].setAttribute('x', nx); texts[1].setAttribute('y', ny + LABEL_OFFSET + 11) }
@@ -491,6 +645,15 @@ export function MeshGraph() {
     return false
   }, [dimmedNodes, dimAuthorized])
 
+  // Should this node show its label without hover?
+  // Show labels for: elevated+ risk, hovered, or has alerts
+  const shouldShowLabel = useCallback((n, isHovered) => {
+    if (isHovered) return true
+    if (n.riskScore >= 40) return true  // elevated+
+    if (n.alertCount > 0) return true
+    return false
+  }, [])
+
   // ── Empty state ───────────────────────────────────────────────
 
   if (positioned.length === 0) {
@@ -521,12 +684,18 @@ export function MeshGraph() {
 
       {showLegend && <MeshLegend edgeTypes={edgeTypes} />}
 
+      {/* Threat summary strip */}
+      <ThreatStrip nodes={visibleNodes} onFocusNode={handleFocusNode} />
+
       {/* Top-left info badges */}
       <div className="absolute top-2 left-2 z-10 flex items-center gap-1.5">
         <div className="text-[10px] px-2 py-0.5 rounded"
              style={{ background: 'var(--aegis-bg3)', color: 'var(--aegis-muted)', border: '1px solid var(--aegis-border)' }}>
           {visibleNodes.length}{hiddenNodes.size > 0 ? `/${positioned.length}` : ''} node{visibleNodes.length !== 1 ? 's' : ''} · {visibleEdges.length} edge{visibleEdges.length !== 1 ? 's' : ''}
         </div>
+
+        {/* Edge type toggles */}
+        <EdgeTypeToggles edgeTypes={edgeTypes} hiddenEdgeTypes={hiddenEdgeTypes} setHiddenEdgeTypes={setHiddenEdgeTypes} />
 
         {/* Dim authorized toggle */}
         <button className="text-[10px] px-2 py-0.5 rounded"
@@ -589,15 +758,15 @@ export function MeshGraph() {
         <rect x={vb.x - 500} y={vb.y - 500} width={vb.w + 1000} height={vb.h + 1000}
               fill="url(#mesh-grid)" />
 
-        {/* SSID group bounding boxes */}
+        {/* SSID group bounding boxes — stronger fills + larger labels */}
         {groupBoxes.map(g => (
           <g key={`group-${g.ssid}`}>
             <rect x={g.x} y={g.y} width={g.w} height={g.h}
-                  rx="8" ry="8" fill="var(--aegis-accent)" fillOpacity="0.04"
-                  stroke="var(--aegis-accent)" strokeWidth="1" strokeOpacity="0.15"
-                  strokeDasharray="4 4" />
-            <text x={g.x + 6} y={g.y + 12} fontSize="9"
-                  fill="var(--aegis-accent)" opacity="0.4" fontWeight="500">
+                  rx="10" ry="10" fill="var(--aegis-accent)" fillOpacity="0.08"
+                  stroke="var(--aegis-accent)" strokeWidth="1.2" strokeOpacity="0.25"
+                  strokeDasharray="6 3" />
+            <text x={g.x + 8} y={g.y + 14} fontSize="11"
+                  fill="var(--aegis-accent)" opacity="0.6" fontWeight="600">
               {g.ssid}
             </text>
           </g>
@@ -651,17 +820,37 @@ export function MeshGraph() {
           const isDimmed = isNodeDimmed(n)
           const label = n.vendor && n.vendor !== 'Unknown' ? n.vendor : n.id
           const shortLabel = label.length > 18 ? label.slice(0, 16) + '\u2026' : label
-          const nodeColor = n.authorized ? 'var(--aegis-success)' : 'var(--aegis-accent)'
+          const showLabel = shouldShowLabel(n, isHovered)
+
+          // Risk-based coloring: authorized+normal → green, else risk level color
+          const nodeColor = n.authorized && n.riskLevel === 'normal'
+            ? 'var(--aegis-success)'
+            : riskColor(n.riskLevel)
+
+          // Dynamic radius based on risk score
+          const r = nodeRadius(n.riskScore)
+          const labelY = r + 8
 
           return (
             <g key={n.id} className="mesh-node-group" data-node-id={n.id}
                style={{ cursor: 'grab' }}>
+              {/* Hover ring */}
               {isHovered && (
-                <circle cx={n.x} cy={n.y} r={NODE_RADIUS + 4}
+                <circle cx={n.x} cy={n.y} r={r + 4}
                         fill="none" stroke={nodeColor} strokeWidth="1.5"
                         opacity="0.4" />
               )}
-              <circle cx={n.x} cy={n.y} r={NODE_RADIUS}
+              {/* Alert pulse ring for nodes with active alerts */}
+              {n.alertCount > 0 && (
+                <circle cx={n.x} cy={n.y} r={r + 6}
+                        fill="none" stroke={RISK_COLORS.critical} strokeWidth="1"
+                        opacity="0.5">
+                  <animate attributeName="r" from={r + 3} to={r + 10} dur="1.5s" repeatCount="indefinite" />
+                  <animate attributeName="opacity" from="0.5" to="0" dur="1.5s" repeatCount="indefinite" />
+                </circle>
+              )}
+              {/* Main node circle */}
+              <circle cx={n.x} cy={n.y} r={r}
                       fill={nodeColor}
                       fillOpacity={isDimmed ? 0.15 : isHovered ? 1 : 0.8}
                       stroke={isDimmed ? 'var(--aegis-border)' : 'var(--aegis-bg)'}
@@ -671,24 +860,58 @@ export function MeshGraph() {
                       onContextMenu={(e) => handleNodeContextMenu(e, n.id)}
                       onMouseEnter={() => setHoveredNode(n.id)}
                       onMouseLeave={() => setHoveredNode(null)}
-                      style={{ cursor: 'grab', transition: 'fill-opacity 0.15s' }}
+                      style={{ cursor: 'grab', transition: 'fill-opacity 0.15s, r 0.3s' }}
               />
-              <text x={n.x} y={n.y + LABEL_OFFSET} textAnchor="middle"
-                    fill="var(--aegis-text)" fontSize="9" fontWeight="500"
-                    pointerEvents="none" opacity={isDimmed ? 0.2 : isHovered ? 1 : 0.8}>
-                {shortLabel}
-              </text>
-              <text x={n.x} y={n.y + LABEL_OFFSET + 11} textAnchor="middle"
-                    fill="var(--aegis-muted)" fontSize="7.5"
-                    pointerEvents="none" opacity={isDimmed ? 0.15 : 0.6}>
-                {n.id}
-              </text>
+              {/* Risk score inside node for elevated+ */}
+              {n.riskScore >= 40 && (
+                <text x={n.x} y={n.y + 3.5} textAnchor="middle"
+                      fill="#fff" fontSize={r > 18 ? '9' : '7'} fontWeight="700"
+                      pointerEvents="none">
+                  {n.riskScore}
+                </text>
+              )}
+              {/* Vendor/label — only show for threat nodes or on hover */}
+              {showLabel && (
+                <>
+                  <text x={n.x} y={n.y + labelY} textAnchor="middle"
+                        fill="var(--aegis-text)" fontSize="9" fontWeight="500"
+                        pointerEvents="none" opacity={isDimmed ? 0.2 : isHovered ? 1 : 0.8}>
+                    {shortLabel}
+                  </text>
+                  <text x={n.x} y={n.y + labelY + 11} textAnchor="middle"
+                        fill="var(--aegis-muted)" fontSize="7.5"
+                        pointerEvents="none" opacity={isDimmed ? 0.15 : 0.6}>
+                    {n.id}
+                  </text>
+                </>
+              )}
+              {/* SSID on hover */}
               {n.ssid && n.ssid !== label && isHovered && (
-                <text x={n.x} y={n.y - NODE_RADIUS - 6} textAnchor="middle"
+                <text x={n.x} y={n.y - r - 6} textAnchor="middle"
                       fill="var(--aegis-accent)" fontSize="8" fontWeight="500"
                       pointerEvents="none">
                   {n.ssid}
                 </text>
+              )}
+              {/* Risk factors tooltip on hover */}
+              {isHovered && n.riskFactors && n.riskFactors.length > 0 && (
+                <g>
+                  <rect x={n.x + r + 8} y={n.y - 20}
+                        width={Math.max(120, Math.min(180, n.riskFactors.slice(0, 3).join(', ').length * 4.5 + 20))}
+                        height={14 + Math.min(n.riskFactors.length, 3) * 12}
+                        rx="4" fill="var(--aegis-bg2)" fillOpacity="0.95"
+                        stroke="var(--aegis-border)" strokeWidth="0.5" />
+                  <text x={n.x + r + 14} y={n.y - 9}
+                        fontSize="8" fontWeight="600" fill={nodeColor}>
+                    Risk Factors
+                  </text>
+                  {n.riskFactors.slice(0, 3).map((f, fi) => (
+                    <text key={fi} x={n.x + r + 14} y={n.y - 9 + (fi + 1) * 12}
+                          fontSize="7" fill="var(--aegis-text)" opacity="0.8">
+                      • {typeof f === 'string' ? f : f.name || f.factor || JSON.stringify(f)}
+                    </text>
+                  ))}
+                </g>
               )}
             </g>
           )

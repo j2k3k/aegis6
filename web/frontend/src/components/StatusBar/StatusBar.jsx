@@ -83,6 +83,7 @@ export function StatusBar() {
             height: 8,
             borderRadius: '50%',
             display: 'inline-block',
+            verticalAlign: 'middle',
             background: connected ? 'var(--aegis-success)' : 'var(--aegis-danger)',
             opacity: connected ? 1 : 0.8,
           }}

@@ -649,12 +649,15 @@ class RulesEngine:
                 try:
                     state.alert_queue.put_nowait(alert)
                 except queue.Full:
-                    logger.warning(f"Alert queue full (rule {rule.id}), dropping oldest alert")
+                    state._alert_queue_full_count += 1
+                    if state._alert_queue_full_count <= 1 or state._alert_queue_full_count % 100 == 0:
+                        logger.warning("Alert queue full (rule %s, dropped %d so far)",
+                                       rule.id, state._alert_queue_full_count)
                     try:
                         state.alert_queue.get_nowait()
                         state.alert_queue.put_nowait(alert)
                     except queue.Empty:
-                        logger.warning(f"Could not retry rule {rule.id} alert (queue empty)")
+                        pass
 
                 logger.debug(f"RULE {rule.id} [{rule.severity.value}] {bssid}: {details}")
 

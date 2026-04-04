@@ -206,7 +206,7 @@ def _init_btrpa_bridge():
                 "status": "unavailable",
                 "reason": "Not installed. Provides BLE radar/map, RPA resolution, and proximity alerts.",
                 "install_hint": "git clone https://github.com/HackingDave/btrpa-scan.git && "
-                               "pip install -r btrpa-scan/requirements.txt",
+                               "pip install --break-system-packages -r btrpa-scan/requirements.txt",
                 "install_url": "https://github.com/HackingDave/btrpa-scan",
             })
     except ImportError:

@@ -48,7 +48,8 @@ class GlobalState:
         # ── Write / signal queues ─────────────────────────────
         self.write_queue: Queue = Queue(maxsize=10000)
         self.signal_queue: Queue = Queue(maxsize=5000)
-        self.alert_queue: Queue = Queue(maxsize=5000)
+        self.alert_queue: Queue = Queue(maxsize=50000)
+        self._alert_queue_full_count: int = 0
 
         # ── PCAP replay packet timestamp ────────────────────
         # Set by pcap_replay._replay_loop() before each packet_handler() call.
@@ -200,12 +201,15 @@ class GlobalState:
             try:
                 self.alert_queue.put_nowait(alert)
             except queue.Full:
-                logger.warning("Alert queue full, dropping oldest alert to make room")
+                self._alert_queue_full_count += 1
+                if self._alert_queue_full_count <= 1 or self._alert_queue_full_count % 100 == 0:
+                    logger.warning("Alert queue full (dropped %d so far), dropping oldest to make room",
+                                   self._alert_queue_full_count)
                 try:
                     self.alert_queue.get_nowait()
                     self.alert_queue.put_nowait(alert)
                 except queue.Empty:
-                    logger.warning("Could not drop oldest alert (queue empty?), skipping alert")
+                    pass
             self.recent_alerts.append(alert)
 
         # Alert lifecycle

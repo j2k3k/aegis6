@@ -17,13 +17,41 @@ export const EDGE_LABELS = {
   probe: 'Probe',
 }
 
+// Risk level → color mapping
+export const RISK_COLORS = {
+  critical: '#ef4444', // red
+  high:     '#f97316', // orange
+  elevated: '#eab308', // yellow
+  watch:    '#3b82f6', // blue
+  normal:   '#6b7280', // gray
+}
+
+// Dynamic node radius: base + risk bonus
+export const NODE_RADIUS_BASE = 12
+export const NODE_RADIUS_MAX = 28
+
+export function nodeRadius(riskScore) {
+  if (!riskScore || riskScore <= 0) return NODE_RADIUS_BASE
+  // Scale from 12 (score 0) to 28 (score 100)
+  return NODE_RADIUS_BASE + (NODE_RADIUS_MAX - NODE_RADIUS_BASE) * Math.min(riskScore, 100) / 100
+}
+
+// Keep NODE_RADIUS export for backward compat (minimap, collision, etc.)
 export const NODE_RADIUS = 16
 export const LABEL_OFFSET = 24
 export const GROUP_PAD = 30
 export const MINIMAP_W = 150
 export const MINIMAP_H = 100
 
-export function buildGraph(meshStatus, wifiDevices, bleDevices) {
+/**
+ * Build the graph structure with risk + alert data merged into each node.
+ * @param {Object} meshStatus - from SSE mesh_status
+ * @param {Array} wifiDevices - from deviceStore
+ * @param {Array} bleDevices - from deviceStore
+ * @param {Array} riskScores - from deviceStore [{bssid, score, level, factors}]
+ * @param {Array} alerts - from eventStore [{bssid, severity, ...}]
+ */
+export function buildGraph(meshStatus, wifiDevices, bleDevices, riskScores = [], alerts = []) {
   const vendorMap = {}
   const ssidMap = {}
   const authorizedMap = {}
@@ -38,6 +66,20 @@ export function buildGraph(meshStatus, wifiDevices, bleDevices) {
   ;(bleDevices || []).forEach(d => {
     const k = (d.mac || '').toLowerCase()
     if (k) vendorMap[k] = d.vendor || ''
+  })
+
+  // Build risk lookup: bssid (uppercase) → {score, level, factors}
+  const riskMap = {}
+  ;(riskScores || []).forEach(r => {
+    const k = r.bssid?.toUpperCase()
+    if (k) riskMap[k] = r
+  })
+
+  // Build alert count lookup: bssid (uppercase) → count of unresolved alerts
+  const alertMap = {}
+  ;(alerts || []).forEach(a => {
+    const k = (a.bssid || '').toUpperCase()
+    if (k) alertMap[k] = (alertMap[k] || 0) + 1
   })
 
   const clusters = meshStatus?.fingerprint_clusters || {}
@@ -66,12 +108,20 @@ export function buildGraph(meshStatus, wifiDevices, bleDevices) {
     }
   })
 
-  const nodes = Array.from(nodeSet).map(id => ({
-    id,
-    vendor: vendorMap[id.toLowerCase()] || '',
-    ssid: ssidMap[id.toLowerCase()] || '',
-    authorized: !!authorizedMap[id.toLowerCase()],
-  }))
+  const nodes = Array.from(nodeSet).map(id => {
+    const risk = riskMap[id.toUpperCase()] || riskMap[id.toLowerCase()] || null
+    const alertCount = alertMap[id.toUpperCase()] || alertMap[id.toLowerCase()] || 0
+    return {
+      id,
+      vendor: vendorMap[id.toLowerCase()] || '',
+      ssid: ssidMap[id.toLowerCase()] || '',
+      authorized: !!authorizedMap[id.toLowerCase()],
+      riskScore: risk?.score ?? 0,
+      riskLevel: risk?.level ?? 'normal',
+      riskFactors: risk?.factors || [],
+      alertCount,
+    }
+  })
 
   // Group by SSID for visual grouping
   const groups = {}
@@ -85,15 +135,15 @@ export function buildGraph(meshStatus, wifiDevices, bleDevices) {
 }
 
 export function layoutNodes(nodes, edges, width, height, savedPos, groups) {
-  const MIN_DIST = NODE_RADIUS * 4          // minimum spacing between nodes (was 3)
-  const REPULSION = 12000                    // repulsion constant (was 8000)
-  const CLOSE_REPULSION_MULT = 8             // extra push when closer than MIN_DIST (was 5)
-  const EDGE_REST = 140                      // ideal edge length (was 100)
-  const EDGE_STIFFNESS = 0.03               // edge spring constant (was 0.04)
-  const CENTERING = 0.002                    // centering force (was 0.003)
+  const MIN_DIST = NODE_RADIUS * 4          // minimum spacing between nodes
+  const REPULSION = 12000                    // repulsion constant
+  const CLOSE_REPULSION_MULT = 8             // extra push when closer than MIN_DIST
+  const EDGE_REST = 140                      // ideal edge length
+  const EDGE_STIFFNESS = 0.03               // edge spring constant
+  const CENTERING = 0.002                    // centering force
   const DAMPING = 0.72                       // velocity damping per iteration
   const STEP = 0.3                           // position integration step
-  const ITERATIONS = 180                     // simulation iterations (was 120)
+  const ITERATIONS = 180                     // simulation iterations
   const MARGIN_X = 60
   const MARGIN_Y = 50
 
@@ -114,11 +164,11 @@ export function layoutNodes(nodes, edges, width, height, savedPos, groups) {
     const gi = groupIndex[n.id] ?? i
     const groupCount = Math.max(groupKeys.length, 1)
     const groupAngle = (gi / groupCount) * Math.PI * 2
-    const groupRadius = Math.min(width, height) * 0.30  // was 0.25
+    const groupRadius = Math.min(width, height) * 0.30
     // Offset within group to avoid stacking
     const memberIndex = groups ? (groups[groupKeys[gi]] || []).indexOf(n.id) : i
     const memberOffset = memberIndex * 0.618 * Math.PI * 2  // golden angle spread
-    const memberRadius = NODE_RADIUS * 4  // was 3
+    const memberRadius = NODE_RADIUS * 4
     return {
       ...n,
       x: width / 2 + Math.cos(groupAngle) * groupRadius + Math.cos(memberOffset) * memberRadius,
@@ -176,8 +226,8 @@ export function layoutNodes(nodes, edges, width, height, savedPos, groups) {
     }
 
     // Post-simulation collision pass: enforce minimum distance between all pairs
-    const minSep = NODE_RADIUS * 3.5  // was 2.5
-    for (let pass = 0; pass < 5; pass++) {  // was 3 passes
+    const minSep = NODE_RADIUS * 3.5
+    for (let pass = 0; pass < 5; pass++) {
       for (let i = 0; i < positioned.length; i++) {
         for (let j = i + 1; j < positioned.length; j++) {
           const dx = positioned[j].x - positioned[i].x

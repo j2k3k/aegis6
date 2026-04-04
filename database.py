@@ -352,6 +352,23 @@ def close_read_connection():
             _read_local.con = None
 
 
+def db_write_sync(query: str, params: list = None):
+    """Execute a single write synchronously (own connection, auto-commit).
+
+    Use sparingly — only for operations where the caller must guarantee the
+    row is visible to subsequent reads (e.g. investigation creation).
+    """
+    try:
+        con = duckdb.connect(CONFIG["db_path"])
+        try:
+            con.execute(query, params or [])
+        finally:
+            con.close()
+    except Exception as e:
+        logger.error(f"db_write_sync error: {e}")
+        raise
+
+
 def db_read(query: str, params: list = None) -> list:
     """
     Execute a read-only query and return all rows.
