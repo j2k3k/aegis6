@@ -678,6 +678,9 @@ def load_config() -> dict[str, object]:
         try:
             import yaml
             clean_cfg = _sanitize_for_yaml(cfg)
+            # Strip secrets — they belong in key files, not yaml
+            for secret_key in _YAML_SECRET_EXCLUSIONS:
+                clean_cfg.pop(secret_key, None)
             with open(yaml_path, "w") as f:
                 yaml.dump(clean_cfg, f, default_flow_style=False, sort_keys=False)
             logger.info(f"Created {yaml_path}")
@@ -701,12 +704,24 @@ def _sanitize_for_yaml(obj):
     return obj
 
 
+# Keys that must NEVER be written to aegis6.yaml (they live in ~/.aegis6/)
+_YAML_SECRET_EXCLUSIONS = {"api_key"}
+
+
 def save_config(cfg: dict) -> bool:
-    """Save config to aegis6.yaml."""
+    """Save config to aegis6.yaml.
+
+    Secrets listed in _YAML_SECRET_EXCLUSIONS are stripped so they never
+    end up in the on-disk yaml (which could be committed to version control).
+    The canonical location for the API key is ~/.aegis6/api_key.
+    """
     yaml_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aegis6.yaml")
     try:
         import yaml
         clean_cfg = _sanitize_for_yaml(cfg)
+        # Strip secrets — they belong in key files, not yaml
+        for secret_key in _YAML_SECRET_EXCLUSIONS:
+            clean_cfg.pop(secret_key, None)
         with open(yaml_path, "w") as f:
             yaml.dump(clean_cfg, f, default_flow_style=False, sort_keys=False)
         logger.info(f"Config saved to {yaml_path}")

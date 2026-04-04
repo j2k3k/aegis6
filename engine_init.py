@@ -128,21 +128,22 @@ def _init_engine(import_path, class_name, state_attr, service_name, post_init=No
 
 ENGINE_MANIFEST = [
     # ── Simple single-class engines ──────────────────────────────
-    ("correlation",       "CorrelationEngine",    "correlation_engine",    "Correlation",       None),
-    ("behavioral",        "BehavioralEngine",     "behavioral_engine",    "BehavioralEngine",  None),
-    ("alert_lifecycle",   "AlertLifecycleManager","alert_lifecycle",       "AlertLifecycle",    None),
-    ("hunt_mode",         "HuntModeEngine",       "hunt_mode",             "HuntMode",          None),
-    ("cross_protocol",    "CrossProtocolEngine",  "cross_protocol_engine", "CrossProtocol",     None),
-    ("probe_intel",       "ProbeIntelEngine",     "probe_intel_engine",    "ProbeIntel",        None),
-    ("ble_cluster",       "BLEClusterEngine",     "ble_cluster_engine",    "BLECluster",        None),
-    ("adversarial_detect","AdversarialDetector",  "adversarial_detector",  "AdversarialDetect", None),
-    ("attack_chains",     "AttackChainEngine",    "attack_chain_engine",   "AttackChains",
+    # import_path must be fully-qualified (engines.X), not bare module names
+    ("engines.correlation",       "CorrelationEngine",    "correlation_engine",    "Correlation",       None),
+    ("engines.behavioral",        "BehavioralEngine",     "behavioral_engine",    "BehavioralEngine",  None),
+    ("engines.alert_lifecycle",   "AlertLifecycleManager","alert_lifecycle",       "AlertLifecycle",    None),
+    ("engines.hunt_mode",         "HuntModeEngine",       "hunt_mode",             "HuntMode",          None),
+    ("engines.cross_protocol",    "CrossProtocolEngine",  "cross_protocol_engine", "CrossProtocol",     None),
+    ("engines.probe_intel",       "ProbeIntelEngine",     "probe_intel_engine",    "ProbeIntel",        None),
+    ("engines.ble_cluster",       "BLEClusterEngine",     "ble_cluster_engine",    "BLECluster",        None),
+    ("engines.adversarial_detect","AdversarialDetector",  "adversarial_detector",  "AdversarialDetect", None),
+    ("engines.attack_chains",     "AttackChainEngine",    "attack_chain_engine",   "AttackChains",
      lambda inst: logger.info(f"Attack chain engine: {len(inst.templates)} templates")),
-    ("autoencoder",       "AutoencoderEngine",    "autoencoder_engine",    "Autoencoder",
+    ("engines.autoencoder",       "AutoencoderEngine",    "autoencoder_engine",    "Autoencoder",
      lambda inst: state.set_service_status("Autoencoder", {"status": "idle", "reason": "Waiting for baseline data"})),
-    ("channel_analysis",  "ChannelAnalyzer",      "channel_analyzer",      "ChannelAnalyzer",
+    ("engines.channel_analysis",  "ChannelAnalyzer",      "channel_analyzer",      "ChannelAnalyzer",
      lambda inst: inst.learn_expected_from_baseline()),
-    ("credential_leak",   "CredentialLeakEngine", "credential_leak_engine","CredentialLeak",
+    ("engines.credential_leak",   "CredentialLeakEngine", "credential_leak_engine","CredentialLeak",
      lambda inst: inst.start()),
 ]
 

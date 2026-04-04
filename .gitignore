@@ -78,5 +78,8 @@ web/frontend/.vite/
 # Offline map tile cache (downloaded at runtime)
 data/tile_cache/
 
+# Test/runtime temp directories (may contain generated secrets)
+.tmp/
+
 # Claude worktrees
 .claude/
