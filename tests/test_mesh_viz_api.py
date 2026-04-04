@@ -145,6 +145,20 @@ class TestStatusAndEnableEndpoints(MeshVizTestBase):
         self.assertFalse(data["mesh_viz_enabled"])
         self.assertFalse(CONFIG["mesh_viz_enabled"])
 
+    def test_disabled_flag_blocks_data_endpoints(self):
+        CONFIG["mesh_viz_enabled"] = False
+        for path in (
+            "/api/mesh/viz/topology",
+            "/api/mesh/viz/timeline",
+            "/api/mesh/viz/scores",
+            "/api/mesh/esp-lite",
+        ):
+            with self.subTest(path=path):
+                resp = self.client.get(path)
+                self.assertEqual(resp.status_code, 403)
+                data = json.loads(resp.data)
+                self.assertIn("disabled", data["error"].lower())
+
 
 @unittest.skipUnless(HAS_FLASK, "flask not installed")
 class TestTopologyEndpoint(MeshVizTestBase):

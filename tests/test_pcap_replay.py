@@ -142,6 +142,21 @@ class TestPcapUpload(PcapAPIBase):
         resp = self.client.post("/api/pcap/upload", data=data, content_type="multipart/form-data")
         self.assertEqual(resp.status_code, 400)
 
+    def test_upload_rejects_when_incoming_file_would_exceed_quota(self):
+        original_quota = CONFIG.get("pcap_upload_quota_gb", 10)
+        try:
+            CONFIG["pcap_upload_quota_gb"] = 0.0000001  # ~107 bytes
+            with open(os.path.join(self.upload_dir, "existing.pcap"), "wb") as f:
+                f.write(b"x" * 90)
+
+            data = {"file": (io.BytesIO(_pcap_header()), "new_capture.pcap")}
+            resp = self.client.post("/api/pcap/upload", data=data, content_type="multipart/form-data")
+
+            self.assertEqual(resp.status_code, 400)
+            self.assertIn("quota", json.loads(resp.data)["error"].lower())
+        finally:
+            CONFIG["pcap_upload_quota_gb"] = original_quota
+
 
 # ══════════════════════════════════════════════════════════════════
 #  PCAP list and delete endpoint tests

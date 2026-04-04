@@ -20,6 +20,16 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from models import DeviceState
 
 
+def _mock_reports_config(mock_config, reports_dir, *, max_count=50, max_age_days=30):
+    mock_config.__getitem__.side_effect = lambda k: reports_dir if k == "reports_dir" else None
+    mock_config.get.side_effect = (
+        lambda k, default=None: {
+            "reports_max_count": max_count,
+            "reports_max_age_days": max_age_days,
+        }.get(k, default)
+    )
+
+
 class TestGenerateReport(unittest.TestCase):
     """Tests for generate_report() function."""
 
@@ -69,7 +79,7 @@ class TestGenerateReport(unittest.TestCase):
     def test_generate_report_basic(self, mock_get_alert_info, mock_db_read,
                                    mock_state, mock_config):
         """Test basic report generation with mock data."""
-        mock_config.__getitem__.side_effect = lambda k: self.temp_dir if k == "reports_dir" else None
+        _mock_reports_config(mock_config, self.temp_dir)
 
         # Set up state
         mock_state.start_time = self.now - 3600
@@ -110,7 +120,7 @@ class TestGenerateReport(unittest.TestCase):
     def test_generate_report_with_alerts(self, mock_get_alert_info, mock_db_read,
                                         mock_state, mock_config):
         """Test report generation with security alerts."""
-        mock_config.__getitem__.side_effect = lambda k: self.temp_dir if k == "reports_dir" else None
+        _mock_reports_config(mock_config, self.temp_dir)
 
         # Set up state
         mock_state.start_time = self.now - 3600
@@ -155,7 +165,7 @@ class TestGenerateReport(unittest.TestCase):
     def test_generate_report_with_devices(self, mock_get_alert_info, mock_db_read,
                                          mock_state, mock_config):
         """Test report generation with multiple devices."""
-        mock_config.__getitem__.side_effect = lambda k: self.temp_dir if k == "reports_dir" else None
+        _mock_reports_config(mock_config, self.temp_dir)
 
         # Set up state with multiple devices
         mock_state.start_time = self.now - 7200
@@ -205,7 +215,7 @@ class TestGenerateReport(unittest.TestCase):
     def test_generate_report_empty_data(self, mock_get_alert_info, mock_db_read,
                                        mock_state, mock_config):
         """Test report generation with no devices, alerts, or notes."""
-        mock_config.__getitem__.side_effect = lambda k: self.temp_dir if k == "reports_dir" else None
+        _mock_reports_config(mock_config, self.temp_dir)
 
         mock_state.start_time = self.now - 120
         mock_state.active_mission = None
@@ -234,7 +244,7 @@ class TestGenerateReport(unittest.TestCase):
     def test_generate_report_with_mission_notes(self, mock_get_alert_info, mock_db_read,
                                                mock_state, mock_config):
         """Test report includes mission notes from database."""
-        mock_config.__getitem__.side_effect = lambda k: self.temp_dir if k == "reports_dir" else None
+        _mock_reports_config(mock_config, self.temp_dir)
 
         mock_state.start_time = self.now - 600
         mock_state.active_mission = MagicMock(name="SecurityAudit")
@@ -272,7 +282,7 @@ class TestGenerateReport(unittest.TestCase):
     def test_generate_report_uptime_calculation(self, mock_get_alert_info, mock_db_read,
                                                mock_state, mock_config):
         """Test uptime duration formatting."""
-        mock_config.__getitem__.side_effect = lambda k: self.temp_dir if k == "reports_dir" else None
+        _mock_reports_config(mock_config, self.temp_dir)
 
         # Set specific uptime: 2h 15m 30s
         uptime_seconds = 2 * 3600 + 15 * 60 + 30
@@ -301,7 +311,7 @@ class TestGenerateReport(unittest.TestCase):
     def test_generate_report_deauth_filtering(self, mock_get_alert_info, mock_db_read,
                                              mock_state, mock_config):
         """Test that deauth_ prefixed devices are filtered out."""
-        mock_config.__getitem__.side_effect = lambda k: self.temp_dir if k == "reports_dir" else None
+        _mock_reports_config(mock_config, self.temp_dir)
 
         mock_state.start_time = self.now - 300
         mock_state.active_mission = None
@@ -645,7 +655,7 @@ class TestListReports(unittest.TestCase):
     @patch("reports.CONFIG")
     def test_list_reports_empty(self, mock_config):
         """Test list_reports returns empty list when no reports exist."""
-        mock_config.__getitem__.side_effect = lambda k: self.temp_dir if k == "reports_dir" else None
+        _mock_reports_config(mock_config, self.temp_dir)
 
         from reports import list_reports
         reports = list_reports()
@@ -655,7 +665,7 @@ class TestListReports(unittest.TestCase):
     @patch("reports.CONFIG")
     def test_list_reports_with_files(self, mock_config):
         """Test list_reports returns sorted list of HTML files."""
-        mock_config.__getitem__.side_effect = lambda k: self.temp_dir if k == "reports_dir" else None
+        _mock_reports_config(mock_config, self.temp_dir)
 
         # Create test report files
         test_files = [
@@ -691,7 +701,7 @@ class TestListReports(unittest.TestCase):
     def test_list_reports_nonexistent_dir(self, mock_config):
         """Test list_reports when reports directory doesn't exist."""
         nonexistent = os.path.join(self.temp_dir, "nonexistent")
-        mock_config.__getitem__.side_effect = lambda k: nonexistent if k == "reports_dir" else None
+        _mock_reports_config(mock_config, nonexistent)
 
         from reports import list_reports
         reports = list_reports()
@@ -720,7 +730,7 @@ class TestEdgeCases(unittest.TestCase):
     def test_no_active_mission(self, mock_get_alert_info, mock_db_read,
                                mock_state, mock_config):
         """Test report generation when no active mission exists."""
-        mock_config.__getitem__.side_effect = lambda k: self.temp_dir if k == "reports_dir" else None
+        _mock_reports_config(mock_config, self.temp_dir)
 
         mock_state.start_time = self.now - 600
         mock_state.active_mission = None  # No active mission
@@ -747,7 +757,7 @@ class TestEdgeCases(unittest.TestCase):
     def test_ssid_fallback_to_ssids_probed(self, mock_get_alert_info, mock_db_read,
                                           mock_state, mock_config):
         """Test that SSID falls back to ssids_probed when last_ssid is empty."""
-        mock_config.__getitem__.side_effect = lambda k: self.temp_dir if k == "reports_dir" else None
+        _mock_reports_config(mock_config, self.temp_dir)
 
         mock_state.start_time = self.now - 300
         mock_state.active_mission = None
@@ -785,7 +795,7 @@ class TestEdgeCases(unittest.TestCase):
     def test_missing_ssid_renders_dash(self, mock_get_alert_info, mock_db_read,
                                       mock_state, mock_config):
         """Test that missing SSID renders as dash character."""
-        mock_config.__getitem__.side_effect = lambda k: self.temp_dir if k == "reports_dir" else None
+        _mock_reports_config(mock_config, self.temp_dir)
 
         mock_state.start_time = self.now - 300
         mock_state.active_mission = None
@@ -815,6 +825,50 @@ class TestEdgeCases(unittest.TestCase):
         with open(result, "r") as f:
             content = f.read()
             self.assertIn("-", content)
+
+
+class TestReportPruning(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp()
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    def _make_report(self, name: str, age_days: float = 0):
+        path = os.path.join(self.temp_dir, name)
+        with open(path, "w") as f:
+            f.write("<html>report</html>")
+        if age_days:
+            import time as _t
+            mtime = _t.time() - age_days * 86400
+            os.utime(path, (mtime, mtime))
+        return path
+
+    @patch("reports.CONFIG")
+    def test_prune_by_count(self, mock_config):
+        _mock_reports_config(mock_config, self.temp_dir, max_count=3, max_age_days=365)
+        for i in range(5):
+            self._make_report(f"report_{i:02d}.html", age_days=5 - i)
+
+        from reports import _prune_reports
+        _prune_reports()
+
+        remaining = [f for f in os.listdir(self.temp_dir) if f.endswith(".html")]
+        self.assertEqual(len(remaining), 3, "Should prune down to max_count")
+
+    @patch("reports.CONFIG")
+    def test_prune_by_age(self, mock_config):
+        _mock_reports_config(mock_config, self.temp_dir, max_count=100, max_age_days=7)
+        self._make_report("old_report.html", age_days=10)
+        self._make_report("new_report.html", age_days=1)
+
+        from reports import _prune_reports
+        _prune_reports()
+
+        remaining = [f for f in os.listdir(self.temp_dir) if f.endswith(".html")]
+        self.assertEqual(len(remaining), 1)
+        self.assertIn("new_report.html", remaining)
 
 
 if __name__ == "__main__":

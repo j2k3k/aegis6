@@ -9,7 +9,14 @@ from unittest.mock import patch, MagicMock, mock_open
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from config import DEFAULTS, _validate_config, load_config, save_config
+from config import (
+    DEFAULTS,
+    _apply_secret_overrides,
+    _check_startup_warnings,
+    _validate_config,
+    load_config,
+    save_config,
+)
 
 
 class TestValidateConfigNegativeNumbers(unittest.TestCase):
@@ -357,6 +364,35 @@ class TestSaveConfigYamlNotInstalled(unittest.TestCase):
                 result = save_config(cfg)
                 self.assertFalse(result)
 
+
+class TestStartupSecurity(unittest.TestCase):
+    def test_default_web_host_is_loopback(self):
+        self.assertEqual(DEFAULTS["web_host"], "127.0.0.1")
+
+    def test_check_startup_warnings_refuses_remote_bind_without_auth(self):
+        cfg = {"api_key": "", "web_host": "0.0.0.0"}
+        with self.assertRaises(SystemExit):
+            _check_startup_warnings(cfg)
+
+    def test_check_startup_warnings_allows_remote_bind_with_auth(self):
+        cfg = {"api_key": "some-secret", "web_host": "0.0.0.0"}
+        # Should NOT raise SystemExit
+        _check_startup_warnings(cfg)
+
+    def test_api_key_auto_generates_when_missing(self):
+        """Auto-generated key should be a non-empty string."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            key_path = os.path.join(td, ".aegis6", "api_key")
+            with patch("config._get_key_file_path", return_value=key_path):
+                cfg = {"api_key": ""}
+                _apply_secret_overrides(cfg)
+                self.assertTrue(len(cfg["api_key"]) > 20)
+                # Key should be persisted
+                self.assertTrue(os.path.exists(key_path))
+
+
+class TestSaveConfigYamlWriteError(unittest.TestCase):
     def test_save_config_yaml_write_error(self):
         """When yaml.dump raises exception, should return False."""
         cfg = {"hop_interval": 0.5}

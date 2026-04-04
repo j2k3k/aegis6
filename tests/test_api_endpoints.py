@@ -625,6 +625,108 @@ class TestApiKeyAuthMode(unittest.TestCase):
 
 
 @unittest.skipUnless(HAS_FLASK, "flask not installed")
+class CreateAppTestBase(unittest.TestCase):
+    def setUp(self):
+        from config import get_user_overrides
+
+        import tempfile
+        self.temp_dir = tempfile.mkdtemp()
+        self._config_snapshot = deepcopy(CONFIG)
+        self._user_overrides = get_user_overrides()
+
+    def tearDown(self):
+        from config import restore_config_state
+
+        import shutil
+        restore_config_state(self._config_snapshot, self._user_overrides)
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    def _key_path(self):
+        return os.path.join(self.temp_dir, ".aegis6", "api_key")
+
+
+@unittest.skipUnless(HAS_FLASK, "flask not installed")
+class TestCreateAppSessionSecret(CreateAppTestBase):
+    def test_session_secret_is_created_under_key_home_directory(self):
+        CONFIG["api_key"] = ""
+        with patch("config._get_key_file_path", return_value=self._key_path()):
+            app = create_app()
+
+        secret_path = os.path.join(os.path.dirname(self._key_path()), "session_secret")
+        with open(secret_path, "r") as f:
+            self.assertEqual(app.config["SECRET_KEY"], f.read().strip())
+        self.assertTrue(os.path.exists(secret_path))
+        self.assertEqual(os.path.dirname(secret_path), os.path.dirname(self._key_path()))
+
+
+@unittest.skipUnless(HAS_FLASK, "flask not installed")
+class TestTileCacheControls(CreateAppTestBase):
+    def _make_client(self, *, rate_limit=10.0, rate_burst=30):
+        CONFIG["api_key"] = ""
+        CONFIG["api_rate_limit"] = rate_limit
+        CONFIG["api_rate_burst"] = rate_burst
+        patchers = [
+            patch("tile_cache.serve_tile", return_value=b"png-data"),
+            patch("tile_cache.start_download", return_value={"status": "started"}),
+            patch("tile_cache.cancel_download", return_value={"status": "cancelled"}),
+            patch("tile_cache.get_download_progress", return_value={"running": False}),
+            patch("tile_cache.cache_stats", return_value={"tiles": 0}),
+            patch("tile_cache.clear_cache", return_value={"status": "cleared"}),
+            patch("tile_cache.estimate_tile_count", return_value={"tiles": 42}),
+            patch("config._get_key_file_path", return_value=self._key_path()),
+        ]
+        started = [p.start() for p in patchers]
+        self.addCleanup(lambda: [p.stop() for p in reversed(patchers)])
+        app = create_app()
+        app.config["TESTING"] = True
+        return app.test_client(), started
+
+    def test_tile_download_requires_confirmation(self):
+        client, _ = self._make_client()
+        resp = client.post(
+            "/api/tiles/download",
+            data=json.dumps({"lat": 41.0, "lon": -95.0}),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 403)
+
+    def test_tile_cancel_requires_confirmation(self):
+        client, _ = self._make_client()
+        resp = client.delete("/api/tiles/download")
+        self.assertEqual(resp.status_code, 403)
+
+    def test_tile_cache_clear_requires_confirmation(self):
+        client, _ = self._make_client()
+        resp = client.delete("/api/tiles/cache")
+        self.assertEqual(resp.status_code, 403)
+
+    def test_state_changing_tile_routes_are_rate_limited(self):
+        client, _ = self._make_client(rate_limit=0.01, rate_burst=1)
+        headers = {"X-Confirm": "yes", "Origin": "http://localhost"}
+
+        first = client.post(
+            "/api/tiles/download",
+            data=json.dumps({"lat": 41.0, "lon": -95.0}),
+            content_type="application/json",
+            headers=headers,
+        )
+        second = client.post(
+            "/api/tiles/download",
+            data=json.dumps({"lat": 41.0, "lon": -95.0}),
+            content_type="application/json",
+            headers=headers,
+        )
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 429)
+
+    def test_tile_png_reads_are_exempt_from_rate_limit(self):
+        client, _ = self._make_client(rate_limit=0.01, rate_burst=1)
+        statuses = [client.get("/api/tiles/1/2/3.png").status_code for _ in range(3)]
+        self.assertEqual(statuses, [200, 200, 200])
+
+
+@unittest.skipUnless(HAS_FLASK, "flask not installed")
 class TestHuntEndpoints(APITestBase):
     def tearDown(self):
         state.hunt_mode = None
