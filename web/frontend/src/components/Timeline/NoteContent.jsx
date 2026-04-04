@@ -38,6 +38,7 @@ export function NoteContent({
       {editing ? (
         <div className="flex flex-col gap-1">
           <textarea
+            aria-label="Edit note"
             value={editText}
             onChange={e => setEditText(e.target.value)}
             className="w-full px-2 py-1 text-xs rounded border outline-none resize-none"

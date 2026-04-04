@@ -79,7 +79,7 @@ export function SecurityPanel() {
 
   const btnBase = {
     padding: '6px 12px',
-    borderRadius: 4,
+    borderRadius: 8,
     fontSize: 11,
     fontWeight: 500,
     border: '1px solid var(--aegis-border)',
@@ -126,16 +126,16 @@ export function SecurityPanel() {
         <div className="flex items-center gap-2">
           {!confirmRotate ? (
             <button onClick={handleRotate}
-                    style={{ ...btnBase, background: 'var(--aegis-bg3)', color: 'var(--aegis-warning, #f59e0b)' }}>
+                    style={{ ...btnBase, background: 'var(--aegis-bg3)', color: 'var(--aegis-warning)' }}>
               Rotate Key
             </button>
           ) : (
             <>
-              <span className="text-[10px]" style={{ color: 'var(--aegis-danger, #ef4444)' }}>
+              <span className="text-[10px]" style={{ color: 'var(--aegis-danger)' }}>
                 This will invalidate all existing sessions. Continue?
               </span>
               <button onClick={handleRotate} disabled={rotating}
-                      style={{ ...btnBase, background: 'var(--aegis-danger, #ef4444)', color: '#fff', borderColor: 'transparent' }}>
+                      style={{ ...btnBase, background: 'var(--aegis-danger)', color: 'var(--aegis-on-color)', borderColor: 'transparent' }}>
                 {rotating ? 'Rotating...' : 'Confirm Rotate'}
               </button>
               <button onClick={() => setConfirmRotate(false)}
@@ -165,7 +165,7 @@ export function SecurityPanel() {
 
       {/* Error display */}
       {error && (
-        <div className="text-[10px] px-3 py-2 rounded" style={{ background: 'rgba(239,68,68,0.1)', color: '#ef4444' }}>
+        <div className="text-[10px] px-3 py-2 rounded" style={{ background: 'color-mix(in srgb, var(--aegis-danger) 10%, transparent)', color: 'var(--aegis-danger)' }}>
           {error}
         </div>
       )}

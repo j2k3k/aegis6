@@ -66,7 +66,7 @@ export function EventFeed() {
           {paused ? (
             <>
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--aegis-muted)"
-                   strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mx-auto mb-2">
+                   strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mx-auto mb-2" aria-hidden="true">
                 <rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>
               </svg>
               <div className="text-xs font-medium" style={{ color: 'var(--aegis-muted)' }}>
@@ -79,7 +79,7 @@ export function EventFeed() {
           ) : (
             <>
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--aegis-accent-text)"
-                   strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mx-auto mb-2"
+                   strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mx-auto mb-2" aria-hidden="true"
                    style={{ animation: 'pulse 2s infinite' }}>
                 <path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83M2 12h4"/>
               </svg>

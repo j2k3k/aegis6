@@ -69,7 +69,7 @@ export function MissionPanel({ onClose }) {
         <div className="flex items-center justify-between px-4 py-3 border-b"
              style={{ borderColor: 'var(--aegis-border)' }}>
           <span className="font-bold text-sm" style={{ color: 'var(--aegis-text)' }}>Mission Profiles</span>
-          <button onClick={onClose} className="text-xs px-2 py-1 rounded"
+          <button onClick={onClose} autoFocus className="text-xs px-2 py-1 rounded"
                   style={{ color: 'var(--aegis-muted)', background: 'var(--aegis-bg)' }} aria-label="Close">
             Close (Esc)
           </button>
@@ -79,7 +79,9 @@ export function MissionPanel({ onClose }) {
         <div className="px-4 py-3 border-b" style={{ borderColor: 'var(--aegis-border)' }}>
           <div className="text-[10px] font-medium mb-2" style={{ color: 'var(--aegis-muted)' }}>SAVE CURRENT CONFIG</div>
           <div className="flex gap-2 mb-2">
-            <input type="text" value={saveName} onChange={e => setSaveName(e.target.value)}
+            <input type="text"
+                   aria-label="Mission name"
+                   value={saveName} onChange={e => setSaveName(e.target.value)}
                    placeholder="Mission name"
                    className="flex-1 px-2 py-1.5 text-xs rounded border outline-none"
                    style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-text)' }}
@@ -89,7 +91,9 @@ export function MissionPanel({ onClose }) {
               Save
             </button>
           </div>
-          <input type="text" value={saveDesc} onChange={e => setSaveDesc(e.target.value)}
+          <input type="text"
+                 aria-label="Mission description"
+                 value={saveDesc} onChange={e => setSaveDesc(e.target.value)}
                  placeholder="Description (optional)"
                  className="w-full px-2 py-1.5 text-xs rounded border outline-none"
                  style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-text)' }} />

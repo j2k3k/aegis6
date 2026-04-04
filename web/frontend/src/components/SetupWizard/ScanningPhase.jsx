@@ -28,8 +28,8 @@ export function ScanningPhase({
           <span>Scanning for access points...</span>
           <span style={{ fontVariantNumeric: 'tabular-nums' }}>{Math.round(progress.elapsed)}s / {duration}s</span>
         </div>
-        <div style={{ width: '100%', height: 6, borderRadius: 3, background: 'var(--aegis-bg)', overflow: 'hidden' }}>
-          <div style={{ height: '100%', borderRadius: 3, width: `${pct}%`, background: 'var(--aegis-accent)', transition: 'width 0.5s linear' }} />
+        <div style={{ width: '100%', height: 6, borderRadius: 4, background: 'var(--aegis-bg)', overflow: 'hidden' }}>
+          <div style={{ height: '100%', borderRadius: 4, width: `${pct}%`, background: 'var(--aegis-accent)', transition: 'width 0.5s linear' }} />
         </div>
       </div>
       <p style={{ fontSize: 10, color: 'var(--aegis-muted)', textAlign: 'center', maxWidth: 320, lineHeight: 1.5 }}>

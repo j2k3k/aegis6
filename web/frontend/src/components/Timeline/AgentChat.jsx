@@ -244,7 +244,8 @@ export function AgentChat() {
 
       {/* Input */}
       <div className="flex items-center gap-2 px-3 py-2 border-t" style={{ borderColor: 'var(--aegis-border)' }}>
-        <input value={input}
+        <input aria-label="Message to analyst"
+               value={input}
                onChange={e => setInput(e.target.value)}
                onKeyDown={e => e.key === 'Enter' && handleSend()}
                placeholder="Ask the analyst..."

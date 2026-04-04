@@ -45,8 +45,8 @@ export function LoginGate({ children }) {
   if (authState === null) {
     return (
       <div className="fixed inset-0 flex items-center justify-center"
-           style={{ background: 'var(--aegis-bg, #0d0e1a)' }}>
-        <div className="text-xs" style={{ color: 'var(--aegis-muted, #666)' }}>Connecting...</div>
+           style={{ background: 'var(--aegis-bg)' }}>
+        <div className="text-xs" style={{ color: 'var(--aegis-muted)' }}>Connecting...</div>
       </div>
     )
   }
@@ -57,24 +57,26 @@ export function LoginGate({ children }) {
   // Login screen
   return (
     <div className="fixed inset-0 flex items-center justify-center"
-         style={{ background: 'var(--aegis-bg, #0d0e1a)' }}>
-      <form onSubmit={handleSubmit} className="w-[360px] p-6 rounded-lg border"
-            style={{ background: 'var(--aegis-bg2, #141527)', borderColor: 'var(--aegis-border, #2a2b3d)' }}>
+         style={{ background: 'var(--aegis-bg)' }}>
+      <form onSubmit={handleSubmit} className="w-[360px] p-6 border"
+            style={{ background: 'var(--aegis-bg2)', borderColor: 'var(--aegis-border-solid)', borderRadius: 8 }}>
 
         {/* Header */}
         <div className="text-center mb-6">
           <div className="text-sm font-bold tracking-wider mb-1"
-               style={{ color: 'var(--aegis-accent, #60a5fa)' }}>AEGIS-6</div>
+               style={{ color: 'var(--aegis-accent)' }}>AEGIS-6</div>
           <div className="text-[10px] uppercase tracking-widest"
-               style={{ color: 'var(--aegis-muted, #666)' }}>Authentication Required</div>
+               style={{ color: 'var(--aegis-muted)' }}>Authentication Required</div>
         </div>
 
         {/* API Key input */}
-        <label className="block text-[10px] font-medium mb-1.5 uppercase tracking-wider"
-               style={{ color: 'var(--aegis-muted, #666)' }}>
+        <label htmlFor="api-key-input"
+               className="block text-[10px] font-medium mb-1.5 uppercase tracking-wider"
+               style={{ color: 'var(--aegis-muted)' }}>
           API Key
         </label>
         <input
+          id="api-key-input"
           ref={inputRef}
           type="password"
           value={key}
@@ -86,31 +88,34 @@ export function LoginGate({ children }) {
           data-lpignore="true"
           data-form-type="other"
           spellCheck={false}
-          className="w-full px-3 py-2 rounded border text-xs outline-none mb-1"
+          className="w-full px-3 py-2 border text-xs outline-none mb-1"
           style={{
-            background: 'var(--aegis-bg, #0d0e1a)',
-            borderColor: error ? '#ef4444' : 'var(--aegis-border, #2a2b3d)',
-            color: 'var(--aegis-text, #e0e0e0)',
+            background: 'var(--aegis-bg)',
+            borderColor: error ? 'var(--aegis-danger)' : 'var(--aegis-border-solid)',
+            color: 'var(--aegis-text)',
+            borderRadius: 4,
           }}
         />
 
         {/* Error message */}
         {error && (
-          <div className="text-[10px] mb-2" style={{ color: '#ef4444' }}>{error}</div>
+          <div className="text-[10px] mb-2" style={{ color: 'var(--aegis-danger)' }}>{error}</div>
         )}
 
         {/* Hint */}
-        <div className="text-[10px] mb-4" style={{ color: 'var(--aegis-muted, #666)' }}>
-          Key is in <code className="px-1 py-0.5 rounded text-[9px]"
-                         style={{ background: 'var(--aegis-bg, #0d0e1a)' }}>~/.aegis6/api_key</code>
+        <div className="text-[10px] mb-4" style={{ color: 'var(--aegis-muted)' }}>
+          Key is in <code className="px-1 py-0.5 text-[9px]"
+                         style={{ background: 'var(--aegis-bg)', borderRadius: 4 }}>~/.aegis6/api_key</code>
         </div>
 
         {/* Submit */}
         <button type="submit" disabled={submitting || !key.trim()}
-                className="w-full py-2 rounded text-xs font-medium transition-opacity"
+                className="w-full py-2 text-xs font-medium transition-opacity"
                 style={{
-                  background: 'var(--aegis-accent, #60a5fa)',
-                  color: 'var(--aegis-on-color, #fff)',
+                  background: 'var(--aegis-btn-primary-bg)',
+                  color: 'var(--aegis-btn-primary-text)',
+                  borderRadius: 4,
+                  border: 'none',
                   opacity: submitting || !key.trim() ? 0.5 : 1,
                 }}>
           {submitting ? 'Authenticating...' : 'Authenticate'}

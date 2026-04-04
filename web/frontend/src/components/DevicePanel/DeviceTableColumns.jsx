@@ -26,7 +26,7 @@ export function buildColumns({ handleCopyMac, signalDisplay, toggleSignalDisplay
                     background: bg,
                     color: 'var(--aegis-on-color)',
                     minWidth: '28px',
-                    boxShadow: score >= 70 ? `0 0 6px ${bg}` : 'none',
+                    opacity: score >= 70 ? 1 : 0.85,
                     animation: score >= 80 ? 'pulse 1.5s infinite' : 'none',
                   }}>
               {score}
@@ -124,7 +124,11 @@ export function buildColumns({ handleCopyMac, signalDisplay, toggleSignalDisplay
     {
       accessorKey: 'signal_dbm',
       header: () => (
-        <span className="cursor-pointer select-none flex items-center gap-1" onClick={(e) => { e.stopPropagation(); toggleSignalDisplay() }}
+        <span className="cursor-pointer select-none flex items-center gap-1"
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleSignalDisplay() } }}
+              onClick={(e) => { e.stopPropagation(); toggleSignalDisplay() }}
               title={`Click to switch to ${signalDisplay === 'bars' ? 'dBm' : 'bars'} view`}>
           Signal {signalDisplay === 'bars' ? <IconSignal size={12} /> : 'dBm'}
         </span>

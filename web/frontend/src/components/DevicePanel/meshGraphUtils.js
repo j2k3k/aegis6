@@ -7,7 +7,7 @@ export const EDGE_COLORS = {
   cluster: 'var(--aegis-warning)',
   chain: 'var(--aegis-danger)',
   multi_bssid: 'var(--aegis-accent)',
-  probe: 'var(--aegis-info, #60a5fa)',
+  probe: 'var(--aegis-info)',
 }
 
 export const EDGE_LABELS = {

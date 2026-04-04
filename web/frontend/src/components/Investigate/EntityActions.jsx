@@ -79,6 +79,7 @@ export function EntityActions({ target }) {
       {showNameInput ? (
         <div className="flex items-center gap-1">
           <input
+            aria-label="Device name"
             className="px-2 py-1 rounded text-xs"
             style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)', color: 'var(--aegis-text)' }}
             placeholder="Device name"
@@ -102,7 +103,7 @@ export function EntityActions({ target }) {
           {addingToInv ? '...' : '+ Investigation'}
         </ActionBtn>
         {showInvPicker && (
-          <div className="absolute top-full left-0 mt-1 z-50 rounded border shadow-lg"
+          <div className="absolute top-full left-0 mt-1 z-50 rounded border"
             style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', minWidth: 200 }}>
             {openInvestigations.length === 0 ? (
               <div className="px-3 py-2 text-[10px]" style={{ color: 'var(--aegis-muted)' }}>

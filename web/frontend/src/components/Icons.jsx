@@ -5,7 +5,7 @@
  * Default size 16×16, override via size prop or style.
  */
 
-const defaults = { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' };
+const defaults = { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' };
 const I = (paths, extra = {}) => ({ size = 16, className = '', style = {}, ...props } = {}) => (
   <svg {...defaults} width={size} height={size} className={className} style={{ display: 'inline-block', verticalAlign: 'middle', ...style }} {...extra} {...props}>
     {paths}

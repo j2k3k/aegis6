@@ -47,10 +47,10 @@ export function DeauthStats({ stats }) {
         ].map(r => (
           <div key={r.label} className="flex items-center gap-2">
             <span className="text-[9px] w-6 text-right" style={{ color: 'var(--aegis-muted)' }}>{r.label}</span>
-            <div style={{ flex: 1, height: 4, borderRadius: 2, background: 'var(--aegis-border)' }}>
+            <div style={{ flex: 1, height: 4, borderRadius: 4, background: 'var(--aegis-border)' }}>
               <div style={{
                 width: `${Math.min(100, (r.value / maxRate) * 100)}%`,
-                height: '100%', borderRadius: 2,
+                height: '100%', borderRadius: 4,
                 background: r.value > 10 ? 'var(--aegis-danger)' : 'var(--aegis-warning)',
                 transition: 'width 0.3s',
               }} />
@@ -109,9 +109,9 @@ export function RiskBreakdown({ score, level, reasons }) {
       <div className="flex items-center gap-2 mb-1">
         <span className="text-[10px] font-medium" style={{ color: 'var(--aegis-muted)' }}>Risk Factors</span>
         <div className="flex items-center gap-1 ml-auto">
-          <div style={{ width: 50, height: 4, borderRadius: 2, background: 'var(--aegis-border)' }}>
+          <div style={{ width: 50, height: 4, borderRadius: 4, background: 'var(--aegis-border)' }}>
             <div style={{
-              width: `${Math.min(100, score)}%`, height: '100%', borderRadius: 2,
+              width: `${Math.min(100, score)}%`, height: '100%', borderRadius: 4,
               background: scoreColor,
             }} />
           </div>

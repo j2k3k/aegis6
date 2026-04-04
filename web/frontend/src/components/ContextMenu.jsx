@@ -49,7 +49,7 @@ export function ContextMenu({ x, y, items, onClose }) {
 
   return (
     <div ref={ref}
-         className="fixed z-[9999] py-1 rounded shadow-xl border text-xs min-w-[180px]"
+         className="fixed z-[9999] py-1 rounded border text-xs min-w-[180px]"
          style={{
            left: x,
            top: y,

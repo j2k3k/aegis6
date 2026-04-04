@@ -55,6 +55,7 @@ export function NoteCompose({ investigationId = '', onSave = null }) {
         <div className="flex-1">
           {/* Title field */}
           <input
+            aria-label="Note title"
             value={title}
             onChange={e => setTitle(e.target.value)}
             placeholder="Note title (optional)"
@@ -67,6 +68,7 @@ export function NoteCompose({ investigationId = '', onSave = null }) {
             autoFocus
           />
           <textarea
+            aria-label="Note content"
             value={note}
             onChange={e => setNote(e.target.value)}
             placeholder="Add mission note..."

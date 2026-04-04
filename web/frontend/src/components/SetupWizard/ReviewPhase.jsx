@@ -113,9 +113,9 @@ export function ReviewPhase({
                           fontSize: 10, fontWeight: 600, width: 32, textAlign: 'right',
                           color: 'var(--aegis-text)', fontVariantNumeric: 'tabular-nums',
                         }}>ch{ch.channel}</span>
-                        <div style={{ flex: 1, height: 10, borderRadius: 3, background: 'var(--aegis-bg2)', overflow: 'hidden' }}>
+                        <div style={{ flex: 1, height: 10, borderRadius: 4, background: 'var(--aegis-bg2)', overflow: 'hidden' }}>
                           <div style={{
-                            height: '100%', borderRadius: 3,
+                            height: '100%', borderRadius: 4,
                             width: `${(ch.ap_count / maxCount) * 100}%`,
                             background: band === '6GHz' ? 'var(--aegis-cyan)' : band === '5GHz' ? 'var(--aegis-accent)' : 'var(--aegis-success)',
                           }} />
@@ -151,7 +151,7 @@ export function ReviewPhase({
           </div>
         </div>
         <div style={{
-          padding: '4px 10px', borderRadius: 12,
+          padding: '4px 10px', borderRadius: 8,
           background: selected.size > 0 ? 'color-mix(in srgb, var(--aegis-accent) 15%, transparent)' : 'var(--aegis-bg)',
           color: selected.size > 0 ? 'var(--aegis-accent)' : 'var(--aegis-muted)',
           fontSize: 11, fontWeight: 600,

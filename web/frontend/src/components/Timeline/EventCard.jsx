@@ -139,7 +139,11 @@ export function EventCard({ event }) {
 
         {event.eventType === 'alert' && (
           <>
-            <div className="flex items-center gap-1.5 cursor-pointer" onClick={() => setExpanded(!expanded)}>
+            <div className="flex items-center gap-1.5 cursor-pointer"
+                 role="button"
+                 tabIndex={0}
+                 onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setExpanded(!expanded) } }}
+                 onClick={() => setExpanded(!expanded)}>
               <span className="font-medium" style={{ color: SEVERITY_COLORS[event.severity] || 'var(--aegis-danger)' }}>{event.anomaly_type}</span>
               {event.severity && (
                 <SeverityBadge severity={event.severity} size="xs" />

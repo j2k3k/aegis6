@@ -101,7 +101,11 @@ export function RulesEngine() {
                   {isExpanded ? (
                     <div>
                       {/* Collapsed row (repeated inside expanded) */}
-                      <div className="flex items-center px-2 py-1.5 cursor-pointer" onClick={() => setExpandedRule(null)}>
+                      <div className="flex items-center px-2 py-1.5 cursor-pointer"
+                           role="button"
+                           tabIndex={0}
+                           onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setExpandedRule(null) } }}
+                           onClick={() => setExpandedRule(null)}>
                         <div className="flex items-center gap-1 flex-1">
                           <span style={{ color: 'var(--aegis-muted)', fontSize: '8px' }}>▼</span>
                           <span className="font-medium">{r.name || r.id}</span>
@@ -137,7 +141,11 @@ export function RulesEngine() {
                       </div>
                     </div>
                   ) : (
-                    <div className="flex items-center gap-1 cursor-pointer" onClick={() => setExpandedRule(r.id)}>
+                    <div className="flex items-center gap-1 cursor-pointer"
+                         role="button"
+                         tabIndex={0}
+                         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setExpandedRule(r.id) } }}
+                         onClick={() => setExpandedRule(r.id)}>
                       <span style={{ color: 'var(--aegis-muted)', fontSize: '8px' }}>▶</span>
                       <span className="font-medium">{r.name || r.id}</span>
                     </div>

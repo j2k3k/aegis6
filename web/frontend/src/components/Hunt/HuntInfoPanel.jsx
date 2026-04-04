@@ -196,10 +196,10 @@ function BearingScanCard({ telemetry, bearingAngle, bearingDeg, onStart, onFeed,
 
 function BearingLockCard({ bearingDeg, bearingLock, lockActive, onStartLock, onStopLock }) {
   const GUIDANCE = {
-    hold: { text: 'HOLD COURSE -- signal stable/improving', color: 'var(--aegis-success)', bg: 'rgba(34,197,94,0.15)' },
-    closing: { text: 'CLOSING IN -- signal strengthening', color: 'var(--aegis-success)', bg: 'rgba(34,197,94,0.15)' },
-    sweep: { text: 'SWEEP -- signal weakening, adjust heading', color: 'var(--aegis-warning)', bg: 'rgba(245,158,11,0.15)' },
-    reverse: { text: 'REVERSE -- signal dropping, wrong direction', color: 'var(--aegis-danger)', bg: 'rgba(239,68,68,0.15)' },
+    hold: { text: 'HOLD COURSE -- signal stable/improving', color: 'var(--aegis-success)', bg: 'color-mix(in srgb, var(--aegis-success) 15%, transparent)' },
+    closing: { text: 'CLOSING IN -- signal strengthening', color: 'var(--aegis-success)', bg: 'color-mix(in srgb, var(--aegis-success) 15%, transparent)' },
+    sweep: { text: 'SWEEP -- signal weakening, adjust heading', color: 'var(--aegis-warning)', bg: 'color-mix(in srgb, var(--aegis-warning) 15%, transparent)' },
+    reverse: { text: 'REVERSE -- signal dropping, wrong direction', color: 'var(--aegis-danger)', bg: 'color-mix(in srgb, var(--aegis-danger) 15%, transparent)' },
   }
 
   return (

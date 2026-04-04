@@ -31,7 +31,7 @@ export function SignalBars({ dbm }) {
           width: '3px',
           height: `${4 + i * 3}px`,
           background: i <= strength ? color : 'var(--aegis-border)',
-          borderRadius: '1px',
+          borderRadius: '2px',
         }} />
       ))}
     </span>
@@ -40,7 +40,7 @@ export function SignalBars({ dbm }) {
 
 /** SVG device class icon — 12x12 crisp inline icons */
 export function DeviceClassIcon({ cls, color = 'currentColor', size = 12 }) {
-  const props = { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: color, strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' }
+  const props = { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: color, strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' }
   switch (cls) {
     case 'ap':
       // Radio tower / antenna

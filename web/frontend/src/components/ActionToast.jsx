@@ -36,7 +36,7 @@ export function ActionToast() {
       {toasts.map(t => (
         <div key={t.id}
              onClick={() => removeToast(t.id)}
-             className="flex items-center gap-2 px-3 py-2 rounded shadow-lg cursor-pointer text-xs font-medium border"
+             className="flex items-center gap-2 px-3 py-2 rounded cursor-pointer text-xs font-medium border"
              style={{
                background: 'var(--aegis-bg2)',
                borderColor: TYPE_COLORS[t.type] || TYPE_COLORS.success,

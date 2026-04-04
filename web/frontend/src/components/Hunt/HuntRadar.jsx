@@ -1,8 +1,8 @@
 const ZONE_COLORS = {
   very_close: 'var(--aegis-success)',
-  close: '#22d3ee',
+  close: 'var(--aegis-accent)',
   medium: 'var(--aegis-warning)',
-  far: '#f97316',
+  far: 'var(--aegis-risk-med-high, #ff6723)',
   very_far: 'var(--aegis-danger)',
 }
 

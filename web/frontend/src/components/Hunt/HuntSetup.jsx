@@ -39,10 +39,12 @@ export function HuntSetup() {
 
         <div className="space-y-3">
           <div>
-            <label className="text-[10px] font-medium block mb-1" style={{ color: 'var(--aegis-muted)' }}>
+            <label htmlFor="target-mac"
+                   className="text-[10px] font-medium block mb-1" style={{ color: 'var(--aegis-muted)' }}>
               Target MAC
             </label>
-            <input type="text" value={targetMac} onChange={e => setMac(e.target.value)}
+            <input id="target-mac"
+                   type="text" value={targetMac} onChange={e => setMac(e.target.value)}
                    placeholder="aa:bb:cc:dd:ee:ff"
                    className="w-full px-3 py-2 rounded border text-sm font-mono outline-none"
                    style={{
@@ -54,10 +56,12 @@ export function HuntSetup() {
 
           <div className="flex gap-3">
             <div className="flex-1">
-              <label className="text-[10px] font-medium block mb-1" style={{ color: 'var(--aegis-muted)' }}>
+              <label htmlFor="target-channel"
+                     className="text-[10px] font-medium block mb-1" style={{ color: 'var(--aegis-muted)' }}>
                 Channel (optional)
               </label>
-              <input type="text" value={targetChannel} onChange={e => setChannel(e.target.value)}
+              <input id="target-channel"
+                     type="text" value={targetChannel} onChange={e => setChannel(e.target.value)}
                      placeholder="1-233"
                      className="w-full px-3 py-2 rounded border text-sm outline-none"
                      style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-text)' }} />

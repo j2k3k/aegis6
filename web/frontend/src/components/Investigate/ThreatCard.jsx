@@ -72,9 +72,9 @@ function ChainProgressBar({ chain }) {
           {matched}/{total} steps
         </span>
       </div>
-      <div style={{ height: 4, borderRadius: 2, background: 'var(--aegis-border)' }}>
+      <div style={{ height: 4, borderRadius: 4, background: 'var(--aegis-border)' }}>
         <div style={{
-          width: `${pct}%`, height: '100%', borderRadius: 2,
+          width: `${pct}%`, height: '100%', borderRadius: 4,
           background: SEVERITY_COLORS[severity],
           transition: 'width 0.3s',
         }} />

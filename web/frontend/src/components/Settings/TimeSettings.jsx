@@ -47,8 +47,9 @@ export function TimeSettings() {
         <div className="grid grid-cols-1 gap-4 mt-3">
           {/* Timezone */}
           <div className="flex items-center justify-between">
-            <label className="text-xs" style={{ color: 'var(--aegis-muted)' }}>Timezone</label>
+            <label htmlFor="timezone-select" className="text-xs" style={{ color: 'var(--aegis-muted)' }}>Timezone</label>
             <select
+              id="timezone-select"
               className="px-2 py-1 rounded text-xs"
               style={{
                 background: 'var(--aegis-bg)',

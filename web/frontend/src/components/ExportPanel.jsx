@@ -63,7 +63,7 @@ export function ExportPanel({ onClose }) {
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b" style={{ borderColor: 'var(--aegis-border)' }}>
           <span className="text-sm font-bold flex items-center gap-2" style={{ color: 'var(--aegis-text)' }}><IconUpload size={14} /> Export & Reports</span>
-          <button onClick={onClose} className="px-2 py-0.5 rounded text-xs"
+          <button onClick={onClose} autoFocus className="px-2 py-0.5 rounded text-xs"
                   style={{ color: 'var(--aegis-muted)', border: '1px solid var(--aegis-border)' }} aria-label="Close">Close</button>
         </div>
 
@@ -91,11 +91,14 @@ export function ExportPanel({ onClose }) {
           <div>
             <div className="text-xs font-medium mb-2" style={{ color: 'var(--aegis-muted)' }}>Generate Report</div>
             <div className="space-y-2">
-              <input type="text" value={reportTitle} onChange={e => setReportTitle(e.target.value)}
+              <input type="text"
+                     aria-label="Report title"
+                     value={reportTitle} onChange={e => setReportTitle(e.target.value)}
                      placeholder="Report title (optional)"
                      className="w-full px-3 py-1.5 rounded border text-xs outline-none"
                      style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-text)' }} />
-              <textarea value={reportNotes} onChange={e => setReportNotes(e.target.value)}
+              <textarea aria-label="Report notes"
+                        value={reportNotes} onChange={e => setReportNotes(e.target.value)}
                         placeholder="Notes / observations to include..."
                         rows={3}
                         className="w-full px-3 py-1.5 rounded border text-xs outline-none resize-none"

@@ -1,20 +1,20 @@
 // Note: These use hardcoded hex values because Recharts renders to SVG which cannot resolve CSS variables.
 // If theme colors change, update these values to match the corresponding --aegis-* variables.
 export const RISK_COLORS = {
-  '0-19': '#22c55e', // matches --aegis-success
-  '20-39': '#84cc16',
-  '40-59': '#f59e0b', // matches --aegis-warning
-  '60-79': '#f97316',
-  '80-100': '#ef4444', // matches --aegis-danger
+  '0-19': '#30d158', // matches --aegis-success (Apple green)
+  '20-39': '#a8d158', // matches --aegis-risk-med-low
+  '40-59': '#ff9f0a', // matches --aegis-warning (Apple orange)
+  '60-79': '#ff6723', // matches --aegis-risk-med-high
+  '80-100': '#ff3b30', // matches --aegis-danger (Apple red)
 }
 
 // Note: These use hardcoded hex values because Recharts renders to SVG which cannot resolve CSS variables.
 // If theme colors change, update these values to match the corresponding --aegis-* variables.
 export const SEVERITY_COLORS = {
-  CRITICAL: '#ef4444', // matches --aegis-danger
-  HIGH: '#f97316',
-  MEDIUM: '#f59e0b', // matches --aegis-warning
-  LOW: '#22c55e', // matches --aegis-success
+  CRITICAL: '#ff3b30', // matches --aegis-danger (Apple red)
+  HIGH: '#ff6723',     // matches --aegis-risk-med-high
+  MEDIUM: '#ff9f0a',   // matches --aegis-warning (Apple orange)
+  LOW: '#30d158',      // matches --aegis-success (Apple green)
 }
 
 export const TIMEFRAMES = [

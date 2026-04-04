@@ -13,7 +13,7 @@ export function Badge({ source }) {
   const s = SOURCE_BADGE[source] || SOURCE_BADGE.unknown
   return (
     <span title={s.tip} style={{
-      display: 'inline-block', padding: '1px 5px', borderRadius: 3,
+      display: 'inline-block', padding: '1px 5px', borderRadius: 4,
       fontSize: 9, fontWeight: 700, letterSpacing: '0.5px',
       background: s.bg, color: 'var(--aegis-on-color)', opacity: 0.9,
       cursor: 'default',
@@ -69,13 +69,14 @@ export function ThresholdRow({ t, onOverride, onReset }) {
       <div style={{ width: 80, textAlign: 'right', flexShrink: 0 }}>
         {editing ? (
           <div style={{ display: 'flex', gap: 2, justifyContent: 'flex-end' }}>
-            <input value={draft} onChange={e => setDraft(e.target.value)}
+            <input aria-label={`Edit ${name} threshold`}
+                   value={draft} onChange={e => setDraft(e.target.value)}
                    onKeyDown={e => { if (e.key === 'Enter') save(); if (e.key === 'Escape') cancel() }}
                    autoFocus
                    style={{
                      width: 60, padding: '1px 4px', fontSize: 10,
                      background: 'var(--aegis-bg)', border: '1px solid var(--aegis-accent)',
-                     borderRadius: 3, color: 'var(--aegis-text)', textAlign: 'right',
+                     borderRadius: 4, color: 'var(--aegis-text)', textAlign: 'right',
                      outline: 'none', fontFamily: 'monospace',
                    }} />
             <button onClick={save} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, display: 'flex', alignItems: 'center' }}>
@@ -86,7 +87,10 @@ export function ThresholdRow({ t, onOverride, onReset }) {
             </button>
           </div>
         ) : (
-          <span onClick={startEdit} title="Click to override"
+          <span role="button"
+                tabIndex={0}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); startEdit() } }}
+                onClick={startEdit} title="Click to override"
                 style={{
                   fontSize: 10, fontFamily: 'monospace', cursor: 'pointer',
                   color: changed ? 'var(--aegis-accent)' : 'var(--aegis-text)',

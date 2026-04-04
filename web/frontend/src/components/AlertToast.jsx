@@ -65,13 +65,13 @@ export function AlertToast() {
       {toasts.map(t => (
         <div key={t.id}
              onClick={() => handleClick(t)}
-             className="flex items-center gap-2 px-3 py-2 rounded shadow-lg cursor-pointer text-xs font-medium"
+             className="flex items-center gap-2 px-3 py-2 rounded cursor-pointer text-xs font-medium"
              style={{
                background: severityColor(t.severity),
                color: 'var(--aegis-on-color)',
                minWidth: '240px',
                animation: 'slideIn 0.2s ease-out',
-               boxShadow: t.severity === 'CRITICAL' ? '0 0 12px var(--aegis-danger)' : '0 4px 12px rgba(0,0,0,0.4)',
+               border: '1px solid var(--aegis-border-solid)',
              }}>
           <span className="font-bold">{t.anomaly_type}</span>
           <span className="opacity-80 font-mono text-[10px]">{t.bssid?.slice(-8)}</span>

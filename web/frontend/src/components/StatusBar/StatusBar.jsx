@@ -64,7 +64,7 @@ export function StatusBar() {
       {/* Zone 1: Logo + connection indicator */}
       <div className="flex items-center gap-2 shrink-0">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--aegis-accent)"
-             strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+             strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M4.9 16.1C1 12.2 1 5.8 4.9 1.9" />
           <path d="M7.8 4.7a6.14 6.14 0 0 0-.8 7.5" />
           <circle cx="12" cy="9" r="2" />
@@ -84,7 +84,7 @@ export function StatusBar() {
             borderRadius: '50%',
             display: 'inline-block',
             background: connected ? 'var(--aegis-success)' : 'var(--aegis-danger)',
-            boxShadow: connected ? '0 0 6px var(--aegis-success)' : '0 0 6px var(--aegis-danger)',
+            opacity: connected ? 1 : 0.8,
           }}
         />
       </div>
@@ -153,10 +153,10 @@ export function StatusBar() {
 
       {/* Zone 5: Dashboard / Monitor / System — three main panels */}
       <div className="flex items-center gap-1 shrink-0">
-        <NavBtn label="Dashboard" active={mode === MODES.DASHBOARD}
+        <NavBtn label="Dashboard" active={mode === MODES.DASHBOARD && dashboardTab !== 'system'}
                 onClick={() => enterDashboard()}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-               strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+               strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" />
             <rect x="3" y="14" width="7" height="7" /><rect x="14" y="14" width="7" height="7" />
           </svg>
@@ -164,14 +164,14 @@ export function StatusBar() {
         <NavBtn label="Monitor" active={mode === MODES.MONITOR || mode === MODES.INVESTIGATE || mode === MODES.HUNT}
                 onClick={() => enterMonitor()}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-               strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+               strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M2 20h.01M7 20v-4M12 20v-8M17 20V8M22 4v16" />
           </svg>
         </NavBtn>
         <NavBtn label="System" active={mode === MODES.DASHBOARD && dashboardTab === 'system'}
                 onClick={() => enterSystem()}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-               strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+               strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2Z" />
             <circle cx="12" cy="12" r="3" />
           </svg>

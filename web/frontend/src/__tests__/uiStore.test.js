@@ -64,12 +64,21 @@ describe('uiStore', () => {
       expect(useUIStore.getState().investigateTab).toBe('overview')
     })
 
-    it('returns to monitor mode when stack is empty', () => {
+    it('returns to monitor mode when stack is empty (entered from monitor)', () => {
       useUIStore.getState().enterInvestigate('device', 'AA:BB:CC:DD:EE:FF', 'overview')
       useUIStore.getState().goBack()
       expect(useUIStore.getState().mode).toBe(MODES.MONITOR)
       expect(useUIStore.getState().investigateStack).toEqual([])
       expect(useUIStore.getState().investigateTab).toBe('overview')
+    })
+
+    it('returns to dashboard when investigate was entered from dashboard', () => {
+      useUIStore.getState().enterDashboard(DASHBOARD_TABS.EVENTS)
+      useUIStore.getState().enterInvestigate('device', 'AA:BB:CC:DD:EE:FF', 'overview')
+      useUIStore.getState().goBack()
+      expect(useUIStore.getState().mode).toBe(MODES.DASHBOARD)
+      expect(useUIStore.getState().dashboardTab).toBe(DASHBOARD_TABS.EVENTS)
+      expect(useUIStore.getState().investigateStack).toEqual([])
     })
   })
 

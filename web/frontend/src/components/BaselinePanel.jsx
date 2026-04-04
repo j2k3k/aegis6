@@ -109,7 +109,7 @@ export function BaselinePanel({ onClose }) {
             <IconMenu size={14} />
             Baseline Management
           </span>
-          <button onClick={onClose} className="px-2 py-0.5 rounded text-xs"
+          <button onClick={onClose} autoFocus className="px-2 py-0.5 rounded text-xs"
                   style={{ color: 'var(--aegis-muted)', border: '1px solid var(--aegis-border)' }} aria-label="Close">Close</button>
         </div>
 
@@ -117,7 +117,9 @@ export function BaselinePanel({ onClose }) {
           {/* Capture new */}
           <div>
             <div className="flex gap-2">
-              <input type="text" value={newName} onChange={e => setNewName(e.target.value)}
+              <input type="text"
+                     aria-label="Baseline name"
+                     value={newName} onChange={e => setNewName(e.target.value)}
                      placeholder="Baseline name (optional)"
                      className="flex-1 px-3 py-1.5 rounded border text-xs outline-none"
                      style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-text)' }}
@@ -139,9 +141,9 @@ export function BaselinePanel({ onClose }) {
               <span className="text-xs font-medium">Active: {activeBaseline}</span>
               <div className="flex gap-2">
                 <button onClick={compare} className="px-2 py-0.5 rounded text-[10px] font-bold"
-                        style={{ background: 'rgba(255,255,255,0.2)' }}>Refresh Diff</button>
+                        style={{ background: 'var(--aegis-bg3)' }}>Refresh Diff</button>
                 <button onClick={deactivate} className="px-2 py-0.5 rounded text-[10px] font-bold"
-                        style={{ background: 'rgba(255,255,255,0.2)' }}>Deactivate</button>
+                        style={{ background: 'var(--aegis-bg3)' }}>Deactivate</button>
               </div>
             </div>
           )}

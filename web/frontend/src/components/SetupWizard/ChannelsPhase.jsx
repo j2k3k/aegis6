@@ -68,9 +68,9 @@ export function ChannelsPhase({
                         fontSize: 10, fontWeight: 600, width: 32, textAlign: 'right',
                         color: 'var(--aegis-text)', fontVariantNumeric: 'tabular-nums',
                       }}>ch{ch.channel}</span>
-                      <div style={{ flex: 1, height: 12, borderRadius: 3, background: 'var(--aegis-bg2)', overflow: 'hidden' }}>
+                      <div style={{ flex: 1, height: 12, borderRadius: 4, background: 'var(--aegis-bg2)', overflow: 'hidden' }}>
                         <div style={{
-                          height: '100%', borderRadius: 3,
+                          height: '100%', borderRadius: 4,
                           width: `${(ch.ap_count / maxCount) * 100}%`,
                           background: band === '6GHz' ? 'var(--aegis-cyan)' : band === '5GHz' ? 'var(--aegis-accent)' : 'var(--aegis-success)',
                         }} />

@@ -196,15 +196,17 @@ export function OfflineMapTiles() {
           {/* Coordinate input */}
           <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
             <div style={{ flex: 1 }}>
-              <label style={{ fontSize: 10, color: 'var(--aegis-muted)', display: 'block', marginBottom: 2 }}>Latitude</label>
+              <label htmlFor="latitude-input" style={{ fontSize: 10, color: 'var(--aegis-muted)', display: 'block', marginBottom: 2 }}>Latitude</label>
               <input
+                id="latitude-input"
                 type="text" value={lat} onChange={e => setLat(e.target.value)} placeholder="39.0997"
                 style={{ background: 'var(--aegis-bg3)', color: 'var(--aegis-text)', border: '1px solid var(--aegis-border)', borderRadius: 4, outline: 'none', fontSize: 11, width: '100%', padding: '4px 8px' }}
               />
             </div>
             <div style={{ flex: 1 }}>
-              <label style={{ fontSize: 10, color: 'var(--aegis-muted)', display: 'block', marginBottom: 2 }}>Longitude</label>
+              <label htmlFor="longitude-input" style={{ fontSize: 10, color: 'var(--aegis-muted)', display: 'block', marginBottom: 2 }}>Longitude</label>
               <input
+                id="longitude-input"
                 type="text" value={lon} onChange={e => setLon(e.target.value)} placeholder="-94.5786"
                 style={{ background: 'var(--aegis-bg3)', color: 'var(--aegis-text)', border: '1px solid var(--aegis-border)', borderRadius: 4, outline: 'none', fontSize: 11, width: '100%', padding: '4px 8px' }}
               />
@@ -220,10 +222,11 @@ export function OfflineMapTiles() {
 
           {/* Radius slider */}
           <div>
-            <label style={{ fontSize: 10, color: 'var(--aegis-muted)' }}>
+            <label htmlFor="radius-slider" style={{ fontSize: 10, color: 'var(--aegis-muted)' }}>
               Radius: {radius} km
             </label>
             <input
+              id="radius-slider"
               type="range" min="0.5" max="5" step="0.5" value={radius}
               onChange={e => { setRadius(parseFloat(e.target.value)); setEstimate(null) }}
               style={{ width: '100%', accentColor: 'var(--aegis-accent)' }}
@@ -270,11 +273,11 @@ export function OfflineMapTiles() {
                 <span>{progress.done} / {progress.total} ({pct}%)</span>
               </div>
               <div style={{
-                height: 6, borderRadius: 3, background: 'var(--aegis-bg3)',
+                height: 6, borderRadius: 4, background: 'var(--aegis-bg3)',
                 overflow: 'hidden',
               }}>
                 <div style={{
-                  height: '100%', borderRadius: 3,
+                  height: '100%', borderRadius: 4,
                   background: 'var(--aegis-accent)',
                   width: `${pct}%`,
                   transition: 'width 0.3s',

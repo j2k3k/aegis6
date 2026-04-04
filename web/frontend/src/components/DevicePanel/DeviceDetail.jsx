@@ -252,7 +252,8 @@ export function DeviceDetail() {
         <div className="flex items-center gap-2 flex-wrap">
           {showNameInput ? (
             <div className="flex items-center gap-1">
-              <input value={nameInput} onChange={e => setNameInput(e.target.value)}
+              <input aria-label="Device name"
+                     value={nameInput} onChange={e => setNameInput(e.target.value)}
                      className="px-2 py-0.5 rounded border text-[11px] w-24 outline-none"
                      style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', color: 'var(--aegis-text)' }}
                      placeholder="Device name"
@@ -270,7 +271,7 @@ export function DeviceDetail() {
               onClick={() => setShowInvPicker(!showInvPicker)}
             />
             {showInvPicker && (
-              <div className="absolute bottom-full left-0 mb-1 z-50 rounded border shadow-lg"
+              <div className="absolute bottom-full left-0 mb-1 z-50 rounded border"
                 style={{ background: 'var(--aegis-bg)', borderColor: 'var(--aegis-border)', minWidth: 200 }}>
                 {openInvestigations.length === 0 ? (
                   <div className="px-3 py-2 text-[10px]" style={{ color: 'var(--aegis-muted)' }}>

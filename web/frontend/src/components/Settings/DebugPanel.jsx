@@ -29,8 +29,8 @@ function StatusDot({ status }) {
     <span style={{
       width: '8px', height: '8px', borderRadius: '50%', display: 'inline-block',
       background: color, flexShrink: 0,
-      boxShadow: status === 'running' || status === 'active' || status === 'connected'
-        ? `0 0 4px ${color}` : 'none',
+      opacity: status === 'running' || status === 'active' || status === 'connected'
+        ? 1 : 0.5,
     }} />
   )
 }
@@ -55,7 +55,7 @@ function SensorCard({ title, data }) {
       </div>
       {data.error && (
         <div className="text-[11px] mb-2 px-2 py-1.5 rounded"
-             style={{ color: 'var(--aegis-danger)', background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.2)' }}>
+             style={{ color: 'var(--aegis-danger)', background: 'color-mix(in srgb, var(--aegis-danger) 10%, transparent)', border: '1px solid color-mix(in srgb, var(--aegis-danger) 20%, transparent)' }}>
           {data.error}
         </div>
       )}

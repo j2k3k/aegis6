@@ -16,7 +16,7 @@ export function ModeIcon({ mode }) {
   if (mode === MODES.DASHBOARD) {
     return (
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-           strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+           strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" />
         <rect x="3" y="14" width="7" height="7" /><rect x="14" y="14" width="7" height="7" />
       </svg>
@@ -25,7 +25,7 @@ export function ModeIcon({ mode }) {
   if (mode === MODES.HUNT) {
     return (
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-           strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+           strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" />
         <circle cx="12" cy="12" r="3" />
       </svg>
@@ -34,7 +34,7 @@ export function ModeIcon({ mode }) {
   if (mode === MODES.INVESTIGATE) {
     return (
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-           strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+           strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <circle cx="11" cy="11" r="8" />
         <path d="M21 21l-4.35-4.35" />
       </svg>
@@ -43,7 +43,7 @@ export function ModeIcon({ mode }) {
   // Monitor
   return (
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-         strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+         strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M2 20h.01M7 20v-4M12 20v-8M17 20V8M22 4v16" />
     </svg>
   )
@@ -70,7 +70,7 @@ export function StatusDot({ active, label, warn, title: titleProp }) {
           borderRadius: '50%',
           display: 'inline-block',
           background: color,
-          boxShadow: active ? `0 0 6px ${color}` : 'none',
+          opacity: active ? 1 : 0.6,
           animation: active ? 'statusPulse 2s ease-in-out infinite' : 'none',
         }}
       />

@@ -205,7 +205,7 @@ export function MapView() {
       }
       const points = track.filter(p => p.lat && p.lon).map(p => [p.lat, p.lon])
       if (points.length > 0) {
-        const line = leafletRef.current.polyline(points, { color: '#6366f1', weight: 3, opacity: 0.7 }).addTo(mapRef.current)
+        const line = leafletRef.current.polyline(points, { color: '#007aff', weight: 3, opacity: 0.7 }).addTo(mapRef.current)
         trackLayerRef.current = line
         if (!hasFittedRef.current) {
           mapRef.current.fitBounds(leafletRef.current.latLngBounds(points).pad(0.1))
@@ -238,7 +238,7 @@ export function MapView() {
       const dLat = (lineLenM / 111320) * Math.cos(bearingRad)
       const dLon = (lineLenM / (111320 * cosLat)) * Math.sin(bearingRad)
 
-      const color = conf >= 0.7 ? '#22c55e' : conf >= 0.4 ? '#f59e0b' : '#ef4444'
+      const color = conf >= 0.7 ? '#30d158' : conf >= 0.4 ? '#ff9f0a' : '#ff3b30'
       const line = leafletRef.current.polyline(
         [[lastPos.lat, lastPos.lon], [lastPos.lat + dLat, lastPos.lon + dLon]],
         { color, weight: 2, opacity: 0.7, dashArray: '6,4' }
@@ -264,13 +264,13 @@ export function MapView() {
       if (!dev.lat || !dev.lon) return
       const accCircle = leafletRef.current.circle([dev.lat, dev.lon], {
         radius: Math.max(dev.accuracy_m || 10, 5),
-        color: '#f59e0b', fillColor: '#f59e0b', fillOpacity: 0.1,
+        color: '#ff9f0a', fillColor: '#ff9f0a', fillOpacity: 0.1,
         weight: 1, dashArray: '4,4',
       }).addTo(mapRef.current)
       trilatLayersRef.current.push(accCircle)
 
       const marker = leafletRef.current.circleMarker([dev.lat, dev.lon], {
-        radius: 6, color: '#ef4444', fillColor: '#ef4444',
+        radius: 6, color: '#ff3b30', fillColor: '#ff3b30',
         fillOpacity: 0.8, weight: 2,
       }).addTo(mapRef.current)
 
@@ -296,7 +296,7 @@ export function MapView() {
     Object.entries(sensors).forEach(([id, pos]) => {
       if (!pos.lat || !pos.lon) return
       const marker = leafletRef.current.circleMarker([pos.lat, pos.lon], {
-        radius: 8, color: '#3b82f6', fillColor: '#3b82f6',
+        radius: 8, color: '#007aff', fillColor: '#007aff',
         fillOpacity: 0.9, weight: 2,
       }).addTo(mapRef.current)
       marker.bindTooltip(

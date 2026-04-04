@@ -36,7 +36,7 @@ export function SignalTrackHistogram({ signalTracks }) {
         <div style={{ fontSize: 10, fontWeight: 600, color: 'var(--aegis-muted)' }}>Signal Distribution</div>
         {is_multi_track && (
           <span style={{
-            fontSize: 9, fontWeight: 700, padding: '1px 5px', borderRadius: 3,
+            fontSize: 9, fontWeight: 700, padding: '1px 5px', borderRadius: 4,
             background: 'color-mix(in srgb, var(--aegis-danger) 15%, transparent)',
             color: 'var(--aegis-danger)',
             border: '1px solid color-mix(in srgb, var(--aegis-danger) 30%, transparent)',
@@ -109,7 +109,7 @@ export function SignalTrackHistogram({ signalTracks }) {
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 2 }}>
           {(clusters || []).map((c, i) => (
             <div key={i} style={{
-              fontSize: 9, padding: '2px 6px', borderRadius: 3,
+              fontSize: 9, padding: '2px 6px', borderRadius: 4,
               background: 'var(--aegis-bg)',
               border: `1px solid ${CLUSTER_COLORS[i % CLUSTER_COLORS.length]}`,
               color: CLUSTER_COLORS[i % CLUSTER_COLORS.length],

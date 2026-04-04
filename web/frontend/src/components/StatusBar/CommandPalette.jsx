@@ -199,7 +199,7 @@ export function CommandPalette() {
         <div
           id="palette-results"
           role="listbox"
-          className="absolute top-full left-0 right-0 mt-1 rounded border shadow-lg z-50 max-h-72 overflow-auto"
+          className="absolute top-full left-0 right-0 mt-1 rounded border z-50 max-h-72 overflow-auto"
           style={{ background: 'var(--aegis-bg2)', borderColor: 'var(--aegis-border)' }}
         >
           {results[0]?.recent && (

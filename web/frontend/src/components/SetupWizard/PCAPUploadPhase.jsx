@@ -50,7 +50,11 @@ export function PCAPUploadPhase({
             const isSelected = pcapSelected.has(f.filename)
             const noWifi = f.has_wifi === false
             return (
-              <div key={f.filename} onClick={() => onToggleSelect(f.filename)} style={{
+              <div key={f.filename}
+                   role="button"
+                   tabIndex={0}
+                   onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggleSelect(f.filename) } }}
+                   onClick={() => onToggleSelect(f.filename)} style={{
                 ...PS.card, padding: '8px 12px',
                 display: 'flex', alignItems: 'center', gap: 8,
                 cursor: 'pointer', transition: 'all 0.15s',
@@ -59,7 +63,7 @@ export function PCAPUploadPhase({
               }}>
                 {/* Checkbox */}
                 <div style={{
-                  width: 14, height: 14, borderRadius: 3, flexShrink: 0,
+                  width: 14, height: 14, borderRadius: 4, flexShrink: 0,
                   border: `2px solid ${isSelected ? 'var(--aegis-accent)' : 'var(--aegis-border)'}`,
                   background: isSelected ? 'var(--aegis-accent)' : 'transparent',
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -126,7 +130,7 @@ export function PCAPUploadPhase({
         {!pcapFile ? (
           <>
             <svg width={pcapFiles.length > 0 ? 20 : 32} height={pcapFiles.length > 0 ? 20 : 32} viewBox="0 0 24 24" fill="none" stroke="var(--aegis-muted)"
-                 strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ margin: '0 auto 6px' }}>
+                 strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ margin: '0 auto 6px' }} aria-hidden="true">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" />
             </svg>
             <div style={{ fontSize: 11, color: 'var(--aegis-muted)' }}>
@@ -156,7 +160,7 @@ export function PCAPUploadPhase({
         <div style={{ display: 'flex', gap: 6, flex: 1 }}>
           {[{ v: 0, label: 'Max' }, { v: 1, label: '1x' }, { v: 2, label: '2x' }, { v: 0.5, label: '0.5x' }].map(opt => (
             <button key={opt.v} onClick={() => onSetReplaySpeed(opt.v)} style={{
-              flex: 1, padding: '6px 0', borderRadius: 6, fontSize: 11, fontWeight: 600,
+              flex: 1, padding: '6px 0', borderRadius: 8, fontSize: 11, fontWeight: 600,
               cursor: 'pointer', transition: 'all 0.15s', border: 'none',
               background: pcapReplaySpeed === opt.v ? 'var(--aegis-accent)' : 'var(--aegis-bg)',
               color: pcapReplaySpeed === opt.v ? 'var(--aegis-on-color)' : 'var(--aegis-muted)',

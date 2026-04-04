@@ -64,6 +64,10 @@ export const useUIStore = create((set, get) => ({
   investigateStack: [],
   investigateTab: 'overview',
 
+  // Mode to return to when investigate stack empties (set by enterInvestigate)
+  investigateReturnMode: MODES.MONITOR,
+  investigateReturnDashboardTab: DASHBOARD_TABS.EVENTS,
+
   // Dashboard
   dashboardTab: DASHBOARD_TABS.EVENTS,
 
@@ -141,11 +145,17 @@ export const useUIStore = create((set, get) => ({
       }
     }
 
+    // Remember where we came from (only on first push, not subsequent drilldowns)
+    const returnState = stack.length === 0
+      ? { investigateReturnMode: s.mode, investigateReturnDashboardTab: s.dashboardTab }
+      : {}
+
     stack.push({ type: targetType, id: targetId, tab: tab || 'overview', scrollY: 0 })
     return {
       mode: MODES.INVESTIGATE,
       investigateStack: stack,
       investigateTab: tab || 'overview',
+      ...returnState,
     }
   }),
 
@@ -157,7 +167,14 @@ export const useUIStore = create((set, get) => ({
     const stack = [...s.investigateStack]
     stack.pop()
     if (stack.length === 0) {
-      return { mode: MODES.MONITOR, investigateStack: [], investigateTab: 'overview' }
+      // Return to the mode we came from (Dashboard, Monitor, etc.)
+      const returnMode = s.investigateReturnMode || MODES.MONITOR
+      return {
+        mode: returnMode,
+        investigateStack: [],
+        investigateTab: 'overview',
+        ...(returnMode === MODES.DASHBOARD ? { dashboardTab: s.investigateReturnDashboardTab } : {}),
+      }
     }
     const restored = stack[stack.length - 1]
     return {

@@ -72,7 +72,7 @@ export const ChannelChart = memo(function ChannelChart({ data, height = 100 }) {
                  formatter={(value, name) => [value, name === 'devices' ? 'Devices' : 'Alerts']} />
         <Legend wrapperStyle={{ fontSize: 9, paddingTop: 4 }} />
         <Bar dataKey="devices" name="Devices" fill="var(--aegis-accent)" radius={[2, 2, 0, 0]} />
-        <Bar dataKey="alerts" name="Alerts" fill="var(--aegis-danger, #ef4444)" radius={[2, 2, 0, 0]} />
+        <Bar dataKey="alerts" name="Alerts" fill="var(--aegis-danger)" radius={[2, 2, 0, 0]} />
       </BarChart>
     </ResponsiveContainer>
   )

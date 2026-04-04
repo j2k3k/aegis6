@@ -22,7 +22,7 @@ export function SidePanelToggles() {
         aria-label="Toggle notes panel"
       >
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-             strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+             strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
         </svg>
       </button>
@@ -33,7 +33,7 @@ export function SidePanelToggles() {
         aria-label="Toggle AI analyst panel"
       >
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-             strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+             strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M12 8V4H8" /><rect width="16" height="12" x="4" y="8" rx="2" />
           <path d="M2 14h2" /><path d="M20 14h2" /><path d="M15 13v2" /><path d="M9 13v2" />
         </svg>
@@ -91,7 +91,7 @@ export function NotesPanel() {
         <button onClick={() => close(false)}
                 style={{ background: 'none', border: 'none', color: 'var(--aegis-muted)', cursor: 'pointer' }}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-               strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+               strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M18 6 6 18" /><path d="M6 6l12 12" />
           </svg>
         </button>
@@ -132,6 +132,7 @@ export function NotesPanel() {
         <div className="px-3 py-2 flex items-center gap-1"
              style={{ borderBottom: '1px solid var(--aegis-border)' }}>
           <input
+            aria-label="Investigation title"
             value={newInvTitle} onChange={e => setNewInvTitle(e.target.value)}
             placeholder="Investigation title..."
             className="flex-1 px-2 py-1 text-[11px] rounded border outline-none"

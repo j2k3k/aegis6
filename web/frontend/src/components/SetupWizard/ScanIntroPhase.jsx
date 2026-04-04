@@ -54,7 +54,9 @@ export function ScanIntroPhase({
             return (
               <>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+                  <label htmlFor="duration-slider" style={{ display: 'none' }}>Scan duration</label>
                   <input
+                    id="duration-slider"
                     type="range"
                     min="0"
                     max={STEPS.length - 1}

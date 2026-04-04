@@ -40,7 +40,7 @@ export function ContextBar() {
         onClick={toggleEventDrawer}
         className="flex items-center gap-2 px-2 py-0.5 rounded transition-colors"
         style={{
-          background: (critCount + highCount) > 0 ? 'rgba(239,68,68,0.15)' : 'transparent',
+          background: (critCount + highCount) > 0 ? 'color-mix(in srgb, var(--aegis-danger) 15%, transparent)' : 'transparent',
           color: (critCount + highCount) > 0 ? 'var(--aegis-danger)' : 'var(--aegis-muted)',
           border: '1px solid transparent',
         }}

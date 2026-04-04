@@ -63,6 +63,7 @@ function CreateDialog({ onCreated, onCancel }) {
         New Investigation
       </div>
       <input
+        aria-label="Investigation title"
         value={title} onChange={e => setTitle(e.target.value)}
         placeholder="Investigation title..."
         className="w-full px-2 py-1 text-xs rounded border outline-none mb-1 font-medium"
@@ -71,6 +72,7 @@ function CreateDialog({ onCreated, onCancel }) {
         onKeyDown={e => { if (e.key === 'Enter' && e.ctrlKey) handleCreate() }}
       />
       <textarea
+        aria-label="Investigation description"
         value={description} onChange={e => setDescription(e.target.value)}
         placeholder="Description / hypothesis..."
         rows={2}
@@ -116,6 +118,9 @@ function CreateDialog({ onCreated, onCancel }) {
 function InvestigationCard({ inv, onClick }) {
   return (
     <div onClick={onClick}
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick() } }}
       className="px-4 py-3 border-b cursor-pointer"
       style={{ borderColor: 'var(--aegis-border)', ':hover': { background: 'var(--aegis-bg2)' } }}
       onMouseEnter={e => e.currentTarget.style.background = 'var(--aegis-bg2)'}

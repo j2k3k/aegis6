@@ -161,7 +161,7 @@ export function ThresholdsPanel() {
         {ENVIRONMENTS.map(e => (
           <button key={e.key} onClick={() => setPreviewEnv(previewEnv === e.key ? null : e.key)}
                   style={{
-                    fontSize: 9, padding: '2px 6px', borderRadius: 3, cursor: 'pointer',
+                    fontSize: 9, padding: '2px 6px', borderRadius: 4, cursor: 'pointer',
                     border: '1px solid',
                     borderColor: previewEnv === e.key ? 'var(--aegis-accent)' : 'var(--aegis-border)',
                     background: previewEnv === e.key ? 'var(--aegis-accent)' : 'var(--aegis-bg)',
@@ -179,7 +179,7 @@ export function ThresholdsPanel() {
           return (
             <button key={c} onClick={() => setFilter(c)}
                     style={{
-                      fontSize: 9, padding: '2px 6px', borderRadius: 3, cursor: 'pointer',
+                      fontSize: 9, padding: '2px 6px', borderRadius: 4, cursor: 'pointer',
                       border: '1px solid',
                       borderColor: filter === c ? meta.color : 'var(--aegis-border)',
                       background: filter === c ? meta.color : 'var(--aegis-bg)',
@@ -190,12 +190,13 @@ export function ThresholdsPanel() {
           )
         })}
         <div style={{ flex: 1 }} />
-        <input value={search} onChange={e => setSearch(e.target.value)}
+        <input aria-label="Filter thresholds"
+               value={search} onChange={e => setSearch(e.target.value)}
                placeholder="Filter..."
                style={{
                  width: 120, padding: '2px 6px', fontSize: 10,
                  background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)',
-                 borderRadius: 3, color: 'var(--aegis-text)', outline: 'none',
+                 borderRadius: 4, color: 'var(--aegis-text)', outline: 'none',
                }} />
       </div>
 

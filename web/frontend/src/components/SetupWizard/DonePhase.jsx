@@ -126,6 +126,7 @@ export function DonePhase({
             ) : (
               <div style={{ display: 'flex', gap: 8 }}>
                 <input
+                  aria-label="Mission name"
                   type="text"
                   value={missionName}
                   onChange={e => onMissionNameChange(e.target.value)}

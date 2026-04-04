@@ -69,6 +69,7 @@ export function MonitorView() {
         <div className="flex items-center gap-2 px-3 py-1.5 border-b shrink-0"
              style={{ borderColor: 'var(--aegis-border)' }}>
           <input
+            aria-label="Search device history"
             type="text"
             value={historySearchQuery}
             onChange={e => setHistorySearchQuery(e.target.value)}
@@ -111,8 +112,13 @@ export function MonitorView() {
       {/* Device detail drawer */}
       {selectedBssid && (
         <div className="fixed top-0 right-0 h-full z-50 flex" style={{ pointerEvents: 'none' }}>
-          <div className="flex-1" style={{ pointerEvents: 'auto' }} onClick={() => selectDevice(null)} />
-          <div className="w-96 h-full overflow-auto shadow-2xl"
+          <div className="flex-1"
+               style={{ pointerEvents: 'auto' }}
+               role="button"
+               tabIndex={0}
+               onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectDevice(null) } }}
+               onClick={() => selectDevice(null)} />
+          <div className="w-96 h-full overflow-auto"
                style={{ background: 'var(--aegis-bg2)', borderLeft: '2px solid var(--aegis-accent)', pointerEvents: 'auto' }}>
             <div className="flex items-center justify-between px-3 py-2 border-b sticky top-0"
                  style={{ borderColor: 'var(--aegis-border)', background: 'var(--aegis-bg2)' }}>

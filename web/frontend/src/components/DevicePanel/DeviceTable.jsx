@@ -263,7 +263,7 @@ function NameModal({ bssid, currentName, onClose, onSave }) {
          onClick={onClose}>
       <form onSubmit={handleSubmit}
             onClick={e => e.stopPropagation()}
-            className="rounded-lg p-4 shadow-xl border min-w-[300px]"
+            className="rounded-lg p-4 border min-w-[300px]"
             style={{ background: 'var(--aegis-bg2)', borderColor: 'var(--aegis-border)' }}>
         <div className="text-xs font-bold mb-1" style={{ color: 'var(--aegis-text)' }}>
           Set Display Name
@@ -272,6 +272,7 @@ function NameModal({ bssid, currentName, onClose, onSave }) {
           {bssid}
         </div>
         <input ref={inputRef}
+               aria-label="Device display name"
                type="text" value={value}
                onChange={e => setValue(e.target.value)}
                placeholder="Enter display name..."

@@ -70,7 +70,7 @@ export function QuickFilters() {
             {count > 0 && (
               <span className="ml-1 px-1 rounded-full text-[9px] tabular-nums"
                     style={{
-                      background: isActive ? 'rgba(255,255,255,0.25)' : 'var(--aegis-bg3)',
+                      background: isActive ? 'var(--aegis-bg3)' : 'var(--aegis-bg3)',
                       color: isActive ? 'var(--aegis-on-color)'
                            : f.key === 'high_risk' ? 'var(--aegis-danger)'
                            : 'var(--aegis-muted)',
