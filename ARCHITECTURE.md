@@ -2,7 +2,7 @@
 
 ## System Overview
 
-Aegis-6 is a passive WiFi 6 / BLE wireless intrusion detection system. It captures 802.11 and Bluetooth Low Energy frames in monitor mode, analyzes them through multiple detection engines, and presents results via a real-time web dashboard.
+Aegis-6 is a passive WiFi 6 / BLE wireless intrusion detection system designed for Raspberry Pi. It captures 802.11 and Bluetooth Low Energy frames in monitor mode, analyzes them through 33 detection engines, and presents results via a real-time web dashboard.
 
 ```
 ┌─────────────┐    ┌──────────────┐    ┌──────────────┐
@@ -13,7 +13,7 @@ Aegis-6 is a passive WiFi 6 / BLE wireless intrusion detection system. It captur
        ▼                   ▼                   ▼
 ┌──────────────────────────────────────────────────────┐
 │               Packet Handler Layer                    │
-│  wifi_handler.py │ ble_handler.py │ gps_handler.py   │
+│  handlers/ — beacon, probe, data, mgmt, pipeline     │
 └──────────────────┬───────────────────────────────────┘
                    │
        ┌───────────┼───────────┐
@@ -25,139 +25,236 @@ Aegis-6 is a passive WiFi 6 / BLE wireless intrusion detection system. It captur
      │            │            │
      ▼            ▼            ▼
 ┌──────────────────────────────────────────────────────┐
-│                Detection Engines                      │
-│  Rules │ Autoencoder │ Adversarial │ RSN │ Identity  │
-│  Attack Chains │ Cross-Protocol │ Zone │ Behavioral  │
+│             Detection & Analysis Engines              │
+│  engines/ (33 modules) │ analysis/ (10 sub-modules)  │
+│  rules/ (53 rules, 10 evaluator modules)             │
 └──────────────────────┬───────────────────────────────┘
                        │
                        ▼
 ┌──────────────────────────────────────────────────────┐
 │                 Persistence Layer                      │
 │  DuckDB (single-writer) │ aegis6.yaml (config)       │
+│  ~/.aegis6/api_key (secrets)                          │
 └──────────────────────┬───────────────────────────────┘
                        │
                        ▼
 ┌──────────────────────────────────────────────────────┐
-│                   Web Layer                           │
-│  Flask │ SSE (real-time) │ React/Vite Dashboard      │
+│                   Web Layer                            │
+│  Flask/Waitress │ SSE │ React 19/Vite 8 Dashboard    │
 └──────────────────────────────────────────────────────┘
+```
+
+## Project Structure
+
+```
+aegis6/
+├── main.py                  # Entry point — signal handling, thread launch, web server
+├── config.py                # YAML config loader, secret management, threshold resolution
+├── state.py                 # Central shared state (lock hierarchy, device tracking)
+├── database.py              # DuckDB persistence, batch writer, migrations
+├── engine_init.py           # ENGINE_MANIFEST table-driven engine initialization
+├── thread_defs.py           # All background thread definitions (build_* functions)
+├── oui.py                   # IEEE OUI vendor lookup + custom tags
+├── system_control.py        # Monitor mode, BLE, GPS hardware control
+├── agent.py                 # AI agent analysis (optional)
+├── notifications.py         # Alert dispatch (Ntfy, webhook)
+│
+├── handlers/                # Packet handler pipeline (7 modules)
+│   ├── pipeline.py          #   Frame dispatch and handler chain
+│   ├── beacon.py            #   802.11 beacon processing
+│   ├── probe.py             #   Probe request/response handling
+│   ├── data.py              #   Data frame analysis
+│   ├── mgmt.py              #   Management frame handling
+│   └── shared.py            #   Shared handler utilities
+│
+├── engines/                 # Detection & analysis engines (33 modules)
+│   ├── rules_engine.py      #   Configurable rule evaluation loop
+│   ├── autoencoder.py       #   NumPy neural net anomaly detection
+│   ├── adversarial_detect.py#   Monitoring equipment detection (100-point scoring)
+│   ├── rsn_compare.py       #   RSN fingerprinting + deauth baseline
+│   ├── identity.py          #   Cross-frame device identity correlation
+│   ├── attack_chains.py     #   Multi-step attack pattern matching
+│   ├── cross_protocol.py    #   WiFi↔BLE device correlation
+│   ├── behavioral.py        #   Long-term behavioral profiling
+│   ├── zone_engine.py       #   Geofence-based access control
+│   ├── probe_intel.py       #   Client probe behavior analysis
+│   ├── ble_cluster.py       #   BLE fingerprint clustering
+│   ├── channel_scheduler.py #   Multi-armed bandit channel selection
+│   ├── correlation.py       #   TX correlation + burst detection
+│   ├── alert_lifecycle.py   #   Alert expiry and resolution management
+│   ├── alert_dedup.py       #   Alert deduplication
+│   ├── alert_escalation.py  #   Severity escalation logic
+│   ├── alerts_human.py      #   Human-readable alert formatting
+│   ├── hunt_mode.py         #   Active device tracking (RSSI, bearing, audio)
+│   ├── credential_leak.py   #   Cleartext credential detection
+│   ├── clock_skew.py        #   TSF clock skew fingerprinting
+│   ├── channel_analysis.py  #   Channel anomaly detection
+│   ├── risk_scoring.py      #   Device risk score computation
+│   ├── baseline.py          #   Environment baseline capture/compare
+│   ├── threshold_resolver.py#   Adaptive threshold computation
+│   ├── antenna_profile.py   #   Antenna gain profile management
+│   ├── countermeasures.py   #   Active countermeasure control
+│   ├── auto_quarantine.py   #   Automatic device quarantine
+│   ├── heatmap_export.py    #   RSSI heatmap generation
+│   ├── trilateration.py     #   Multi-antenna position estimation
+│   ├── pcap_on_alert.py     #   Alert-triggered PCAP capture
+│   ├── pcap_replay.py       #   PCAP file replay engine
+│   └── btrpa_bridge.py      #   BLE RPA resolution (btrpa-scan bridge)
+│
+├── analysis/                # Pure analysis functions (10 sub-modules)
+│   ├── channels.py          #   Channel tables, frequency mapping
+│   ├── clock_skew.py        #   TSF clock skew fingerprinting
+│   ├── entropy.py           #   Byte-level entropy analysis
+│   ├── fingerprint.py       #   MAC fingerprinting & clustering
+│   ├── learning.py          #   Learning mode baseline capture
+│   ├── mac_utils.py         #   MAC randomization, authorized checks
+│   ├── serialization.py     #   Device serialization for API/SSE
+│   ├── timing.py            #   Inter-frame timing analysis
+│   └── vendor_clusters.py   #   Vendor cluster identification
+│
+├── rules/                   # Detection rules (53 rules, 10 evaluator modules)
+│   ├── eval_anomaly.py      #   Signal/behavior anomaly rules
+│   ├── eval_asset.py        #   Asset tracking rules
+│   ├── eval_attack.py       #   Active attack detection
+│   ├── eval_ble.py          #   BLE-specific rules
+│   ├── eval_disconnect.py   #   Deauth/disassoc flood rules
+│   ├── eval_downgrade.py    #   Security downgrade rules
+│   ├── eval_mesh.py         #   Mesh network rules
+│   ├── eval_network.py      #   Network infrastructure rules
+│   ├── eval_rogue.py        #   Rogue AP / evil twin rules
+│   └── eval_tools.py        #   Tool/recon detection rules
+│
+├── web/                     # Flask backend (18 modules)
+│   ├── __init__.py          #   App factory, rate limiting, CSRF, auth
+│   ├── routes.py            #   Blueprint registration
+│   ├── routes_core.py       #   Health, devices, signals, alerts, GPS, risk
+│   ├── routes_system.py     #   Hardware control, OUI, PCAP, export
+│   ├── routes_hardware.py   #   Hardware detection and setup
+│   ├── routes_sensor.py     #   Sensor management endpoints
+│   ├── routes_ops.py        #   Notes, missions, baselines, device ops
+│   ├── routes_oui.py        #   OUI search, mute/unmute
+│   ├── routes_agent.py      #   AI agent chat endpoints
+│   ├── routes_investigations.py  # Investigation workflows
+│   ├── routes_engines/      #   Engine API endpoints (6 domain modules)
+│   │   ├── channels.py      #     Channel scheduler endpoints
+│   │   ├── detection.py     #     Autoencoder, adversarial, RSN, deauth
+│   │   ├── identity.py      #     Identity engine endpoints
+│   │   ├── protocols.py     #     Cross-protocol, attack chains, probe intel
+│   │   ├── spatial.py       #     Hunt mode, zones, BLE clusters
+│   │   └── status.py        #     Combined engine status
+│   ├── events.py            #   SSE stream endpoint
+│   ├── dashboard.py         #   Dashboard template route
+│   ├── validators.py        #   Shared validation helpers
+│   ├── middleware.py        #   Request/response middleware
+│   ├── responses.py         #   Standardized JSON response helpers
+│   ├── config_helpers.py    #   Config read/write helpers for routes
+│   ├── route_constants.py   #   Shared route constants
+│   └── mesh_viz.py          #   Mesh visualization endpoints
+│
+├── web/frontend/            # React 19 + Vite 8 + Tailwind CSS 4 (92 components)
+│   ├── src/App.jsx          #   Root component
+│   ├── src/components/      #   UI components
+│   ├── src/stores/          #   Zustand 5 state stores
+│   └── src/hooks/           #   Custom React hooks (SSE, API, etc.)
+│
+├── tests/                   # 3,092 tests across 93 files
+└── docs/                    # ADRs and reference docs
 ```
 
 ## Core Components
 
-### Packet Handlers
-- **wifi_handler.py** — Processes 802.11 frames (beacons, probes, data, deauth, action). Extracts metadata, updates device state, feeds detection engines.
-- **ble_handler.py** — Processes BLE advertisements. Tracks devices, resolves RPAs via IRK database.
-- **gps_handler.py** — Polls GPSD for location fixes, maintains GPS track.
+### Packet Handler Pipeline (`handlers/`)
+
+The handler pipeline was extracted from monolithic handler files into focused modules. `pipeline.py` dispatches incoming frames to the appropriate handler (beacon, probe, data, mgmt). Each handler extracts metadata, updates device state, and feeds detection engines.
 
 ### State Management (`state.py`)
+
 Central shared state with thread-safe access via lock hierarchy:
 
 ```
 service_lock → alert_lock → lock
 ```
 
-- `state.lock` — Protects device_history, probe_tracker, mac_fingerprints, mac_clusters, ble_devices, ssid_bssid_map
+- `state.lock` — Protects device_history, probe_tracker, mac_fingerprints, mac_clusters, ble_devices, ssid_bssid_map, and all tracker dicts
 - `state.alert_lock` — Protects alert cooldowns, recent_alerts
 - `state.service_lock` — Protects service status dict
 
-Key pattern: **Snapshot-read-release** — acquire lock to snapshot state (O(1)), release immediately, process outside lock.
+Key pattern: **Snapshot-read-release** — acquire lock to snapshot state (O(1)), release immediately, process outside lock. See `THREADING.md` for full lock hierarchy and domains.
 
 ### Database (`database.py`)
-- **DuckDB** single-writer pattern — all writes go through `state.write_queue` → `db_batch_writer` thread
-- `db_read()` — thread-safe read function (DuckDB supports concurrent reads)
-- Tables: signals, alerts, rule_hits, gps_track, p2p_sessions, mission_notes, baselines
-- Auto-migration on startup (schema versioning via column presence checks)
 
-### Detection Engines
+DuckDB single-writer pattern — all writes go through `state.write_queue` → `db_batch_writer` thread. `db_read()` provides thread-safe reads (DuckDB supports concurrent reads). Auto-migration on startup via column presence checks.
 
-| Engine | File | Purpose |
-|--------|------|---------|
-| Rules Engine | `rules_engine.py` | Configurable detection rules (evil twin, karma, deauth flood, etc.) |
-| Autoencoder | `autoencoder.py` | NumPy neural net anomaly detection (16-feature environment snapshot) |
-| Adversarial | `adversarial_detect.py` | Detects monitoring equipment via behavioral signatures (100-point scoring) |
-| RSN Compare | `rsn_compare.py` | RSN IE fingerprinting + deauth baseline (σ-based outlier detection) |
-| Identity | `identity.py` | Cross-frame device identity correlation (MAC rotation tracking) |
+### Engine Initialization (`engine_init.py`)
+
+Engines are initialized via `ENGINE_MANIFEST` — a table-driven list where each entry specifies the import path, class name, state attribute, service name, and optional post-init callback. Engines with custom init logic (multi-class modules, conditional init, persistence-backed state) are initialized separately after the manifest walk.
+
+```
+ENGINE_MANIFEST (12 table-driven entries)
+    ↓
+Custom-init engines (RSN+deauth, btrpa, identity, channel scheduler, zones, rules)
+    ↓
+Engine state restore from database
+    ↓
+AI agent init (optional)
+```
+
+### Detection Engines (`engines/`)
+
+33 engine modules covering anomaly detection, behavioral analysis, attack pattern matching, identity correlation, geofencing, and more. Key engines:
+
+| Engine | Module | Purpose |
+|--------|--------|---------|
+| Rules Engine | `rules_engine.py` | 53 configurable rules across 10 evaluator modules |
+| Autoencoder | `autoencoder.py` | NumPy neural net anomaly detection (16-feature snapshot) |
+| Adversarial | `adversarial_detect.py` | Monitoring equipment detection (100-point scoring) |
+| RSN Compare | `rsn_compare.py` | RSN IE fingerprinting + deauth baseline (σ-based outlier) |
+| Identity | `identity.py` | Cross-frame identity correlation (MAC rotation tracking) |
 | Attack Chains | `attack_chains.py` | Multi-step attack pattern matching |
 | Cross-Protocol | `cross_protocol.py` | WiFi↔BLE device correlation |
 | Behavioral | `behavioral.py` | Long-term behavioral profiling per identity |
 | Zone | `zone_engine.py` | Geofence-based access control zones |
-| Probe Intel | `probe_intel.py` | Client probe behavior analysis and clustering |
-| BLE Cluster | `ble_cluster.py` | BLE fingerprint clustering |
-| Channel Scheduler | `channel_sched.py` | Multi-armed bandit channel selection |
+| Correlation | `correlation.py` | TX correlation + distributed burst detection |
+| Hunt Mode | `hunt_mode.py` | Active device tracking (RSSI, bearing, audio feedback) |
+| Credential Leak | `credential_leak.py` | Cleartext credential detection in frames |
+| Clock Skew | `clock_skew.py` | TSF clock skew fingerprinting |
+| Channel Scheduler | `channel_scheduler.py` | Multi-armed bandit channel selection |
+
+### Analysis Package (`analysis/`)
+
+Pure analysis functions extracted into 10 sub-modules. The `__init__.py` re-exports all functions for backward compatibility with existing imports. Covers channel tables, MAC fingerprinting, timing analysis, entropy, vendor clusters, clock skew, and device serialization.
+
+### Rules Package (`rules/`)
+
+53 detection rules organized into 10 evaluator modules by domain (anomaly, asset, attack, BLE, disconnect, downgrade, mesh, network, rogue, tools). Each module exports rule instances that the rules engine evaluates on a 10-second cycle.
 
 ### Web Layer
 
-**Backend** (`web/`):
-- `__init__.py` — Flask app factory, rate limiting, API key auth
-- `routes_core.py` — Health, devices, signals, alerts, GPS, risk, rules
-- `routes_system.py` — Hardware, monitor mode, OUI, diagnostics, PCAP, export
-- `routes_engines.py` — All detection engine endpoints
-- `routes_ops.py` — Notes, auth, agent, reports, baselines, missions, device ops
-- `validators.py` — Shared validation helpers (_valid_mac, _clamp_int, _safe_int, etc.)
-- `events.py` — SSE stream endpoint
-- `dashboard.py` — Dashboard template route
+**Backend** (`web/`, 18 modules + `routes_engines/` sub-package):
 
-**Frontend** (`web/frontend/`):
-- React 19 + Vite 8 + TailwindCSS 4
-- State: Zustand 5 stores (deviceStore, eventStore, systemStore)
+The routes were split from 4 monolithic files into focused modules. Engine-specific endpoints live in `web/routes_engines/` (6 domain modules: channels, detection, identity, protocols, spatial, status). Hardware, sensor, OUI, agent, and investigation routes each have dedicated files.
+
+249 API routes total. See `API.md` for full endpoint reference.
+
+**Frontend** (`web/frontend/`, 92 JSX components):
+
+- React 19 + Vite 8 + Tailwind CSS 4 + Zustand 5
+- State management: Zustand stores (deviceStore, eventStore, systemStore)
 - Tables: @tanstack/react-table
 - Charts: Recharts
+- Maps: Leaflet
 - Real-time: SSE via useSSE hook
 - API: apiFetch with timeout, retry, error logging
 
-Component structure:
-```
-App.jsx
-├── CommandBar (search, status, toolbar)
-├── DevicePanel/
-│   ├── DeviceTable (sortable, filterable)
-│   ├── DeviceDetail (expanded device view)
-│   ├── DeviceHistoryTable (signal history)
-│   ├── MeshGraph (force-directed network graph + minimap)
-│   ├── MapView (GPS-based device map)
-│   └── QuickFilters (filter chips)
-├── Timeline/
-│   ├── EventFeed (grouped by time blocks)
-│   ├── EventCard (alert/note/event cards)
-│   ├── NoteCompose (note editor with tag picker)
-│   └── AnalyticsCharts (signal trends, alert rates)
-├── SystemTray/
-│   ├── HardwarePanel, ServiceHealth, SettingsPanel
-│   ├── RulesEngine, DebugPanel, SetupWizard
-│   ├── HuntMode, HuntSetup, RadarDisplay
-│   ├── AttackChainPanel, CrossProtocolPanel
-│   ├── ProbeIntelPanel, BLEClusterPanel, OuiPanel
-│   └── BtrpaControls, DiscoveryScan
-├── HuntOverlay (full-screen device tracking)
-├── BaselinePanel, ExportPanel, MissionPanel
-├── ErrorBoundary (wraps all major sections)
-└── AlertToast, ActionToast, SoundAlerts
-```
-
 ## Threading Model
 
-See `THREADING.md` for complete documentation. Key threads:
+See `THREADING.md` for complete documentation. ~20 daemon threads coordinated via `state.shutdown` Event. Thread definitions live in `thread_defs.py` with `build_*` functions for each subsystem.
 
-| Thread | Purpose | Interval |
-|--------|---------|----------|
-| WiFi Scanner | Packet capture loop | Continuous |
-| BLE Scanner | BLE advertisement capture | Continuous |
-| Channel Scheduler | MAB-based channel hopping | 2-5s |
-| Rules Engine | Periodic rule evaluation | 10s |
-| Batch Writer | DuckDB write queue consumer | Continuous |
-| GPS Poller | GPSD polling | 1s |
-| Pruner | State cleanup (stale devices, caches) | 60s |
-| Autoencoder | Environment anomaly check | 30s |
-| Adversarial | Adversarial presence analysis | 15s |
-| Deauth Baseline | Baseline computation | 60s |
-| Alert Lifecycle | Alert expiry management | 30s |
-| Burst Detector | Frame burst detection | 5s |
-| SSE Broadcaster | Push events to connected clients | Event-driven |
+Critical threads (auto-restart on crash): DBWriter, MemPruner, RulesEngine, LifecycleTimeout.
 
 ## Data Flow
 
-1. **Capture**: Radio → Scapy → packet handler
+1. **Capture**: Radio → Scapy → handler pipeline (`handlers/pipeline.py`)
 2. **Parse**: Extract metadata (BSSID, SSID, RSSI, channel, RSN, HE capabilities)
 3. **State Update**: Acquire lock, update device_history (single lock block)
 4. **Detection**: Feed frame data to all active engines
@@ -165,27 +262,20 @@ See `THREADING.md` for complete documentation. Key threads:
 6. **Persist**: Signals → signal_queue → batch writer → DuckDB
 7. **Display**: SSE broadcasts events → React dashboard updates via Zustand stores
 
-## Configuration (`aegis6.yaml`)
+## Configuration
 
-Key settings:
-```yaml
-wifi_interface: wlan1mon
-ble_interface: hci0
-api_key: ""                    # Set for production!
-api_rate_limit: 10             # Requests/sec per IP
-api_rate_burst: 30
-autoencoder_check_interval: 30
-autoencoder_adaptive_threshold: true
-adversarial_analysis_interval: 15
-adversarial_threshold: 40
-web_port: 5000
-```
+`aegis6.yaml` holds all non-secret configuration. API keys and session secrets are stored in `~/.aegis6/` and never written to the yaml file (enforced by `_YAML_SECRET_EXCLUSIONS`).
+
+Key settings are documented in `config.py` with typed access via `typed_config()`.
 
 ## Security Model
 
-- API key authentication (optional, mandatory for non-localhost)
-- Per-IP rate limiting (token bucket)
+- API key auto-generated on first run, stored at `~/.aegis6/api_key`
+- Override via `AEGIS6_API_KEY` environment variable
+- HMAC-based timing-safe key comparison
+- Per-IP rate limiting (token bucket, configurable)
+- Session cookies: `HttpOnly`, `SameSite=Strict`
 - Input validation on all endpoints (MAC, SSID, integer params)
-- Generic error messages (no exception details leaked to clients)
-- HMAC-based API key comparison (timing-safe)
-- Startup warning when no API key configured
+- Generic error messages (no exception details leaked)
+- Non-loopback bind requires api_key to be configured
+- Secrets never written to `aegis6.yaml`

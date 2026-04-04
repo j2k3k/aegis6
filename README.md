@@ -4,13 +4,58 @@
 
 Real-time wireless threat detection with a web dashboard, 53-rule detection engine, device identity tracking, behavioral analysis, RF hunt mode, configurable environment profiles, and optional BLE radar/map integration via [btrpa-scan](https://github.com/HackingDave/btrpa-scan).
 
-![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue) ![Tests](https://img.shields.io/badge/tests-2%2C564%20passing-brightgreen) ![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial-purple)
+![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue) ![Tests](https://img.shields.io/badge/tests-3%2C092%20passing-brightgreen) ![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial-purple)
+
+---
+
+## Quick Start
+
+### Requirements
+
+- Python 3.10+
+- Linux with root for full functionality (WiFi monitor mode, BLE, GPS)
+- Windows supported in dashboard-only / PCAP replay / analysis mode
+
+### Install
+
+```bash
+git clone https://github.com/j2k3k/aegis6.git
+cd aegis6
+pip install -e ".[dev]"
+```
+
+### Run
+
+```bash
+# Linux — needs root for monitor mode, BLE, GPS
+sudo python main.py
+
+# Windows — dashboard + PCAP replay only
+python main.py
+```
+
+Open `http://localhost:5000` in your browser.
+
+### First Run
+
+On first boot, Aegis-6 auto-generates an API key and saves it to `~/.aegis6/api_key` (or `/root/.aegis6/api_key` under sudo). The key and its file path are printed to the console at startup. You need this key to log in to the dashboard.
+
+The API key is **never** written to `aegis6.yaml` or committed to version control. It only lives in the key file. You can also set it via the `AEGIS6_API_KEY` environment variable.
+
+Hardware services (WiFi, BLE, GPS) are deferred until you complete the setup wizard, which opens automatically in the dashboard. The wizard walks through hardware detection, OUI database download, environment profile selection, channel configuration, and starting all services.
+
+### CLI Flags
+
+| Flag | Description |
+|------|-------------|
+| `--fresh` | Wipe all collected data, alerts, and trained models. Keeps config and authorized devices. |
+| `--debug` | Enable debug logging — verbose engine init, threshold details, thread list. |
 
 ---
 
 ## Features
 
-**WiFi Monitoring**
+### WiFi Monitoring
 - Passive packet capture across 2.4GHz, 5GHz, and 6GHz bands (WiFi 6/6E)
 - UCB1 Multi-Armed Bandit adaptive channel scanning
 - WiFi 6 HE Capability fingerprinting (48-bit MAC caps + 88-bit PHY caps)
@@ -19,7 +64,7 @@ Real-time wireless threat detection with a web dashboard, 53-rule detection engi
 - Antenna gain calibration for accurate distance estimation
 - PCAP capture with size/duration rotation
 
-**Threat Detection (53 Rules)**
+### Threat Detection (53 Rules)
 - Evil twin / rogue AP detection (SSID + security + clock skew mismatch)
 - Deauthentication flood detection with baseline deviation tracking
 - Karma/MANA attack detection (multi-SSID response)
@@ -36,51 +81,56 @@ Real-time wireless threat detection with a web dashboard, 53-rule detection engi
 - AirSnitch attack vectors (GTK abuse, port stealing, gateway bounce, broadcast reflection, MAC spoofing)
 - Rogue mesh network detection (ESP-MESH-LITE, vendor IE, coordinated heartbeat)
 - KRACK / Kr00k exploit detection
-- Reassociation flood detection
-- Crypto downgrade detection
+- Reassociation flood and crypto downgrade detection
 
-**Threat Tool Signatures**
+### Threat Tool Signatures
 - WiFi Pineapple detection (Hak5 OUI + PineAP/karma SSID pool behavior)
 - Flipper Zero WiFi activity (ESP32 OUI + deauth/beacon flood indicators)
 - Evil twin tooling detection (hostapd-mana karma, wifiphisher clone-after-deauth)
 - Rogue USB WiFi implant detection (O.MG cable patterns: close-range, data-only, Espressif/Realtek)
 - Dedicated deauth tool detection (ESP8266/ESP32 deauther, aireplay-ng)
 
-**Device Identity Engine**
+### Device Identity Engine
 - Persistent device identities that survive MAC rotation
 - Three matching axes: fingerprint similarity, clock skew (±0.5 ppm), IE order hash
 - Bayesian confidence accumulation across observations
 - Per-identity authorization, tagging, and alert history
 - DuckDB persistence across restarts
 
-**Behavioral Signature Engine**
+### Behavioral Signature Engine
 - Casing detection (repeated visits at same time of day across sessions)
 - Loitering detection (sustained probe presence without association)
 - Probe cadence anomaly (sudden timing shift indicating tool swap or mode change)
 - Erratic RSSI detection (rapid signal fluctuations suggesting movement or manipulation)
 - Shadow network detection (device operating as both AP and client)
 
-**Environment Profiles & Threshold System**
+### Environment Profiles & Threshold System
 - Three-layer threshold resolution: Code Default → Environment Posture → Baseline Context → User Override
-- Five built-in environment profiles: `secure_facility` (0.3x attack sensitivity), `corporate` (1.0x balanced), `conference` (3.0x traffic tolerance), `field_ops` (0.5x strict), `home_lab` (2.0x relaxed)
-- Per-threshold provenance tracking: every threshold carries its source — "user", "environment", "environment+baseline", or "default"
-- 40+ configurable thresholds across categories: attack, traffic, behavioral, timing, structural, policy
+- Five built-in environment profiles: `secure_facility` (0.3x), `corporate` (1.0x), `conference` (3.0x), `field_ops` (0.5x), `home_lab` (2.0x)
+- Per-threshold provenance tracking — every threshold carries its source
+- 60+ configurable thresholds across categories: attack, traffic, behavioral, timing, structural, policy
 - Live preview of threshold changes before applying
 
-**Stateful Alert Lifecycle**
+### Stateful Alert Lifecycle
 - Alerts evolve through states: CREATED → ENRICHED → ESCALATED → RESOLVED
 - Bayesian confidence accumulation with corroborating evidence
 - Automatic severity upgrades after repeated corroboration
 - Auto-resolve for transient alerts (deauth floods: 5min, evil twins: 1hr)
 - Per-identity alert history and operator resolution workflow
 
-**RSSI Zone Estimation + Geofencing**
+### RSSI Zone Estimation + Geofencing
 - RSSI-based proximity zones: IMMEDIATE (<10ft), NEAR (10-50ft), MEDIUM (50-150ft), FAR (150-500ft), DISTANT (>500ft)
 - EMA-smoothed RSSI prevents zone flapping
 - Configurable geofence policies (alert, suppress, watch) per zone
 - Alert suppression for distant devices (reduces alert fatigue)
 
-**Hunt Mode — RF Device Homing**
+### Credential Leak Detection
+- K-Anonymity based credential checking against wpa-sec API
+- SHA-1 hash prefix lookup (only 5-char prefix sent — full hash never leaves the device)
+- Batch checking on configurable interval
+- Alerts when captured handshakes match known-compromised credentials
+
+### Hunt Mode — RF Device Homing
 - Kalman-filtered RSSI gradient tracking ("warmer/colder" homing)
 - Median pre-filter → 2-state Kalman → trend classifier → proximity zone pipeline
 - Audio Geiger-counter clicks (rate proportional to signal strength via simpleaudio)
@@ -88,9 +138,8 @@ Real-time wireless threat detection with a web dashboard, 53-rule detection engi
 - Compass rose polar RSSI plot and radar proximity display
 - GPS heatmap trail recording
 - Channel locking for maximum sample rate during active hunts
-- Antenna guidance prompts (omni vs directional mode)
 
-**BLE Scanning**
+### BLE Scanning
 - Bluetooth Low Energy device discovery (via bleak or hcitool fallback)
 - BLE RPA (Resolvable Private Address) resolution via IRK management
 - MAC randomization detection
@@ -99,8 +148,9 @@ Real-time wireless threat detection with a web dashboard, 53-rule detection engi
 - BLE identity clustering (fingerprint-based MAC rotation grouping)
 - Optional integration with [btrpa-scan](https://github.com/HackingDave/btrpa-scan)
 
-**Dashboard (KERNELCON UI)**
-- React 18 SPA with resizable panels, maximizable sections, and pop-out system tray
+### Dashboard (KERNELCON UI)
+- React 19 SPA with Vite 8 + Tailwind CSS 4 + Zustand 5
+- 92 components, resizable panels, maximizable sections, pop-out system tray
 - Device Intelligence panel: unified WiFi + BLE table with risk scores
 - Operations Timeline: interleaved alerts, notes, AI findings, P2P sessions
 - Mesh topology graph (D3 force layout) and Leaflet GPS map (dark/light mode tiles)
@@ -112,133 +162,54 @@ Real-time wireless threat detection with a web dashboard, 53-rule detection engi
 - Monitored Networks compliance panel with auto-discovery
 - Asset inventory with authorization management
 - Disconnect analytics with per-source reason code breakdown
-- System Tray: Hardware, Thresholds, Attack Chains, Probe Intel, BLE Clusters, Cross-Protocol, OUI, Debug, Settings
 - All icons are inline SVGs — no external icon dependencies
 
-**Alerting**
+### Alerting
 - 53-rule detection engine with per-rule cooldowns and severity levels
 - Webhook notifications (ntfy, Slack, Discord, generic)
 - Audio alerts
 - Human-readable alert descriptions with operator guidance
-- Risk scoring per device
+- Composite risk scoring per device
 
-**Resilient Startup**
+### Resilient Startup
 - First-run setup wizard auto-detects hardware, downloads OUI database, configures interfaces
-- Hardware services deferred until setup completes — no wasted retry loops on unconfigured adapters
+- Hardware services deferred until setup completes — no wasted retry loops
 - Boots and runs the dashboard even when hardware isn't available
 - Each subsystem starts independently with graceful degradation
-- Service status panel shows what's up, what's down, and why
-
-**CI/CD**
-- GitHub Actions pipeline: ruff lint + mypy type check + 2,564 pytest tests + frontend build
-- Runs on Python 3.10 and 3.11, Node.js 20
-- Pull-based deployment model for Raspberry Pi
+- Clean startup output — use `--debug` for verbose engine/thread details
+- Thread monitor with automatic restart for crashed background threads
 
 ---
 
-## Quick Start
+## Security
 
-### Requirements
+### API Key Authentication
 
-- Python 3.10+
-- Linux recommended for full functionality (WiFi monitor mode, BLE, GPS)
-- Windows supported in dashboard-only / PCAP replay / analysis mode
+The API key is auto-generated on first run using `secrets.token_urlsafe(32)` and saved to `~/.aegis6/api_key` with `0600` permissions. The key is **never** written to `aegis6.yaml`.
 
-### Install
+Priority order: `AEGIS6_API_KEY` env var → key file → auto-generate.
 
-```bash
-git clone https://github.com/YOUR_USERNAME/aegis6.git
-cd aegis6
+Authentication methods: `X-API-Key` header (programmatic) or session cookie (browser, set via `POST /api/auth/login`). Query-param auth is not supported.
 
-# Core install (dashboard + analysis — no root or hardware needed)
-pip install -e .
+Non-loopback bind (`0.0.0.0`) requires an API key — startup is refused otherwise.
 
-# Full install with hardware support (Linux, needs root for monitor mode)
-pip install -e ".[dev]"
-```
+### Key Rotation
 
-### Run
+Rotate the API key from the dashboard (Settings → Security → Rotate Key) or via `POST /api/auth/rotate`. This generates a new key, saves it to the key file, and invalidates all existing sessions.
 
-```bash
-# Linux (full functionality — needs root for monitor mode)
-sudo python main.py
-
-# Windows (dashboard + PCAP replay only)
-python main.py
-
-# Start fresh — wipe all data from previous sessions
-python main.py --fresh
-```
-
-Open `http://localhost:5000` in your browser.
-
-### CLI Flags
-
-| Flag | Description |
-|------|-------------|
-| `--fresh` | Wipe all collected data, alerts, and trained models on startup. Keeps config and authorized devices. |
-
-You can also reset at runtime from the dashboard: **System Tray → Settings → Maintenance → Full Reset**.
-
-### First-Run Setup
-
-On first boot, Aegis-6 launches only the web dashboard — hardware services (WiFi, BLE, GPS) are deferred until you complete the setup wizard. The wizard opens automatically and walks through: **Hardware Detection** (scans for WiFi adapters, BLE interfaces, GPS), **OUI Database** (downloads the IEEE MAC vendor database), **Environment Profile** (select your deployment context), **Channel Configuration** (select bands and channels to scan), **PCAP Upload** (optionally load captures for replay), and **Review & Start** (persists config and starts all services).
-
-You can re-run setup anytime from System Tray → Setup tab.
-
----
-
-## Testing
-
-All 2,564 tests run without hardware, root, or a WiFi adapter.
-
-```bash
-# Run all tests
-python -m pytest tests/ -q
-
-# Run with verbose output
-python -m pytest tests/ -v
-
-# Run a specific test file
-python -m pytest tests/test_rules_engine.py -v
-```
-
-### Test Coverage (2,564 tests across 78 files)
-
-| Test File | Tests | Coverage |
-|---|---|---|
-| `test_btrpa.py` | 106 | BLE RPA resolution, bridge, scanning |
-| `test_models.py` | 79 | Data models, serialization, validation |
-| `test_antenna_gps.py` | 78 | GPS handler, antenna calibration |
-| `test_autoencoder.py` | 76 | Anomaly detection autoencoder |
-| `test_btrpa_bridge.py` | 75 | btrpa-scan integration bridge |
-| `test_adversarial_detect.py` | 66 | Adversarial detection engine |
-| `test_risk_scoring.py` | 66 | Device risk scoring |
-| `test_aegis6.py` | 64 | Core: models, analysis, state, config |
-| `test_rsn_compare.py` | 56 | RSN IE comparison engine |
-| `test_mesh_detection.py` | 53 | Mesh network detection |
-| _+ 68 more test files_ | 1,845 | Rules, correlation, API, lifecycle, ... |
-
-### Simulation Mode
-
-```bash
-python tests/sim.py              # All attack scenarios
-python tests/sim.py --all --web  # With dashboard at :5000
-python tests/sim.py --list       # List scenarios
-```
-
-### Linting & Type Checking
-
-```bash
-ruff check .          # Fast Python linting (tuned for real bugs)
-mypy --config-file pyproject.toml .  # Type checking
-```
+### Additional Security
+- CSRF protection via Origin/Referer validation on state-changing requests
+- Per-IP rate limiting (token bucket, configurable via `api_rate_limit`/`api_rate_burst`)
+- Session cookies: `HttpOnly`, `SameSite=Strict`
+- HMAC-based API key comparison (timing-safe)
+- Input validation on all endpoints (MAC, SSID, integer params)
+- Generic error messages (no exception details leaked to clients)
 
 ---
 
 ## Configuration
 
-Configuration is stored in `aegis6.yaml` in the project root. Any setting not specified uses defaults from `config.py`. The file is created automatically after completing the setup wizard.
+Configuration is stored in `aegis6.yaml` in the project root. Created automatically on first run with defaults. Secrets (API key) are excluded from this file.
 
 Key settings:
 
@@ -247,6 +218,7 @@ Key settings:
 | `wifi_interface` | `wlan1mon` | Monitor mode interface |
 | `ble_enabled` | `true` | Enable BLE scanning |
 | `antenna_gain_dbi` | `5.0` | Antenna gain for distance calc |
+| `web_host` | `127.0.0.1` | Bind address (`0.0.0.0` requires api_key) |
 | `web_port` | `5000` | Dashboard port |
 | `alert_webhook` | _(none)_ | Webhook URL for remote alerts |
 | `mab_enabled` | `true` | UCB1 adaptive channel scheduling |
@@ -295,7 +267,73 @@ If using gpsd, install `pip install gps` and start gpsd normally — Aegis-6 wil
 
 ### Raspberry Pi Deployment
 
-Aegis-6 is designed to run on a Raspberry Pi 4/5 with a WiFi 6E adapter. The GitHub Actions CI/CD pipeline builds and tests on every push; the Pi pulls updates from the repo on a schedule or manually.
+Aegis-6 runs on Raspberry Pi 4/5 with a WiFi 6E adapter. Install:
+
+```bash
+sudo git clone https://github.com/j2k3k/aegis6.git /opt/aegis6
+cd /opt/aegis6
+sudo pip install -e ".[dev]"
+sudo python main.py
+```
+
+The API key is stored at `/root/.aegis6/api_key` (since you run with `sudo`). Read it with `sudo cat /root/.aegis6/api_key`.
+
+For systemd service, create `/etc/systemd/system/aegis6.service`:
+
+```ini
+[Unit]
+Description=Aegis-6 WiFi Threat Detection
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/aegis6
+ExecStart=/usr/bin/python3 main.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Then: `sudo systemctl enable aegis6 && sudo systemctl start aegis6`
+
+Updates: `cd /opt/aegis6 && sudo git pull && sudo systemctl restart aegis6`
+
+---
+
+## Testing
+
+All 3,092 tests run without hardware, root, or a WiFi adapter.
+
+```bash
+python -m pytest tests/ -q           # Run all tests
+python -m pytest tests/ -v           # Verbose
+python -m pytest tests/test_rules_engine.py -v  # Specific file
+```
+
+### Test Coverage (3,092 tests across 93 files)
+
+| Test File | Tests | Coverage |
+|---|---|---|
+| `test_btrpa.py` | 106 | BLE RPA resolution, bridge, scanning |
+| `test_agent.py` | 100+ | AI agent tools, reasoning, memory |
+| `test_models.py` | 79 | Data models, serialization, validation |
+| `test_antenna_gps.py` | 78 | GPS handler, antenna calibration |
+| `test_autoencoder.py` | 76 | Anomaly detection autoencoder |
+| `test_btrpa_bridge.py` | 75 | btrpa-scan integration bridge |
+| `test_adversarial_detect.py` | 66 | Adversarial detection engine |
+| `test_risk_scoring.py` | 66 | Device risk scoring |
+| `test_config.py` | 43 | Configuration, thresholds, key management |
+| _+ 84 more test files_ | 2,303 | Rules, correlation, API, lifecycle, ... |
+
+### Simulation Mode
+
+```bash
+python tests/sim.py              # All attack scenarios
+python tests/sim.py --all --web  # With dashboard at :5000
+python tests/sim.py --list       # List scenarios
+```
 
 ---
 
@@ -318,81 +356,118 @@ With the **ALFA APA-M25-6E** directional antenna, bearing accuracy is ±15-30°.
 
 ```
 aegis6/
-├── main.py                  # Entry point, CLI args, thread orchestration
-├── config.py                # Configuration loader (aegis6.yaml + defaults)
-├── threshold_resolver.py    # Three-layer threshold resolution engine
-├── state.py                 # Global runtime state (thread-safe)
-├── state_domains.py         # State domain classes (devices, detection, etc.)
+├── main.py                  # Entry point, --fresh/--debug flags, thread orchestration
+├── config.py                # Config loader, API key management, secret exclusions
+├── config_schema.py         # Typed config accessor (TypedConfig dataclass)
+├── state.py                 # Global runtime state (thread-safe, lock hierarchy)
+├── state_domains.py         # State domain classes (DeviceDomain, DetectionDomain, etc.)
 ├── models.py                # Data models (DeviceState, BLEDevice, etc.)
-├── database.py              # DuckDB storage, batch writer, reset, pruner
-├── engine_init.py           # Engine initialization and state restoration
-├── thread_defs.py           # Background thread definitions
+├── database.py              # DuckDB storage, batch writer, migrations, pruner
+├── engine_init.py           # ENGINE_MANIFEST + init orchestration
+├── thread_defs.py           # Background thread definitions + deferred startup
+│
+├── analysis/                # Signal analysis package
+│   ├── channels.py          # Channel tables (2G/5GHz/6GHz), frequency mapping
+│   ├── serialization.py     # Device serialization, classification cache (FIFO)
+│   ├── entropy.py           # Shannon entropy scoring
+│   ├── fingerprint.py       # MAC fingerprint extraction, clustering
+│   ├── timing.py            # Timing analysis
+│   ├── mac_utils.py         # MAC randomization detection, authorization checks
+│   ├── vendor_clusters.py   # Vendor cluster info
+│   ├── learning.py          # Learning mode (baseline device capture)
+│   └── clock_skew.py        # TSF clock skew recording and comparison
+│
+├── engines/                 # Detection engines (33 modules)
+│   ├── rules_engine.py      # 53-rule threat detection engine
+│   ├── correlation.py       # Attack chain + P2P + relay detection
+│   ├── identity.py          # Device Identity Engine (persistent cross-MAC)
+│   ├── behavioral.py        # Behavioral Signature Engine
+│   ├── alert_lifecycle.py   # Stateful alert lifecycle manager
+│   ├── channel_scheduler.py # UCB1 Multi-Armed Bandit channel scheduler
+│   ├── zone_engine.py       # RSSI zone estimation + geofencing
+│   ├── hunt_mode.py         # RF Hunt Mode (Kalman, audio, bearing)
+│   ├── risk_scoring.py      # Composite device risk scoring
+│   ├── autoencoder.py       # NumPy neural net anomaly detection
+│   ├── adversarial_detect.py# Adversarial presence detection (100-point scoring)
+│   ├── rsn_compare.py       # RSN IE fingerprinting + deauth baseline
+│   ├── cross_protocol.py    # WiFi↔BLE device correlation
+│   ├── attack_chains.py     # Multi-step attack pattern matching
+│   ├── probe_intel.py       # Client probe behavior analysis
+│   ├── ble_cluster.py       # BLE fingerprint clustering
+│   ├── credential_leak.py   # K-Anonymity credential leak checking
+│   ├── clock_skew.py        # Clock skew background thread
+│   ├── threshold_resolver.py# Three-layer threshold resolution engine
+│   ├── btrpa_bridge.py      # btrpa-scan integration
+│   └── ...                  # baseline, countermeasures, heatmap, pcap, etc.
 │
 ├── handlers/                # Packet processing pipeline
-│   ├── wifi_handler.py      # WiFi packet capture + frame dispatch
-│   ├── ble_handler.py       # BLE scanning (bleak / hcitool / btrpa)
-│   ├── gps_handler.py       # GPS polling (gpsd / serial NMEA)
-│   └── data.py              # AirSnitch data path analysis
+│   ├── pipeline.py          # Frame dispatch to type-specific handlers
+│   ├── beacon.py            # Beacon frame processing
+│   ├── probe.py             # Probe request/response processing
+│   ├── data.py              # Data frame + AirSnitch analysis
+│   ├── mgmt.py              # Management frame processing
+│   └── shared.py            # Shared handler utilities
 │
 ├── rules/                   # Detection rule evaluators (10 modules)
 │   ├── eval_rogue.py        # Evil twin, karma, hidden SSID rules
 │   ├── eval_attack.py       # Deauth, PMKID, beacon tamper rules
 │   ├── eval_mesh.py         # Rogue mesh network detection
 │   ├── eval_anomaly.py      # Signal/clock/NAV anomaly rules
-│   └── ...                  # Covert channel, burst, tool signatures
+│   ├── eval_tools.py        # Pineapple, Flipper, deauth tool signatures
+│   ├── eval_ble.py          # BLE anomaly and correlation rules
+│   ├── eval_downgrade.py    # Cryptographic downgrade detection
+│   ├── eval_network.py      # Open/WEP/monitored network rules
+│   ├── eval_asset.py        # Unauthorized device detection
+│   └── eval_disconnect.py   # Disconnect pattern analysis
 │
 ├── parsers/                 # Protocol parsers
 │   ├── rsn.py               # RSN IE parsing (cipher suites, AKM, MFP)
 │   ├── wifi6.py             # HE capabilities, trigger frames
-│   └── radiotap.py          # Radiotap header parsing
-│
-├── signal_analysis/         # Signal processing
-│   ├── trilateration.py     # RSSI-based position estimation
-│   ├── clock_skew.py        # TSF clock skew fingerprinting
-│   └── channel_analysis.py  # Channel utilization and congestion
+│   └── ie.py                # Information element parsing
 │
 ├── alerts/                  # Alert pipeline
 │   ├── dedup.py             # Alert deduplication
 │   ├── escalation.py        # Severity escalation
-│   └── human.py             # Human-readable descriptions
+│   ├── lifecycle.py         # Alert state machine
+│   └── records.py           # Alert record storage
 │
-├── detection/               # Detection engines
-│   ├── adversarial.py       # Adversarial behavior detection
-│   └── autoencoder.py       # Anomaly detection autoencoder
+├── detection/               # Detection modules
+│   ├── airsnitch.py         # AirSnitch attack vector detection
+│   ├── anomaly.py           # Signal anomaly detection
+│   ├── deauth.py            # Deauth statistical analysis
+│   ├── exfil.py             # Data exfiltration detection
+│   ├── mesh.py              # Mesh network detection
+│   └── esp_mesh.py          # ESP-MESH-LITE detection
 │
-├── rules_engine.py          # 53-rule threat detection engine
-├── correlation.py           # Attack chain + P2P + relay detection
-├── identity.py              # Device Identity Engine (persistent cross-MAC)
-├── behavioral.py            # Behavioral Signature Engine
-├── alert_lifecycle.py       # Stateful alert lifecycle manager
-├── channel_scheduler.py     # UCB1 Multi-Armed Bandit channel scheduler
-├── zone_engine.py           # RSSI zone estimation + geofencing
-├── hunt_mode.py             # RF Hunt Mode (Kalman, audio, bearing)
-├── risk_scoring.py          # Composite device risk scoring
-├── countermeasures.py       # Active response (deauth, CSA)
-├── notifications.py         # Webhook delivery (ntfy/Slack/Discord)
-├── agent.py                 # AI Agent (optional, LLM-powered analyst)
-├── reports.py               # HTML report generation
-│
-├── web/                     # Web layer (Flask)
-│   ├── __init__.py          # Flask app factory
+├── web/                     # Web layer (Flask + Waitress)
+│   ├── __init__.py          # Flask app factory, CSRF, rate limiting, auth
 │   ├── routes.py            # Route registration hub
 │   ├── routes_core.py       # Device, alert, identity, search endpoints
-│   ├── routes_hardware.py   # Monitor, BLE, GPS, PCAP, antenna endpoints
+│   ├── routes_hardware.py   # Monitor, BLE, GPS, antenna endpoints
 │   ├── routes_sensor.py     # PCAP upload/replay, export, networks
 │   ├── routes_system.py     # Thresholds, environments, posture, wizard
-│   ├── routes_engines.py    # Rules, channels, zones, hunt, correlation
+│   ├── routes_engines/      # Engine endpoints (split into domain modules)
+│   │   ├── detection.py     # Autoencoder, adversarial, RSN, deauth
+│   │   ├── protocols.py     # Cross-protocol, attack chains, probe intel, BLE
+│   │   ├── channels.py      # MAB scheduler, channel state, signal tracks
+│   │   ├── spatial.py       # Bearing, zones, hunt mode, trilateration
+│   │   ├── identity.py      # Identity engine, assets, alert lifecycle
+│   │   └── status.py        # Engine status, mesh, credential leak
 │   ├── routes_ops.py        # Notes, baselines, missions, reset, IRK
 │   ├── routes_oui.py        # OUI database management
 │   ├── routes_agent.py      # AI agent chat and tools
+│   ├── routes_investigations.py # Investigation workflows
+│   ├── config_helpers.py    # Config snapshot/rollback helpers
+│   ├── validators.py        # Shared validation (_valid_mac, _clamp_int, etc.)
 │   ├── responses.py         # Standardized API response helpers
 │   ├── events.py            # SSE emitter (real-time push)
+│   ├── mesh_viz.py          # Mesh topology visualization
 │   └── frontend/            # KERNELCON React SPA
 │       ├── dist/            # Pre-built (no Node.js needed to run)
-│       └── src/             # React 18 source (74 components)
+│       └── src/             # React 19 source (92 components)
 │
-├── tests/                   # 2,564 tests across 78 files
-│   ├── conftest.py          # Shared fixtures
+├── tests/                   # 3,092 tests across 93 files
+│   ├── conftest.py          # Shared fixtures, autouse state reset
 │   ├── sim.py               # Attack simulation mode
 │   └── test_*.py            # Test modules
 │
@@ -400,42 +475,18 @@ aegis6/
 │   └── test.yml             # CI: ruff + mypy + pytest + frontend build
 │
 ├── pyproject.toml           # Package config, deps, tool settings
-└── aegis6.yaml              # Runtime configuration (user-created)
+└── aegis6.yaml              # Runtime config (auto-created, secrets excluded)
 ```
 
 ---
 
-## API Endpoints (215 routes across 8 modules)
+## CI/CD
 
-All endpoints are under `http://localhost:5000/api/`. Key endpoints:
+GitHub Actions pipeline runs on every push and PR to `main`:
 
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/api/system/status` | GET | System status + device counts |
-| `/api/system/services` | GET | Subsystem health |
-| `/api/system/reset` | POST | Full data reset (keeps config) |
-| `/api/devices` | GET | Live WiFi devices |
-| `/api/ble_devices` | GET | Live BLE devices |
-| `/api/alerts` | GET | Recent alerts |
-| `/api/alerts/live` | GET | Active stateful alerts (lifecycle) |
-| `/api/alerts/live/<id>/resolve` | POST | Resolve an alert |
-| `/api/rules` | GET | Rules engine status (53 rules) |
-| `/api/identities` | GET | Device identities (paginated) |
-| `/api/identities/<id>/authorize` | PUT | Set identity authorization |
-| `/api/thresholds` | GET | All thresholds with source provenance |
-| `/api/thresholds/preview/<env>` | GET | Preview environment profile |
-| `/api/channels/stats` | GET | Channel statistics |
-| `/api/channels/state` | GET | Per-channel utilization heatmap |
-| `/api/zones/summary` | GET | Device count per proximity zone |
-| `/api/hunt/start` | POST | Start hunt mode |
-| `/api/hunt/stop` | POST | Stop hunt mode |
-| `/api/hunt/status` | GET | Hunt telemetry |
-| `/api/networks/monitored` | GET | Monitored network definitions |
-| `/api/networks/monitored/status` | GET | Compliance status |
-| `/api/assets/inventory` | GET | Asset inventory with auth states |
-| `/api/setup/detect` | GET | First-run hardware detection |
-| `/api/setup/complete` | POST | Mark setup done, start services |
-| `/api/stream` | GET | SSE real-time events |
+- **Backend**: ruff lint + mypy type check + 3,092 pytest tests (Python 3.10 + 3.11)
+- **Frontend**: Node.js 22 + `npm ci` + `npm run build`
+- **Pi deployment**: pull-based — `git pull` on the Pi, restart service
 
 ---
 
@@ -449,8 +500,6 @@ Developers making UI changes:
 cd web/frontend && npm ci && npm run build
 ```
 
-To switch back to legacy UI: set `ui_frontend: "legacy"` in `aegis6.yaml`.
-
 ---
 
 ## AI Agent (Aegis Analyst)
@@ -461,10 +510,11 @@ Optional LLM-powered RF security analyst. Add to `aegis6.yaml`:
 agent:
   enabled: true
   provider: "openai"       # openai | ollama | litellm
-  api_key: "sk-..."        # or env: AEGIS_AGENT_API_KEY
   model: "gpt-4o-mini"
   base_url: ""             # for ollama: http://localhost:11434/v1
 ```
+
+Set the API key via `AEGIS_AGENT_API_KEY` environment variable (not in yaml).
 
 Works with any OpenAI-compatible API (Ollama, LiteLLM, vLLM, etc.).
 
@@ -485,6 +535,16 @@ Enable in `aegis6.yaml`:
 btrpa_scan_primary: true
 btrpa_gui_port: 8089
 ```
+
+---
+
+## Additional Documentation
+
+- [API.md](API.md) — Full API reference (249 endpoints)
+- [ARCHITECTURE.md](ARCHITECTURE.md) — System architecture, data flow, component design
+- [THREADING.md](THREADING.md) — Threading model, lock hierarchy, thread-safe patterns
+- [RESEARCH.md](RESEARCH.md) — WiFi 6 / BLE attack research and detection opportunities
+- [docs/ADR-001-adaptive-threshold-resolution.md](docs/ADR-001-adaptive-threshold-resolution.md) — Threshold resolution architecture decision
 
 ---
 

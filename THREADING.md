@@ -1,24 +1,84 @@
 # Aegis-6 Threading Model
 
-## Threads
+## Thread Definitions
+
+All threads are daemon threads, coordinated via `state.shutdown` Event. Thread definitions live in `thread_defs.py` and are organized by subsystem via `build_*` functions.
+
+### Database Threads (`build_db_threads`)
+
+| Thread | Target | Restartable | Purpose |
+|--------|--------|-------------|---------|
+| DBWriter | `db_writer.db_batch_writer` | Yes | Single-writer DuckDB batch inserts from write_queue |
+| MemPruner | `db_writer.memory_pruner` | Yes | TTL-based eviction of tracking dicts |
+
+### GPS Threads (`build_gps_threads`)
+
+| Thread | Target | Purpose |
+|--------|--------|---------|
+| GPS | `gps_handler.gps_poller` | GPSD/serial GPS polling (~1s interval) |
+
+### WiFi Threads (`build_wifi_threads`)
+
+| Thread | Target | Purpose |
+|--------|--------|---------|
+| WiFiSniffer | `wifi_handler.wifi_sniffer` | Scapy packet capture loop (primary interface) |
+| ChannelHop | `wifi_handler.channel_hopper` | MAB-scheduled channel rotation |
+| WiFiSniffer6G | `wifi_handler.wifi_sniffer_6g` | 6 GHz band capture (conditional on `wifi_interface_6g`) |
+| ChannelHop6G | `wifi_handler.channel_hopper_6g` | 6 GHz channel rotation (conditional on `wifi_interface_6g`) |
+
+### BLE Threads (`build_ble_threads`)
+
+| Thread | Target | Purpose |
+|--------|--------|---------|
+| BLEScanner | `ble_handler.ble_scanner` | Bluetooth LE advertisement scanning |
+
+### Hunt & Lifecycle Threads (`build_hunt_and_lifecycle_threads`)
+
+| Thread | Target | Restartable | Purpose |
+|--------|--------|-------------|---------|
+| HuntLostChecker | `hunt_mode.hunt_lost_checker` | No | Detect when hunt target is lost |
+| LifecycleTimeout | `alert_lifecycle.lifecycle_timeout_checker` | Yes | Alert expiry and auto-resolution |
+
+### Engine Threads (`build_engine_threads`)
+
+| Thread | Interval | Condition | Purpose |
+|--------|----------|-----------|---------|
+| IdentitySaver | 60s | identity engine | Persist identity state to DB |
+| CrossProtocol | 60s | cross_protocol engine | WiFi↔BLE correlation cycle |
+| ProbeIntel | 120s | probe_intel engine | Probe behavior analysis cycle |
+| BLECluster | 120s | ble_cluster engine | BLE fingerprint clustering cycle |
+| Autoencoder | configurable | autoencoder engine | Environment anomaly check (~30s) |
+| AdversarialDetect | configurable | adversarial detector | Adversarial presence analysis (~15s) |
+| DeauthBaseline | 60s | deauth_baseline | Deauth baseline computation |
+| RulesEngine | 10s | rules engine | Periodic device rule evaluation (restartable) |
+| ClockSkew | continuous | always | TSF clock skew fingerprinting |
+
+### Utility Threads (`build_utility_threads`)
+
+| Thread | Interval | Purpose |
+|--------|----------|---------|
+| EngineStateSaver | 300s | Periodic engine state persistence to DB |
+| AgentReviewer | configurable | AI agent auto-review (conditional on agent + config) |
+
+### System Threads (launched by `main.py`)
 
 | Thread | Source | Purpose |
 |--------|--------|---------|
-| Main | main.py | Flask/Waitress WSGI server (16 worker threads) |
-| WiFiSniffer | wifi_handler.py | scapy packet capture loop |
-| WiFiSniffer6G | wifi_handler.py | 6 GHz band capture (optional) |
-| ChannelHop | wifi_handler.py | MAB-scheduled channel rotation |
-| BLEScanner | ble_handler.py | Bluetooth LE scanning (bleak/hci) |
-| GPS | gps_handler.py | gpsd/serial GPS polling |
-| SSE-Emitter | web/events.py | Periodic SSE broadcast to clients |
-| DBWriter | database.py | Single-writer DuckDB batch inserts |
-| MemoryPruner | database.py | TTL-based eviction of tracking dicts |
-| RulesEval | rules_engine.py | Periodic device evaluation loop |
-| ThreadMonitor | main.py | 30s health check on all threads |
-| DiscoveryScan | main.py | Periodic full-band discovery |
-| Agent | agent.py | AI agent analysis (optional) |
+| DiscoveryScan | `thread_defs._discovery_scan_loop` | Full-band discovery scan (requires root, non-Windows) |
+| ThreadMonitor | `main._thread_monitor` | 30s health check on all threads, auto-restart |
+| WebServer | `main.start_web_server` | Flask/Waitress WSGI server (16 worker threads) |
+| SSE-Emitter | `web/events.py` | Periodic SSE broadcast to connected clients |
 
-All threads are daemons, coordinated via `state.shutdown` Event.
+## Auto-Restart
+
+The `ThreadMonitor` thread checks all tracked threads every 30 seconds. Threads marked as restartable are automatically restarted on crash:
+
+- **DBWriter** — critical for data persistence
+- **MemPruner** — critical for memory management
+- **RulesEngine** — core detection loop
+- **LifecycleTimeout** — alert management
+
+Non-restartable threads that die are logged and marked as "dead" in `state.service_status`.
 
 ## Lock Hierarchy
 
@@ -33,6 +93,7 @@ lock          (primary — all other shared state)
 ```
 
 **Rules:**
+
 1. Never hold `lock` then acquire `alert_lock` — reverse order causes deadlock.
 2. `emit_alert()` uses `alert_lock` only. It may read `lock` earlier (for SSID suppression) but releases it before acquiring `alert_lock`.
 3. `service_lock` is independent — safe to acquire in any order, but prefer acquiring it first if you also need `lock`.
@@ -49,19 +110,14 @@ lock          (primary — all other shared state)
 | `_clients_lock` (events.py) | SSE client queue list |
 | `Rule._lock` (rules_engine.py) | Per-rule _last_fired cooldown |
 
-## Migration Plan
-
-The long-term goal is to further partition `state.lock` into:
-- `wifi_lock` — device_history, hidden_ssid_map, deauth_tracker, probe_tracker, ssid_bssid_map
-- `ble_lock` — ble_devices, rpa_resolve_log
-- `sensor_lock` — current_channel, gps_cache, monitor_mode_active, ble_active
-- `correlation_lock` — chain_candidates, detected_chains, p2p_sessions, p2p_graph
-
-For now, `state.lock` remains the catch-all. New code should prefer the domain locks where available.
-
 ## Thread-Safe Patterns
 
 - **Write queue:** All DB writes go through `state.write_queue` (thread-safe Queue). Never write to DuckDB directly.
 - **SSE broadcast:** `_broadcast()` holds `_clients_lock` briefly. Client queues have `maxsize=100`.
 - **Rules engine:** Per-rule `_lock` prevents cooldown races. `evaluate_device()` snapshots state under `lock`, then releases before rule evaluation.
-- **`_safe_thread_target`:** Wraps every thread entry point with try/except and restart logic.
+- **`_safe_thread_target`:** Wraps every thread entry point with try/except, updates `service_status` on crash.
+- **Detection state sweep:** `ThreadMonitor` periodically sweeps stale detection entries (every ~120 cycles / ~1 hour) to bound memory on long-running deployments.
+
+## Deferred Service Startup
+
+When running the first-time setup wizard, hardware-dependent threads (WiFi, BLE, GPS, DiscoveryScan) are deferred until the wizard completes. `start_deferred_services()` in `main.py` is called by `/api/setup/complete` and launches these threads post-setup using the same `build_*` functions from `thread_defs.py`.

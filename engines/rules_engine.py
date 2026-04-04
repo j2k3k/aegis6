@@ -586,8 +586,8 @@ class RulesEngine:
     def __init__(self, rules: Optional[List[Rule]] = None):
         self.rules = {r.id: r for r in (rules or DEFAULT_RULES)}
         self._stats = defaultdict(int)
-        logger.info(f"Rules engine initialized with {len(self.rules)} rules "
-                     f"({sum(1 for r in self.rules.values() if r.enabled)} enabled)")
+        logger.debug(f"Rules engine initialized with {len(self.rules)} rules "
+                      f"({sum(1 for r in self.rules.values() if r.enabled)} enabled)")
 
     def evaluate_device(self, bssid: str, context: Optional[dict] = None) -> List[dict]:
         """

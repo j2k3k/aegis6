@@ -2,6 +2,8 @@
 
 All endpoints return JSON. Authentication via `X-API-Key` header or session cookie when `api_key` is configured. Rate limited per-IP (configurable via `api_rate_limit`/`api_rate_burst`).
 
+249 routes across 9 route modules.
+
 ## Core (`routes_core.py`)
 
 | Method | Endpoint | Description |
@@ -24,7 +26,7 @@ All endpoints return JSON. Authentication via `X-API-Key` header or session cook
 | POST | `/api/rules/reset_cooldowns` | Reset all rule cooldown timers |
 | GET | `/api/chains` | Detected relay/P2P chains |
 
-## System (`routes_system.py`)
+## Hardware (`routes_hardware.py`)
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
@@ -34,6 +36,27 @@ All endpoints return JSON. Authentication via `X-API-Key` header or session cook
 | POST | `/api/system/ble/start` | Start BLE scanning |
 | POST | `/api/system/ble/stop` | Stop BLE scanning |
 | POST | `/api/auth_filter/toggle` | Toggle authorized-device filtering |
+| GET | `/api/hardware/status` | Combined hardware status |
+| GET | `/api/hardware/wifi` | WiFi adapter details |
+| GET | `/api/hardware/ble` | BLE adapter details |
+| GET | `/api/hardware/gps` | GPS receiver details |
+| POST | `/api/hardware/auto_setup` | Auto-detect and configure all hardware |
+| GET | `/api/setup/detect` | Detect available interfaces |
+| POST | `/api/setup/complete` | Complete initial setup with selected interfaces |
+| POST | `/api/setup/ingest-mode` | Switch to ingest/replay mode |
+| GET | `/api/antenna/profiles` | Available antenna gain profiles |
+| GET | `/api/antenna/active` | Current active antenna profile |
+| POST | `/api/antenna/set` | Set antenna profile `{"profile": "..."}` |
+| GET | `/api/system/services` | Service health status (all engines) |
+| POST | `/api/system/install` | Install system packages |
+| GET | `/api/system/diagnostics` | Deep system diagnostics (WiFi, BLE, GPS, DB) |
+| POST | `/api/pcap/start` | Start PCAP capture |
+| POST | `/api/pcap/stop` | Stop PCAP capture |
+
+## OUI (`routes_oui.py`)
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
 | POST | `/api/system/oui/download` | Download latest OUI database |
 | GET | `/api/system/oui/status` | OUI database status (vendor count, age) |
 | POST | `/api/system/oui/reload` | Reload OUI database from disk |
@@ -44,40 +67,60 @@ All endpoints return JSON. Authentication via `X-API-Key` header or session cook
 | GET | `/api/ssid/muted` | List muted SSIDs |
 | POST | `/api/ssid/mute` | Mute an SSID `{"ssid": "..."}` |
 | POST | `/api/ssid/unmute` | Unmute an SSID |
-| GET | `/api/hardware/status` | Combined hardware status |
-| GET | `/api/hardware/wifi` | WiFi adapter details |
-| GET | `/api/hardware/ble` | BLE adapter details |
-| GET | `/api/hardware/gps` | GPS receiver details |
-| POST | `/api/hardware/auto_setup` | Auto-detect and configure all hardware |
-| GET | `/api/setup/detect` | Detect available interfaces |
-| POST | `/api/setup/complete` | Complete initial setup with selected interfaces |
-| GET | `/api/antenna/profiles` | Available antenna gain profiles |
-| GET | `/api/antenna/active` | Current active antenna profile |
-| POST | `/api/antenna/set` | Set antenna profile `{"profile": "..."}` |
-| GET | `/api/system/services` | Service health status (all engines) |
-| GET | `/api/system/diagnostics` | Deep system diagnostics (WiFi, BLE, GPS, DB) |
-| POST | `/api/pcap/start` | Start PCAP capture |
-| POST | `/api/pcap/stop` | Stop PCAP capture |
+| GET | `/api/oui/stats` | OUI database statistics |
+| GET | `/api/oui/classify/<mac>` | Classify a MAC address by vendor |
+| GET | `/api/oui/tags` | List custom OUI tags |
+| POST | `/api/oui/tag` | Add custom OUI tag |
+| POST | `/api/oui/tag/remove` | Remove custom OUI tag |
+
+## Sensor (`routes_sensor.py`)
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/api/pcap/upload` | Upload PCAP file for replay |
+| GET | `/api/pcap/list` | List available PCAP files |
+| POST | `/api/pcap/delete` | Delete a PCAP file |
+| POST | `/api/pcap/replay/start` | Start PCAP replay |
+| POST | `/api/pcap/replay/stop` | Stop PCAP replay |
+| GET | `/api/pcap/replay/status` | PCAP replay status |
 | GET | `/api/export/csv?limit=50000` | Export signals as CSV |
+| GET | `/api/export/alerts` | Export alerts |
 | GET | `/api/export/pcap` | Download captured PCAP file |
+| POST | `/api/events/clear` | Clear event queue |
+| GET | `/api/networks/monitored` | List monitored networks |
+| POST | `/api/networks/monitored/add` | Add network to monitoring |
+| POST | `/api/networks/monitored/remove` | Remove network from monitoring |
+| POST | `/api/networks/monitored/update` | Update monitored network config |
+| GET | `/api/networks/monitored/discover` | Discover networks for monitoring |
+| GET | `/api/networks/monitored/status` | Monitored network status |
+| GET | `/api/infrastructure/channels` | Channel infrastructure data |
 
-## Engines (`routes_engines.py`)
+## System (`routes_system.py`)
 
-### Autoencoder Anomaly Detection
+Additional system endpoints not covered by routes_hardware.py or routes_oui.py.
+
+## Engines (`routes_engines/`)
+
+Engine-specific endpoints are organized into 6 domain modules under `web/routes_engines/`.
+
+### Autoencoder Anomaly Detection (`detection.py`)
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/autoencoder/status` | Training status, threshold, anomaly rate, recent scores |
 | POST | `/api/autoencoder/train` | Trigger model training on collected samples |
-| POST | `/api/autoencoder/collect` | Start/stop baseline collection `{"action":"start\|stop"}` |
+| POST | `/api/autoencoder/collect` | Start/stop baseline collection `{"action":"start|stop"}` |
 | GET | `/api/autoencoder/info` | Model architecture and feature list |
 
-### Adversarial Detection
+### Adversarial Detection (`detection.py`)
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/adversarial/detections` | Recent adversarial device detections |
 | GET | `/api/adversarial/stats` | Tracked devices, detection count, threshold |
 
-### RSN Deep Comparison
+### RSN Deep Comparison (`detection.py`)
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/rsn/<bssid>` | RSN fingerprint for a BSSID (ciphers, AKMs, capabilities) |
@@ -85,26 +128,30 @@ All endpoints return JSON. Authentication via `X-API-Key` header or session cook
 | GET | `/api/rsn/all_changes` | All RSN changes across all BSSIDs |
 | GET | `/api/rsn/stats` | Tracked BSSIDs, total changes, downgrades |
 
-### Deauth Baseline
+### Deauth Baseline (`detection.py`)
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/deauth/baselines` | Per-source deauth baselines (mean, std) |
 | GET | `/api/deauth/stats/<mac>` | Deauth statistics for a specific source MAC |
 | GET | `/api/deauth/top_sources?n=10` | Top N deauth sources |
 
-### Cross-Protocol Correlation
+### Cross-Protocol Correlation (`protocols.py`)
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/cross_protocol/links?min_confidence=0.0` | WiFi↔BLE correlation links |
 | GET | `/api/cross_protocol/cluster/<mac>` | Device cluster for a MAC |
 
-### Attack Chains
+### Attack Chains (`protocols.py`)
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/attack_chains?n=20` | Recent attack chain detections |
 | GET | `/api/attack_chains/stats` | Templates, active chains, completed total |
 
-### Probe Intelligence
+### Probe Intelligence (`protocols.py`)
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/probe_intel/profile/<mac>` | Client probe behavior profile |
@@ -112,21 +159,24 @@ All endpoints return JSON. Authentication via `X-API-Key` header or session cook
 | GET | `/api/probe_intel/rotations` | MAC rotation link candidates |
 | GET | `/api/probe_intel/network/<ssid>` | Network intelligence by SSID |
 
-### BLE Clustering
+### BLE Clustering (`spatial.py`)
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/ble_clusters` | All BLE clusters |
 | GET | `/api/ble_clusters/mac/<mac>` | Cluster containing a specific MAC |
 | GET | `/api/ble_clusters/stats` | Active fingerprints, cluster count |
 
-### Channel Scheduler (MAB)
+### Channel Scheduler (`channels.py`)
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/channels/stats` | Channel reward statistics |
 | POST | `/api/channels/reset` | Reset channel scheduler |
 | GET | `/api/channels/priority?n=10` | Top N priority channels |
 
-### Zones & Geofences
+### Zones & Geofences (`spatial.py`)
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/zones/summary` | Zone engine summary |
@@ -134,7 +184,8 @@ All endpoints return JSON. Authentication via `X-API-Key` header or session cook
 | POST | `/api/zones/geofences` | Add geofence `{"name","zone","policy"}` |
 | DELETE | `/api/zones/geofences/<fence_id>` | Remove geofence |
 
-### Hunt Mode
+### Hunt Mode (`spatial.py`)
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | POST | `/api/hunt/start` | Start hunt `{"mac","channel?","device_type?","reason?"}` |
@@ -145,7 +196,8 @@ All endpoints return JSON. Authentication via `X-API-Key` header or session cook
 | POST | `/api/hunt/bearing/stop` | Stop bearing scan |
 | GET | `/api/hunt/heatmap` | RSSI heatmap trail |
 
-### Identity Engine
+### Identity Engine (`identity.py`)
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/identities?limit=50&offset=0` | Paginated identity list |
@@ -154,7 +206,8 @@ All endpoints return JSON. Authentication via `X-API-Key` header or session cook
 | PUT | `/api/identities/<id>/tag` | Add/remove tags `{"add":"tag"}` or `{"remove":"tag"}` |
 | POST | `/api/identities/<id>/merge` | Merge identities `{"target_id":"..."}` |
 
-### Alert Lifecycle
+### Alert Lifecycle (`status.py`)
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/alerts/live` | Active (unresolved) alerts |
@@ -167,6 +220,7 @@ All endpoints return JSON. Authentication via `X-API-Key` header or session cook
 ## Operations (`routes_ops.py`)
 
 ### Notes
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/notes?limit=50&tag=...` | List notes (filterable by tag) |
@@ -175,22 +229,8 @@ All endpoints return JSON. Authentication via `X-API-Key` header or session cook
 | DELETE | `/api/notes/<id>` | Soft-delete note |
 | POST | `/api/notes/<id>/restore` | Restore deleted note |
 
-### Auth & Operator
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/api/auth/whoami` | Current operator name |
-| POST | `/api/auth/set_operator` | Set operator `{"operator":"name"}` |
-
-### AI Agent
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/api/agent/status` | Agent availability |
-| POST | `/api/agent/chat` | Send message `{"message":"...","timeout?":30}` |
-| GET | `/api/agent/findings` | Agent findings |
-| GET | `/api/agent/history` | Conversation history |
-| POST | `/api/agent/clear` | Clear agent state |
-
 ### Reports
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | POST | `/api/reports/generate` | Generate report |
@@ -198,6 +238,7 @@ All endpoints return JSON. Authentication via `X-API-Key` header or session cook
 | GET | `/api/reports/latest` | Most recent report |
 
 ### Baselines
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/baselines` | List saved baselines |
@@ -208,6 +249,7 @@ All endpoints return JSON. Authentication via `X-API-Key` header or session cook
 | DELETE | `/api/baselines/<name>` | Delete baseline |
 
 ### Missions
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/missions` | List mission profiles |
@@ -216,6 +258,7 @@ All endpoints return JSON. Authentication via `X-API-Key` header or session cook
 | POST | `/api/missions/delete` | Delete mission |
 
 ### Device Operations
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | POST | `/api/authorize` | Authorize device `{"bssid":"..."}` |
@@ -225,6 +268,7 @@ All endpoints return JSON. Authentication via `X-API-Key` header or session cook
 | POST | `/api/countermeasures/toggle` | Toggle countermeasures |
 
 ### BLE RPA (Bluetooth Resolvable Private Address)
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/irk` | List tracked IRKs |
@@ -240,6 +284,7 @@ All endpoints return JSON. Authentication via `X-API-Key` header or session cook
 | GET | `/api/btrpa/gui_url` | BT-RPA GUI URL |
 
 ### AirSnitch (Rogue Mesh Detection)
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/airsnitch/gateways` | Detected gateway devices |
@@ -250,10 +295,41 @@ All endpoints return JSON. Authentication via `X-API-Key` header or session cook
 | GET | `/api/mesh/status` | Mesh detection engine status |
 
 ### Discovery
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | POST | `/api/scan/discovery` | Trigger active discovery scan |
 | GET | `/api/scan/discovery/status` | Discovery scan progress |
+
+## AI Agent (`routes_agent.py`)
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/agent/status` | Agent availability |
+| POST | `/api/agent/toggle` | Enable/disable agent |
+| POST | `/api/agent/chat` | Send message `{"message":"...","timeout?":30}` |
+| POST | `/api/agent/chat/stream` | Streaming chat response |
+| GET | `/api/agent/findings` | Agent findings |
+| GET | `/api/agent/history` | Conversation history |
+| POST | `/api/agent/clear` | Clear agent state |
+| POST | `/api/agent/hunt/brief` | Agent hunt briefing |
+| GET | `/api/agent/situations` | Agent situation assessments |
+| GET | `/api/agent/situations/escalated` | Escalated situations |
+| POST | `/api/agent/situations/<sit_id>/resolve` | Resolve a situation |
+
+## Investigations (`routes_investigations.py`)
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET/PUT | `/api/investigations/auto-config` | Auto-investigation configuration |
+| GET | `/api/investigations` | List investigations |
+| POST | `/api/investigations` | Create investigation |
+| GET | `/api/investigations/<inv_id>` | Investigation detail |
+| PUT | `/api/investigations/<inv_id>` | Update investigation |
+| DELETE | `/api/investigations/<inv_id>` | Delete investigation |
+| POST | `/api/investigations/<inv_id>/items` | Add item to investigation |
+| DELETE | `/api/investigations/<inv_id>/items/<item_id>` | Remove item from investigation |
+| POST | `/api/investigations/<inv_id>/report` | Generate investigation report |
 
 ## Real-Time Events
 
@@ -263,7 +339,7 @@ All endpoints return JSON. Authentication via `X-API-Key` header or session cook
 
 Event types: `signal`, `alert`, `device_update`, `ble_update`, `gps_update`, `status_update`
 
-## Mesh Visualization (optional add-on)
+## Mesh Visualization (`mesh_viz.py`)
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
@@ -284,7 +360,7 @@ Aegis-6 supports two authentication methods:
 
 An API key is auto-generated on first run and saved to `~/.aegis6/api_key`. Override with:
 - Environment variable: `AEGIS6_API_KEY`
-- Config file: `api_key` in `aegis6.yaml`
+- Config file: `api_key` in `aegis6.yaml` (not recommended — secrets should stay in `~/.aegis6/`)
 
 ### Auth endpoints
 
@@ -296,6 +372,7 @@ An API key is auto-generated on first run and saved to `~/.aegis6/api_key`. Over
 | `/api/auth/rotate` | POST | Generate new API key, invalidate all sessions |
 | `/api/auth/current_key` | GET | Retrieve current API key (authenticated only) |
 | `/api/auth/whoami` | GET | Current operator name |
+| `/api/auth/set_operator` | POST | Set operator name `{"operator":"name"}` |
 
 ### Security defaults
 
@@ -303,6 +380,7 @@ An API key is auto-generated on first run and saved to `~/.aegis6/api_key`. Over
 - Non-loopback bind (`0.0.0.0`) requires `api_key` to be configured — startup is refused otherwise
 - Session cookies: `HttpOnly`, `SameSite=Strict`
 - Query-param auth is not supported (leaks to logs/proxies/referrers)
+- Secrets never written to `aegis6.yaml`
 
 ## Rate Limiting
 

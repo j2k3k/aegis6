@@ -222,9 +222,9 @@ class AudioClicker:
             self._sa = sa
             self._click_obj = click
             self.available = True
-            logger.info("Hunt audio: simpleaudio loaded, click waveform ready")
+            logger.debug("Hunt audio: simpleaudio loaded, click waveform ready")
         except ImportError:
-            logger.info("Hunt audio: simpleaudio not installed (pip install simpleaudio)")
+            logger.debug("Hunt audio: simpleaudio not installed (pip install simpleaudio)")
         except Exception as e:
             self._sa = None
             self._click_obj = None
