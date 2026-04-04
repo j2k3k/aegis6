@@ -339,7 +339,8 @@ def create_app() -> Flask:
                     or path.endswith(".js")
                     or path.endswith(".png")
                     or path.endswith(".ico")
-                    or path in ("/api/auth/login", "/api/auth/check", "/api/health")):
+                    or path in ("/api/auth/login", "/api/auth/check", "/api/health",
+                            "/api/infrastructure/needs-setup")):
                 return None
             if not _is_authenticated():
                 logger.warning("Auth rejected: %s %s from %s",
