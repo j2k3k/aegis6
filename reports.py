@@ -106,9 +106,10 @@ def generate_report(title: str = None, notes: str = "") -> str:
         "mission": r[3],
     } for r in note_rows]
 
-    # GPS track
+    # GPS track + BLE count (under same lock as device snapshot for consistency)
     gps_points = []
     with state.lock:
+        ble_count = len(state.ble_devices)
         for tp in state.gps_track:
             gps_points.append({"lat": tp.lat, "lon": tp.lon, "ts": tp.timestamp})
 
@@ -138,7 +139,7 @@ def generate_report(title: str = None, notes: str = "") -> str:
         wifi6_count=wifi6_count,
         open_count=open_count,
         no_mfp=no_mfp,
-        ble_count=len(state.ble_devices),
+        ble_count=ble_count,
     )
 
     filename = f"report_{now.strftime('%Y%m%d_%H%M%S')}.html"

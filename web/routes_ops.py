@@ -24,6 +24,12 @@ from web.route_constants import DEVICE_ALERTS_QUERY_LIMIT, MAX_TAG_LENGTH
 
 logger = logging.getLogger(__name__)
 
+
+def _current_operator():
+    """Get operator name from session (preferred) or global fallback."""
+    from flask import session as _session
+    return _session.get('operator_name', '') or getattr(state, 'operator_name', '')
+
 # ── Magic Number Constants ────────────────────────────────────────
 # Time windows (seconds)
 RECENT_ACTIVITY_WINDOW_10S = 10
@@ -131,7 +137,7 @@ def api_notes_create():
     if not note:
         return json_error("note is required", 400)
     note_id = uuid.uuid4().hex[:UUID_HEX_TRUNCATE]
-    operator = getattr(state, 'operator_name', '')
+    operator = _current_operator()
     mission = state.active_mission.name if state.active_mission else ''
     title = data.get('title', '').strip()[:200]
     tag = data.get('tag', '').strip()[:MAX_TAG_LENGTH]
@@ -182,15 +188,19 @@ def api_notes_restore(note_id):
 
 def api_whoami():
     return json_ok({
-        "operator": getattr(state, 'operator_name', ''),
+        "operator": _current_operator(),
         "auth_provider": CONFIG.get("auth_provider", ""),
     })
 
 
 @require_confirmation
 def api_set_operator():
+    from flask import session as _session
     data = get_json_body()
     name = data.get('name', '').strip()[:MAX_BASELINE_NAME_LENGTH]
+    # Bind operator name to this session so users can only set their own identity.
+    # The global state.operator_name is used as default for unauthenticated mode.
+    _session['operator_name'] = name
     state.operator_name = name
     return json_ok({"operator": name})
 
@@ -436,6 +446,11 @@ def authorize_device():
         return json_error("bssid required", 400)
     if not _valid_mac(bssid):
         return json_error("Invalid MAC address format", 400)
+    # Validate device has been seen on the network before authorizing
+    with state.lock:
+        device_known = bssid.upper() in state.device_history or bssid in state.device_history
+    if not device_known:
+        return json_error("Device not found — only observed devices can be authorized", 404)
     authorized = data.get('authorized', True)
     auto_siblings = data.get('auto_authorize_siblings', True)
     if authorized:
@@ -503,7 +518,7 @@ def save_mission_log():
         return json_error("note required", 400)
     state.write_queue.put(("mission", note))
     note_id = uuid.uuid4().hex[:UUID_HEX_TRUNCATE]
-    operator = getattr(state, 'operator_name', '')
+    operator = _current_operator()
     mission = state.active_mission.name if state.active_mission else ''
     state.write_queue.put(("note_create", {
         "id": note_id, "timestamp": datetime.now(),
@@ -642,6 +657,9 @@ def api_delete_mission():
     name = data.get('name', '').strip()
     if not name:
         return json_error("Name required", 400)
+    # Guard: refuse to delete the active mission
+    if state.active_mission and state.active_mission.name == name:
+        return json_error("Cannot delete the active mission — deactivate it first", 409)
     ok = delete_mission(name)
     if not ok:
         return json_error("Mission not found", 404)

@@ -31,6 +31,9 @@ from web.route_constants import (
 
 logger = logging.getLogger(__name__)
 
+import threading as _threading
+_pcap_upload_lock = _threading.Lock()  # Serialize uploads to prevent quota TOCTOU
+
 
 # ── PCAP Upload & List ─────────────────────────────────────────
 
@@ -60,29 +63,6 @@ def api_pcap_upload():
     except Exception:
         # If size probing fails, fall back to the bytes already on disk check.
         upload_size = None
-    if os.path.isdir(upload_dir):
-        existing_count = 0
-        existing_bytes = 0
-        for n in os.listdir(upload_dir):
-            if n.lower().endswith(('.pcap', '.pcapng', '.cap')):
-                existing_count += 1
-                try:
-                    existing_bytes += os.path.getsize(os.path.join(upload_dir, n))
-                except OSError:
-                    pass
-        if existing_count >= max_files:
-            return json_error(f"Upload limit reached ({max_files} files). Delete old captures first.", 400)
-        if existing_bytes >= quota_bytes:
-            used_gb = round(existing_bytes / (1024 ** 3), 1)
-            quota_gb = CONFIG.get("pcap_upload_quota_gb", 10)
-            return json_error(f"Storage quota reached ({used_gb}/{quota_gb} GB). Delete old captures first.", 400)
-        if upload_size is not None and existing_bytes + upload_size > quota_bytes:
-            used_gb = round(existing_bytes / (1024 ** 3), 1)
-            quota_gb = CONFIG.get("pcap_upload_quota_gb", 10)
-            return json_error(
-                f"Upload would exceed storage quota ({used_gb}/{quota_gb} GB used). Delete old captures first.",
-                400,
-            )
 
     # Sanitize filename first (werkzeug handles unicode, path separators, dot-files)
     safe_name = secure_filename(f.filename)
@@ -94,16 +74,42 @@ def api_pcap_upload():
     if not any(name_lower.endswith(ext) for ext in ('.pcap', '.pcapng', '.cap')):
         return json_error("File must be .pcap, .pcapng, or .cap", 400)
 
-    os.makedirs(upload_dir, exist_ok=True)
+    # Serialize quota check + file save to prevent TOCTOU race
+    with _pcap_upload_lock:
+        if os.path.isdir(upload_dir):
+            existing_count = 0
+            existing_bytes = 0
+            for n in os.listdir(upload_dir):
+                if n.lower().endswith(('.pcap', '.pcapng', '.cap')):
+                    existing_count += 1
+                    try:
+                        existing_bytes += os.path.getsize(os.path.join(upload_dir, n))
+                    except OSError:
+                        pass
+            if existing_count >= max_files:
+                return json_error(f"Upload limit reached ({max_files} files). Delete old captures first.", 400)
+            if existing_bytes >= quota_bytes:
+                used_gb = round(existing_bytes / (1024 ** 3), 1)
+                quota_gb = CONFIG.get("pcap_upload_quota_gb", 10)
+                return json_error(f"Storage quota reached ({used_gb}/{quota_gb} GB). Delete old captures first.", 400)
+            if upload_size is not None and existing_bytes + upload_size > quota_bytes:
+                used_gb = round(existing_bytes / (1024 ** 3), 1)
+                quota_gb = CONFIG.get("pcap_upload_quota_gb", 10)
+                return json_error(
+                    f"Upload would exceed storage quota ({used_gb}/{quota_gb} GB used). Delete old captures first.",
+                    400,
+                )
 
-    # Avoid overwriting existing files
-    dest = os.path.join(upload_dir, safe_name)
-    if os.path.exists(dest):
-        base, ext = os.path.splitext(safe_name)
-        safe_name = f"{base}_{int(time.time())}{ext}"
+        os.makedirs(upload_dir, exist_ok=True)
+
+        # Avoid overwriting existing files
         dest = os.path.join(upload_dir, safe_name)
+        if os.path.exists(dest):
+            base, ext = os.path.splitext(safe_name)
+            safe_name = f"{base}_{int(time.time())}{ext}"
+            dest = os.path.join(upload_dir, safe_name)
 
-    f.save(dest)
+        f.save(dest)
 
     size_kb = round(os.path.getsize(dest) / 1024, 1)
     logger.info(f"PCAP uploaded: {safe_name} ({size_kb} KB)")

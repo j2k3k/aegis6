@@ -634,7 +634,13 @@ def _handle_note_create(con, data):
 
 
 def _handle_note_update(con, data):
-    """Update an existing mission note."""
+    """Update an existing mission note. Validates existence at write time to avoid TOCTOU."""
+    exists = con.execute(
+        "SELECT 1 FROM mission_notes WHERE id = ? LIMIT 1", [data["id"]]
+    ).fetchone()
+    if not exists:
+        logger.warning(f"Note update skipped — note {data['id']} no longer exists")
+        return
     tag = data.get("tag")
     if tag is not None:
         con.execute(
@@ -649,7 +655,13 @@ def _handle_note_update(con, data):
 
 
 def _handle_note_delete(con, data):
-    """Mark a mission note as deleted."""
+    """Mark a mission note as deleted. Validates existence at write time."""
+    exists = con.execute(
+        "SELECT 1 FROM mission_notes WHERE id = ? LIMIT 1", [data["id"]]
+    ).fetchone()
+    if not exists:
+        logger.warning(f"Note delete skipped — note {data['id']} no longer exists")
+        return
     con.execute(
         "UPDATE mission_notes SET deleted = true WHERE id = ?",
         [data["id"]]
@@ -657,7 +669,13 @@ def _handle_note_delete(con, data):
 
 
 def _handle_note_restore(con, data):
-    """Restore a deleted mission note."""
+    """Restore a deleted mission note. Validates existence at write time."""
+    exists = con.execute(
+        "SELECT 1 FROM mission_notes WHERE id = ? LIMIT 1", [data["id"]]
+    ).fetchone()
+    if not exists:
+        logger.warning(f"Note restore skipped — note {data['id']} no longer exists")
+        return
     con.execute(
         "UPDATE mission_notes SET deleted = false WHERE id = ?",
         [data["id"]]

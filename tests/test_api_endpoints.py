@@ -279,12 +279,23 @@ class TestOpsPaginationEndpoints(APITestBase):
 @unittest.skipUnless(HAS_FLASK, "flask not installed")
 class TestAuthorizeEndpoint(APITestBase):
     def test_authorize_device(self):
+        # Device must exist in device_history before authorizing
+        with state.lock:
+            state.device_history["AA:BB:CC:DD:EE:01"] = type('Dev', (), {})()
         resp = self.client.post("/api/authorize",
                                  data=json.dumps({"bssid": "AA:BB:CC:DD:EE:01"}),
                                  content_type="application/json",
                                  headers={"X-Confirm": "yes"})
         self.assertEqual(resp.status_code, 200)
         self.assertIn("AA:BB:CC:DD:EE:01", state.authorized_devices)
+
+    def test_authorize_unknown_device_rejected(self):
+        """F5: Authorizing a MAC not in device_history returns 404."""
+        resp = self.client.post("/api/authorize",
+                                 data=json.dumps({"bssid": "FF:FF:FF:FF:FF:01"}),
+                                 content_type="application/json",
+                                 headers={"X-Confirm": "yes"})
+        self.assertEqual(resp.status_code, 404)
 
     def test_authorize_missing_bssid(self):
         resp = self.client.post("/api/authorize",

@@ -71,15 +71,30 @@ def create_app() -> Flask:
         app.config["SECRET_KEY"] = sk
     app.config["SESSION_COOKIE_HTTPONLY"] = True
     app.config["SESSION_COOKIE_SAMESITE"] = "Strict"
+    # Enable SECURE flag when TLS is configured or behind a TLS proxy
+    if CONFIG.get("tls_enabled") or CONFIG.get("behind_tls_proxy"):
+        app.config["SESSION_COOKIE_SECURE"] = True
     app.config["MAX_CONTENT_LENGTH"] = CONFIG.get("pcap_max_upload_mb", 500) * 1024 * 1024
 
     # ── CSRF/Origin protection middleware ────────────────────────────
+    # Build trusted origins allowlist from config (never trust Host header)
+    _bind_host = CONFIG.get("bind_host", "127.0.0.1")
+    _bind_port = CONFIG.get("port", 5000)
+    _csrf_trusted_origins = set(CONFIG.get("csrf_trusted_origins", []))
+    # Always trust the configured bind address
+    _csrf_trusted_origins.add(f"http://{_bind_host}:{_bind_port}")
+    _csrf_trusted_origins.add(f"http://localhost:{_bind_port}")
+    _csrf_trusted_origins.add(f"http://127.0.0.1:{_bind_port}")
+    # Also without port for standard ports
+    _csrf_trusted_origins.add(f"http://localhost")
+    _csrf_trusted_origins.add(f"http://127.0.0.1")
+    logger.info(f"CSRF trusted origins: {_csrf_trusted_origins}")
+
     @app.before_request
     def check_csrf_origin():
         """
         Check Origin/Referer headers for state-changing requests (POST/PUT/DELETE/PATCH).
-        Skips GET and SSE endpoints.
-        Returns 403 JSON error if origin doesn't match server host.
+        Validates against a hardcoded allowlist — never trusts Host or X-Forwarded-Proto.
         """
         # Only apply to state-changing methods
         if flask_request.method not in ('POST', 'PUT', 'DELETE', 'PATCH'):
@@ -89,13 +104,11 @@ def create_app() -> Flask:
         if flask_request.path == "/api/stream":
             return None
 
-        # Get the expected origin (scheme + netloc from the request Host header)
-        host = flask_request.headers.get('Host', 'localhost')
-        # Determine scheme - check X-Forwarded-Proto for proxy scenarios,
-        # fall back to request scheme. Validate to prevent injection.
-        forwarded_proto = flask_request.headers.get('X-Forwarded-Proto', '')
-        scheme = forwarded_proto if forwarded_proto in ('http', 'https') else flask_request.scheme
-        expected_origin = f"{scheme}://{host}"
+        # API-key authenticated requests skip CSRF (not browser-originated)
+        header_key = flask_request.headers.get("X-API-Key", "")
+        current_key = CONFIG.get("api_key", "")
+        if header_key and current_key and hmac.compare_digest(header_key, current_key):
+            return None
 
         # Try Origin header first (browsers send this for cross-origin requests)
         origin = flask_request.headers.get('Origin', '')
@@ -104,7 +117,6 @@ def create_app() -> Flask:
         if not origin:
             referer = flask_request.headers.get('Referer', '')
             if referer:
-                # Extract origin from Referer URL (scheme://host:port)
                 try:
                     from urllib.parse import urlparse
                     parsed = urlparse(referer)
@@ -121,11 +133,11 @@ def create_app() -> Flask:
             )
             return json_error("CSRF protection: Origin or Referer header required for state-changing requests", 403)
 
-        # Check if origin matches expected origin
-        if origin != expected_origin:
+        # Validate against trusted origins allowlist (never trust Host header)
+        if origin not in _csrf_trusted_origins:
             logger.warning(
                 f"CSRF: Rejected {flask_request.method} {flask_request.path} "
-                f"from origin={origin} (expected {expected_origin})"
+                f"from origin={origin} (not in trusted origins)"
             )
             return json_error("CSRF protection: Origin mismatch", 403)
 
@@ -331,15 +343,13 @@ def create_app() -> Flask:
         from web.mesh_viz import register_mesh_viz
         register_mesh_viz(app)
     except Exception as e:
-        _mesh_viz_err = str(e)
-        logger.warning(f"Mesh viz add-on failed to load: {_mesh_viz_err}")
+        logger.warning(f"Mesh viz add-on failed to load: {e}")
         # Fallback status endpoint so the UI knows it's unavailable
         from flask import jsonify as _jf
 
         @app.route("/api/mesh/viz/status", methods=["GET"])
         def mesh_viz_status_fallback():
-            return _jf({"installed": False, "available": False,
-                         "reason": f"Module failed to load: {_mesh_viz_err}"})
+            return _jf({"installed": False, "available": False})
 
     # ── Tile cache routes (offline map support) ─────────────────────
     from flask import Response as _Resp, request as _req

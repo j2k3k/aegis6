@@ -29,6 +29,12 @@ from web.route_constants import (
 
 logger = logging.getLogger(__name__)
 
+
+def _current_operator():
+    """Get operator name from session (preferred) or global fallback."""
+    from flask import session as _session
+    return _session.get('operator_name', '') or getattr(state, 'operator_name', '')
+
 UUID_HEX_TRUNCATE = 8
 MAX_TITLE_LENGTH = 200
 MAX_DESC_LENGTH = 2000
@@ -52,7 +58,7 @@ def _log_action(investigation_id, action, details="", operator=""):
         "id": _new_id(),
         "investigation_id": investigation_id,
         "action": action,
-        "operator": operator or getattr(state, 'operator_name', ''),
+        "operator": operator or _current_operator(),
         "details": details,
     }))
 
@@ -246,15 +252,17 @@ def api_investigations_list():
     status_filter = request.args.get('status', '')
     limit = _clamp_int(request.args.get('limit', 50), 1, 200, 50)
 
+    _LIST_COLS = ("id, title, description, status, severity, operator, "
+                  "created_at, updated_at, closed_at, auto_created, tags, mission")
     if status_filter and status_filter in VALID_STATUSES:
         rows = db_read_dict(
-            "SELECT * FROM investigations WHERE status = ? "
+            f"SELECT {_LIST_COLS} FROM investigations WHERE status = ? "
             "ORDER BY updated_at DESC LIMIT ?",
             [status_filter, limit]
         )
     else:
         rows = db_read_dict(
-            "SELECT * FROM investigations ORDER BY updated_at DESC LIMIT ?",
+            f"SELECT {_LIST_COLS} FROM investigations ORDER BY updated_at DESC LIMIT ?",
             [limit]
         )
 
@@ -278,8 +286,14 @@ def api_investigations_list():
 
 def api_investigation_detail(inv_id):
     """Get full investigation case file: metadata, items, notes, timeline."""
+    _INV_COLS = ("id, title, description, status, severity, operator, "
+                 "created_at, updated_at, closed_at, auto_created, tags, mission")
+    _ITEM_COLS = ("id, investigation_id, item_type, item_id, item_label, "
+                  "item_data, added_by, added_at")
+    _TIMELINE_COLS = "id, investigation_id, timestamp, action, operator, details"
+
     rows = db_read_dict(
-        "SELECT * FROM investigations WHERE id = ?", [inv_id]
+        f"SELECT {_INV_COLS} FROM investigations WHERE id = ?", [inv_id]
     )
     if not rows:
         return json_error("Investigation not found", 404)
@@ -288,7 +302,7 @@ def api_investigation_detail(inv_id):
 
     # Items
     investigation['items'] = db_read_dict(
-        "SELECT * FROM investigation_items WHERE investigation_id = ? "
+        f"SELECT {_ITEM_COLS} FROM investigation_items WHERE investigation_id = ? "
         "ORDER BY added_at DESC",
         [inv_id]
     )
@@ -307,7 +321,7 @@ def api_investigation_detail(inv_id):
 
     # Audit timeline
     investigation['timeline'] = db_read_dict(
-        f"SELECT * FROM investigation_timeline WHERE investigation_id = ? "
+        f"SELECT {_TIMELINE_COLS} FROM investigation_timeline WHERE investigation_id = ? "
         f"ORDER BY timestamp DESC LIMIT {INVESTIGATION_TIMELINE_QUERY_LIMIT}",
         [inv_id]
     )
@@ -323,7 +337,7 @@ def api_investigation_create():
         return json_error("title is required", 400)
 
     inv_id = _new_id()
-    operator = getattr(state, 'operator_name', '')
+    operator = _current_operator()
     mission = state.active_mission.name if state.active_mission else ''
     now = datetime.now()
 
@@ -349,13 +363,15 @@ def api_investigation_create():
 
 def api_investigation_update(inv_id):
     """Update investigation metadata (title, description, status, severity)."""
-    rows = db_read("SELECT * FROM investigations WHERE id = ?", [inv_id])
+    _UPD_COLS = ("id, title, description, status, severity, operator, "
+                 "created_at, updated_at, closed_at, auto_created, tags, mission")
+    rows = db_read(f"SELECT id FROM investigations WHERE id = ?", [inv_id])
     if not rows:
         return json_error("Investigation not found", 404)
 
     data = get_json_body()
     # Build update from existing + new fields
-    existing = db_read_dict("SELECT * FROM investigations WHERE id = ?", [inv_id])[0]
+    existing = db_read_dict(f"SELECT {_UPD_COLS} FROM investigations WHERE id = ?", [inv_id])[0]
 
     new_status = data.get('status', existing['status'])
     if new_status not in VALID_STATUSES:
@@ -422,7 +438,14 @@ def api_investigation_add_item(inv_id):
     if item_type not in VALID_ITEM_TYPES:
         return json_error(f"Invalid item_type: {item_type}", 400)
 
-    operator = getattr(state, 'operator_name', '')
+    # Validate that device item_ids reference observed devices
+    if item_type == 'device':
+        with state.lock:
+            device_known = item_id.upper() in state.device_history or item_id in state.device_history
+        if not device_known:
+            return json_error("Device not found — only observed devices can be added", 404)
+
+    operator = _current_operator()
     added_items = []
 
     # Add the primary item
@@ -489,7 +512,11 @@ def api_investigation_generate_report(inv_id):
     from reports import _reports_dir, _ascii_safe_html
     from engines.alerts_human import get_alert_info
 
-    rows = db_read_dict("SELECT * FROM investigations WHERE id = ?", [inv_id])
+    _RPT_INV_COLS = ("id, title, description, status, severity, operator, "
+                     "created_at, updated_at, closed_at, auto_created, tags, mission")
+    _RPT_ITEM_COLS = ("id, investigation_id, item_type, item_id, item_label, "
+                      "item_data, added_by, added_at")
+    rows = db_read_dict(f"SELECT {_RPT_INV_COLS} FROM investigations WHERE id = ?", [inv_id])
     if not rows:
         return json_error("Investigation not found", 404)
 
@@ -497,7 +524,7 @@ def api_investigation_generate_report(inv_id):
 
     # ── Investigation items ──────────────────────────────────────
     items = db_read_dict(
-        "SELECT * FROM investigation_items WHERE investigation_id = ? "
+        f"SELECT {_RPT_ITEM_COLS} FROM investigation_items WHERE investigation_id = ? "
         "ORDER BY added_at ASC", [inv_id]
     )
 
@@ -722,6 +749,8 @@ ul{{padding-left:20px;margin:8px 0}}li{{margin:4px 0}}
 
 # ── Auto-Creation Engine ─────────────────────────────────────────
 
+import threading as _threading
+
 # Configurable thresholds (can be updated via API)
 _auto_config = {
     "enabled": False,
@@ -731,6 +760,7 @@ _auto_config = {
     "cooldown_minutes": AUTO_INVESTIGATION_COOLDOWN_MINUTES,
 }
 _auto_cooldowns = {}  # device_mac -> last_auto_create_time
+_auto_config_lock = _threading.Lock()  # protects _auto_config and _auto_cooldowns
 
 
 SEVERITY_RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
@@ -777,11 +807,13 @@ def api_investigation_auto_config():
     if errors:
         return json_error("; ".join(errors), 400)
 
-    # Apply validated values
-    for key in allowed:
-        if key in data:
-            _auto_config[key] = data[key]
-    return json_ok(_auto_config)
+    # Apply validated values under lock (shared with SSE emitter thread)
+    with _auto_config_lock:
+        for key in allowed:
+            if key in data:
+                _auto_config[key] = data[key]
+        snapshot = dict(_auto_config)
+    return json_ok(snapshot)
 
 
 def check_auto_investigations():
@@ -789,14 +821,20 @@ def check_auto_investigations():
 
     Called from the SSE emitter thread. Non-blocking, safe to call frequently.
     """
-    if not _auto_config["enabled"]:
-        return
+    # Snapshot config under lock to avoid cross-thread tearing
+    with _auto_config_lock:
+        if not _auto_config["enabled"]:
+            return
+        cfg_min_alerts = _auto_config["min_alerts"]
+        cfg_min_severity = _auto_config["min_severity"]
+        cfg_lookback = _auto_config["lookback_minutes"]
+        cfg_cooldown = _auto_config["cooldown_minutes"]
 
     import time as _time
     now = _time.time()
-    lookback = _auto_config["lookback_minutes"] * 60
-    cooldown = _auto_config["cooldown_minutes"] * 60
-    min_sev_rank = SEVERITY_RANK.get(_auto_config["min_severity"], 2)
+    lookback = cfg_lookback * 60
+    cooldown = cfg_cooldown * 60
+    min_sev_rank = SEVERITY_RANK.get(cfg_min_severity, 2)
 
     try:
         # Find devices with clustered high-severity alerts in the lookback window
@@ -807,7 +845,7 @@ def check_auto_investigations():
             f"GROUP BY bssid "
             f"HAVING count(*) >= ? "
             f"ORDER BY cnt DESC LIMIT {AUTO_INVESTIGATION_TOP_DEVICES}",
-            [_auto_config["lookback_minutes"], _auto_config["min_alerts"]]
+            [cfg_lookback, cfg_min_alerts]
         )
 
         for bssid, cnt, max_sev in rows:
@@ -817,7 +855,8 @@ def check_auto_investigations():
                 continue
 
             # Check cooldown
-            last_create = _auto_cooldowns.get(bssid, 0)
+            with _auto_config_lock:
+                last_create = _auto_cooldowns.get(bssid, 0)
             if now - last_create < cooldown:
                 continue
 
@@ -838,7 +877,7 @@ def check_auto_investigations():
             state.write_queue.put(("investigation_upsert", {
                 "id": inv_id,
                 "title": f"Auto: {cnt} alerts on {bssid}",
-                "description": f"Auto-generated investigation for {bssid} with {cnt} {max_sev} alerts in {_auto_config['lookback_minutes']}min window.",
+                "description": f"Auto-generated investigation for {bssid} with {cnt} {max_sev} alerts in {cfg_lookback}min window.",
                 "status": "open",
                 "severity": (max_sev or 'high').lower(),
                 "operator": "system",
@@ -874,7 +913,8 @@ def check_auto_investigations():
 
             _log_action(inv_id, "auto_created",
                         f"Auto-created: {cnt} alerts ({max_sev}) on {bssid}")
-            _auto_cooldowns[bssid] = now
+            with _auto_config_lock:
+                _auto_cooldowns[bssid] = now
             logger.info(f"Auto-created investigation {inv_id} for {bssid} ({cnt} alerts)")
 
     except Exception as e:

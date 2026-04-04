@@ -177,7 +177,11 @@ def activate_mission(name: str) -> bool:
 
 
 def delete_mission(name: str) -> bool:
-    """Delete a saved mission profile."""
+    """Delete a saved mission profile. Refuses to delete the active mission."""
+    # Prevent deleting the currently loaded mission
+    if state.active_mission and state.active_mission.name == name:
+        logger.warning(f"Refused to delete active mission: {name}")
+        return False
     path = _profile_path(name)
     try:
         if os.path.exists(path):
