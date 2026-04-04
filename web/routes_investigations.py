@@ -741,8 +741,44 @@ def api_investigation_auto_config():
     if request.method == 'GET':
         return json_ok(_auto_config)
 
+    # PUT requires confirmation header
+    if request.headers.get("X-Confirm", "").lower() != "yes":
+        return json_error(
+            "Destructive operation requires confirmation. Send X-Confirm: yes header.", 403)
+
     data = get_json_body()
-    for key in ('enabled', 'min_alerts', 'min_severity', 'lookback_minutes', 'cooldown_minutes'):
+    errors = []
+
+    # Reject unknown keys
+    allowed = {'enabled', 'min_alerts', 'min_severity', 'lookback_minutes', 'cooldown_minutes'}
+    unknown = set(data.keys()) - allowed
+    if unknown:
+        return json_error(f"Unknown keys: {', '.join(sorted(unknown))}", 400)
+
+    # Validate types and ranges
+    if 'enabled' in data:
+        if not isinstance(data['enabled'], bool):
+            errors.append("enabled must be a boolean")
+
+    for int_field in ('min_alerts', 'lookback_minutes', 'cooldown_minutes'):
+        if int_field in data:
+            val = data[int_field]
+            if not isinstance(val, int) or isinstance(val, bool):
+                errors.append(f"{int_field} must be an integer")
+            elif val < 1:
+                errors.append(f"{int_field} must be >= 1")
+            elif val > 10000:
+                errors.append(f"{int_field} must be <= 10000")
+
+    if 'min_severity' in data:
+        if data['min_severity'] not in SEVERITY_RANK:
+            errors.append(f"min_severity must be one of: {', '.join(sorted(SEVERITY_RANK.keys()))}")
+
+    if errors:
+        return json_error("; ".join(errors), 400)
+
+    # Apply validated values
+    for key in allowed:
         if key in data:
             _auto_config[key] = data[key]
     return json_ok(_auto_config)

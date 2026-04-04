@@ -93,36 +93,35 @@ def api_notes_list():
             "tag": "", "investigation_id": "",
         } for r in rows]
 
+    # Build WHERE clause and params based on filters
+    def _query(cols, filters):
+        where = "WHERE deleted = FALSE"
+        params = []
+        if filters.get("investigation_id"):
+            where += " AND investigation_id = ?"
+            params.append(filters["investigation_id"])
+        elif filters.get("mission"):
+            where += " AND mission = ?"
+            params.append(filters["mission"])
+        params.append(filters["limit"])
+        return f"SELECT {cols} FROM mission_notes {where} ORDER BY timestamp DESC LIMIT ?", params
+
+    filters = {"investigation_id": investigation_id, "mission": mission, "limit": limit}
     try:
-        if investigation_id:
-            rows = db_read(
-                f"SELECT {full_cols} FROM mission_notes "
-                "WHERE deleted = FALSE AND investigation_id = ? "
-                "ORDER BY timestamp DESC LIMIT ?",
-                [investigation_id, limit]
-            )
-        elif mission:
-            rows = db_read(
-                f"SELECT {full_cols} FROM mission_notes "
-                "WHERE deleted = FALSE AND mission = ? "
-                "ORDER BY timestamp DESC LIMIT ?",
-                [mission, limit]
-            )
-        else:
-            rows = db_read(
-                f"SELECT {full_cols} FROM mission_notes "
-                "WHERE deleted = FALSE ORDER BY timestamp DESC LIMIT ?",
-                [limit]
-            )
+        sql, params = _query(full_cols, filters)
+        rows = db_read(sql, params)
         return json_ok(_build_rows(rows, full=True))
     except Exception as e:
-        # Fallback for pre-migration DB (schema may lack newer columns)
+        # Fallback for pre-migration DB (schema may lack newer columns).
         logger.warning("Notes query failed (falling back to core columns): %s", e)
-        rows = db_read(
-            f"SELECT {core_cols} FROM mission_notes "
-            "WHERE deleted = FALSE ORDER BY timestamp DESC LIMIT ?",
-            [limit]
-        )
+        # If caller filtered by investigation_id, old schema can't honour that —
+        # return empty rather than silently broadening scope.
+        if investigation_id:
+            logger.warning("investigation_id filter unavailable on legacy schema; returning empty")
+            return json_ok([])
+        fallback_filters = {"investigation_id": "", "mission": mission, "limit": limit}
+        sql, params = _query(core_cols, fallback_filters)
+        rows = db_read(sql, params)
         return json_ok(_build_rows(rows, full=False))
 
 
@@ -146,7 +145,15 @@ def api_notes_create():
     return json_status("created", id=note_id)
 
 
+def _note_exists(note_id):
+    """Check if a note exists (including soft-deleted). Returns True/False."""
+    rows = db_read("SELECT 1 FROM mission_notes WHERE id = ? LIMIT 1", [note_id])
+    return len(rows) > 0
+
+
 def api_notes_update(note_id):
+    if not _note_exists(note_id):
+        return json_error("Note not found", 404)
     data = get_json_body()
     note = data.get('note', '').strip()
     if not note:
@@ -157,12 +164,16 @@ def api_notes_update(note_id):
 
 @require_confirmation
 def api_notes_delete(note_id):
+    if not _note_exists(note_id):
+        return json_error("Note not found", 404)
     state.write_queue.put(("note_delete", {"id": note_id}))
     return json_ok()
 
 
 @require_confirmation
 def api_notes_restore(note_id):
+    if not _note_exists(note_id):
+        return json_error("Note not found", 404)
     state.write_queue.put(("note_restore", {"id": note_id}))
     return json_ok()
 

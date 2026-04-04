@@ -50,6 +50,16 @@ def api_pcap_upload():
     upload_dir = os.path.abspath(tc.storage.pcap_upload_dir)
     max_files = CONFIG.get("pcap_max_files", 100)
     quota_bytes = CONFIG.get("pcap_upload_quota_gb", 10) * 1024 * 1024 * 1024
+    upload_size = None
+    try:
+        stream = f.stream
+        pos = stream.tell()
+        stream.seek(0, os.SEEK_END)
+        upload_size = stream.tell()
+        stream.seek(pos, os.SEEK_SET)
+    except Exception:
+        # If size probing fails, fall back to the bytes already on disk check.
+        upload_size = None
     if os.path.isdir(upload_dir):
         existing_count = 0
         existing_bytes = 0
@@ -66,6 +76,13 @@ def api_pcap_upload():
             used_gb = round(existing_bytes / (1024 ** 3), 1)
             quota_gb = CONFIG.get("pcap_upload_quota_gb", 10)
             return json_error(f"Storage quota reached ({used_gb}/{quota_gb} GB). Delete old captures first.", 400)
+        if upload_size is not None and existing_bytes + upload_size > quota_bytes:
+            used_gb = round(existing_bytes / (1024 ** 3), 1)
+            quota_gb = CONFIG.get("pcap_upload_quota_gb", 10)
+            return json_error(
+                f"Upload would exceed storage quota ({used_gb}/{quota_gb} GB used). Delete old captures first.",
+                400,
+            )
 
     # Sanitize filename first (werkzeug handles unicode, path separators, dot-files)
     safe_name = secure_filename(f.filename)

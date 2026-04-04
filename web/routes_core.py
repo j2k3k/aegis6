@@ -37,6 +37,29 @@ def _parse_pagination(default_limit=DEFAULT_PAGINATION_LIMIT):
 # ── Health Check ──────────────────────────────────────────────
 
 def api_health():
+    """Minimal liveness check — no operational telemetry."""
+    status = "ok"
+
+    db_ok = False
+    try:
+        db_read("SELECT 1")
+        db_ok = True
+    except Exception as e:
+        logger.warning(f"Database health check failed: {e}", exc_info=True)
+        status = "degraded"
+
+    write_queue_depth = state.write_queue.qsize()
+    if write_queue_depth > WRITE_QUEUE_DEGRADED_THRESHOLD:
+        status = "degraded"
+
+    return jsonify({
+        'status': status,
+        'timestamp': datetime.now().isoformat(),
+    })
+
+
+def api_diagnostics():
+    """Rich operational telemetry — auth-gated, not for public consumption."""
     now = time.time()
     uptime = int(now - state.start_time)
     status = "ok"
@@ -70,7 +93,7 @@ def api_health():
 
     services = state.get_service_status_snapshot()
     with state.lock:
-        gps_fix = state.gps_cache.get("mode", 0) >= 1  # 1=WiFi, 2=2D, 3=3D
+        gps_fix = state.gps_cache.get("mode", 0) >= 1
         device_count = len(state.device_history)
         ble_count = len(state.ble_devices)
         probe_count = len(state.probe_tracker)
@@ -340,8 +363,9 @@ def api_chains():
 
 def register_core_routes(app):
     """Register core routes using app.add_url_rule()."""
-    # Health Check
+    # Health Check (minimal liveness) + Diagnostics (auth-gated telemetry)
     app.add_url_rule('/api/health', 'api_health', api_health)
+    app.add_url_rule('/api/diagnostics', 'api_diagnostics', api_diagnostics)
 
     # Live device data
     app.add_url_rule('/api/devices', 'api_devices', api_devices)

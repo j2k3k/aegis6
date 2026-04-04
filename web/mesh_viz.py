@@ -20,6 +20,18 @@ from analysis import (
 logger = logging.getLogger(__name__)
 
 
+def _require_mesh_viz_enabled(fn):
+    """Return 403 if mesh_viz_enabled is false, so the disable flag is enforced."""
+    import functools
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        if not CONFIG.get("mesh_viz_enabled", False):
+            return json_error("Mesh visualization is disabled", 403)
+        return fn(*args, **kwargs)
+    return wrapper
+
+
+@_require_mesh_viz_enabled
 def mesh_viz_topology():
     """
     Return nodes and edges for the mesh topology graph.
@@ -172,6 +184,7 @@ def mesh_viz_topology():
     })
 
 
+@_require_mesh_viz_enabled
 def mesh_viz_timeline():
     """
     Return detection events over time for the timeline chart.
@@ -223,6 +236,7 @@ def mesh_viz_timeline():
     return jsonify({"events": events, "window_sec": window})
 
 
+@_require_mesh_viz_enabled
 def mesh_viz_scores():
     """
     Return per-device scoring breakdown for the scoring panel.
@@ -391,6 +405,7 @@ def register_mesh_viz(app):
     logger.info("Mesh visualization API endpoints registered")
 
 
+@_require_mesh_viz_enabled
 def mesh_esp_lite_topology():
     """Return ESP-Mesh-Lite detected topology for dashboard rendering."""
     from detection.esp_mesh import get_mesh_lite_summary, reconstruct_mesh_topology

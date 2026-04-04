@@ -6,7 +6,8 @@ All endpoints return JSON. Authentication via `X-API-Key` header or session cook
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/health` | System health: uptime, DB status, thread status, memory, services |
+| GET | `/api/health` | Minimal liveness check (status + timestamp only) |
+| GET | `/api/diagnostics` | Full operational telemetry: uptime, DB, threads, memory, services (auth required) |
 | GET | `/api/devices` | Live WiFi device list (filtered by muted OUIs/SSIDs) |
 | GET | `/api/signals` | Last 500 signal records from DB |
 | GET | `/api/alerts` | Last 100 alerts from DB |

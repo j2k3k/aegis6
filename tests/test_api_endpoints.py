@@ -73,10 +73,16 @@ class TestHealthEndpoint(APITestBase):
         self.assertEqual(resp.status_code, 200)
         data = json.loads(resp.data)
         self.assertIn("status", data)
-        self.assertIn("uptime", data)
+        self.assertIn("timestamp", data)
 
-    def test_health_has_expected_fields(self):
+    def test_health_minimal_fields(self):
+        """Health endpoint should only expose status + timestamp (no telemetry)."""
         resp = self.client.get("/api/health")
+        data = json.loads(resp.data)
+        self.assertEqual(set(data.keys()), {"status", "timestamp"})
+
+    def test_diagnostics_has_expected_fields(self):
+        resp = self.client.get("/api/diagnostics")
         data = json.loads(resp.data)
         for field in ["status", "uptime", "devices_tracked", "ble_devices_tracked",
                        "alerts_queued", "write_queue_depth"]:
@@ -593,12 +599,27 @@ class TestApiKeyAuthMode(unittest.TestCase):
         self.assertEqual(resp.status_code, 401)
         resp.close()
 
-    def test_sse_accepts_last_event_id_or_header(self):
+    def test_sse_rejects_last_event_id_as_auth(self):
+        """Last-Event-ID is for SSE reconnection, not authentication."""
         resp = self.client.get("/api/stream", headers={"Last-Event-ID": "secret-key"}, buffered=False)
+        self.assertEqual(resp.status_code, 401)
+        resp.close()
+
+    def test_sse_accepts_api_key_header(self):
+        resp = self.client.get("/api/stream", headers={"X-API-Key": "secret-key"}, buffered=False)
         self.assertEqual(resp.status_code, 200)
         resp.close()
 
-        resp = self.client.get("/api/stream", headers={"X-API-Key": "secret-key"}, buffered=False)
+    def test_sse_accepts_session_cookie(self):
+        """SSE works with cookie-based session auth."""
+        # Log in to get session cookie
+        login_resp = self.client.post("/api/auth/login",
+            json={"key": "secret-key"},
+            content_type="application/json",
+            headers={"Origin": "http://localhost"})
+        self.assertEqual(login_resp.status_code, 200)
+        # Session cookie is automatically sent by the test client
+        resp = self.client.get("/api/stream", buffered=False)
         self.assertEqual(resp.status_code, 200)
         resp.close()
 

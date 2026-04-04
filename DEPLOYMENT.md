@@ -151,7 +151,7 @@ Aegis-6 uses DuckDB (file-based, single-writer). Created automatically on first 
 ### "Database health check failed"
 - Check disk space — DuckDB needs write access
 - Verify the working directory is writable
-- Check write queue depth in `/api/health` — if >1000, writes are backing up
+- Check write queue depth in `/api/diagnostics` — if >1000, writes are backing up
 
 ### High CPU usage
 - Reduce `autoencoder_check_interval` (less frequent checks)

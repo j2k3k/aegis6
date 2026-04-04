@@ -105,7 +105,7 @@ export function OfflineMapTiles() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ lat: parseFloat(lat), lon: parseFloat(lon), radius_km: radius }),
-    }, { allowHttpError: true })
+    }, { allowHttpError: true, confirm: true })
     if (d?.error) {
       setProgress({ status: 'error', error: d.error })
       return
@@ -114,7 +114,7 @@ export function OfflineMapTiles() {
   }
 
   const clearCache = async () => {
-    const d = await apiFetch('/api/tiles/cache', { method: 'DELETE' }, { allowHttpError: true })
+    const d = await apiFetch('/api/tiles/cache', { method: 'DELETE' }, { allowHttpError: true, confirm: true })
     if (d?.error) {
       showTileMessage(d.error, 'error')
       return

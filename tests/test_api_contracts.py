@@ -91,7 +91,7 @@ class ContractTestBase(unittest.TestCase):
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  /api/health — System Health Contract
+#  /api/health — Minimal Liveness Contract
 # ═══════════════════════════════════════════════════════════════════
 
 @unittest.skipUnless(HAS_FLASK, "flask not installed")
@@ -101,13 +101,34 @@ class TestHealthContract(ContractTestBase):
         resp = self.client.get("/api/health")
         self.assertEqual(resp.status_code, 200)
         data = json.loads(resp.data)
+        required = {"status", "timestamp"}
+        self.assertEqual(set(data.keys()), required)
+
+    def test_types(self):
+        resp = self.client.get("/api/health")
+        data = json.loads(resp.data)
+        self.assertIsInstance(data["status"], str)
+        self.assertIsInstance(data["timestamp"], str)
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  /api/diagnostics — Full Telemetry Contract
+# ═══════════════════════════════════════════════════════════════════
+
+@unittest.skipUnless(HAS_FLASK, "flask not installed")
+class TestDiagnosticsContract(ContractTestBase):
+
+    def test_shape(self):
+        resp = self.client.get("/api/diagnostics")
+        self.assertEqual(resp.status_code, 200)
+        data = json.loads(resp.data)
         required = {"status", "uptime", "devices_tracked", "ble_devices_tracked",
                      "alerts_queued", "write_queue_depth"}
         self.assertTrue(required.issubset(data.keys()),
                         f"Missing: {required - data.keys()}")
 
     def test_types(self):
-        resp = self.client.get("/api/health")
+        resp = self.client.get("/api/diagnostics")
         data = json.loads(resp.data)
         self.assertIsInstance(data["status"], str)
         self.assertIsInstance(data["uptime"], (int, float))

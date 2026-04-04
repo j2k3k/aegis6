@@ -504,6 +504,41 @@ class TestNotesAPI(APITestBase):
         data = json.loads(resp.data)
         self.assertIn("error", data)
 
+    @patch("web.routes_ops.db_read")
+    def test_notes_investigation_id_fallback_returns_empty(self, mock_db):
+        """Regression: on pre-migration DB, investigation_id filter must not
+        silently broaden into an unscoped read.  The fallback should return []
+        rather than all notes when investigation_id was requested but the
+        legacy schema lacks that column."""
+        # First call (full columns) raises to simulate missing column
+        # Second call should NOT happen — we return empty instead
+        mock_db.side_effect = Exception("no such column: investigation_id")
+        resp = self.client.get("/api/notes?investigation_id=inv-123")
+        self.assertEqual(resp.status_code, 200)
+        data = json.loads(resp.data)
+        self.assertEqual(data, [], "investigation_id fallback must return empty, not all notes")
+        # db_read should only be called once (the failed primary query)
+        self.assertEqual(mock_db.call_count, 1)
+
+    @patch("web.routes_ops.db_read")
+    def test_notes_mission_fallback_preserves_filter(self, mock_db):
+        """Regression: on pre-migration DB, mission filter must be preserved
+        in the fallback query path."""
+        # First call raises, second succeeds with core columns
+        mock_db.side_effect = [
+            Exception("no such column: title"),
+            [("id1", "2024-01-01", "op1", "note text", False, "recon")],
+        ]
+        resp = self.client.get("/api/notes?mission=recon")
+        self.assertEqual(resp.status_code, 200)
+        data = json.loads(resp.data)
+        self.assertEqual(len(data), 1)
+        # Verify the fallback query included the mission filter
+        fallback_call = mock_db.call_args_list[1]
+        fallback_sql = fallback_call[0][0]
+        self.assertIn("mission = ?", fallback_sql)
+        self.assertIn("recon", fallback_call[0][1])
+
 
 # ═══════════════════════════════════════════════════════════════════
 #  9. Zones / Geofence API

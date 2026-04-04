@@ -305,7 +305,7 @@ def create_app() -> Flask:
                     or path.endswith(".js")
                     or path.endswith(".png")
                     or path.endswith(".ico")
-                    or path in ("/api/auth/login", "/api/auth/check")):
+                    or path in ("/api/auth/login", "/api/auth/check", "/api/health")):
                 return None
             if not _is_authenticated():
                 logger.warning("Auth rejected: %s %s from %s",
@@ -378,9 +378,19 @@ def create_app() -> Flask:
         return _Resp(_EMPTY_TILE, content_type="image/png",
                      headers={"Cache-Control": "public, max-age=300"})
 
+    def _require_tile_confirm():
+        """Check X-Confirm header for state-changing tile operations."""
+        if _req.headers.get("X-Confirm", "").lower() != "yes":
+            return json_error(
+                "Destructive operation requires confirmation. Send X-Confirm: yes header.", 403)
+        return None
+
     @app.route("/api/tiles/download", methods=["POST"])
     def api_tile_download():
         """Start downloading tiles for an area. Body: {lat, lon, radius_km?}"""
+        denied = _require_tile_confirm()
+        if denied:
+            return denied
         body = _req.get_json(silent=True) or {}
         lat = body.get("lat")
         lon = body.get("lon")
@@ -398,6 +408,9 @@ def create_app() -> Flask:
     @app.route("/api/tiles/download", methods=["DELETE"])
     def api_tile_download_cancel():
         """Cancel in-progress tile download."""
+        denied = _require_tile_confirm()
+        if denied:
+            return denied
         return jsonify(cancel_download())
 
     @app.route("/api/tiles/progress")
@@ -428,6 +441,9 @@ def create_app() -> Flask:
     @app.route("/api/tiles/cache", methods=["DELETE"])
     def api_tile_clear():
         """Clear the tile cache."""
+        denied = _require_tile_confirm()
+        if denied:
+            return denied
         return jsonify(clear_cache())
 
     logger.info("Web app created with SSE support")
