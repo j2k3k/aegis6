@@ -361,7 +361,7 @@ class TestScoreP2P(unittest.TestCase):
 
 class TestScoreUnauthorized(unittest.TestCase):
 
-    @patch("analysis.state")
+    @patch("analysis.mac_utils.state")
     @patch("engines.risk_scoring.state")
     def test_authorized_device_reduction(self, mock_state, mock_analysis_state):
         mock_state.authorized_devices = {"AA:BB:CC:DD:EE:FF"}
@@ -371,7 +371,7 @@ class TestScoreUnauthorized(unittest.TestCase):
         self.assertEqual(pts, -15)
         self.assertIn("Authorized", reason)
 
-    @patch("analysis.state")
+    @patch("analysis.mac_utils.state")
     @patch("engines.risk_scoring.state")
     def test_not_authorized_zero(self, mock_state, mock_analysis_state):
         mock_state.authorized_devices = set()
@@ -557,7 +557,7 @@ class TestScoreDevice(unittest.TestCase):
         self.assertEqual(result["score"], 0)
         self.assertEqual(result["level"], "unknown")
 
-    @patch("analysis.state")
+    @patch("analysis.mac_utils.state")
     @patch("engines.risk_scoring.state")
     def test_normal_device(self, mock_state, mock_analysis_state):
         """Old, authorized, WPA2+MFP device should score low."""

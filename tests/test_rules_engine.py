@@ -464,7 +464,7 @@ class TestUnauthorizedDeviceDetection(unittest.TestCase):
         self.assertTrue(fired)
         self.assertIn("unauthorized", details.lower())
 
-    @patch('analysis.state')
+    @patch('analysis.mac_utils.state')
     @patch('rules.eval_anomaly.state')
     def test_unauthorized_authorized_device(self, mock_state_module, mock_analysis_state):
         """Should not fire for authorized device."""

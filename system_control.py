@@ -136,10 +136,10 @@ def get_system_status():
             1 for k in state.device_history
             if not k.startswith("deauth_")
         )
-        ble_count = len(getattr(state, "ble_devices", {}))
-        chain_count = len(getattr(state, "reported_chains", {}))
-        alert_count = len(getattr(state, "recent_alerts", []))
-        channel = getattr(state, "current_channel", "-")
+        ble_count = len(state.ble_devices)
+        chain_count = len(state.reported_chains)
+        alert_count = len(state.recent_alerts)
+        channel = state.current_channel
         gps = state.gps_cache.copy() if hasattr(state, "gps_cache") else {}
         # Add computed 'fix' and 'fix_type' fields for frontend indicator
         try:
@@ -172,13 +172,13 @@ def get_system_status():
         "uptime": uptime_str,
 
         # ── System state ──
-        "monitor_mode": getattr(state, "monitor_mode_active", False),
-        "monitor_mode_6g": getattr(state, "monitor_mode_6g_active", False),
-        "ble_active": getattr(state, "ble_active", False),
-        "countermeasures": getattr(state, "countermeasures_active", False),
+        "monitor_mode": state.monitor_mode_active,
+        "monitor_mode_6g": state.monitor_mode_6g_active,
+        "ble_active": state.ble_active,
+        "countermeasures": state.countermeasures_active,
         "channel": channel,
         "gps": gps,
-        "pcap_active": getattr(state, "pcap_active", False),
+        "pcap_active": state.pcap_active,
 
         # ── Config info ──
         "setup_complete": CONFIG.get("setup_complete", False),
@@ -190,7 +190,7 @@ def get_system_status():
         "wifi_adapters": hw.get("wifi_adapters", []),
         "ble_interfaces": hw.get("ble_interfaces", []),
         "antenna": hw.get("antenna", {}),
-        "mission": getattr(state, "active_mission", None),
+        "mission": state.active_mission,
     }
 
 
@@ -244,7 +244,7 @@ class ThreadSafePcapWriter:
 
 def start_pcap_capture(filename=None):
     """Start packet capture to file."""
-    if getattr(state, "pcap_active", False):
+    if state.pcap_active:
         return False, "PCAP capture already running"
 
     if not filename:
@@ -272,7 +272,7 @@ def start_pcap_capture(filename=None):
 
 def stop_pcap_capture():
     """Stop packet capture."""
-    if not getattr(state, "pcap_active", False):
+    if not state.pcap_active:
         return False, "No capture running"
 
     try:
@@ -280,7 +280,7 @@ def stop_pcap_capture():
             state.pcap_active = False  # stop writes FIRST
             writer = state.pcap_writer
             state.pcap_writer = None
-            filepath = getattr(state, "pcap_file", "")
+            filepath = state.pcap_file
             state.pcap_file = None
             state.pcap_start_time = 0.0
         # close outside lock to avoid blocking sniff thread
@@ -297,7 +297,7 @@ def check_pcap_rotation():
     Check if the active PCAP file needs rotation (size or duration).
     Called periodically from packet_handler. Returns True if rotated.
     """
-    if not getattr(state, "pcap_active", False) or not state.pcap_file:
+    if not state.pcap_active or not state.pcap_file:
         return False
 
     max_mb = CONFIG.get("pcap_max_size_mb", 100)
@@ -305,7 +305,7 @@ def check_pcap_rotation():
     rotated = False
 
     # Check duration
-    elapsed = time.time() - getattr(state, "pcap_start_time", 0)
+    elapsed = time.time() - state.pcap_start_time
     if max_sec > 0 and elapsed >= max_sec:
         rotated = True
 

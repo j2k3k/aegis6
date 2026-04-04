@@ -1,6 +1,7 @@
 """
 Aegis-6 Core Routes — health, devices, signals, alerts, GPS, probes, risk, rules, chains.
 """
+import re
 import time
 import threading
 import logging
@@ -361,6 +362,135 @@ def api_chains():
     return jsonify(chains)
 
 
+# ── Unified Search ─────────────────────────────────────────────────────────
+#
+# NOTE: The frontend CommandPalette performs its own client-side search using
+# Zustand store snapshots for instant (<120ms debounce) results.  This
+# server-side endpoint mirrors the same auto-detection logic for use by
+# external API consumers (agent, CLI, integrations).  If you update the
+# search fields or auto-detection rules, update BOTH paths.
+
+_MAC_PARTIAL_RE = re.compile(r'^([0-9a-f]{2}[:\-]){1,5}[0-9a-f]{0,2}$', re.IGNORECASE)
+_ALERT_CODE_RE = re.compile(r'^[A-Z][A-Z_]{2,}$')
+
+
+def api_unified_search():
+    """Server-side unified search across devices, BLE, alerts, investigations.
+
+    Query params:
+        q: search string (min 2 chars)
+        limit: max results (default 15, max 50)
+
+    Auto-detects query type:
+        MAC pattern → prioritise BSSID/MAC match
+        UPPER_SNAKE → prioritise alert type
+        Otherwise → full-text across all fields
+    """
+    q = request.args.get('q', '').strip()
+    limit = min(request.args.get('limit', 15, type=int), 50)
+
+    if len(q) < 2:
+        return jsonify([])
+
+    ql = q.lower()
+    is_mac = bool(_MAC_PARTIAL_RE.match(q))
+    is_alert_code = bool(_ALERT_CODE_RE.match(q))
+
+    results = []
+    now = time.time()
+
+    # ── WiFi devices ────────────────────────────────────────
+    with state.lock:
+        authorized_set = set(state.authorized_devices)
+        device_snapshot = list(state.device_history.items())
+
+    for bssid, dev in device_snapshot:
+        if bssid.startswith("deauth_"):
+            continue
+        d = serialize_device(bssid, dev, now, authorized_set)
+        match = False
+        if is_mac:
+            match = ql in bssid.lower()
+        else:
+            match = (
+                ql in bssid.lower() or
+                ql in (d.get('ssid') or '').lower() or
+                ql in (d.get('vendor') or '').lower() or
+                ql in (d.get('device_subtype_label') or '').lower() or
+                ql in (d.get('device_class_label') or '').lower()
+            )
+        if match:
+            results.append({
+                "type": "device",
+                "id": bssid,
+                "label": d.get('ssid') or bssid,
+                "sub": ' · '.join(filter(None, [d.get('vendor'), d.get('device_subtype_label'), bssid])),
+            })
+        if len(results) >= limit:
+            break
+
+    # ── BLE devices ─────────────────────────────────────────
+    if len(results) < limit:
+        with state.lock:
+            ble_snapshot = list(state.ble_devices.items())
+        for mac, ble in ble_snapshot:
+            name = getattr(ble, 'name', '') or ''
+            vendor = getattr(ble, 'vendor', '') or ''
+            resolved = getattr(ble, 'resolved_identity', '') or ''
+            match = False
+            if is_mac:
+                match = ql in mac.lower()
+            else:
+                match = (
+                    ql in mac.lower() or
+                    ql in name.lower() or
+                    ql in vendor.lower() or
+                    ql in resolved.lower()
+                )
+            if match:
+                results.append({
+                    "type": "ble",
+                    "id": mac,
+                    "label": name or mac,
+                    "sub": ' · '.join(filter(None, [vendor, resolved, mac])),
+                })
+            if len(results) >= limit:
+                break
+
+    # ── Alerts (server-side filter via parameterized LIKE) ──
+    if len(results) < limit:
+        remaining = limit - len(results)
+        # Escape LIKE wildcards so user input is treated literally
+        ql_escaped = ql.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        like_pat = f"%{ql_escaped}%"
+        if is_alert_code:
+            rows = db_read(
+                "SELECT timestamp, bssid, anomaly_type, severity, details "
+                "FROM alerts WHERE anomaly_type LIKE ? ESCAPE '\\' "
+                "ORDER BY timestamp DESC LIMIT ?",
+                (like_pat, remaining),
+            )
+        else:
+            rows = db_read(
+                "SELECT timestamp, bssid, anomaly_type, severity, details "
+                "FROM alerts WHERE bssid LIKE ? ESCAPE '\\' "
+                "OR anomaly_type LIKE ? ESCAPE '\\' "
+                "OR details LIKE ? ESCAPE '\\' "
+                "ORDER BY timestamp DESC LIMIT ?",
+                (like_pat, like_pat, like_pat, remaining),
+            )
+        for r in rows:
+            ts, bssid, atype, sev, details = r
+            results.append({
+                "type": "alert",
+                "id": bssid,
+                "label": atype,
+                "sub": ' · '.join(filter(None, [sev, (details or '')[:60], bssid])),
+            })
+
+    return jsonify(results)
+
+
 def register_core_routes(app):
     """Register core routes using app.add_url_rule()."""
     # Health Check (minimal liveness) + Diagnostics (auth-gated telemetry)
@@ -386,6 +516,9 @@ def register_core_routes(app):
     app.add_url_rule('/api/rules/<rule_id>/toggle', 'api_toggle_rule', api_toggle_rule, methods=['POST'])
     app.add_url_rule('/api/rules/hits', 'api_rule_hits', api_rule_hits)
     app.add_url_rule('/api/rules/reset_cooldowns', 'api_reset_cooldowns', api_reset_cooldowns, methods=['POST'])
+
+    # Unified Search
+    app.add_url_rule('/api/search', 'api_unified_search', api_unified_search)
 
     # Chain Detection
     app.add_url_rule('/api/chains', 'api_chains', api_chains)

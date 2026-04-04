@@ -296,8 +296,8 @@ def _diag_wifi_2g5g(_sp, now):
     wifi_iface = tc.wifi.interface
     wifi_diag = {
         "interface": wifi_iface,
-        "monitor_mode": getattr(state, "monitor_mode_active", False),
-        "current_channel": getattr(state, "current_channel", 0),
+        "monitor_mode": state.monitor_mode_active,
+        "current_channel": state.current_channel,
         "status": "not_configured",
     }
     if wifi_iface and _valid_iface(wifi_iface):
@@ -340,8 +340,8 @@ def _diag_wifi_6g():
     wifi6g_iface = CONFIG.get("wifi_interface_6g", "")
     wifi6g_diag = {
         "interface": wifi6g_iface or "(none)",
-        "monitor_mode": getattr(state, "monitor_mode_6g_active", False),
-        "current_channel": getattr(state, "current_channel_6g", 0),
+        "monitor_mode": state.monitor_mode_6g_active,
+        "current_channel": state.current_channel_6g,
     }
     with state.lock:
         svc6 = dict(state.service_status.get("WiFiSniffer6G", {}))
@@ -353,10 +353,10 @@ def _diag_ble(_sp):
     """Diagnose BLE interface status."""
     ble_iface = CONFIG.get("ble_interface", "hci0")
     with state.lock:
-        ble_dev_count = len(getattr(state, "ble_devices", {}))
+        ble_dev_count = len(state.ble_devices)
     ble_diag = {
         "interface": ble_iface,
-        "active": getattr(state, "ble_active", False),
+        "active": state.ble_active,
         "devices_seen": ble_dev_count,
         "status": "unknown",
     }
@@ -433,8 +433,8 @@ def _diag_subsystems():
             "identities": identity_count,
         },
         "pcap": {
-            "active": getattr(state, "pcap_active", False),
-            "file": getattr(state, "pcap_file", None),
+            "active": state.pcap_active,
+            "file": state.pcap_file,
         },
     }
 

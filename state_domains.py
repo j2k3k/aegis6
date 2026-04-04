@@ -91,6 +91,7 @@ class _EngineRegistry:
         "correlation_engine", "burst_detector",
         "btrpa_bridge",
         "channel_analyzer",
+        "credential_leak_engine",
     )
 
     def __init__(self):
@@ -122,6 +123,9 @@ class _EngineRegistry:
 
         # Channel state analyzer (Sprint 2)
         self.channel_analyzer = None
+
+        # Credential leak checker
+        self.credential_leak_engine = None
 
 
 class _SensorHardware:

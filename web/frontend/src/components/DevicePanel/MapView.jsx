@@ -33,11 +33,57 @@ const LIGHT_TILE_PROVIDERS = [
   },
 ]
 
+// Zone ring radii (approximate meters from RSSI-based zone classification)
+const ZONE_RINGS = [
+  { zone: 'IMMEDIATE', radius: 3, color: '#ff3b30', label: '< 10 ft' },
+  { zone: 'NEAR', radius: 15, color: '#ff9f0a', label: '10-50 ft' },
+  { zone: 'MEDIUM', radius: 45, color: '#ffd60a', label: '50-150 ft' },
+  { zone: 'FAR', radius: 150, color: '#30d158', label: '150-500 ft' },
+]
+
 /** Escape HTML to prevent XSS in Leaflet tooltips (rendered as HTML by default). */
 function esc(s) {
   if (!s) return ''
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
+
+/** Get risk-based color for a device marker */
+function riskColor(risk) {
+  if (risk >= 35) return '#ff3b30'
+  if (risk >= 25) return '#ff9f0a'
+  if (risk >= 15) return '#ffd60a'
+  return '#30d158'
+}
+
+// ── Zone Summary Overlay ──────────────────────────────────────
+
+function ZoneSummary({ zones }) {
+  if (!zones || Object.keys(zones).length === 0) return null
+
+  const zoneOrder = ['IMMEDIATE', 'NEAR', 'MEDIUM', 'FAR', 'DISTANT']
+  const zoneColors = { IMMEDIATE: '#ff3b30', NEAR: '#ff9f0a', MEDIUM: '#ffd60a', FAR: '#30d158', DISTANT: 'var(--aegis-muted)' }
+
+  return (
+    <div className="absolute bottom-4 left-4 z-[1000] rounded-lg p-2.5"
+         style={{ background: 'color-mix(in srgb, var(--aegis-bg2) 90%, transparent)', border: '1px solid var(--aegis-border)', backdropFilter: 'blur(8px)' }}>
+      <div className="text-[9px] uppercase font-semibold mb-1.5" style={{ color: 'var(--aegis-muted)', letterSpacing: '0.05em' }}>
+        Device Zones
+      </div>
+      {zoneOrder.map(z => {
+        const count = zones[z] || 0
+        if (count === 0) return null
+        return (
+          <div key={z} className="flex items-center gap-2 py-0.5">
+            <span className="w-2 h-2 rounded-full shrink-0" style={{ background: zoneColors[z] }} />
+            <span className="text-[10px]" style={{ color: 'var(--aegis-text)' }}>{z}</span>
+            <span className="text-[10px] ml-auto font-mono" style={{ color: 'var(--aegis-muted)' }}>{count}</span>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 
 export function MapView() {
   const containerRef = useRef(null)
@@ -45,31 +91,56 @@ export function MapView() {
   const tileRef = useRef(null)
   const trackLayerRef = useRef(null)
   const hasFittedRef = useRef(false)
-  const leafletRef = useRef(null) // Leaflet module — set once by initMap, used by all effects
+  const leafletRef = useRef(null)
   const selectDevice = useDeviceStore(s => s.selectDevice)
+  const wifiDevices = useDeviceStore(s => s.wifiDevices)
+  const riskScores = useDeviceStore(s => s.riskScores)
   const theme = useSystemStore(s => s.theme)
   const [track, setTrack] = useState([])
+  const [gpsStatus, setGpsStatus] = useState(null)
   const [error, setError] = useState(null)
   const [bearingDevices, setBearingDevices] = useState([])
   const [trilateratedDevices, setTrilateratedDevices] = useState([])
   const [sensors, setSensors] = useState({})
+  const [zoneSummary, setZoneSummary] = useState(null)
   const bearingLayersRef = useRef([])
   const trilatLayersRef = useRef([])
   const sensorLayersRef = useRef([])
+  const zoneRingLayersRef = useRef([])
+  const deviceMarkerLayersRef = useRef([])
+  const [showZoneRings, setShowZoneRings] = useState(true)
+  const [showDeviceMarkers, setShowDeviceMarkers] = useState(true)
 
-  // Fetch GPS track
+  // Build risk map for quick lookups
+  const riskMap = {}
+  ;(riskScores || []).forEach(r => { riskMap[(r.bssid || r.mac || '').toUpperCase()] = r.score ?? 0 })
+
+  // Fetch GPS track + status
   useEffect(() => {
-    const fetchTrack = async () => {
-      const data = await apiFetch('/api/gps_track', {}, { retries: 1 })
-      if (data) {
-        const points = Array.isArray(data) ? data : (data.data || [])
+    const fetchData = async () => {
+      const [trackData, statusData] = await Promise.all([
+        apiFetch('/api/gps_track', {}, { retries: 1 }),
+        apiFetch('/api/gps_status', {}, { retries: 1 }),
+      ])
+      if (trackData) {
+        const points = Array.isArray(trackData) ? trackData : (trackData.data || [])
         setTrack(points)
-      } else {
-        setError('GPS data unavailable')
       }
+      if (statusData) setGpsStatus(statusData)
     }
-    fetchTrack()
-    const interval = setInterval(fetchTrack, 30000)
+    fetchData()
+    const interval = setInterval(fetchData, 30000)
+    return () => clearInterval(interval)
+  }, [])
+
+  // Fetch zone summary
+  useEffect(() => {
+    const fetchZones = async () => {
+      const data = await apiFetch('/api/zones/summary', {}, { retries: 1 })
+      if (data) setZoneSummary(data)
+    }
+    fetchZones()
+    const interval = setInterval(fetchZones, 10000)
     return () => clearInterval(interval)
   }, [])
 
@@ -195,7 +266,7 @@ export function MapView() {
     return () => clearInterval(interval)
   }, [])
 
-  // Draw GPS track — only touches its own layer ref, fitBounds only on first load
+  // Draw GPS track
   useEffect(() => {
     if (!mapRef.current || track.length === 0 || !leafletRef.current) return
     try {
@@ -216,6 +287,33 @@ export function MapView() {
       if (import.meta.env.DEV) console.warn('[MapView] track update error:', err.message)
     }
   }, [track])
+
+  // Draw zone rings around last GPS position
+  useEffect(() => {
+    if (!mapRef.current || !leafletRef.current) return
+    zoneRingLayersRef.current.forEach(layer => {
+      try { mapRef.current.removeLayer(layer) } catch {}
+    })
+    zoneRingLayersRef.current = []
+
+    if (!showZoneRings) return
+
+    // Use last GPS track point or sensor position as center
+    const trackPoints = track.filter(p => p.lat && p.lon)
+    const lastGps = trackPoints.length > 0 ? trackPoints[trackPoints.length - 1] : null
+    const sensorEntries = Object.values(sensors).filter(s => s.lat && s.lon)
+    const center = lastGps || (sensorEntries.length > 0 ? sensorEntries[0] : null)
+    if (!center) return
+
+    ZONE_RINGS.forEach(({ radius, color, label }) => {
+      const circle = leafletRef.current.circle([center.lat, center.lon], {
+        radius, color, fillColor: color, fillOpacity: 0.03,
+        weight: 1, dashArray: '4 4', interactive: false,
+      }).addTo(mapRef.current)
+      circle.bindTooltip(label, { permanent: false, direction: 'top' })
+      zoneRingLayersRef.current.push(circle)
+    })
+  }, [track, sensors, showZoneRings])
 
   // Draw bearing lines
   useEffect(() => {
@@ -269,21 +367,24 @@ export function MapView() {
       }).addTo(mapRef.current)
       trilatLayersRef.current.push(accCircle)
 
+      const risk = riskMap[(dev.bssid || '').toUpperCase()] || 0
+      const color = riskColor(risk)
+
       const marker = leafletRef.current.circleMarker([dev.lat, dev.lon], {
-        radius: 6, color: '#ff3b30', fillColor: '#ff3b30',
+        radius: 6, color, fillColor: color,
         fillOpacity: 0.8, weight: 2,
       }).addTo(mapRef.current)
 
       marker.bindTooltip(
         `${esc(dev.vendor || dev.bssid)}` +
         (dev.signal_dbm != null ? ` (${dev.signal_dbm} dBm)` : '') +
-        `<br>Accuracy: ${Math.round(dev.accuracy_m || 0)}m`,
+        `<br>Risk: ${risk} · Accuracy: ${Math.round(dev.accuracy_m || 0)}m`,
         { permanent: false, direction: 'top' }
       )
       marker.on('click', () => selectDevice(dev.bssid))
       trilatLayersRef.current.push(marker)
     })
-  }, [trilateratedDevices, selectDevice])
+  }, [trilateratedDevices, selectDevice, riskScores])
 
   // Draw sensor position markers
   useEffect(() => {
@@ -307,6 +408,15 @@ export function MapView() {
     })
   }, [sensors])
 
+  // ── No GPS empty state ──────────────────────────────────────
+
+  const hasGpsFix = gpsStatus && gpsStatus.mode >= 2
+  const hasTrack = track.filter(p => p.lat && p.lon).length > 0
+  const hasSensors = Object.values(sensors).filter(s => s.lat && s.lon).length > 0
+  const hasTrilat = trilateratedDevices.length > 0
+  const hasBearings = bearingDevices.length > 0
+  const hasAnyGeo = hasTrack || hasSensors || hasTrilat || hasBearings
+
   if (error) {
     return (
       <div className="flex items-center justify-center h-full text-xs"
@@ -316,5 +426,57 @@ export function MapView() {
     )
   }
 
-  return <div ref={containerRef} className="w-full h-full" style={{ background: 'var(--aegis-bg3)' }} />
+  return (
+    <div className="w-full h-full relative" style={{ background: 'var(--aegis-bg3)' }}>
+      <div ref={containerRef} className="w-full h-full" />
+
+      {/* Map layer toggles */}
+      <div className="absolute top-2 right-2 z-[1000] flex gap-1.5">
+        <button className="text-[10px] px-2 py-0.5 rounded"
+                style={{
+                  background: showZoneRings ? 'var(--aegis-accent-bg)' : 'var(--aegis-bg3)',
+                  color: showZoneRings ? 'var(--aegis-on-color)' : 'var(--aegis-muted)',
+                  border: '1px solid var(--aegis-border)', cursor: 'pointer',
+                }}
+                onClick={() => setShowZoneRings(p => !p)}>
+          Zones
+        </button>
+        <button className="text-[10px] px-2 py-0.5 rounded"
+                style={{
+                  background: showDeviceMarkers ? 'var(--aegis-accent-bg)' : 'var(--aegis-bg3)',
+                  color: showDeviceMarkers ? 'var(--aegis-on-color)' : 'var(--aegis-muted)',
+                  border: '1px solid var(--aegis-border)', cursor: 'pointer',
+                }}
+                onClick={() => setShowDeviceMarkers(p => !p)}>
+          Devices
+        </button>
+      </div>
+
+      {/* Zone summary overlay */}
+      <ZoneSummary zones={zoneSummary} />
+
+      {/* No GPS info overlay */}
+      {!hasAnyGeo && (
+        <div className="absolute inset-0 z-[999] flex items-center justify-center pointer-events-none">
+          <div className="rounded-lg p-6 max-w-sm text-center pointer-events-auto"
+               style={{ background: 'color-mix(in srgb, var(--aegis-bg2) 95%, transparent)', border: '1px solid var(--aegis-border)', backdropFilter: 'blur(8px)' }}>
+            <div className="text-lg mb-2" style={{ opacity: 0.3 }}>📍</div>
+            <div className="text-sm font-medium mb-2" style={{ color: 'var(--aegis-text)' }}>
+              No location data
+            </div>
+            <div className="text-[11px] leading-relaxed" style={{ color: 'var(--aegis-muted)' }}>
+              {!hasGpsFix && 'GPS has no fix. '}
+              The map shows device positions when GPS tracking or directional antenna bearing data is available.
+              Connect a GPS receiver or register sensor positions to enable geospatial features.
+            </div>
+            <div className="text-[10px] mt-3 space-y-1" style={{ color: 'var(--aegis-muted)' }}>
+              <div>GPS: {gpsStatus ? (gpsStatus.mode >= 2 ? `${gpsStatus.mode}D fix` : 'No fix') : 'Checking...'}</div>
+              <div>Sensors: {Object.keys(sensors).length} registered</div>
+              <div>Bearings: {bearingDevices.length} devices</div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
 }

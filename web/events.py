@@ -442,7 +442,7 @@ def _emit_notes():
 def _emit_agent_findings():
     """Push AI agent findings if agent is active."""
     try:
-        agent = getattr(state, "agent", None)
+        agent = state.agent  # __slots__ guaranteed
         if agent and agent.available:
             findings = agent.get_findings(limit=20)
             _broadcast("agent_findings", findings)

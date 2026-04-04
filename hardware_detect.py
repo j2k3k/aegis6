@@ -845,8 +845,8 @@ def get_hardware_status() -> Dict:
         "ble_interfaces": ble,
         "gps": gps,
         "antenna": antenna,
-        "monitor_mode": getattr(state, "monitor_mode_active", False),
-        "ble_active": getattr(state, "ble_active", False),
+        "monitor_mode": state.monitor_mode_active,
+        "ble_active": state.ble_active,
         "recommendations": {
             "primary_wifi": primary_rec["interface"] if primary_rec else None,
             "primary_phy": primary_rec["phy"] if primary_rec else None,

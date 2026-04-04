@@ -319,7 +319,9 @@ export const useDeviceStore = create((set, get) => ({
         d.bssid?.toLowerCase().includes(q) ||
         d.ssid?.toLowerCase().includes(q) ||
         d.vendor?.toLowerCase().includes(q) ||
-        d.custom_name?.toLowerCase()?.includes(q)
+        d.custom_name?.toLowerCase()?.includes(q) ||
+        d.device_subtype_label?.toLowerCase()?.includes(q) ||
+        d.device_class_label?.toLowerCase()?.includes(q)
       )
     }
 
@@ -411,13 +413,15 @@ export const useDeviceStore = create((set, get) => ({
       })
     }
 
-    // Apply search
+    // Apply search (includes device_subtype_label and device_class_label)
     if (searchQuery) {
       const q = searchQuery.toLowerCase()
       unified = unified.filter(d =>
         d.bssid?.toLowerCase().includes(q) ||
         d.ssid?.toLowerCase().includes(q) ||
-        d.vendor?.toLowerCase().includes(q)
+        d.vendor?.toLowerCase().includes(q) ||
+        d.device_subtype_label?.toLowerCase().includes(q) ||
+        d.device_class_label?.toLowerCase().includes(q)
       )
     }
 

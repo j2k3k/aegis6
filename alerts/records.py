@@ -651,6 +651,26 @@ ALERT_INFO = {
             "3. Use your judgment — AI findings are advisory, not definitive."
         ),
     },
+    "CREDENTIAL_LEAKED": {
+        "title": "Compromised WiFi Credentials Detected",
+        "icon": "🔴",
+        "summary": (
+            "This network's WiFi password (PSK) appears in a public breach "
+            "database. Anyone with the leaked credential can connect."
+        ),
+        "what_it_means": (
+            "The password for this network has been compromised and is publicly "
+            "available. Attackers can connect to the network, intercept traffic, "
+            "or use it as a pivot point. The credential was identified via the "
+            "wpa-sec database using privacy-preserving k-anonymity lookups."
+        ),
+        "action": (
+            "1. Change the network's WiFi password immediately.\n"
+            "2. Use a strong, unique passphrase (15+ characters).\n"
+            "3. Consider migrating to WPA3-SAE for stronger key exchange.\n"
+            "4. Audit devices that may have stored the old credential."
+        ),
+    },
 }
 
 # Fallback for unknown types

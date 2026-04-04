@@ -1,11 +1,19 @@
 /**
  * MeshGraph — interactive SVG graph of device mesh relationships.
  *
+ * Features:
+ *   - Force-directed layout with collision resolution
+ *   - Right-click context menu: Dim, Hide, Add to Investigation, Authorize/Deauthorize
+ *   - Authorized devices rendered dimmed by default (toggleable)
+ *   - Node drag, pan, zoom, minimap
+ *
  * Subcomponents: MeshToolbar, MeshLegend, MeshMinimap
  * Utilities: meshGraphUtils (buildGraph, layoutNodes, constants)
  */
 import { useRef, useEffect, useCallback, useState, useMemo } from 'react'
 import { useDeviceStore } from '../../stores/deviceStore'
+import { useEventStore } from '../../stores/eventStore'
+import { addItemToInvestigation } from '../../hooks/useInvestigationActions'
 import {
   EDGE_COLORS, EDGE_LABELS, NODE_RADIUS, LABEL_OFFSET, GROUP_PAD,
   buildGraph, layoutNodes,
@@ -14,11 +22,117 @@ import { MeshToolbar } from './MeshToolbar'
 import { MeshLegend } from './MeshLegend'
 import { MeshMinimap } from './MeshMinimap'
 
+// ── Context Menu ──────────────────────────────────────────────
+
+function NodeContextMenu({ x, y, nodeId, nodeData, onClose, onDim, onHide, onInvestigate, onAuthorize }) {
+  const investigations = useEventStore(s => s.investigations)
+  const openInvestigations = (investigations || []).filter(i => i.status !== 'closed')
+  const [showInvSub, setShowInvSub] = useState(false)
+  const isAuthorized = nodeData?.authorized
+
+  useEffect(() => {
+    const close = (e) => {
+      if (!e.target.closest('.mesh-ctx-menu')) onClose()
+    }
+    window.addEventListener('mousedown', close)
+    return () => window.removeEventListener('mousedown', close)
+  }, [onClose])
+
+  const menuStyle = {
+    position: 'fixed', left: x, top: y, zIndex: 9999,
+    background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)',
+    borderRadius: 8, padding: '4px 0', minWidth: 180,
+    boxShadow: '0 8px 24px rgba(0,0,0,0.3)',
+  }
+
+  const itemStyle = {
+    padding: '6px 12px', fontSize: 11, cursor: 'pointer',
+    display: 'flex', alignItems: 'center', gap: 8,
+    color: 'var(--aegis-text)',
+  }
+
+  const hoverClass = 'mesh-ctx-item'
+
+  return (
+    <div className="mesh-ctx-menu" style={menuStyle}>
+      <div className="text-[9px] px-3 py-1 truncate" style={{ color: 'var(--aegis-muted)', borderBottom: '1px solid var(--aegis-border)', marginBottom: 2 }}>
+        {nodeData?.vendor || nodeId}
+      </div>
+
+      <div className={hoverClass} style={itemStyle}
+           onMouseEnter={e => e.currentTarget.style.background = 'var(--aegis-bg3)'}
+           onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+           onClick={() => { onDim(nodeId); onClose() }}>
+        <span style={{ opacity: 0.5 }}>◐</span> Dim
+      </div>
+
+      <div className={hoverClass} style={itemStyle}
+           onMouseEnter={e => e.currentTarget.style.background = 'var(--aegis-bg3)'}
+           onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+           onClick={() => { onHide(nodeId); onClose() }}>
+        <span style={{ opacity: 0.5 }}>✕</span> Hide from graph
+      </div>
+
+      <div style={{ borderTop: '1px solid var(--aegis-border)', margin: '2px 0' }} />
+
+      <div className={hoverClass} style={itemStyle}
+           onMouseEnter={e => { e.currentTarget.style.background = 'var(--aegis-bg3)'; setShowInvSub(true) }}
+           onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; setShowInvSub(false) }}
+           onClick={() => setShowInvSub(!showInvSub)}>
+        <span style={{ opacity: 0.5 }}>📋</span> Add to Investigation
+        <span style={{ marginLeft: 'auto', fontSize: 9, opacity: 0.4 }}>▸</span>
+        {showInvSub && openInvestigations.length > 0 && (
+          <div style={{
+            position: 'absolute', left: '100%', top: 0, marginLeft: 2,
+            background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)',
+            borderRadius: 8, padding: '4px 0', minWidth: 160,
+            boxShadow: '0 8px 24px rgba(0,0,0,0.3)',
+          }}>
+            {openInvestigations.map(inv => (
+              <div key={inv.id} style={{ ...itemStyle, fontSize: 10 }}
+                   onMouseEnter={e => e.currentTarget.style.background = 'var(--aegis-bg3)'}
+                   onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+                   onClick={(e) => { e.stopPropagation(); onInvestigate(nodeId, inv.id); onClose() }}>
+                {inv.title || inv.id}
+              </div>
+            ))}
+          </div>
+        )}
+        {showInvSub && openInvestigations.length === 0 && (
+          <div style={{
+            position: 'absolute', left: '100%', top: 0, marginLeft: 2,
+            background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)',
+            borderRadius: 8, padding: '8px 12px', minWidth: 140,
+            boxShadow: '0 8px 24px rgba(0,0,0,0.3)',
+            color: 'var(--aegis-muted)', fontSize: 10,
+          }}>
+            No open investigations
+          </div>
+        )}
+      </div>
+
+      <div style={{ borderTop: '1px solid var(--aegis-border)', margin: '2px 0' }} />
+
+      <div className={hoverClass} style={itemStyle}
+           onMouseEnter={e => e.currentTarget.style.background = 'var(--aegis-bg3)'}
+           onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+           onClick={() => { onAuthorize(nodeId); onClose() }}>
+        <span style={{ opacity: 0.5 }}>{isAuthorized ? '🔓' : '✓'}</span>
+        {isAuthorized ? 'Deauthorize' : 'Authorize'}
+      </div>
+    </div>
+  )
+}
+
+
+// ── Main MeshGraph ──────────────────────────────────────────────
+
 export function MeshGraph() {
   const containerRef = useRef(null)
   const wrapperRef = useRef(null)
   const meshStatus = useDeviceStore(s => s.meshStatus)
   const selectDevice = useDeviceStore(s => s.selectDevice)
+  const toggleAuthorize = useDeviceStore(s => s.toggleAuthorize)
   const wifiDevices = useDeviceStore(s => s.wifiDevices)
   const bleDevices = useDeviceStore(s => s.bleDevices)
 
@@ -52,8 +166,16 @@ export function MeshGraph() {
   const [hoveredEdge, setHoveredEdge] = useState(null)
   const [showLegend, setShowLegend] = useState(true)
   const [showMinimap, setShowMinimap] = useState(true)
+  const [dimAuthorized, setDimAuthorized] = useState(true)
   const viewBoxInitialized = useRef(false)
   const userHasInteracted = useRef(false)
+
+  // Per-node visual state: dimmed or hidden
+  const [dimmedNodes, setDimmedNodes] = useState(new Set())
+  const [hiddenNodes, setHiddenNodes] = useState(new Set())
+
+  // Context menu
+  const [ctxMenu, setCtxMenu] = useState(null) // { x, y, nodeId, nodeData }
 
   const { nodes, edges, groups } = useMemo(
     () => buildGraph(meshStatus, wifiDevices, bleDevices),
@@ -65,6 +187,11 @@ export function MeshGraph() {
     result.forEach(n => { positionsRef.current[n.id] = { x: n.x, y: n.y } })
     return result
   }, [nodes, edges, canvasW, canvasH])
+
+  // Filter out hidden nodes for rendering
+  const visibleNodes = useMemo(() => positioned.filter(n => !hiddenNodes.has(n.id)), [positioned, hiddenNodes])
+  const visibleNodeIds = useMemo(() => new Set(visibleNodes.map(n => n.id)), [visibleNodes])
+  const visibleEdges = useMemo(() => edges.filter(e => visibleNodeIds.has(e.source) && visibleNodeIds.has(e.target)), [edges, visibleNodeIds])
 
   const nodeMap = useMemo(() => {
     const m = {}
@@ -81,18 +208,16 @@ export function MeshGraph() {
   }, [canvasW, canvasH])
 
   // Auto-fit when nodes first appear or count changes significantly
-  // BUT skip if the user has manually zoomed/panned (respect their view)
   const prevNodeCount = useRef(0)
   useEffect(() => {
     if (userHasInteracted.current) {
-      prevNodeCount.current = positioned.length
+      prevNodeCount.current = visibleNodes.length
       return
     }
-    if (positioned.length > 0 && (prevNodeCount.current === 0 || Math.abs(positioned.length - prevNodeCount.current) >= 3)) {
-      // Small delay to let layout settle
+    if (visibleNodes.length > 0 && (prevNodeCount.current === 0 || Math.abs(visibleNodes.length - prevNodeCount.current) >= 3)) {
       const timer = setTimeout(() => {
         let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
-        positioned.forEach(n => {
+        visibleNodes.forEach(n => {
           minX = Math.min(minX, n.x); minY = Math.min(minY, n.y)
           maxX = Math.max(maxX, n.x); maxY = Math.max(maxY, n.y)
         })
@@ -103,19 +228,19 @@ export function MeshGraph() {
           h: Math.max(120, maxY - minY + pad * 2),
         })
       }, 300)
-      prevNodeCount.current = positioned.length
+      prevNodeCount.current = visibleNodes.length
       return () => clearTimeout(timer)
     }
-    prevNodeCount.current = positioned.length
-  }, [positioned])
+    prevNodeCount.current = visibleNodes.length
+  }, [visibleNodes])
 
   const vb = viewBox || { x: 0, y: 0, w: canvasW, h: canvasH }
 
   // Full extent for minimap
   const fullExtent = useMemo(() => {
-    if (positioned.length === 0) return { x: 0, y: 0, w: canvasW, h: canvasH }
+    if (visibleNodes.length === 0) return { x: 0, y: 0, w: canvasW, h: canvasH }
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
-    positioned.forEach(n => {
+    visibleNodes.forEach(n => {
       minX = Math.min(minX, n.x - NODE_RADIUS)
       minY = Math.min(minY, n.y - NODE_RADIUS)
       maxX = Math.max(maxX, n.x + NODE_RADIUS)
@@ -127,15 +252,17 @@ export function MeshGraph() {
       w: Math.max(200, maxX - minX + pad * 2),
       h: Math.max(120, maxY - minY + pad * 2),
     }
-  }, [positioned, canvasW, canvasH])
+  }, [visibleNodes, canvasW, canvasH])
 
-  // Group bounding boxes
+  // Group bounding boxes (only visible nodes)
   const groupBoxes = useMemo(() => {
     const boxes = []
     Object.entries(groups).forEach(([ssid, memberIds]) => {
-      if (ssid === '_ungrouped' || memberIds.length < 2) return
+      if (ssid === '_ungrouped') return
+      const visMembers = memberIds.filter(id => visibleNodeIds.has(id))
+      if (visMembers.length < 2) return
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
-      memberIds.forEach(id => {
+      visMembers.forEach(id => {
         const n = nodeMap[id]
         if (!n) return
         minX = Math.min(minX, n.x); minY = Math.min(minY, n.y)
@@ -150,14 +277,48 @@ export function MeshGraph() {
       }
     })
     return boxes
-  }, [groups, nodeMap])
+  }, [groups, nodeMap, visibleNodeIds])
 
   // Active edge types for legend
   const edgeTypes = useMemo(() => {
     const types = new Set()
-    edges.forEach(e => types.add(e.type))
+    visibleEdges.forEach(e => types.add(e.type))
     return types
-  }, [edges])
+  }, [visibleEdges])
+
+  // ── Node actions ──────────────────────────────────────────────
+
+  const handleDimNode = useCallback((nodeId) => {
+    setDimmedNodes(prev => {
+      const next = new Set(prev)
+      if (next.has(nodeId)) next.delete(nodeId)
+      else next.add(nodeId)
+      return next
+    })
+  }, [])
+
+  const handleHideNode = useCallback((nodeId) => {
+    setHiddenNodes(prev => new Set(prev).add(nodeId))
+  }, [])
+
+  const handleInvestigate = useCallback(async (nodeId, invId) => {
+    const node = nodeMap[nodeId]
+    await addItemToInvestigation(invId, {
+      item_type: 'device',
+      item_id: nodeId,
+      item_label: node?.vendor || nodeId,
+      item_data: { bssid: nodeId, source: 'mesh_graph' },
+    })
+  }, [nodeMap])
+
+  const handleAuthorize = useCallback((nodeId) => {
+    toggleAuthorize(nodeId)
+  }, [toggleAuthorize])
+
+  const handleShowAll = useCallback(() => {
+    setHiddenNodes(new Set())
+    setDimmedNodes(new Set())
+  }, [])
 
   // ── Interaction handlers ──────────────────────────────────────
 
@@ -278,14 +439,21 @@ export function MeshGraph() {
     selectDevice(nodeId)
   }, [selectDevice])
 
+  const handleNodeContextMenu = useCallback((e, nodeId) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const node = nodeMap[nodeId]
+    setCtxMenu({ x: e.clientX, y: e.clientY, nodeId, nodeData: node })
+  }, [nodeMap])
+
   const fitToView = useCallback(() => {
-    userHasInteracted.current = false // re-enable auto-fit after manual fit
-    if (positioned.length === 0) {
+    userHasInteracted.current = false
+    if (visibleNodes.length === 0) {
       setViewBox({ x: 0, y: 0, w: canvasW, h: canvasH })
       return
     }
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
-    positioned.forEach(n => {
+    visibleNodes.forEach(n => {
       minX = Math.min(minX, n.x); minY = Math.min(minY, n.y)
       maxX = Math.max(maxX, n.x); maxY = Math.max(maxY, n.y)
     })
@@ -295,7 +463,7 @@ export function MeshGraph() {
       w: Math.max(200, maxX - minX + pad * 2),
       h: Math.max(120, maxY - minY + pad * 2),
     })
-  }, [positioned, canvasW, canvasH])
+  }, [visibleNodes, canvasW, canvasH])
 
   const handleMinimapClick = useCallback((e) => {
     const rect = e.currentTarget.getBoundingClientRect()
@@ -316,6 +484,13 @@ export function MeshGraph() {
     return { x: (s.x + t.x) / 2, y: (s.y + t.y) / 2 }
   }
 
+  // Determine if a node should be dimmed
+  const isNodeDimmed = useCallback((n) => {
+    if (dimmedNodes.has(n.id)) return true
+    if (dimAuthorized && n.authorized) return true
+    return false
+  }, [dimmedNodes, dimAuthorized])
+
   // ── Empty state ───────────────────────────────────────────────
 
   if (positioned.length === 0) {
@@ -335,7 +510,8 @@ export function MeshGraph() {
   // ── Render ────────────────────────────────────────────────────
 
   return (
-    <div ref={wrapperRef} className="w-full h-full relative" style={{ background: 'var(--aegis-bg2)' }}>
+    <div ref={wrapperRef} className="w-full h-full relative" style={{ background: 'var(--aegis-bg2)' }}
+         onContextMenu={e => e.preventDefault()}>
       <MeshToolbar
         canvasW={canvasW} canvasH={canvasH} setViewBox={setViewBox}
         showLegend={showLegend} setShowLegend={setShowLegend}
@@ -345,16 +521,53 @@ export function MeshGraph() {
 
       {showLegend && <MeshLegend edgeTypes={edgeTypes} />}
 
-      {/* Node count badge */}
-      <div className="absolute top-2 left-2 z-10 text-[10px] px-2 py-0.5 rounded"
-           style={{ background: 'var(--aegis-bg3)', color: 'var(--aegis-muted)', border: '1px solid var(--aegis-border)' }}>
-        {positioned.length} node{positioned.length !== 1 ? 's' : ''} · {edges.length} edge{edges.length !== 1 ? 's' : ''}
+      {/* Top-left info badges */}
+      <div className="absolute top-2 left-2 z-10 flex items-center gap-1.5">
+        <div className="text-[10px] px-2 py-0.5 rounded"
+             style={{ background: 'var(--aegis-bg3)', color: 'var(--aegis-muted)', border: '1px solid var(--aegis-border)' }}>
+          {visibleNodes.length}{hiddenNodes.size > 0 ? `/${positioned.length}` : ''} node{visibleNodes.length !== 1 ? 's' : ''} · {visibleEdges.length} edge{visibleEdges.length !== 1 ? 's' : ''}
+        </div>
+
+        {/* Dim authorized toggle */}
+        <button className="text-[10px] px-2 py-0.5 rounded"
+                style={{
+                  background: dimAuthorized ? 'var(--aegis-accent-bg)' : 'var(--aegis-bg3)',
+                  color: dimAuthorized ? 'var(--aegis-on-color)' : 'var(--aegis-muted)',
+                  border: '1px solid var(--aegis-border)', cursor: 'pointer',
+                }}
+                onClick={() => setDimAuthorized(p => !p)}
+                title="Toggle dimming of authorized devices">
+          {dimAuthorized ? 'Auth dimmed' : 'Show all'}
+        </button>
+
+        {/* Show all hidden */}
+        {hiddenNodes.size > 0 && (
+          <button className="text-[10px] px-2 py-0.5 rounded"
+                  style={{ background: 'var(--aegis-bg3)', color: 'var(--aegis-warning)', border: '1px solid var(--aegis-border)', cursor: 'pointer' }}
+                  onClick={handleShowAll}
+                  title="Unhide all hidden nodes">
+            Show {hiddenNodes.size} hidden
+          </button>
+        )}
       </div>
 
       {showMinimap && (
         <MeshMinimap
-          positioned={positioned} edges={edges} nodeMap={nodeMap}
+          positioned={visibleNodes} edges={visibleEdges} nodeMap={nodeMap}
           vb={vb} fullExtent={fullExtent} onMinimapClick={handleMinimapClick}
+        />
+      )}
+
+      {/* Context menu portal */}
+      {ctxMenu && (
+        <NodeContextMenu
+          x={ctxMenu.x} y={ctxMenu.y}
+          nodeId={ctxMenu.nodeId} nodeData={ctxMenu.nodeData}
+          onClose={() => setCtxMenu(null)}
+          onDim={handleDimNode}
+          onHide={handleHideNode}
+          onInvestigate={handleInvestigate}
+          onAuthorize={handleAuthorize}
         />
       )}
 
@@ -391,18 +604,19 @@ export function MeshGraph() {
         ))}
 
         {/* Edges */}
-        {edges.map((e, i) => {
+        {visibleEdges.map((e, i) => {
           const s = nodeMap[e.source]
           const t = nodeMap[e.target]
           if (!s || !t) return null
           const isHovered = hoveredEdge === i
+          const eitherDimmed = isNodeDimmed(s) || isNodeDimmed(t)
           return (
             <g key={`edge-${i}`}>
               <line
                 x1={s.x} y1={s.y} x2={t.x} y2={t.y}
                 stroke={EDGE_COLORS[e.type] || 'var(--aegis-muted)'}
                 strokeWidth={isHovered ? 2.5 : 1.5}
-                opacity={isHovered ? 0.9 : 0.4}
+                opacity={isHovered ? 0.9 : eitherDimmed ? 0.12 : 0.4}
                 data-src={e.source} data-tgt={e.target}
                 style={{ transition: 'opacity 0.15s' }}
               />
@@ -432,37 +646,41 @@ export function MeshGraph() {
         })}
 
         {/* Nodes */}
-        {positioned.map(n => {
+        {visibleNodes.map(n => {
           const isHovered = hoveredNode === n.id
+          const isDimmed = isNodeDimmed(n)
           const label = n.vendor && n.vendor !== 'Unknown' ? n.vendor : n.id
           const shortLabel = label.length > 18 ? label.slice(0, 16) + '\u2026' : label
+          const nodeColor = n.authorized ? 'var(--aegis-success)' : 'var(--aegis-accent)'
 
           return (
             <g key={n.id} className="mesh-node-group" data-node-id={n.id}
                style={{ cursor: 'grab' }}>
               {isHovered && (
                 <circle cx={n.x} cy={n.y} r={NODE_RADIUS + 4}
-                        fill="none" stroke="var(--aegis-accent)" strokeWidth="1.5"
+                        fill="none" stroke={nodeColor} strokeWidth="1.5"
                         opacity="0.4" />
               )}
               <circle cx={n.x} cy={n.y} r={NODE_RADIUS}
-                      fill="var(--aegis-accent)"
-                      fillOpacity={isHovered ? 1 : 0.8}
-                      stroke="var(--aegis-bg)" strokeWidth="2.5"
+                      fill={nodeColor}
+                      fillOpacity={isDimmed ? 0.15 : isHovered ? 1 : 0.8}
+                      stroke={isDimmed ? 'var(--aegis-border)' : 'var(--aegis-bg)'}
+                      strokeWidth="2.5"
                       onMouseDown={(e) => handleNodeMouseDown(e, n.id)}
                       onClick={(e) => handleNodeClick(e, n.id)}
+                      onContextMenu={(e) => handleNodeContextMenu(e, n.id)}
                       onMouseEnter={() => setHoveredNode(n.id)}
                       onMouseLeave={() => setHoveredNode(null)}
                       style={{ cursor: 'grab', transition: 'fill-opacity 0.15s' }}
               />
               <text x={n.x} y={n.y + LABEL_OFFSET} textAnchor="middle"
                     fill="var(--aegis-text)" fontSize="9" fontWeight="500"
-                    pointerEvents="none" opacity={isHovered ? 1 : 0.8}>
+                    pointerEvents="none" opacity={isDimmed ? 0.2 : isHovered ? 1 : 0.8}>
                 {shortLabel}
               </text>
               <text x={n.x} y={n.y + LABEL_OFFSET + 11} textAnchor="middle"
                     fill="var(--aegis-muted)" fontSize="7.5"
-                    pointerEvents="none" opacity="0.6">
+                    pointerEvents="none" opacity={isDimmed ? 0.15 : 0.6}>
                 {n.id}
               </text>
               {n.ssid && n.ssid !== label && isHovered && (

@@ -228,7 +228,7 @@ class TestCheckTwtAnomaly:
 # ── Clustering ──────────────────────────────────────────────────
 
 class TestClusterMac:
-    @patch("analysis.state")
+    @patch("analysis.fingerprint.state")
     def test_exact_match_uses_hash_index(self, mock_state):
         """Two identical fingerprints should cluster via hash index (O(1) path)."""
         from analysis import cluster_mac
@@ -249,7 +249,7 @@ class TestClusterMac:
                 found = True
         assert found
 
-    @patch("analysis.state")
+    @patch("analysis.fingerprint.state")
     def test_no_match_no_cluster(self, mock_state):
         """Different fingerprints below threshold should not cluster."""
         from analysis import cluster_mac
@@ -268,7 +268,7 @@ class TestClusterMac:
         for members in mock_state.mac_clusters.values():
             assert not ("aa:aa:aa:aa:aa:aa" in members and "bb:bb:bb:bb:bb:bb" in members)
 
-    @patch("analysis.state")
+    @patch("analysis.fingerprint.state")
     def test_third_device_joins_existing_cluster(self, mock_state):
         """A third device with same fingerprint should join existing cluster."""
         from analysis import cluster_mac
@@ -294,12 +294,12 @@ class TestClusterMac:
 # ── Timing Analysis ─────────────────────────────────────────────
 
 class TestAnalyzeTiming:
-    @patch("analysis.CONFIG", {
+    @patch("analysis.timing.CONFIG", {
         "exfil_timing_burst_window": 2.0,
         "exfil_timing_burst_count": 10,
         "jitter_threshold": 100.0,
     })
-    @patch("analysis.state")
+    @patch("analysis.timing.state")
     def test_normal_timing(self, mock_state):
         from analysis import analyze_timing
         mock_state.lock = MagicMock(__enter__=MagicMock(return_value=None),
@@ -312,7 +312,7 @@ class TestAnalyzeTiming:
         jitter, status = analyze_timing("aa:bb:cc:dd:ee:ff", 1.3)
         assert status == "NORMAL"
 
-    @patch("analysis.state")
+    @patch("analysis.timing.state")
     def test_unknown_device(self, mock_state):
         from analysis import analyze_timing
         mock_state.lock = MagicMock(__enter__=MagicMock(return_value=None),
@@ -322,7 +322,7 @@ class TestAnalyzeTiming:
         assert status == "NORMAL"
         assert jitter == 0.0
 
-    @patch("analysis.state")
+    @patch("analysis.timing.state")
     def test_too_few_samples(self, mock_state):
         from analysis import analyze_timing
         mock_state.lock = MagicMock(__enter__=MagicMock(return_value=None),

@@ -7,7 +7,7 @@ All routes are organized into domain-specific modules:
   routes_oui.py     — OUI database, vendor classification, muting, tags, SSID muting
   routes_sensor.py  — PCAP replay, exports, monitored networks, channel survey
   routes_system.py  — infrastructure learning, thresholds, security posture, missions
-  routes_engines.py — autoencoder, adversarial, RSN, deauth, cross-protocol, zones, hunt, identity, alert lifecycle
+  routes_engines/   — autoencoder, adversarial, RSN, deauth, cross-protocol, zones, hunt, identity, alert lifecycle (split by domain)
   routes_ops.py     — notes, auth, reports, actions, baselines, missions, btrpa, IRK, airsnitch, device detail
   routes_agent.py   — AI agent chat, streaming, situations, hunt advisor
   routes_investigations.py — investigation case files, evidence gathering, report generation

@@ -142,6 +142,8 @@ ENGINE_MANIFEST = [
      lambda inst: state.set_service_status("Autoencoder", {"status": "idle", "reason": "Waiting for baseline data"})),
     ("channel_analysis",  "ChannelAnalyzer",      "channel_analyzer",      "ChannelAnalyzer",
      lambda inst: inst.learn_expected_from_baseline()),
+    ("credential_leak",   "CredentialLeakEngine", "credential_leak_engine","CredentialLeak",
+     lambda inst: inst.start()),
 ]
 
 # state_attrs that init_core_engines() will initialize (lightweight mode)

@@ -26,9 +26,14 @@ export const MINIMAP_H = 100
 export function buildGraph(meshStatus, wifiDevices, bleDevices) {
   const vendorMap = {}
   const ssidMap = {}
+  const authorizedMap = {}
   ;(wifiDevices || []).forEach(d => {
     const k = (d.bssid || '').toLowerCase()
-    if (k) { vendorMap[k] = d.vendor || ''; ssidMap[k] = d.ssid || '' }
+    if (k) {
+      vendorMap[k] = d.vendor || ''
+      ssidMap[k] = d.ssid || ''
+      if (d.authorized) authorizedMap[k] = true
+    }
   })
   ;(bleDevices || []).forEach(d => {
     const k = (d.mac || '').toLowerCase()
@@ -65,6 +70,7 @@ export function buildGraph(meshStatus, wifiDevices, bleDevices) {
     id,
     vendor: vendorMap[id.toLowerCase()] || '',
     ssid: ssidMap[id.toLowerCase()] || '',
+    authorized: !!authorizedMap[id.toLowerCase()],
   }))
 
   // Group by SSID for visual grouping
@@ -79,17 +85,17 @@ export function buildGraph(meshStatus, wifiDevices, bleDevices) {
 }
 
 export function layoutNodes(nodes, edges, width, height, savedPos, groups) {
-  const MIN_DIST = NODE_RADIUS * 3        // minimum spacing between nodes
-  const REPULSION = 8000                   // repulsion constant (was 3000)
-  const CLOSE_REPULSION_MULT = 5           // extra push when closer than MIN_DIST
-  const EDGE_REST = 100                    // ideal edge length
-  const EDGE_STIFFNESS = 0.04             // edge spring constant
-  const CENTERING = 0.003                  // centering force (was 0.008)
-  const DAMPING = 0.75                     // velocity damping per iteration
-  const STEP = 0.3                         // position integration step
-  const ITERATIONS = 120                   // simulation iterations (was 50)
-  const MARGIN_X = 50
-  const MARGIN_Y = 40
+  const MIN_DIST = NODE_RADIUS * 4          // minimum spacing between nodes (was 3)
+  const REPULSION = 12000                    // repulsion constant (was 8000)
+  const CLOSE_REPULSION_MULT = 8             // extra push when closer than MIN_DIST (was 5)
+  const EDGE_REST = 140                      // ideal edge length (was 100)
+  const EDGE_STIFFNESS = 0.03               // edge spring constant (was 0.04)
+  const CENTERING = 0.002                    // centering force (was 0.003)
+  const DAMPING = 0.72                       // velocity damping per iteration
+  const STEP = 0.3                           // position integration step
+  const ITERATIONS = 180                     // simulation iterations (was 120)
+  const MARGIN_X = 60
+  const MARGIN_Y = 50
 
   // Group-aware initial placement: cluster SSID groups together
   const groupKeys = groups ? Object.keys(groups) : []
@@ -108,10 +114,11 @@ export function layoutNodes(nodes, edges, width, height, savedPos, groups) {
     const gi = groupIndex[n.id] ?? i
     const groupCount = Math.max(groupKeys.length, 1)
     const groupAngle = (gi / groupCount) * Math.PI * 2
-    const groupRadius = Math.min(width, height) * 0.25
+    const groupRadius = Math.min(width, height) * 0.30  // was 0.25
     // Offset within group to avoid stacking
-    const memberOffset = i * 0.618 * Math.PI * 2  // golden angle spread
-    const memberRadius = NODE_RADIUS * 3
+    const memberIndex = groups ? (groups[groupKeys[gi]] || []).indexOf(n.id) : i
+    const memberOffset = memberIndex * 0.618 * Math.PI * 2  // golden angle spread
+    const memberRadius = NODE_RADIUS * 4  // was 3
     return {
       ...n,
       x: width / 2 + Math.cos(groupAngle) * groupRadius + Math.cos(memberOffset) * memberRadius,
@@ -169,8 +176,8 @@ export function layoutNodes(nodes, edges, width, height, savedPos, groups) {
     }
 
     // Post-simulation collision pass: enforce minimum distance between all pairs
-    const minSep = NODE_RADIUS * 2.5
-    for (let pass = 0; pass < 3; pass++) {
+    const minSep = NODE_RADIUS * 3.5  // was 2.5
+    for (let pass = 0; pass < 5; pass++) {  // was 3 passes
       for (let i = 0; i < positioned.length; i++) {
         for (let j = i + 1; j < positioned.length; j++) {
           const dx = positioned[j].x - positioned[i].x

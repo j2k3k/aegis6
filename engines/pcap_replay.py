@@ -173,7 +173,7 @@ class PcapReplayEngine:
             setattr(state, attr, getattr(fresh_dev, attr))
 
         # Reset alerts (preserve callbacks)
-        callbacks = getattr(state, "_alert_callbacks", [])
+        callbacks = state._alert_callbacks  # __slots__ guaranteed
         fresh_alert = _AlertState()
         for attr in _AlertState.__slots__:
             setattr(state, attr, getattr(fresh_alert, attr))

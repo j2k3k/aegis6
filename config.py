@@ -123,6 +123,14 @@ DEFAULTS = {
     "api_rate_burst": 30,       # max burst allowance per IP
     "csrf_trusted_origins": [], # extra origins for CSRF (e.g. ["http://192.168.1.37:5000"])
 
+    # Credential leak detection (wpa-sec k-anonymity)
+    "credential_leak": {
+        "enabled": True,
+        "check_interval": 300,  # seconds between batch API queries
+        "prefix_len": 4,        # SHA-1 prefix chars sent (k-anonymity bucket)
+        "api_timeout": 10,      # HTTP timeout
+    },
+
     # Setup
     "setup_complete": False,
     "deployment_environment": "corporate",  # secure_facility|corporate|conference|field_ops|home_lab

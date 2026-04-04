@@ -238,6 +238,10 @@ def _update_device_state(bssid, meta, timestamp, skip_authorized=False):
         # Grab cached vendor for use outside lock
         vendor = dev.vendor or ""
 
+    # Feed credential leak checker (outside state.lock — engine has its own)
+    if ssid and ssid != "<HIDDEN>" and state.credential_leak_engine:
+        state.credential_leak_engine.record_network(bssid, ssid)
+
     return is_new, vendor
 
 
