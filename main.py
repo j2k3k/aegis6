@@ -198,6 +198,31 @@ def start_deferred_services():
 _web_server = None
 
 
+def _get_lan_ip():
+    """Best-effort LAN IP detection for display purposes."""
+    import socket
+    try:
+        # Connect to a public IP (doesn't send data) to find the default route interface
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("8.8.8.8", 80))
+            return s.getsockname()[0]
+        finally:
+            s.close()
+    except Exception:
+        pass
+    try:
+        import subprocess
+        result = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=2)
+        if result.returncode == 0:
+            ips = result.stdout.strip().split()
+            if ips:
+                return ips[0]
+    except Exception:
+        pass
+    return "127.0.0.1"
+
+
 def start_web_server():
     """Start web server with SSE support. Blocks until shutdown."""
     global _web_server
@@ -213,7 +238,7 @@ def start_web_server():
 
     host = CONFIG.get("web_host", "0.0.0.0")
     port = CONFIG.get("web_port", 5000)
-    display_host = "127.0.0.1" if host == "0.0.0.0" else host
+    display_host = _get_lan_ip() if host in ("0.0.0.0", "::") else host
 
     start_emitter()
 
@@ -351,8 +376,13 @@ def _run_web_server_and_wait():
     logger.info("-" * 60)
     host = CONFIG.get("web_host", "0.0.0.0")
     port = CONFIG.get("web_port", 5000)
-    display_host = "127.0.0.1" if host == "0.0.0.0" else host
-    logger.info(f"  Dashboard: http://{display_host}:{port}")
+    if host in ("0.0.0.0", "::"):
+        # Show the actual LAN IP so the user knows where to point their browser
+        lan_ip = _get_lan_ip()
+        logger.info(f"  Dashboard: http://{lan_ip}:{port}")
+        logger.info(f"  (listening on all interfaces)")
+    else:
+        logger.info(f"  Dashboard: http://{host}:{port}")
     if CONFIG.get("setup_complete"):
         logger.info("  Use System panel to manage monitor mode")
     else:
@@ -443,14 +473,15 @@ def main():
     _configure_logging(debug=args.debug)
 
     # CLI overrides — applied before anything reads CONFIG for host/port,
-    # and persisted to aegis6.yaml so the user never needs the flag again
-    if args.host is not None or args.port is not None:
-        if args.host is not None:
-            CONFIG["web_host"] = args.host
-        if args.port is not None:
-            CONFIG["web_port"] = args.port
-        from config import save_config
-        save_config(CONFIG)
+    # and persisted to aegis6.yaml so the user never needs the flag again.
+    # Uses config_update(persist=True) to write only the changed keys,
+    # avoiding accidental persistence of runtime-mutated CONFIG values.
+    if args.host is not None:
+        from config import config_update
+        config_update("web_host", args.host, persist=True)
+    if args.port is not None:
+        from config import config_update
+        config_update("web_port", args.port, persist=True)
 
     _init_platform()
     init_database_and_oui()

@@ -96,8 +96,12 @@ def create_app() -> Flask:
             hostname = socket.gethostname()
             for info in socket.getaddrinfo(hostname, None, socket.AF_UNSPEC, socket.SOCK_STREAM):
                 ip = info[4][0]
-                if ip not in ("127.0.0.1", "::1"):
-                    _csrf_trusted_origins.add(f"http://{ip}:{_bind_port}")
+                # Skip loopback, link-local (fe80::), and Docker (172.17.x)
+                if (ip in ("127.0.0.1", "::1")
+                        or ip.startswith("fe80:")
+                        or ip.startswith("169.254.")):
+                    continue
+                _csrf_trusted_origins.add(f"http://{ip}:{_bind_port}")
         except Exception as e:
             logger.warning(f"CSRF: Could not auto-detect LAN IPs: {e}")
         # Also try netifaces-style fallback via /proc on Linux
@@ -278,16 +282,13 @@ def create_app() -> Flask:
 
     @app.route("/api/auth/check", methods=["GET"])
     def api_auth_check():
-        """Check if auth is required and whether current session is valid."""
+        """Check if auth is required and whether current session is valid.
+        Uses _is_authenticated() so stale sessions (wrong key fingerprint)
+        are correctly reported as unauthenticated."""
         current_key = CONFIG.get("api_key", "")
         if not current_key:
             return jsonify({"auth_required": False, "authenticated": True})
-        is_authed = bool(session.get("authenticated"))
-        # Also accept X-API-Key header
-        header_key = flask_request.headers.get("X-API-Key", "")
-        if header_key and hmac.compare_digest(header_key, current_key):
-            is_authed = True
-        return jsonify({"auth_required": True, "authenticated": is_authed})
+        return jsonify({"auth_required": True, "authenticated": _is_authenticated()})
 
     @app.route("/api/auth/rotate", methods=["POST"])
     def api_auth_rotate():
@@ -318,7 +319,9 @@ def create_app() -> Flask:
         return jsonify({"key": CONFIG.get("api_key", "")})
 
     def _is_authenticated():
-        """Check if the current request is authenticated via header or session."""
+        """Check if the current request is authenticated via header or session.
+        Side effect: clears stale sessions whose key_fingerprint doesn't match
+        the current API key (e.g. after key rotation or fresh install)."""
         current_key = CONFIG.get("api_key", "")
         if not current_key:
             return True
