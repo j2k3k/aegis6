@@ -580,13 +580,13 @@ def log_resolution_snapshot(
     snap["trigger"] = trigger
 
     # Structured log line for easy grep/parse
-    logger.info(
+    logger.debug(
         f"THRESHOLD_SNAPSHOT trigger={trigger} env={environment} "
         f"baseline={'active' if baseline_ctx else 'none'} "
         f"provenance={snap['provenance_summary']}"
     )
     for cat, summary in snap["category_summary"].items():
-        logger.info(
+        logger.debug(
             f"  {cat}: avg_ratio={summary['avg_ratio']} "
             f"range=[{summary['min_ratio']}, {summary['max_ratio']}] "
             f"n={summary['count']}"

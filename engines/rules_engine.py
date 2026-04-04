@@ -697,7 +697,7 @@ class RulesEngine:
         Background thread target. Periodically evaluates all rules
         against all devices to catch slow-developing threats.
         """
-        logger.info(f"Rules evaluation loop started (interval={interval}s)")
+        logger.debug(f"Rules evaluation loop started (interval={interval}s)")
         while not state.shutdown.is_set():
             try:
                 from engines.pcap_replay import should_engines_run

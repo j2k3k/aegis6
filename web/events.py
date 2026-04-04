@@ -209,7 +209,7 @@ def _run_emitter_loop():
     Main emission loop: repeatedly check and dispatch events until shutdown.
     Handles errors and coordinates sleep timing.
     """
-    logger.info("SSE emitter thread started")
+    logger.debug("SSE emitter thread started")
     last = _init_emission_timers()
 
     while not state.shutdown.is_set():

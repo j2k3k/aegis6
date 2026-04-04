@@ -67,7 +67,7 @@ def _analyze_all():
 
 def clock_skew_loop():
     """Background thread entry point."""
-    logger.info("[ClockSkew] Engine started")
+    logger.debug("[ClockSkew] Engine started")
     interval = CONFIG.get("clock_skew_interval", 15)
 
     while not state.shutdown.is_set():

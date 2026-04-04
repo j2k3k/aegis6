@@ -53,7 +53,7 @@ def load_custom_oui_tags():
         try:
             with open(path, "r") as f:
                 _custom_oui_tags = json.load(f)
-            logger.info(f"Loaded {len(_custom_oui_tags)} custom OUI tags")
+            logger.debug(f"Loaded {len(_custom_oui_tags)} custom OUI tags")
         except Exception as e:
             logger.warning(f"Failed to load OUI tags: {e}")
             _custom_oui_tags = {}
@@ -123,7 +123,7 @@ def load_oui_database():
         # Batch-update under lock so concurrent readers see a consistent view
         with state.lock:
             state.oui_db.update(parsed)
-        logger.info(f"Loaded {count} OUI entries")
+        logger.debug(f"Loaded {count} OUI entries")
 
         # Load custom tags after OUI DB
         load_custom_oui_tags()

@@ -39,4 +39,4 @@ def register_routes(app):
     register_agent_routes(app)
     register_investigation_routes(app)
 
-    logger.info("All route groups registered")
+    logger.debug("All route groups registered")

@@ -143,8 +143,8 @@ def _load_btrpa_module():
                 logger.debug(f"Failed to load btrpa-scan from {script}: {e}")
                 continue
 
-    logger.info("btrpa-scan not found — RPA resolution disabled. "
-                "Install: git clone https://github.com/HackingDave/btrpa-scan.git")
+    logger.debug("btrpa-scan not found — RPA resolution disabled. "
+                 "Install: git clone https://github.com/HackingDave/btrpa-scan.git")
     return False
 
 

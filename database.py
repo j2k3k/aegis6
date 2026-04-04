@@ -273,7 +273,7 @@ def _migrate_legacy_data(con):
                 SELECT substr(md5(random()::text), 1, 8), timestamp, '', note, false, ''
                 FROM mission_logs
             """)
-            logger.info(f"Migrated {old_count} notes from mission_logs → mission_notes")
+            logger.debug(f"Migrated {old_count} notes from mission_logs → mission_notes")
     except Exception as e:
         logger.error(f"Failed to migrate mission_logs to mission_notes: {e}")
 
@@ -288,7 +288,7 @@ def _apply_schema_migrations(con):
             ).fetchall()]
             if cols and column not in cols:
                 con.execute(f"ALTER TABLE {_safe_table(table)} ADD COLUMN {column} {col_type}")
-                logger.info(f"Migrated {table}: added {column} column")
+                logger.debug(f"Migrated {table}: added {column} column")
         except Exception as e:
             logger.warning(f"Schema migration failed for {table}.{column}: {e}")
 
@@ -314,10 +314,10 @@ def init_db():
     with state.lock:
         state._devices.authorized_devices.clear()
         state._devices.authorized_devices.update(r[0] for r in rows)
-    logger.info(f"Loaded {len(state._devices.authorized_devices)} authorized devices")
+    logger.debug(f"Loaded {len(state._devices.authorized_devices)} authorized devices")
 
     con.close()
-    logger.info("Database initialized")
+    logger.debug("Database initialized")
 
 
 # ── Read-only helpers ─────────────────────────────────────────────

@@ -35,16 +35,17 @@ class _JSONFormatter(logging.Formatter):
         return json.dumps(entry, default=str)
 
 
-def _configure_logging():
+def _configure_logging(debug: bool = False):
     """Configure logging format. Call once at startup, not on import."""
+    level = logging.DEBUG if debug else logging.INFO
     if CONFIG.get("log_json", False):
         handler = logging.StreamHandler()
         handler.setFormatter(_JSONFormatter())
         logging.root.addHandler(handler)
-        logging.root.setLevel(logging.INFO)
+        logging.root.setLevel(level)
     else:
         logging.basicConfig(
-            level=logging.INFO,
+            level=level,
             format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
             datefmt="%H:%M:%S",
         )
@@ -313,7 +314,7 @@ def _launch_threads(thread_defs):
         t = threading.Thread(target=wrapped, daemon=True, name=name)
         t.start()
         _tracked_threads.append((name, t, target))
-        logger.info(f"  ▸ {name}")
+        logger.debug(f"  ▸ {name}")
 
     _setup_done = CONFIG.get("setup_complete", False)
     if not IS_WINDOWS and IS_ROOT and _setup_done:
@@ -325,7 +326,7 @@ def _launch_threads(thread_defs):
         discovery_thread.start()
         _tracked_threads.append(("DiscoveryScan", discovery_thread, _discovery_scan_loop))
         scan_interval = getattr(state, 'discovery_scan_interval', 300)
-        logger.info(f"  ▸ DiscoveryScan (interval: {scan_interval}s, includes 6 GHz)")
+        logger.debug(f"  ▸ DiscoveryScan (interval: {scan_interval}s, includes 6 GHz)")
     elif _setup_done:
         reason = "Windows" if IS_WINDOWS else "Not root"
         state.set_service_status("DiscoveryScan", {
@@ -335,6 +336,8 @@ def _launch_threads(thread_defs):
 
     mon = threading.Thread(target=_thread_monitor, daemon=True, name="ThreadMonitor")
     mon.start()
+
+    logger.info(f"Threads: {len(_tracked_threads)} started (use --debug for list)")
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -415,6 +418,10 @@ def _parse_args():
         help="Start with a clean slate: wipe all collected data, alerts, "
              "and trained models while keeping config and authorized devices",
     )
+    parser.add_argument(
+        "--debug", action="store_true",
+        help="Enable debug logging (verbose engine init, thresholds, threads)",
+    )
     return parser.parse_args()
 
 
@@ -424,7 +431,7 @@ def main():
     from thread_defs import build_all_thread_defs
 
     args = _parse_args()
-    _configure_logging()
+    _configure_logging(debug=args.debug)
     _init_platform()
     init_database_and_oui()
 

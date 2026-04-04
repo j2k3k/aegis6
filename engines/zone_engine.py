@@ -233,7 +233,7 @@ class ZoneEngine:
         """Add or update a geofence."""
         with self._lock:
             self.geofences[fence.fence_id] = fence
-            logger.info(
+            logger.debug(
                 f"Geofence added: {fence.name} ({fence.zone.value}, "
                 f"policy={fence.policy})"
             )

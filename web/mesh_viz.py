@@ -402,7 +402,7 @@ def register_mesh_viz(app):
                      mesh_viz_enable, methods=["POST"])
     app.add_url_rule("/api/mesh/esp-lite", "mesh_esp_lite_topology",
                      mesh_esp_lite_topology, methods=["GET"])
-    logger.info("Mesh visualization API endpoints registered")
+    logger.debug("Mesh visualization API endpoints registered")
 
 
 @_require_mesh_viz_enabled

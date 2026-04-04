@@ -99,7 +99,7 @@ def download_oui_database():
     errors = []
     for url in OUI_URLS:
         try:
-            logger.info(f"Trying OUI download: {url}")
+            logger.debug(f"Trying OUI download: {url}")
             resp = requests.get(url, timeout=60, stream=True, headers=headers)
             resp.raise_for_status()
             with open(CONFIG["oui_path"], "wb") as f:

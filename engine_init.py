@@ -35,7 +35,7 @@ def init_oui():
             from system_control import download_oui_database
             success, msg = download_oui_database()
             if success:
-                logger.info(f"OUI database downloaded: {msg}")
+                logger.debug(f"OUI database downloaded: {msg}")
             else:
                 logger.warning(f"OUI download failed: {msg}")
         except Exception as e:
@@ -102,7 +102,7 @@ def _init_engine(import_path, class_name, state_attr, service_name, post_init=No
         setattr(state, state_attr, instance)
         if post_init:
             post_init(instance)
-        logger.info(f"{service_name} initialized")
+        logger.debug(f"{service_name} initialized")
         state.set_service_status(service_name, {"status": "running", "reason": ""})
     except ImportError:
         logger.warning(f"{service_name} not available (missing module)")
@@ -138,7 +138,7 @@ ENGINE_MANIFEST = [
     ("engines.ble_cluster",       "BLEClusterEngine",     "ble_cluster_engine",    "BLECluster",        None),
     ("engines.adversarial_detect","AdversarialDetector",  "adversarial_detector",  "AdversarialDetect", None),
     ("engines.attack_chains",     "AttackChainEngine",    "attack_chain_engine",   "AttackChains",
-     lambda inst: logger.info(f"Attack chain engine: {len(inst.templates)} templates")),
+     lambda inst: logger.debug(f"Attack chain engine: {len(inst.templates)} templates")),
     ("engines.autoencoder",       "AutoencoderEngine",    "autoencoder_engine",    "Autoencoder",
      lambda inst: state.set_service_status("Autoencoder", {"status": "idle", "reason": "Waiting for baseline data"})),
     ("engines.channel_analysis",  "ChannelAnalyzer",      "channel_analyzer",      "ChannelAnalyzer",
@@ -166,7 +166,7 @@ def _init_burst_detector():
     try:
         from engines.correlation import DistributedBurstDetector
         state.burst_detector = DistributedBurstDetector()
-        logger.info("Burst detector initialized")
+        logger.debug("Burst detector initialized")
     except Exception as e:
         logger.warning(f"Burst detector unavailable: {e}")
         state.burst_detector = None
@@ -178,7 +178,7 @@ def _init_rsn_deauth():
         from engines.rsn_compare import RSNCompareEngine, DeauthBaseline
         state.rsn_compare_engine = RSNCompareEngine()
         state.deauth_baseline = DeauthBaseline()
-        logger.info("RSN comparison + deauth baseline engines initialized")
+        logger.debug("RSN comparison + deauth baseline engines initialized")
         state.set_service_status("RSNCompare", {"status": "running", "reason": ""})
     except Exception as e:
         logger.warning(f"RSN/deauth engines unavailable: {e}")
@@ -195,13 +195,13 @@ def _init_btrpa_bridge():
         state.btrpa_bridge = bridge
         irk_count = len(bridge.irks)
         if irk_count:
-            logger.info(f"btrpa-scan bridge: {irk_count} IRKs loaded")
+            logger.debug(f"btrpa-scan bridge: {irk_count} IRKs loaded")
         else:
-            logger.info("btrpa-scan bridge ready (no IRKs yet)")
+            logger.debug("btrpa-scan bridge ready (no IRKs yet)")
         state.set_service_status("btrpa-scan", {"status": "running", "reason": f"{irk_count} IRKs loaded"})
         if not bridge.live_scanner._find_script():
-            logger.info("btrpa-scan not installed — IRK management works, live scanner/GUI unavailable. "
-                       "Install for enhanced BLE: git clone https://github.com/HackingDave/btrpa-scan.git")
+            logger.debug("btrpa-scan not installed — IRK management works, live scanner/GUI unavailable. "
+                        "Install for enhanced BLE: git clone https://github.com/HackingDave/btrpa-scan.git")
             state.set_service_status("btrpa-scan", {
                 "status": "unavailable",
                 "reason": "Not installed. Provides BLE radar/map, RPA resolution, and proximity alerts.",
@@ -228,9 +228,9 @@ def _init_identity_engine():
         persisted = store.load_all()
         if persisted:
             state.identity_engine.load_from_store(persisted)
-            logger.info(f"Identity engine: {len(persisted)} identities restored")
+            logger.debug(f"Identity engine: {len(persisted)} identities restored")
         else:
-            logger.info("Identity engine initialized (no persisted identities)")
+            logger.debug("Identity engine initialized (no persisted identities)")
         state.set_service_status("IdentityEngine", {"status": "running", "reason": ""})
     except Exception as e:
         logger.warning(f"Identity engine unavailable: {e}")
@@ -250,8 +250,8 @@ def _init_channel_scheduler():
                 channels=all_channels,
                 exploration_weight=tc.scan.mab_exploration_weight,
             )
-            logger.info(f"Channel scheduler (UCB1): {len(all_channels)} channels, "
-                       f"exploration_weight={tc.scan.mab_exploration_weight}")
+            logger.debug(f"Channel scheduler (UCB1): {len(all_channels)} channels, "
+                        f"exploration_weight={tc.scan.mab_exploration_weight}")
             state.set_service_status("ChannelScheduler", {"status": "running", "reason": ""})
         except Exception as e:
             logger.warning(f"Channel scheduler unavailable: {e}")
@@ -280,7 +280,7 @@ def _init_zone_engine():
                 zone=Zone.DISTANT,
                 policy="suppress",
             ))
-        logger.info("Zone estimation engine initialized")
+        logger.debug("Zone estimation engine initialized")
         state.set_service_status("ZoneEngine", {"status": "running", "reason": ""})
     except Exception as e:
         logger.warning(f"Zone engine unavailable: {e}")
@@ -293,7 +293,7 @@ def _init_rules_engine():
     try:
         from engines.rules_engine import RulesEngine
         state.rules_engine = RulesEngine()
-        logger.info(f"Rules engine: {len(state.rules_engine.rules)} rules loaded")
+        logger.debug(f"Rules engine: {len(state.rules_engine.rules)} rules loaded")
     except Exception as e:
         logger.warning(f"Rules engine unavailable: {e}")
         state.set_service_status("RulesEngine", {"status": "down", "reason": str(e)})
@@ -310,14 +310,14 @@ def _init_ai_agent():
                 from agent_memory import SituationTracker
                 state.situation_tracker = SituationTracker()
                 state.situation_tracker.ensure_table()
-                logger.info("AI Agent (Aegis Analyst) initialized")
+                logger.debug("AI Agent (Aegis Analyst) initialized")
             else:
                 logger.warning("AI Agent enabled but client unavailable — check API key")
                 state.set_service_status("Agent", {"status": "down", "reason": "Client init failed. Check api_key and provider."})
         else:
             state.set_service_status("Agent", {"status": "unavailable", "reason": "AI Agent disabled. Set agent.enabled: true in aegis6.yaml"})
     except ImportError:
-        logger.info("AI Agent not available (pip install openai)")
+        logger.debug("AI Agent not available (pip install openai)")
         state.agent = None
         state.set_service_status("Agent", {"status": "unavailable", "reason": "pip install openai"})
     except Exception as e:
@@ -344,9 +344,9 @@ def init_all_engines():
         provenance = resolve_thresholds(baseline)
         env = tc.setup.environment
         adjusted = sum(1 for s in provenance.values() if s != "default")
-        logger.info(f"Threshold resolution: env={env}, "
-                    f"baseline={'active' if baseline else 'none'}, "
-                    f"{adjusted} thresholds adjusted")
+        logger.debug(f"Threshold resolution: env={env}, "
+                     f"baseline={'active' if baseline else 'none'}, "
+                     f"{adjusted} thresholds adjusted")
         from config import DEFAULTS
         from engines.threshold_resolver import log_resolution_snapshot, compute_baseline_context
         ctx = compute_baseline_context(baseline)
@@ -376,7 +376,7 @@ def init_all_engines():
     gw_macs = CONFIG.get("known_gateway_macs", [])
     if gw_macs:
         state.known_gateways = set(m.lower() for m in gw_macs)
-        logger.info(f"Loaded {len(state.known_gateways)} known gateway MACs")
+        logger.debug(f"Loaded {len(state.known_gateways)} known gateway MACs")
 
     _init_ai_agent()
 
@@ -385,9 +385,14 @@ def init_all_engines():
         state._alert_callbacks.append(
             lambda atype, bssid, sev, details: dispatch_alert(atype, bssid, sev, details, CONFIG)
         )
-        logger.info("Notification callbacks registered")
+        logger.debug("Notification callbacks registered")
     except Exception as e:
         logger.warning(f"Notification system unavailable: {e}")
+
+    # One-line summary at INFO so non-debug startup shows something
+    running = sum(1 for v in state.service_status.values() if v.get("status") == "running")
+    total = len(state.service_status)
+    logger.info(f"Engines: {running}/{total} running (use --debug for details)")
 
 
 def init_core_engines():

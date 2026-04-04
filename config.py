@@ -544,13 +544,17 @@ def _apply_secret_overrides(cfg: dict[str, object]) -> None:
     Priority: env var > yaml > key file > auto-generate.
     """
     # api_key: env var → yaml value → key file → auto-generate
+    #
+    # NOTE: This runs at import time (before main.py configures logging).
+    # The unconfigured root logger only shows WARNING+, so all api_key
+    # status messages use logger.warning or print() to ensure visibility.
     api_key_env = os.environ.get("AEGIS6_API_KEY")
     if api_key_env is not None:
         if not isinstance(api_key_env, str):
             logger.error("AEGIS6_API_KEY must be a string — ignoring")
         else:
             cfg["api_key"] = api_key_env
-            logger.info("Security: api_key loaded from AEGIS6_API_KEY environment variable")
+            logger.warning("Security: api_key loaded from AEGIS6_API_KEY environment variable")
     elif cfg.get("api_key") not in ("", None):
         logger.warning("Security: api_key loaded from aegis6.yaml instead of AEGIS6_API_KEY environment variable")
     else:
@@ -558,14 +562,16 @@ def _apply_secret_overrides(cfg: dict[str, object]) -> None:
         stored_key = load_api_key()
         if stored_key:
             cfg["api_key"] = stored_key
-            logger.info("Security: api_key loaded from %s", _get_key_file_path())
+            key_path = _get_key_file_path()
+            logger.warning("Security: api_key loaded from %s", key_path)
+            print(f"  API key file: {key_path}")
         else:
             # Auto-generate and persist
             try:
                 new_key = _generate_api_key()
                 save_api_key(new_key)
                 cfg["api_key"] = new_key
-                logger.info(
+                logger.warning(
                     "Security: No API key configured — auto-generated and saved to %s",
                     _get_key_file_path()
                 )

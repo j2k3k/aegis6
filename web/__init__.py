@@ -88,7 +88,7 @@ def create_app() -> Flask:
     # Also without port for standard ports
     _csrf_trusted_origins.add(f"http://localhost")
     _csrf_trusted_origins.add(f"http://127.0.0.1")
-    logger.info(f"CSRF trusted origins: {_csrf_trusted_origins}")
+    logger.debug(f"CSRF trusted origins: {_csrf_trusted_origins}")
 
     @app.before_request
     def check_csrf_origin():
@@ -143,7 +143,7 @@ def create_app() -> Flask:
 
         return None
 
-    logger.info("CSRF/Origin protection enabled for state-changing requests")
+    logger.debug("CSRF/Origin protection enabled for state-changing requests")
 
     # ── Request ID for log correlation ────────────────────────────
     import uuid as _uuid
@@ -214,7 +214,7 @@ def create_app() -> Flask:
             if not _limiter.allow(ip):
                 return json_error("Rate limit exceeded", 429)
 
-        logger.info(f"API rate limiting enabled: {rate_limit}/s burst={rate_burst}")
+        logger.debug(f"API rate limiting enabled: {rate_limit}/s burst={rate_burst}")
 
     # ── Optional API key authentication ──────────────────────────
     # ── Authentication middleware ──────────────────────────────────
@@ -324,7 +324,7 @@ def create_app() -> Flask:
                                flask_request.method, path, flask_request.remote_addr)
                 return json_error("Unauthorized", 401)
 
-        logger.info("API key authentication enabled (header + session cookie)")
+        logger.debug("API key authentication enabled (header + session cookie)")
 
     # Register REST API routes
     from web.routes import register_routes
@@ -456,5 +456,5 @@ def create_app() -> Flask:
             return denied
         return jsonify(clear_cache())
 
-    logger.info("Web app created with SSE support")
+    logger.debug("Web app created with SSE support")
     return app

@@ -159,7 +159,7 @@ class CredentialLeakEngine:
             target=self._loop, daemon=True, name="CredentialLeakCheck"
         )
         self._thread.start()
-        logger.info("Credential leak checker started (interval=%ds)", _cfg("check_interval"))
+        logger.debug("Credential leak checker started (interval=%ds)", _cfg("check_interval"))
 
     def _current_backoff(self) -> float:
         """Exponential backoff: 60s, 120s, 240s, ... capped at 30min."""
