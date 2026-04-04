@@ -550,6 +550,7 @@ def _apply_secret_overrides(cfg: dict[str, object]) -> None:
             logger.error("AEGIS6_API_KEY must be a string — ignoring")
         else:
             cfg["api_key"] = api_key_env
+            logger.info("Security: api_key loaded from AEGIS6_API_KEY environment variable")
     elif cfg.get("api_key") not in ("", None):
         logger.warning("Security: api_key loaded from aegis6.yaml instead of AEGIS6_API_KEY environment variable")
     else:
