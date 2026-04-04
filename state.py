@@ -335,7 +335,7 @@ class GlobalState:
 
         # broadcast_reflection_tracker
         stale_bcast = [mac for mac, dq in det.broadcast_reflection_tracker.items()
-                       if not dq or (now - max(t for t, *_ in dq) > max_age)]
+                       if not dq or (now - max(dq) > max_age)]
         for mac in stale_bcast:
             del det.broadcast_reflection_tracker[mac]
             pruned += 1

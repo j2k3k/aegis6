@@ -1,3 +1,4 @@
+import { useState, useCallback } from 'react'
 import { useSystemStore } from '../../stores/systemStore'
 
 const STATUS_COLORS = {
@@ -8,6 +9,58 @@ const STATUS_COLORS = {
   crashed: 'var(--aegis-danger)',
   error: 'var(--aegis-danger)',
   unavailable: 'var(--aegis-muted)',
+  waiting: 'var(--aegis-info)',
+}
+
+function InstallButton({ name, hint }) {
+  const [installing, setInstalling] = useState(false)
+  const [result, setResult] = useState(null)
+
+  const handleInstall = useCallback(async () => {
+    setInstalling(true)
+    setResult(null)
+    try {
+      const res = await fetch('/api/system/install', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ service: name, command: hint }),
+      })
+      const data = await res.json()
+      if (res.ok) {
+        setResult({ ok: true, msg: data.message || 'Installed — restart to activate' })
+      } else {
+        setResult({ ok: false, msg: data.error || 'Install failed' })
+      }
+    } catch {
+      setResult({ ok: false, msg: 'Network error' })
+    } finally {
+      setInstalling(false)
+    }
+  }, [name, hint])
+
+  return (
+    <div className="mt-1.5">
+      <button
+        onClick={handleInstall}
+        disabled={installing}
+        className="text-[10px] px-2 py-1 rounded font-medium"
+        style={{
+          background: installing ? 'var(--aegis-bg3)' : 'var(--aegis-accent-bg)',
+          color: 'var(--aegis-on-color)',
+          border: 'none',
+          cursor: installing ? 'wait' : 'pointer',
+          opacity: installing ? 0.7 : 1,
+        }}
+      >
+        {installing ? 'Installing...' : 'Install'}
+      </button>
+      {result && (
+        <div className="text-[9px] mt-1" style={{ color: result.ok ? 'var(--aegis-success)' : 'var(--aegis-danger)' }}>
+          {result.msg}
+        </div>
+      )}
+    </div>
+  )
 }
 
 export function ServiceHealth() {
@@ -28,7 +81,10 @@ export function ServiceHealth() {
         {entries.map(([name, info]) => {
           const status = typeof info === 'string' ? info : (info?.status || 'unavailable')
           const reason = typeof info === 'object' ? info?.reason : null
+          const installHint = typeof info === 'object' ? info?.install_hint : null
+          const installUrl = typeof info === 'object' ? info?.install_url : null
           const color = STATUS_COLORS[status.toLowerCase()] || 'var(--aegis-muted)'
+          const isUnavailable = status.toLowerCase() === 'unavailable'
 
           return (
             <div key={name} className="rounded p-2 border"
@@ -38,7 +94,21 @@ export function ServiceHealth() {
                 <span className="text-xs font-medium truncate">{name}</span>
               </div>
               <div className="text-[10px] capitalize" style={{ color }}>{status}</div>
-              {reason && <div className="text-[9px] mt-0.5 truncate" style={{ color: 'var(--aegis-muted)' }}>{reason}</div>}
+              {reason && (
+                <div className="text-[9px] mt-0.5" style={{ color: 'var(--aegis-muted)' }}>
+                  {reason}
+                </div>
+              )}
+              {isUnavailable && installUrl && (
+                <a href={installUrl} target="_blank" rel="noopener noreferrer"
+                   className="text-[9px] mt-0.5 block truncate"
+                   style={{ color: 'var(--aegis-accent-text)' }}>
+                  GitHub →
+                </a>
+              )}
+              {isUnavailable && installHint && (
+                <InstallButton name={name} hint={installHint} />
+              )}
             </div>
           )
         })}

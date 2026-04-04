@@ -221,6 +221,60 @@ def api_service_status():
         return json_ok(dict(state.service_status))
 
 
+# ── Service Install ───────────────────────────────────────────
+
+# Allowlisted install commands — only these exact prefixes are permitted
+_ALLOWED_INSTALL_PREFIXES = (
+    "git clone https://github.com/HackingDave/btrpa-scan",
+    "pip install ",
+)
+
+
+def api_system_install():
+    """Install an optional service dependency. Only allowlisted commands."""
+    data = request.get_json(silent=True) or {}
+    service = data.get("service", "")
+    command = data.get("command", "")
+
+    if not service or not command:
+        return json_error("Missing 'service' and 'command'", 400)
+
+    # Validate against allowlist
+    if not any(command.startswith(prefix) for prefix in _ALLOWED_INSTALL_PREFIXES):
+        logger.warning("Install rejected — command not allowlisted: %s", command[:100])
+        return json_error("Command not permitted", 403)
+
+    # Split compound commands (&&) and validate each part
+    parts = [p.strip() for p in command.split("&&")]
+    for part in parts:
+        if not any(part.startswith(prefix) for prefix in _ALLOWED_INSTALL_PREFIXES):
+            logger.warning("Install rejected — sub-command not allowlisted: %s", part[:100])
+            return json_error("Command not permitted", 403)
+
+    logger.info("Installing %s: %s", service, command)
+    try:
+        result = _sp.run(
+            command, shell=True, capture_output=True, text=True,
+            timeout=120, cwd="/tmp"
+        )
+        if result.returncode == 0:
+            state.set_service_status(service, {
+                "status": "unavailable",
+                "reason": "Installed — restart Aegis-6 to activate",
+            })
+            return json_ok({"message": "Installed — restart Aegis-6 to activate", "output": result.stdout[-500:]})
+        else:
+            return json_error(
+                f"Install failed (exit {result.returncode}): {result.stderr[-300:]}",
+                500
+            )
+    except _sp.TimeoutExpired:
+        return json_error("Install timed out (120s)", 500)
+    except Exception as e:
+        logger.error("Install error for %s: %s", service, e)
+        return json_error(str(e), 500)
+
+
 # ── Diagnostics ────────────────────────────────────────────────
 
 _diag_cache = {"data": None, "ts": 0}
@@ -475,6 +529,7 @@ def register_hardware_routes(app):
     app.add_url_rule('/api/antenna/active', 'api_antenna_active', api_antenna_active)
     app.add_url_rule('/api/antenna/set', 'api_antenna_set', api_antenna_set, methods=['POST'])
     app.add_url_rule('/api/system/services', 'api_service_status', api_service_status)
+    app.add_url_rule('/api/system/install', 'api_system_install', api_system_install, methods=['POST'])
     app.add_url_rule('/api/system/diagnostics', 'api_system_diagnostics', api_system_diagnostics)
     app.add_url_rule('/api/pcap/start', 'api_pcap_start', api_pcap_start, methods=['POST'])
     app.add_url_rule('/api/pcap/stop', 'api_pcap_stop', api_pcap_stop, methods=['POST'])

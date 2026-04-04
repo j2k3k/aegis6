@@ -121,6 +121,7 @@ DEFAULTS = {
     "log_json": False,          # set to true for structured JSON log output
     "api_rate_limit": 10,       # requests/sec per IP (0 to disable)
     "api_rate_burst": 30,       # max burst allowance per IP
+    "csrf_trusted_origins": [], # extra origins for CSRF (e.g. ["http://192.168.1.37:5000"])
 
     # Setup
     "setup_complete": False,
@@ -559,6 +560,12 @@ def _apply_secret_overrides(cfg: dict[str, object]) -> None:
                     "Security: No API key configured — auto-generated and saved to %s",
                     _get_key_file_path()
                 )
+                # Print key prominently so the user can authenticate on first run
+                print("\n" + "=" * 60)
+                print("  AEGIS-6 API KEY (save this — required for login)")
+                print(f"  {new_key}")
+                print(f"  Stored in: {_get_key_file_path()}")
+                print("=" * 60 + "\n")
             except Exception as e:
                 logger.error("Failed to auto-generate API key: %s", e)
                 logger.warning("Security: Running without API key — set AEGIS6_API_KEY or configure in aegis6.yaml")
