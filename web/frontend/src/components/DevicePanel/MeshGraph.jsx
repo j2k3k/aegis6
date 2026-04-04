@@ -388,30 +388,74 @@ export function MeshGraph() {
     }
   }, [visibleNodes, canvasW, canvasH])
 
-  // Group bounding boxes (only visible nodes)
+  // Group bounding boxes — spatially subclustered to avoid giant rectangles
   const groupBoxes = useMemo(() => {
     const boxes = []
+    // Skip SSIDs that are meaningless for grouping
+    const SKIP_SSIDS = new Set(['_ungrouped', 'HIDDEN', '<HIDDEN>', ''])
+    // Max distance between nodes to be in the same spatial subcluster
+    const CLUSTER_DIST = 200
+
     Object.entries(groups).forEach(([ssid, memberIds]) => {
-      if (ssid === '_ungrouped') return
-      const visMembers = memberIds.filter(id => visibleNodeIds.has(id))
+      if (SKIP_SSIDS.has(ssid)) return
+      // Skip SSIDs that look hidden (case-insensitive)
+      if (/^hidden$/i.test(ssid) || ssid.startsWith('<')) return
+
+      const visMembers = memberIds
+        .filter(id => visibleNodeIds.has(id))
+        .map(id => nodeMap[id])
+        .filter(Boolean)
       if (visMembers.length < 2) return
-      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
-      visMembers.forEach(id => {
-        const n = nodeMap[id]
-        if (!n) return
-        minX = Math.min(minX, n.x); minY = Math.min(minY, n.y)
-        maxX = Math.max(maxX, n.x); maxY = Math.max(maxY, n.y)
-      })
-      if (minX < Infinity) {
+
+      // Spatial subclustering: greedy single-linkage with CLUSTER_DIST threshold
+      const assigned = new Array(visMembers.length).fill(-1)
+      let clusterCount = 0
+
+      for (let i = 0; i < visMembers.length; i++) {
+        if (assigned[i] >= 0) continue
+        // Start a new subcluster
+        const cid = clusterCount++
+        assigned[i] = cid
+        const stack = [i]
+        while (stack.length > 0) {
+          const cur = stack.pop()
+          for (let j = 0; j < visMembers.length; j++) {
+            if (assigned[j] >= 0) continue
+            const dx = visMembers[cur].x - visMembers[j].x
+            const dy = visMembers[cur].y - visMembers[j].y
+            if (Math.sqrt(dx * dx + dy * dy) < CLUSTER_DIST) {
+              assigned[j] = cid
+              stack.push(j)
+            }
+          }
+        }
+      }
+
+      // Create a box for each subcluster with 2+ members
+      for (let c = 0; c < clusterCount; c++) {
+        const members = visMembers.filter((_, i) => assigned[i] === c)
+        if (members.length < 2) continue
+
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+        members.forEach(n => {
+          minX = Math.min(minX, n.x); minY = Math.min(minY, n.y)
+          maxX = Math.max(maxX, n.x); maxY = Math.max(maxY, n.y)
+        })
+
+        const bw = maxX - minX + GROUP_PAD * 2
+        const bh = maxY - minY + GROUP_PAD * 2
+        // Skip boxes that cover more than 25% of canvas (still too big)
+        if (bw * bh > canvasW * canvasH * 0.25) continue
+
         boxes.push({
           ssid,
           x: minX - GROUP_PAD, y: minY - GROUP_PAD,
-          w: maxX - minX + GROUP_PAD * 2, h: maxY - minY + GROUP_PAD * 2,
+          w: bw, h: bh,
         })
       }
     })
     return boxes
-  }, [groups, nodeMap, visibleNodeIds])
+  }, [groups, nodeMap, visibleNodeIds, canvasW, canvasH])
 
   // Active edge types for legend / toggles
   const edgeTypes = useMemo(() => {
@@ -908,7 +952,7 @@ export function MeshGraph() {
                   {n.riskFactors.slice(0, 3).map((f, fi) => (
                     <text key={fi} x={n.x + r + 14} y={n.y - 9 + (fi + 1) * 12}
                           fontSize="7" fill="var(--aegis-text)" opacity="0.8">
-                      • {typeof f === 'string' ? f : f.name || f.factor || JSON.stringify(f)}
+                      • {typeof f === 'string' ? f : f.reason || f.name || f.factor || `${f.points}pts`}
                     </text>
                   ))}
                 </g>
