@@ -110,6 +110,7 @@ export function MapView() {
   const deviceMarkerLayersRef = useRef([])
   const [showZoneRings, setShowZoneRings] = useState(true)
   const [showDeviceMarkers, setShowDeviceMarkers] = useState(true)
+  const gpsAccuracyLayerRef = useRef(null)
 
   // Build risk map for quick lookups
   const riskMap = {}
@@ -190,9 +191,10 @@ export function MapView() {
         })
 
         // Default center: use GPS status if available, otherwise a neutral fallback
-        const defaultCenter = [39.0997, -94.5786] // overridden once GPS data arrives
-        const map = L.map(containerRef.current, { background: false })
-          .setView(defaultCenter, 17)
+        // Fallback center — overridden as soon as GPS/WiFi geolocation arrives
+        const defaultCenter = [39.0997, -94.5786]
+        const map = L.map(containerRef.current, { background: false, maxZoom: 20 })
+          .setView(defaultCenter, 19)
         containerRef.current.style.background = 'var(--aegis-bg3)'
 
         const providers = theme === 'dark' ? DARK_TILE_PROVIDERS : LIGHT_TILE_PROVIDERS
@@ -269,10 +271,13 @@ export function MapView() {
   }, [])
 
   // Center map on GPS fix when available (before track data arrives)
+  // Accept mode >= 1 (wifi geolocation) — better than Kansas City fallback
   useEffect(() => {
     if (!mapRef.current || hasFittedRef.current) return
-    if (gpsStatus && gpsStatus.lat && gpsStatus.lon && gpsStatus.mode >= 2) {
-      mapRef.current.setView([gpsStatus.lat, gpsStatus.lon], 17)
+    if (gpsStatus && gpsStatus.lat && gpsStatus.lon && gpsStatus.mode >= 1) {
+      // Zoom level based on accuracy: GPS fix (mode 2-3) = 19, WiFi (mode 1) = 18
+      const zoom = gpsStatus.mode >= 2 ? 19 : 18
+      mapRef.current.setView([gpsStatus.lat, gpsStatus.lon], zoom)
       hasFittedRef.current = true
     }
   }, [gpsStatus])
@@ -290,7 +295,18 @@ export function MapView() {
         const line = leafletRef.current.polyline(points, { color: '#007aff', weight: 3, opacity: 0.7 }).addTo(mapRef.current)
         trackLayerRef.current = line
         if (!hasFittedRef.current) {
-          mapRef.current.fitBounds(leafletRef.current.latLngBounds(points).pad(0.1))
+          const bounds = leafletRef.current.latLngBounds(points)
+          // If all track points are the same location (stationary), center + zoom tight
+          // instead of fitBounds which may zoom way out on a zero-area bounding box
+          const ne = bounds.getNorthEast()
+          const sw = bounds.getSouthWest()
+          const spread = Math.abs(ne.lat - sw.lat) + Math.abs(ne.lng - sw.lng)
+          if (spread < 0.0005) {
+            // Stationary — center on the point at street level
+            mapRef.current.setView(bounds.getCenter(), 19)
+          } else {
+            mapRef.current.fitBounds(bounds.pad(0.1))
+          }
           hasFittedRef.current = true
         }
       }
@@ -325,6 +341,33 @@ export function MapView() {
       zoneRingLayersRef.current.push(circle)
     })
   }, [track, sensors, showZoneRings])
+
+  // Draw GPS accuracy circle when using WiFi geolocation
+  useEffect(() => {
+    if (!mapRef.current || !leafletRef.current) return
+    if (gpsAccuracyLayerRef.current) {
+      try { mapRef.current.removeLayer(gpsAccuracyLayerRef.current) } catch {}
+      gpsAccuracyLayerRef.current = null
+    }
+    if (!gpsStatus || !gpsStatus.lat || !gpsStatus.lon) return
+    const accuracy = gpsStatus.accuracy || 0
+    // Only show accuracy circle for WiFi/coarse fixes (> 100m)
+    if (accuracy > 100 && gpsStatus.source === 'wifi') {
+      const circle = leafletRef.current.circle(
+        [gpsStatus.lat, gpsStatus.lon],
+        {
+          radius: Math.min(accuracy, 50000),
+          color: '#007aff', fillColor: '#007aff', fillOpacity: 0.04,
+          weight: 1, dashArray: '8 4', interactive: false,
+        }
+      ).addTo(mapRef.current)
+      circle.bindTooltip(
+        `WiFi location (~${(accuracy / 1000).toFixed(0)}km accuracy)`,
+        { permanent: false, direction: 'top' }
+      )
+      gpsAccuracyLayerRef.current = circle
+    }
+  }, [gpsStatus])
 
   // Draw bearing lines
   useEffect(() => {

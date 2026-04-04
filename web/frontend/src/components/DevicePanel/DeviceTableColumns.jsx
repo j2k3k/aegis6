@@ -6,8 +6,36 @@ import { severityColor } from '../shared/SeverityBadge'
  * Build column definitions for DeviceTable.
  * Extracted to reduce DeviceTable.jsx size and isolate column rendering logic.
  */
-export function buildColumns({ handleCopyMac, signalDisplay, toggleSignalDisplay, xProtoMacs }) {
+export function buildColumns({ handleCopyMac, signalDisplay, toggleSignalDisplay, xProtoMacs, selectedBssids, toggleSelectBssid, selectAllVisible, clearSelection, visibleBssids }) {
   return [
+    {
+      id: 'select',
+      size: 32,
+      header: () => {
+        const allSelected = visibleBssids?.length > 0 && visibleBssids.every(b => selectedBssids?.has(b?.toUpperCase()))
+        const someSelected = selectedBssids?.size > 0
+        return (
+          <input type="checkbox"
+                 checked={allSelected}
+                 ref={el => { if (el) el.indeterminate = someSelected && !allSelected }}
+                 onChange={() => allSelected ? clearSelection() : selectAllVisible()}
+                 style={{ accentColor: 'var(--aegis-accent)', cursor: 'pointer', width: 14, height: 14 }}
+                 title={allSelected ? 'Deselect all' : 'Select all visible'}
+                 onClick={e => e.stopPropagation()} />
+        )
+      },
+      cell: ({ row }) => {
+        const bssid = row.original.bssid?.toUpperCase()
+        const checked = selectedBssids?.has(bssid)
+        return (
+          <input type="checkbox"
+                 checked={!!checked}
+                 onChange={() => toggleSelectBssid(row.original.bssid)}
+                 style={{ accentColor: 'var(--aegis-accent)', cursor: 'pointer', width: 14, height: 14 }}
+                 onClick={e => e.stopPropagation()} />
+        )
+      },
+    },
     {
       accessorKey: 'risk',
       header: 'Risk',

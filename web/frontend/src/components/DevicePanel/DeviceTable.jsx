@@ -29,6 +29,11 @@ export function DeviceTable() {
   const selectDevice = useDeviceStore(s => s.selectDevice)
   const toggleAuthorize = useDeviceStore(s => s.toggleAuthorize)
   const toggleMuteSsid = useDeviceStore(s => s.toggleMuteSsid)
+  const selectedBssids = useDeviceStore(s => s.selectedBssids)
+  const toggleSelectBssid = useDeviceStore(s => s.toggleSelectBssid)
+  const selectBssids = useDeviceStore(s => s.selectBssids)
+  const clearSelection = useDeviceStore(s => s.clearSelection)
+  const bulkAuthorize = useDeviceStore(s => s.bulkAuthorize)
   const setSelectedMacFilter = useEventStore(s => s.setSelectedMacFilter)
   const crossProtocol = useEventStore(s => s.crossProtocol)
   const connected = useSystemStore(s => s.connected)
@@ -86,9 +91,12 @@ export function DeviceTable() {
     })
   }, [selectDevice, setSelectedMacFilter, toggleAuthorize, toggleMuteSsid, handleMuteOui])
 
+  const visibleBssids = useMemo(() => data.map(d => d.bssid), [data])
+  const selectAllVisible = useCallback(() => selectBssids(visibleBssids), [selectBssids, visibleBssids])
+
   const columns = useMemo(
-    () => buildColumns({ handleCopyMac, signalDisplay, toggleSignalDisplay, xProtoMacs }),
-    [handleCopyMac, signalDisplay, toggleSignalDisplay, xProtoMacs]
+    () => buildColumns({ handleCopyMac, signalDisplay, toggleSignalDisplay, xProtoMacs, selectedBssids, toggleSelectBssid, selectAllVisible, clearSelection, visibleBssids }),
+    [handleCopyMac, signalDisplay, toggleSignalDisplay, xProtoMacs, selectedBssids, toggleSelectBssid, selectAllVisible, clearSelection, visibleBssids]
   )
 
   const table = useReactTable({
@@ -129,10 +137,35 @@ export function DeviceTable() {
   })
 
   return (
+    <div className="flex flex-col" style={{ maxHeight: '100%' }}>
+      {/* Bulk action bar */}
+      {selectedBssids.size > 0 && (
+        <div className="flex items-center gap-2 px-3 py-1.5 shrink-0"
+             style={{ background: 'var(--aegis-accent-bg)', borderBottom: '1px solid var(--aegis-border)' }}>
+          <span className="text-[11px] font-medium" style={{ color: 'var(--aegis-on-color)' }}>
+            {selectedBssids.size} selected
+          </span>
+          <button className="text-[10px] px-2 py-0.5 rounded"
+                  style={{ background: 'var(--aegis-success)', color: '#000', cursor: 'pointer', fontWeight: 600 }}
+                  onClick={() => bulkAuthorize(true)}>
+            Authorize All
+          </button>
+          <button className="text-[10px] px-2 py-0.5 rounded"
+                  style={{ background: 'var(--aegis-warning)', color: '#000', cursor: 'pointer', fontWeight: 600 }}
+                  onClick={() => bulkAuthorize(false)}>
+            Deauthorize All
+          </button>
+          <button className="text-[10px] px-1.5 py-0.5 rounded"
+                  style={{ background: 'transparent', color: 'var(--aegis-on-color)', cursor: 'pointer', border: '1px solid var(--aegis-border)' }}
+                  onClick={clearSelection}>
+            Clear
+          </button>
+        </div>
+      )}
     <div ref={tableContainerRef}
-         className="text-xs overflow-auto"
+         className="text-xs overflow-auto flex-1"
          tabIndex={0} onKeyDown={handleKeyDown}
-         style={{ outline: 'none', maxHeight: '100%' }}>
+         style={{ outline: 'none' }}>
       <table className="w-full" role="grid" style={{ tableLayout: 'fixed' }}>
         <colgroup>
           {table.getAllColumns().map(col => (
@@ -232,6 +265,7 @@ export function DeviceTable() {
           }}
         />
       )}
+    </div>
     </div>
   )
 }

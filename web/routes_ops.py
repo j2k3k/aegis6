@@ -511,6 +511,57 @@ def authorize_device():
     return jsonify(resp)
 
 
+def bulk_authorize_devices():
+    """Authorize or deauthorize multiple devices at once."""
+    data = request.get_json(silent=True) or {}
+    bssids = data.get('bssids', [])
+    if not bssids or not isinstance(bssids, list):
+        return json_error("bssids array required", 400)
+    authorized = data.get('authorized', True)
+    auto_siblings = data.get('auto_authorize_siblings', True)
+
+    results = []
+    all_auto_authorized = []
+    for bssid in bssids:
+        if not _valid_mac(bssid):
+            continue
+        if authorized:
+            state.write_queue.put(("authorize", {
+                "bssid": bssid, "vendor": get_vendor(bssid),
+                "ssid": data.get('ssid', ''),
+            }))
+            with state.lock:
+                state.authorized_devices.add(bssid)
+
+            if auto_siblings:
+                siblings = _discover_hardware_siblings(bssid)
+                for sib in (siblings or []):
+                    if sib["verification"] in ("confirmed", "likely"):
+                        with state.lock:
+                            if sib["bssid"] not in state.authorized_devices:
+                                state.authorized_devices.add(sib["bssid"])
+                                state.write_queue.put(("authorize", {
+                                    "bssid": sib["bssid"],
+                                    "vendor": sib.get("vendor", ""),
+                                    "ssid": sib.get("ssid", ""),
+                                }))
+                                all_auto_authorized.append({
+                                    "bssid": sib["bssid"],
+                                    "verification": sib["verification"],
+                                    "evidence": sib["evidence"],
+                                })
+        else:
+            with state.lock:
+                state.authorized_devices.discard(bssid)
+            state.write_queue.put(("unauthorize", {"bssid": bssid}))
+        results.append(bssid)
+
+    resp = {"authorized": authorized, "count": len(results), "bssids": results}
+    if all_auto_authorized:
+        resp["auto_authorized_siblings"] = all_auto_authorized
+    return jsonify(resp)
+
+
 def save_mission_log():
     data = request.get_json(silent=True) or {}
     note = data.get('note', '')
@@ -1120,6 +1171,7 @@ def register_ops_routes(app):
 
     # Actions
     app.add_url_rule('/api/authorize', 'authorize_device', authorize_device, methods=['POST'])
+    app.add_url_rule('/api/authorize/bulk', 'bulk_authorize_devices', bulk_authorize_devices, methods=['POST'])
     app.add_url_rule('/api/mission_log', 'save_mission_log', save_mission_log, methods=['POST'])
     app.add_url_rule('/api/cleanup', 'cleanup', cleanup, methods=['POST'])
     app.add_url_rule('/api/system/reset', 'system_reset', system_reset, methods=['POST'])

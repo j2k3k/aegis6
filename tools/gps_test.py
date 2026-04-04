@@ -53,10 +53,25 @@ def find_serial_ports():
     return ports
 
 
+def open_serial_safe(serial_mod, port, baud, timeout=2):
+    """Open serial port WITHOUT toggling DTR/RTS control lines.
+    Clone PL2303 chips (common in BU-353N) crash when DTR is set."""
+    ser = serial_mod.Serial()
+    ser.port = port
+    ser.baudrate = baud
+    ser.timeout = timeout
+    ser.dsrdtr = False
+    ser.rtscts = False
+    ser.dtr = False
+    ser.rts = False
+    ser.open()
+    return ser
+
+
 def test_port_accessible(serial_mod, port):
     """Check if a port can be opened."""
     try:
-        s = serial_mod.Serial(port, 4800, timeout=0.5)
+        s = open_serial_safe(serial_mod, port, 4800, timeout=0.5)
         s.close()
         return True
     except Exception:
@@ -82,7 +97,7 @@ def auto_detect_baud(serial_mod, port):
     for baud in bauds:
         print(f"  Trying {baud} baud...", end=" ", flush=True)
         try:
-            s = serial_mod.Serial(port, baud, timeout=3)
+            s = open_serial_safe(serial_mod, port, baud, timeout=3)
             s.reset_input_buffer()
             time.sleep(0.5)
             nmea_count = 0
@@ -206,7 +221,7 @@ def main():
     # Step 3: Open and read
     print(f"\n[3/4] Opening {port} at {baud} baud...")
     try:
-        ser = serial.Serial(port, baud, timeout=2)
+        ser = open_serial_safe(serial, port, baud, timeout=2)
     except Exception as e:
         print(f"  ERROR: {e}")
         sys.exit(1)

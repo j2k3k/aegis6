@@ -121,7 +121,7 @@ function EdgeTypeToggles({ edgeTypes, hiddenEdgeTypes, setHiddenEdgeTypes }) {
 
 // ── Context Menu ──────────────────────────────────────────────
 
-function NodeContextMenu({ x, y, nodeId, nodeData, onClose, onDim, onHide, onInvestigate, onAuthorize }) {
+function NodeContextMenu({ x, y, nodeId, nodeData, onClose, onDim, onHide, onDimSSID, onHideSSID, onInvestigate, onAuthorize }) {
   const investigations = useEventStore(s => s.investigations)
   const openInvestigations = (investigations || []).filter(i => i.status !== 'closed')
   const [showInvSub, setShowInvSub] = useState(false)
@@ -179,6 +179,28 @@ function NodeContextMenu({ x, y, nodeId, nodeData, onClose, onDim, onHide, onInv
            onClick={() => { onHide(nodeId); onClose() }}>
         <span style={{ opacity: 0.5 }}>✕</span> Hide from graph
       </div>
+
+      {/* SSID group actions */}
+      {nodeData?.ssid && !/^hidden$/i.test(nodeData.ssid) && !nodeData.ssid.startsWith('<') && (
+        <>
+          <div style={{ borderTop: '1px solid var(--aegis-border)', margin: '2px 0' }} />
+          <div className="text-[8px] px-3 py-0.5" style={{ color: 'var(--aegis-muted)' }}>
+            SSID: {nodeData.ssid}
+          </div>
+          <div className={hoverClass} style={itemStyle}
+               onMouseEnter={e => e.currentTarget.style.background = 'var(--aegis-bg3)'}
+               onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+               onClick={() => { onDimSSID(nodeData.ssid); onClose() }}>
+            <span style={{ opacity: 0.5 }}>◐</span> Dim SSID group
+          </div>
+          <div className={hoverClass} style={itemStyle}
+               onMouseEnter={e => e.currentTarget.style.background = 'var(--aegis-bg3)'}
+               onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+               onClick={() => { onHideSSID(nodeData.ssid); onClose() }}>
+            <span style={{ opacity: 0.5 }}>✕</span> Hide SSID group
+          </div>
+        </>
+      )}
 
       <div style={{ borderTop: '1px solid var(--aegis-border)', margin: '2px 0' }} />
 
@@ -451,6 +473,26 @@ export function MeshGraph() {
   const handleAuthorize = useCallback((nodeId) => {
     toggleAuthorize(nodeId)
   }, [toggleAuthorize])
+
+  const handleDimSSID = useCallback((ssid) => {
+    const ids = groups[ssid] || []
+    setDimmedNodes(prev => {
+      const next = new Set(prev)
+      // Toggle: if all are already dimmed, undim them
+      const allDimmed = ids.every(id => next.has(id))
+      ids.forEach(id => allDimmed ? next.delete(id) : next.add(id))
+      return next
+    })
+  }, [groups])
+
+  const handleHideSSID = useCallback((ssid) => {
+    const ids = groups[ssid] || []
+    setHiddenNodes(prev => {
+      const next = new Set(prev)
+      ids.forEach(id => next.add(id))
+      return next
+    })
+  }, [groups])
 
   const handleShowAll = useCallback(() => {
     setHiddenNodes(new Set())
@@ -779,6 +821,8 @@ export function MeshGraph() {
           onClose={() => setCtxMenu(null)}
           onDim={handleDimNode}
           onHide={handleHideNode}
+          onDimSSID={handleDimSSID}
+          onHideSSID={handleHideSSID}
           onInvestigate={handleInvestigate}
           onAuthorize={handleAuthorize}
         />

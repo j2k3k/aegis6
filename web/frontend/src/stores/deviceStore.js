@@ -42,6 +42,8 @@ export const useDeviceStore = create((set, get) => ({
   deviceHistory: {},  // BSSID → accumulated device record (never removed)
   mutedSsids: new Set(),
   authorizedBssids: new Set(),
+  // Multi-select for bulk actions
+  selectedBssids: new Set(),
   historySearchQuery: '',
   historySortField: 'last_seen',
   historySortDesc: true,
@@ -271,6 +273,48 @@ export const useDeviceStore = create((set, get) => ({
     return false
     } finally {
       set({ mutationLoading: { ...get().mutationLoading, toggleAuthorize: false } })
+    }
+  },
+
+  // ── Multi-select for bulk actions ──
+  toggleSelectBssid: (bssid) => set((s) => {
+    const next = new Set(s.selectedBssids)
+    const key = bssid?.toUpperCase()
+    next.has(key) ? next.delete(key) : next.add(key)
+    return { selectedBssids: next }
+  }),
+
+  selectBssids: (bssids) => set({ selectedBssids: new Set(bssids.map(b => b?.toUpperCase())) }),
+
+  clearSelection: () => set({ selectedBssids: new Set() }),
+
+  bulkAuthorize: async (authorize = true) => {
+    const { selectedBssids, authorizedBssids } = get()
+    if (selectedBssids.size === 0) return
+    set({ mutationLoading: { ...get().mutationLoading, bulkAuthorize: true } })
+    try {
+      const bssids = Array.from(selectedBssids)
+      const result = await apiFetch('/api/authorize/bulk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bssids, authorized: authorize }),
+      }, { retries: 1, confirm: true })
+      if (result !== null) {
+        const next = new Set(authorizedBssids)
+        bssids.forEach(b => authorize ? next.add(b) : next.delete(b))
+        // Include any auto-authorized siblings
+        const autoSibs = result.auto_authorized_siblings || []
+        autoSibs.forEach(s => next.add((s.bssid || s).toUpperCase()))
+        set({ authorizedBssids: next, selectedBssids: new Set() })
+        showToast(
+          `${authorize ? 'Authorized' : 'Deauthorized'} ${bssids.length} device${bssids.length > 1 ? 's' : ''}${autoSibs.length ? ` (+${autoSibs.length} related)` : ''}`,
+          'success'
+        )
+      }
+    } catch (err) {
+      showToast(`Bulk authorize failed: ${err.message}`, 'error')
+    } finally {
+      set({ mutationLoading: { ...get().mutationLoading, bulkAuthorize: false } })
     }
   },
 

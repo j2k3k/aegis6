@@ -456,10 +456,26 @@ def _try_gpsd() -> bool:
 #  Fallback: direct serial NMEA (BU-353N, u-blox, etc.)
 # ═══════════════════════════════════════════════════════════════════
 
+def _open_serial_safe(serial, port, baud, timeout=2):
+    """Open serial port WITHOUT toggling DTR/RTS control lines.
+    Clone PL2303 chips (common in BU-353N) crash when DTR is set,
+    causing the USB device to disconnect entirely."""
+    ser = serial.Serial()
+    ser.port = port
+    ser.baudrate = baud
+    ser.timeout = timeout
+    ser.dsrdtr = False
+    ser.rtscts = False
+    ser.dtr = False   # critical: don't assert DTR on open
+    ser.rts = False   # critical: don't assert RTS on open
+    ser.open()
+    return ser
+
+
 def _serial_check_port_accessible(serial, port):
     """Test if GPS serial port is accessible. Returns True if accessible, False otherwise."""
     try:
-        test = serial.Serial(port, 4800, timeout=0.5)
+        test = _open_serial_safe(serial, port, 4800, timeout=0.5)
         test.close()
         return True
     except serial.SerialException as e:
@@ -488,7 +504,7 @@ def _serial_detect_baud_rate(serial, port):
         try:
             # 5s timeout: BU-353N and similar receivers can take 2-4s
             # after port open before emitting NMEA sentences
-            test_ser = serial.Serial(port, baud, timeout=5)
+            test_ser = _open_serial_safe(serial, port, baud, timeout=5)
             # Flush stale buffer data from previous baud attempts
             test_ser.reset_input_buffer()
             time.sleep(0.5)  # let receiver settle after port open
@@ -624,7 +640,7 @@ def _try_serial_gps() -> bool:
 
     ser = None
     try:
-        ser = serial.Serial(port, working_baud, timeout=2)
+        ser = _open_serial_safe(serial, port, working_baud, timeout=2)
 
         while not state.shutdown.is_set():
             try:
