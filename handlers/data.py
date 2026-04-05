@@ -206,6 +206,7 @@ def _run_airsnitch_data_detectors(bssid: str, src: str, dst: str, addr3: str, ke
                     timestamp=timestamp, bssid=_gtk_bssid,
                     anomaly_type="GTK_ABUSE", severity="HIGH",
                     details=gtk_result,
+                    channel=state.current_channel,
                 )
                 enqueue_alert_nowait(alert, "GTK_ABUSE")
 
@@ -221,6 +222,7 @@ def _run_airsnitch_data_detectors(bssid: str, src: str, dst: str, addr3: str, ke
                 timestamp=timestamp, bssid=src,
                 anomaly_type="BROADCAST_REFLECTION", severity="HIGH",
                 details=bcast_result,
+                channel=state.current_channel,
             )
             enqueue_alert_nowait(alert, "BROADCAST_REFLECTION")
 
@@ -235,6 +237,7 @@ def _run_airsnitch_data_detectors(bssid: str, src: str, dst: str, addr3: str, ke
                 timestamp=timestamp, bssid=src,
                 anomaly_type="PORT_STEALING", severity="HIGH",
                 details=port_result,
+                channel=state.current_channel,
             )
             enqueue_alert_nowait(alert, "PORT_STEALING")
 
@@ -259,6 +262,7 @@ def _run_airsnitch_data_detectors(bssid: str, src: str, dst: str, addr3: str, ke
                 timestamp=timestamp, bssid=bounce_src,
                 anomaly_type="GATEWAY_BOUNCE", severity="MEDIUM",
                 details=bounce_result,
+                channel=state.current_channel,
             )
             enqueue_alert_nowait(alert, "GATEWAY_BOUNCE")
 
@@ -270,6 +274,7 @@ def _run_airsnitch_data_detectors(bssid: str, src: str, dst: str, addr3: str, ke
                 timestamp=timestamp, bssid=src,
                 anomaly_type="MAC_SPOOFING", severity="HIGH",
                 details=spoof_result,
+                channel=state.current_channel,
             )
             enqueue_alert_nowait(alert, "MAC_SPOOFING")
 
@@ -453,6 +458,7 @@ def handle_data_frame(pkt):
             timestamp=timestamp, bssid=bssid,
             anomaly_type=exfil_type, severity="HIGH",
             details=f"Traffic pattern: {exfil_type}, frame_size={frame_size}",
+            channel=state.current_channel,
         )
         enqueue_alert_nowait(alert, exfil_type)
 

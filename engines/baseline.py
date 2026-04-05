@@ -12,7 +12,7 @@ import json
 import time
 import logging
 import numpy as np
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from config import CONFIG
 from state import state
@@ -256,3 +256,82 @@ def delete_baseline(name: str) -> bool:
     except Exception:
         pass
     return False
+
+
+def check_drift() -> Tuple[float, Dict]:
+    """
+    Check baseline drift: compare current device count vs baseline device count.
+
+    Returns:
+        (drift_percentage, details_dict)
+        If no baseline is active, returns (0.0, {"active": False})
+    """
+    baseline = state.active_baseline
+    if not baseline:
+        return 0.0, {"active": False}
+
+    baseline_device_count = len(baseline.get("devices", {}))
+    if baseline_device_count == 0:
+        return 0.0, {"active": True, "baseline_device_count": 0, "drift": 0.0}
+
+    current_device_count = 0
+    with state.lock:
+        for bssid in state.device_history.keys():
+            if not bssid.startswith("deauth_"):
+                current_device_count += 1
+
+    drift_pct = abs(current_device_count - baseline_device_count) / baseline_device_count * 100.0
+
+    details = {
+        "active": True,
+        "baseline_device_count": baseline_device_count,
+        "current_device_count": current_device_count,
+        "drift_percentage": drift_pct,
+    }
+
+    # Log warning if drift exceeds threshold
+    max_drift = CONFIG.get("baseline_max_drift_percent", 20)
+    if drift_pct > max_drift:
+        logger.warning(f"Baseline drift detected: {drift_pct:.1f}% (baseline: "
+                      f"{baseline_device_count} devices, current: {current_device_count})")
+        state.emit_alert("BASELINE_DRIFT", "baseline",
+                        "MEDIUM", f"Drift: {drift_pct:.1f}%", cooldown=300.0)
+
+    return drift_pct, details
+
+
+def check_baseline_age() -> Dict:
+    """
+    Check if active baseline is older than max_age_days.
+    Emits warning if baseline is stale.
+
+    Returns:
+        dict with age_days, max_age_days, is_stale status
+    """
+    baseline = state.active_baseline
+    if not baseline:
+        return {"active": False}
+
+    baseline_ts = baseline.get("created_at", 0)
+    current_ts = time.time()
+    age_seconds = current_ts - baseline_ts
+    age_days = age_seconds / (24 * 3600)
+
+    max_age_days = CONFIG.get("baseline_max_age_days", 30)
+    is_stale = age_days > max_age_days
+
+    details = {
+        "active": True,
+        "baseline_name": baseline.get("name", "?"),
+        "age_days": age_days,
+        "max_age_days": max_age_days,
+        "is_stale": is_stale,
+    }
+
+    if is_stale:
+        logger.warning(f"Baseline is stale: {age_days:.1f} days old "
+                      f"(max: {max_age_days} days) — {baseline.get('name', '?')}")
+        state.emit_alert("BASELINE_STALE", "baseline",
+                        "LOW", f"Baseline age: {age_days:.1f} days", cooldown=86400.0)
+
+    return details

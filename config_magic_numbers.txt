@@ -1,0 +1,57 @@
+    # ── Detection Tuning: Magic Numbers extracted from rules ─────────
+    # Unauthorized device detection
+    "unauthorized_device_age_threshold": 60,     # seconds before flagging new device
+    # Burst exfiltration detection (sustained traffic)
+    "burst_exfil_window": 5,                     # seconds for burst window
+    # Open network detection
+    "open_network_longevity_threshold": 1800,   # 30 minutes: age threshold for infrastructure networks
+    # Unassociated data detection
+    "unassociated_data_frame_threshold": 50,    # min frame count before flagging data-only device
+    # Distributed burst detection
+    "distributed_burst_min_devices": 4,         # require 4+ devices for distributed burst
+    # Covert channel detection
+    "covert_channel_nav_hits_threshold": 10,   # NAV anomalies per 60s window
+    "covert_channel_window": 60,                # seconds for covert channel window
+    # Trigger frame anomaly detection
+    "trigger_frame_stats_min": 10,              # min trigger frames before analysis
+    "trigger_frame_window": 60,                 # seconds for trigger frame window
+    "trigger_frame_count_variance_threshold": 1.0,  # coefficient of variance threshold
+    # MAC de-randomization
+    "mac_cluster_min_size": 4,                  # min MACs to trigger de-rand cluster alert
+    "ie_fingerprint_min_macs": 2,               # min MACs linked via IE fingerprint
+    # Multi-signal tracking
+    "signal_track_min_samples": 15,             # min samples for multi-track analysis
+    # Rapid channel hopping
+    "channel_hop_min_recent": 20,               # look at last 20 hops for sustained pattern
+    # BLE detection tuning
+    "ble_signal_variance_threshold": 200,       # dBm² variance for BLE anomaly
+    "ble_scan_count_rpa_threshold": 2,          # max scan count for RPA matching
+    "ble_confidence_threshold": 0.6,            # confidence threshold for behavioral signals
+    "ble_adv_flood_cooldown": 30,               # seconds between BLE flood alerts
+    # Mesh detection
+    "mesh_hidden_in_cluster_threshold": 2,      # min hidden SSIDs in cluster
+    "mesh_relay_frame_threshold": 10,           # min relay frames before alert
+    "mesh_relay_recent_window": 60,             # seconds for relay recent activity
+    "mesh_broadcast_threshold": 5,              # broadcast frames for relay activity
+    "mesh_unicast_threshold": 5,                # unicast frames for relay activity
+    "mesh_dr_ap_threshold": 3,                  # AP count for data relay detection
+    "mesh_dr_client_threshold": 3,              # client count for data relay detection
+    "mesh_periodic_min_duration": 10,           # seconds min for periodic activity
+    "mesh_periodic_min_rate": 10,               # frames per second for periodic activity
+    "mesh_periodic_distance_min": 1.0,          # min RSSI distance (dBm) for periodic
+    "mesh_periodic_distance_max": 30.0,         # max RSSI distance (dBm) for periodic
+    "mesh_periodic_cv_threshold": 0.3,          # coefficient of variation for periodicity
+    "mesh_periodic_peers_threshold": 2,         # min peer count for periodic pattern
+    "mesh_frame_size_small_threshold": 200,     # bytes: small frame threshold
+    "mesh_frame_size_large_threshold": 400,     # bytes: large frame threshold
+    # Downgrade detection
+    "downgrade_ssid_count_threshold": 3,        # SSID count for WPA3 downgrade check
+    # Disconnect anomaly detection
+    "disconnect_anomaly_reason_count": 2,       # distinct reason codes for anomaly
+    # PMKID sweep detection
+    "pmkid_sweep_bssid_threshold": 3,           # min BSSIDs for sweep pattern
+    "pmkid_sweep_window": 60,                   # seconds for sweep detection
+    # Gateway bounce detection
+    "gateway_bounce_min_alerts": 2,             # min bounces in window for detection
+    # MAC spoofing multi-bssid detection
+    "mac_spoof_multi_bssid_threshold": 3,       # min BSSIDs for MAC spoofing

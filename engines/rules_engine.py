@@ -102,10 +102,14 @@ from rules.eval_rogue import (  # noqa: E402
     _eval_evil_twin, _eval_karma_attack, _eval_hidden_ssid,
     _eval_shared_probe_ssid, _eval_beacon_hash_change,
 )
+from rules.eval_rogue_classify import (  # noqa: E402
+    _eval_rogue_classification,
+)
 from rules.eval_attack import (  # noqa: E402
     _eval_deauth_flood, _eval_pmkid_harvest,
     _eval_gtk_abuse, _eval_port_stealing, _eval_gateway_bounce,
     _eval_broadcast_reflection, _eval_mac_spoofing, _eval_mesh_beacon,
+    _eval_assoc_flood, _eval_disassoc_flood,
 )
 from rules.eval_anomaly import (  # noqa: E402
     _eval_signal_anomaly, _eval_burst_exfil, _eval_rapid_channel_hop,
@@ -141,6 +145,18 @@ from rules.eval_asset import (  # noqa: E402
 from rules.eval_downgrade import (  # noqa: E402
     _eval_wpa3_downgrade, _eval_ssid_confusion,
 )
+from engines.spectrum_anomaly import (  # noqa: E402
+    _eval_spectrum_anomaly,
+)
+
+# Import the @rule_evaluator decorator and apply it to the 4 new evaluators
+from rules import rule_evaluator  # noqa: E402
+
+# Apply decorator to evaluators for consistent error handling
+_eval_assoc_flood = rule_evaluator(_eval_assoc_flood)
+_eval_disassoc_flood = rule_evaluator(_eval_disassoc_flood)
+_eval_rogue_classification = rule_evaluator(_eval_rogue_classification)
+_eval_spectrum_anomaly = rule_evaluator(_eval_spectrum_anomaly)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -177,6 +193,13 @@ DEFAULT_RULES: List[Rule] = [
         cooldown_sec=120, score_points=5,
         evaluate=_eval_hidden_ssid,
     ),
+    Rule(
+        id="ROGUE_CLASSIFY", name="Rogue AP Classification",
+        description="Categorizes unauthorized APs: neighbor, on-wire, evil-twin, or misconfigured",
+        category=RuleCategory.ROGUE_AP, severity=Severity.MEDIUM,
+        cooldown_sec=300, score_points=15,
+        evaluate=_eval_rogue_classification,
+    ),
 
     # Attack detection
     Rule(
@@ -211,6 +234,20 @@ DEFAULT_RULES: List[Rule] = [
         description="≥20 reassoc requests in 10s to single AP — handler-emitted, not rules-engine-evaluated",
         category=RuleCategory.ATTACK, severity=Severity.HIGH,
         cooldown_sec=30, score_points=20,
+    ),
+    Rule(
+        id="ASSOC_FLOOD", name="Association Flood",
+        description="High rate of association requests — DoS or AP table exhaustion",
+        category=RuleCategory.ATTACK, severity=Severity.HIGH,
+        cooldown_sec=15, score_points=30,
+        evaluate=_eval_assoc_flood,
+    ),
+    Rule(
+        id="DISASSOC_FLOOD", name="Disassociation Flood",
+        description="High rate of disassociation frames — DoS attack variant",
+        category=RuleCategory.ATTACK, severity=Severity.CRITICAL,
+        cooldown_sec=15, score_points=35,
+        evaluate=_eval_disassoc_flood,
     ),
 
     # Exfiltration detection
@@ -257,6 +294,13 @@ DEFAULT_RULES: List[Rule] = [
         category=RuleCategory.ANOMALY, severity=Severity.HIGH,
         cooldown_sec=180, score_points=25,
         evaluate=_eval_multi_signal_track,
+    ),
+    Rule(
+        id="SPECTRUM_ANOMALY", name="Spectrum Anomaly",
+        description="RF spectrum anomaly detected (noise spike, signal degradation, beacon loss) — possible jamming",
+        category=RuleCategory.ANOMALY, severity=Severity.HIGH,
+        cooldown_sec=60, score_points=25,
+        evaluate=_eval_spectrum_anomaly,
     ),
 
     # Monitored network rules (Sprint 5)
@@ -644,6 +688,7 @@ class RulesEngine:
                     anomaly_type=rule.id,
                     severity=rule.severity.value,
                     details=f"[{rule.name}] {details}",
+                    channel=state.current_channel,
                 )
                 # ── FIX: Use put_nowait to prevent blocking packet handler thread ──
                 try:
@@ -689,6 +734,12 @@ class RulesEngine:
                 "vendor": getattr(dev, 'vendor', 'Unknown'),
                 "device_type": getattr(dev, 'device_type', 'WIFI'),
             }
+
+            # Add channel info to context
+            with state.lock:
+                if hasattr(dev, 'channels_seen'):
+                    ctx["channels_seen"] = list(dev.channels_seen)
+                ctx["current_channel"] = state.current_channel
 
             results = self.evaluate_device(bssid, ctx)
             all_triggered.extend(results)

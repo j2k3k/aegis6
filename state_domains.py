@@ -203,6 +203,25 @@ class _DetectionState:
     """AirSnitch attack detection, mesh tracking, vendor clusters,
     suspicion scoring, and MAC de-randomization state."""
 
+    # Default size limits for tracker dictionaries
+    TRACKER_LIMITS = {
+        "suspicion_tracker": 10000,
+        "detection_hits": 50000,
+        "new_ap_tracker": 10000,
+        "beacon_hash_baseline": 10000,
+        "mac_to_identity": 10000,
+        "vendor_cluster_tracker": 10000,
+        "dual_role_tracker": 10000,
+        "clock_skew_cache": 10000,
+        "_beacon_hash_history": 10000,
+        "ie_fingerprint_to_macs": 10000,
+        "sn_continuity_candidates": 10000,
+        "wps_uuid_to_macs": 10000,
+        "mesh_lite_nodes": 10000,
+        "mesh_lite_tree": 10000,
+        "mesh_clusters": 10000,
+    }
+
     __slots__ = (
         # AirSnitch
         "mac_bssid_map", "mac_seq_tracker",
@@ -238,6 +257,10 @@ class _DetectionState:
         "kr00k_disassoc_tracker",
         # Reassociation flood tracking
         "reassoc_tracker",
+        # Association and disassociation flood tracking (Sprint 1)
+        "assoc_flood_tracker", "disassoc_flood_tracker",
+        # Rogue AP classifications
+        "rogue_classifications",
         # Threat tool detection
         "deauth_source_tracker", "probe_response_tracker",
         # Chains
@@ -331,6 +354,15 @@ class _DetectionState:
         self.reassoc_tracker: Dict[str, deque] = defaultdict(
             lambda: deque(maxlen=200))
 
+        # ── Association and disassociation flood trackers (Sprint 1) ──
+        # Key: bssid → list of timestamps
+        self.assoc_flood_tracker: Dict[str, list] = defaultdict(list)
+        self.disassoc_flood_tracker: Dict[str, list] = defaultdict(list)
+
+        # ── Rogue AP classifications ─────────────────────────────
+        # bssid -> {category, explanation, confidence, timestamp}
+        self.rogue_classifications: Dict[str, Dict] = {}
+
         # ── Threat tool detection ────────────────────────────────
         self.deauth_source_tracker: Dict[str, deque] = defaultdict(
             lambda: deque(maxlen=500))
@@ -380,6 +412,7 @@ class _DetectionState:
             self.reassoc_tracker, self.deauth_source_tracker,
             self.probe_response_tracker, self.broadcast_relay_tracker,
             self.periodic_frame_tracker, self.esp_vendor_ies,
+            self.assoc_flood_tracker, self.disassoc_flood_tracker,
         ):
             stale = [k for k in tracker if k not in active_bssids]
             for k in stale:
@@ -387,6 +420,92 @@ class _DetectionState:
             removed += len(stale)
 
         return removed
+
+    def enforce_memory_bounds(self) -> int:
+        """Enforce configured size limits on unbounded tracker dictionaries.
+
+        Evicts oldest entries (by timestamp when available, else arbitrary) from
+        trackers that exceed their configured limits. Useful for long-running
+        deployments to prevent unbounded memory growth.
+
+        Call periodically under state.lock. Returns count of entries evicted.
+        """
+        evicted = 0
+
+        # Trackers with explicit timestamp-based eviction
+        _TIMESTAMPED = [
+            (self.suspicion_tracker, "last_flagged"),
+            (self.vendor_cluster_tracker, "last_seen"),
+            (self.new_ap_tracker, "first_seen"),
+            (self._beacon_hash_history, None),  # No timestamp, use arbitrary
+        ]
+
+        for tracker, ts_field in _TIMESTAMPED:
+            tracker_name = None
+            for name, limit in self.TRACKER_LIMITS.items():
+                if name == "suspicion_tracker" and tracker is self.suspicion_tracker:
+                    tracker_name = name
+                    break
+                elif name == "vendor_cluster_tracker" and tracker is self.vendor_cluster_tracker:
+                    tracker_name = name
+                    break
+                elif name == "new_ap_tracker" and tracker is self.new_ap_tracker:
+                    tracker_name = name
+                    break
+                elif name == "_beacon_hash_history" and tracker is self._beacon_hash_history:
+                    tracker_name = name
+                    break
+
+            if tracker_name and len(tracker) > self.TRACKER_LIMITS[tracker_name]:
+                limit = self.TRACKER_LIMITS[tracker_name]
+                excess = len(tracker) - limit
+
+                if ts_field and ts_field in str(tracker):
+                    # Try timestamp-based sorting
+                    try:
+                        sorted_keys = sorted(
+                            tracker.items(),
+                            key=lambda x: x[1].get(ts_field, 0) if isinstance(x[1], dict) else 0
+                        )
+                        for key, _ in sorted_keys[:excess]:
+                            del tracker[key]
+                            evicted += 1
+                    except (TypeError, AttributeError, KeyError):
+                        # Fallback to arbitrary eviction
+                        for key in list(tracker.keys())[:excess]:
+                            del tracker[key]
+                            evicted += 1
+                else:
+                    # Arbitrary eviction for trackers without timestamp
+                    for key in list(tracker.keys())[:excess]:
+                        del tracker[key]
+                        evicted += 1
+
+        # Simple dict trackers — hard cap by removing first N keys
+        _SIMPLE_DICTS = [
+            (self.detection_hits, "detection_hits"),
+            (self.beacon_hash_baseline, "beacon_hash_baseline"),
+            (self.mac_to_identity, "mac_to_identity"),
+            (self.dual_role_tracker, "dual_role_tracker"),
+            (self.clock_skew_cache, "clock_skew_cache"),
+            (self.ie_fingerprint_to_macs, "ie_fingerprint_to_macs"),
+            (self.sn_continuity_candidates, "sn_continuity_candidates"),
+            (self.wps_uuid_to_macs, "wps_uuid_to_macs"),
+            (self.mesh_lite_nodes, "mesh_lite_nodes"),
+            (self.mesh_lite_tree, "mesh_lite_tree"),
+            (self.mesh_clusters, "mesh_clusters"),
+        ]
+
+        for tracker, tracker_name in _SIMPLE_DICTS:
+            if tracker_name in self.TRACKER_LIMITS:
+                limit = self.TRACKER_LIMITS[tracker_name]
+                if len(tracker) > limit:
+                    excess = len(tracker) - limit
+                    for key in list(tracker.keys())[:excess]:
+                        del tracker[key]
+                    evicted += excess
+
+        return evicted
 
 
 class _OperatorConfig:

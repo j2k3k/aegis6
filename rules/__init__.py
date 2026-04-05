@@ -3,6 +3,42 @@ Aegis-6 Rules Module
 Categorized rule evaluation functions for network security detection.
 """
 
+import logging
+from functools import wraps
+from typing import Tuple
+
+logger = logging.getLogger(__name__)
+
+
+def rule_evaluator(func):
+    """
+    Decorator for rule evaluator functions.
+
+    Wraps any _eval_* function to:
+    - Catch KeyError/AttributeError and log + return (False, "")
+    - Ensure ctx is always a dict (default to {} if None)
+    - Log the rule name on exception for debugging
+
+    This decorator standardizes error handling across all evaluators.
+    """
+    @wraps(func)
+    def wrapper(bssid: str, dev, ctx: dict) -> Tuple[bool, str]:
+        # Ensure ctx is always a dict
+        if ctx is None:
+            ctx = {}
+
+        try:
+            return func(bssid, dev, ctx)
+        except (KeyError, AttributeError) as e:
+            logger.debug(f"Rule {func.__name__} exception for {bssid}: {type(e).__name__}: {e}")
+            return False, ""
+        except Exception as e:
+            logger.debug(f"Rule {func.__name__} unexpected exception for {bssid}: {e}")
+            return False, ""
+
+    return wrapper
+
+
 from .eval_rogue import (
     _eval_evil_twin,
     _eval_karma_attack,
@@ -91,6 +127,9 @@ from .eval_asset import (
 )
 
 __all__ = [
+    # Decorator for evaluator error handling
+    "rule_evaluator",
+
     # Rogue AP and evil twin detection
     "_eval_evil_twin",
     "_eval_karma_attack",

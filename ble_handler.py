@@ -11,6 +11,13 @@ RPA resolution is handled by the external btrpa-scan tool via btrpa_bridge.
 https://github.com/HackingDave/btrpa-scan
 
 Install: pip install bleak
+
+Note on Handler Architecture:
+This module follows the same core pattern as wifi_handler (device tracking,
+vendor lookup, alert emission, GPS capture) but operates on BLE advertisement
+data rather than WiFi frames. Shared utilities are intentionally minimal
+(get_vendor, is_randomized_mac, get_gps) to keep handlers independent.
+Handlers communicate exclusively via state module; no inter-handler imports.
 """
 
 import re

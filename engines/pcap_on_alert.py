@@ -145,6 +145,29 @@ class AlertPcapCapture:
             size_kb = os.path.getsize(filepath) / 1024
             logger.info(f"Alert PCAP: {len(matching)} pkts → {filepath} ({size_kb:.1f} KB)")
 
+            # Index the capture
+            try:
+                from engines.pcap_indexer import pcap_indexer
+                bssids_in_capture = set()
+                for p in matching:
+                    for attr in ("addr1", "addr2", "addr3"):
+                        a = getattr(p, attr, None)
+                        if a and a.lower() != "ff:ff:ff:ff:ff:ff":
+                            bssids_in_capture.add(a.lower())
+                pcap_indexer.index_capture(
+                    filepath=filepath,
+                    capture_type="alert",
+                    alert_type=anomaly_type,
+                    bssid=bssid,
+                    severity="HIGH",
+                    packet_count=len(matching),
+                    bssids=bssids_in_capture,
+                    start_time=start_time,
+                    end_time=end_time,
+                )
+            except Exception as idx_err:
+                logger.debug(f"Alert PCAP index error: {idx_err}")
+
             # Enforce max file size
             max_mb = CONFIG.get("alert_pcap_max_mb", DEFAULT_MAX_FILE_MB)
             if size_kb > max_mb * 1024:

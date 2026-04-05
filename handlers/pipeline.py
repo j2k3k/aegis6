@@ -66,6 +66,32 @@ def packet_handler(pkt):
                     _pcap_pkt_count = 0
                     check_pcap_rotation()
 
+        # ── Feed alert PCAP ring buffer ───────────────────────
+        try:
+            from engines.pcap_on_alert import alert_pcap
+            alert_pcap.feed(pkt)
+        except Exception as e:
+            logger.debug(f"Alert PCAP feed error: {e}")
+
+        # ── Spectrum analysis ─────────────────────────────────
+        try:
+            from engines.spectrum_anomaly import spectrum_analyzer
+            if pkt.haslayer(Dot11):
+                rssi = pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else 0
+                noise = getattr(pkt, 'dBm_AntNoise', 0) or 0
+                if state.current_channel:
+                    spectrum_analyzer.feed_packet(state.current_channel, rssi, noise)
+        except Exception as e:
+            logger.debug(f"Spectrum feed error: {e}")
+
+        # ── Coverage tracking ─────────────────────────────────
+        try:
+            from engines.coverage_analysis import coverage_analyzer
+            if state.current_channel:
+                coverage_analyzer.record_channel_visit(state.current_channel)
+        except Exception as e:
+            logger.debug(f"Coverage feed error: {e}")
+
         if pkt.haslayer(Dot11Beacon):
             _PACKET_DIAGNOSTICS["beacon"] += 1
             handle_beacon(pkt)

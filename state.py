@@ -6,6 +6,155 @@ All shared mutable state lives here. Thread-safe access via state.lock.
 Architecture: GlobalState composes domain classes from state_domains.py
 and proxies attribute access via __getattr__. All existing `state.foo`
 patterns work unchanged — see state_domains.py for domain groupings.
+
+═══════════════════════════════════════════════════════════════════════════════
+LOCK HIERARCHY DOCUMENTATION
+═══════════════════════════════════════════════════════════════════════════════
+
+Aegis-6 uses four synchronization primitives to prevent deadlock and race
+conditions. Always acquire locks in the order specified below; never acquire
+a lower-numbered lock while holding a higher-numbered one.
+
+LOCK ORDER (from highest to lowest priority):
+  1. state.lock (primary global lock)
+  2. state.alert_lock
+  3. state.service_lock
+  4. state.gps_cache_lock (lowest priority)
+
+DETAILED LOCK RESPONSIBILITIES:
+
+  ├─ Level 1: state.lock (main global state lock)
+  │  ├─ Protected data structures:
+  │  │  • device_history (all device tracking info)
+  │  │  • authorized_devices (whitelisted MAC addresses)
+  │  │  • muted_ouis / muted_ssids (suppression lists)
+  │  │  • All detection state (_detection domain attributes)
+  │  │  • p2p_sessions, p2p_graph (correlation chains)
+  │  │  • gps_track (GPS history)
+  │  │  • Learning mode state (learning_mode, learned_devices)
+  │  ├─ Held by: device handlers, detection engines, learning engine, pruning
+  │  ├─ Typical duration: <100ms (snapshot operations)
+  │  └─ Example: acquiring device_history snapshot, checking SSID muting
+  │
+  ├─ Level 2: state.alert_lock (alert emission and cooldowns)
+  │  ├─ Protected data structures:
+  │  │  • _alert_cooldowns (per-anomaly-type-bssid timestamps)
+  │  │  • recent_alerts (alert deque)
+  │  │  • _alert_callbacks (callback list)
+  │  ├─ Held by: emit_alert(), alert dedup, escalation
+  │  ├─ Typical duration: <10ms (check and update)
+  │  └─ Rule: Hold ONLY alert_lock, never acquire state.lock while holding this
+  │     (reverse operation: acquire state.lock first, then alert_lock if needed)
+  │
+  ├─ Level 3: state.service_lock (service status dictionary)
+  │  ├─ Protected data structures:
+  │  │  • service_status (status dict for all services)
+  │  ├─ Held by: engine_init, status reporting, health checks
+  │  ├─ Typical duration: <5ms (read/write status)
+  │  └─ Rule: Never acquire state.lock or alert_lock while holding this
+  │
+  └─ Level 4: state.gps_cache_lock (GPS position cache)
+     ├─ Protected data structures:
+     │  • gps_cache (atomic GPS position dict {lat, lon, alt, speed, heading, ...})
+     ├─ Held by: GPS handlers, location-based filtering
+     ├─ Typical duration: <5ms (atomic dict swap)
+     └─ Rule: Never acquire higher-numbered locks while holding this
+
+ADDING NEW LOCKS
+────────────────────────────────────────────────────────────────────────────
+When introducing a new synchronization primitive:
+
+  1. Assign it a priority level (lower number = higher priority)
+  2. Insert it into the lock hierarchy above in the appropriate position
+  3. Document which modules use it
+  4. Update this docstring
+  5. Audit all existing lock acquisition code to respect the new order
+  6. Use OrderedLock from utils.locks for debug-mode validation (see below)
+
+DEBUG-MODE LOCK ORDERING VALIDATION — Finding #8 MITIGATION
+────────────────────────────────────────────────────────────────────────────
+To catch deadlock bugs during development and testing, use OrderedLock from
+utils/locks.py to wrap synchronization primitives. This is incremental: you can
+wrap new locks without changing existing code.
+
+EXAMPLE: Wrapping existing locks incrementally
+  from utils.locks import OrderedLock, enable_debug_lock_ordering
+
+  # At startup or in tests:
+  enable_debug_lock_ordering(True)
+
+  # Then wrap each lock (can be done one at a time):
+  self.lock = OrderedLock("state.lock", order=1)
+  self.alert_lock = OrderedLock("state.alert_lock", order=2)
+  self.service_lock = OrderedLock("state.service_lock", order=3)
+  self.gps_cache_lock = OrderedLock("state.gps_cache_lock", order=4)
+
+When enabled, OrderedLock validates that locks are acquired in the correct
+order (by priority number, ascending) and raises AssertionError if violated.
+This is invaluable for CI/test environments to catch subtle race condition
+and potential deadlock bugs.
+
+CURRENT STATUS: OrderedLock utility is available in utils/locks.py but not yet
+integrated into state.py. Wrapping state.lock, alert_lock, service_lock, and
+gps_cache_lock with OrderedLock can be done incrementally as part of future
+refactoring work. The utility is ready to use immediately in tests.
+
+EXAMPLE: CORRECT vs INCORRECT ACQUISITION
+────────────────────────────────────────────────────────────────────────────
+CORRECT: Acquire in priority order
+  with state.lock:                    # Level 1: acquire outer lock
+      dev = state.device_history.get(bssid)
+      with state.alert_lock:          # Level 2: can safely nest
+          if _should_emit_alert(dev):
+              emit_alert(...)         # checks cooldown
+
+INCORRECT: Violates lock order (DEADLOCK RISK)
+  with state.alert_lock:              # Level 2: acquired first (oops!)
+      key = f"{anomaly_type}:{bssid}"
+      with state.lock:                # Level 1: acquiring lower-priority lock!
+          # DEADLOCK: if another thread has state.lock and tries alert_lock
+          dev = state.device_history.get(bssid)
+
+INCORRECT: Holding state.lock across I/O (STALLING OTHER THREADS)
+  with state.lock:                    # Very bad: holding during I/O
+      ze = state.zone_engine
+      ze.should_suppress_alert(...)   # Slow I/O call — blocks all device processing!
+
+CORRECT: Release lock for I/O
+  with state.lock:
+      ze = state.zone_engine          # Just grab reference under lock
+  # Release lock before slow I/O
+  if ze and ze.should_suppress_alert(...):  # I/O outside lock
+      return
+
+MODULES AND THEIR LOCK USAGE
+────────────────────────────────────────────────────────────────────────────
+state.lock:
+  • wifi_handler.py — device tracking updates
+  • ble_handler.py — BLE device state updates
+  • detection/airsnitch.py — MAC sequence tracking
+  • detection/ (all detection engines) — state updates
+  • analysis/ — device fingerprinting and analysis
+  • agent_tools.py — agent queries to device state
+  • database.py — device sync to persistent store
+  • learning_engine.py — learning mode state updates
+
+state.alert_lock:
+  • state.emit_alert() — cooldown check-then-update
+  • alerts/dedup.py — deduplication state
+  • alerts/escalation.py — escalation state
+  • alerts/lifecycle.py — lifecycle tracking
+
+state.service_lock:
+  • engine_init.py — initialization status updates
+  • health checks — service availability reporting
+  • orchestrator.py — multi-service coordination
+
+state.gps_cache_lock:
+  • gps_handler.py — atomic cache updates
+  • location_filters.py — safe cache snapshots
+
+═══════════════════════════════════════════════════════════════════════════════
 """
 import time
 import threading
@@ -20,6 +169,7 @@ from state_domains import (
     _DeviceTracking, _EngineRegistry, _SensorHardware,
     _AlertState, _DetectionState, _OperatorConfig,
 )
+from utils.locks import RWLock
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +192,29 @@ class GlobalState:
         # Never acquire a lower-numbered lock while holding a higher-numbered one.
         self.lock = threading.Lock()
         self.alert_lock = threading.Lock()
+
+        # ── Read-write lock for high-frequency read paths ─────
+        # Allows concurrent readers (e.g., query_devices, memory_stats) but exclusive
+        # writers. Use with state.rw_lock.read() / state.rw_lock.write().
+        #
+        # INCREMENTAL ADOPTION STRATEGY (Finding #5):
+        # - Reads that don't modify state use state.rw_lock.read()
+        # - Writes continue using state.lock (backward compatible)
+        # - The rw_lock and lock are independent: state.lock holders have implicit
+        #   write access; state.rw_lock.read() holders have explicit read access
+        #
+        # Hot read paths that have been converted to use rw_lock.read():
+        #   - memory_stats() — reads all trackers (high frequency)
+        #   - get_device_snapshot() — snapshots device_history (frequent)
+        #   - get_device() — single device lookup (frequent)
+        #   - Query tools in agent_tools.py (frequent calls)
+        #
+        # All write operations continue using state.lock, ensuring backward
+        # compatibility while allowing reader concurrency. Future work could
+        # convert write paths to use state.rw_lock.write() for further improvement.
+        # See INCREMENTAL IMPROVEMENT note in Finding #5 of tech debt audit.
+        self.rw_lock = RWLock()
+
         self.shutdown = threading.Event()
         self.start_time: float = time.time()
 
@@ -134,13 +307,19 @@ class GlobalState:
     # ── Device accessors ─────────────────────────────────────
 
     def get_device(self, bssid: str):
-        """Thread-safe single device lookup."""
-        with self.lock:
+        """Thread-safe single device lookup.
+
+        OPTIMIZATION: Uses read lock for concurrent reader access (frequent lookup).
+        """
+        with self.rw_lock.read():
             return self._devices.device_history.get(bssid)
 
     def get_device_snapshot(self) -> dict:
-        """Thread-safe shallow copy of device_history."""
-        with self.lock:
+        """Thread-safe shallow copy of device_history.
+
+        OPTIMIZATION: Uses read lock for concurrent reader access (frequent operation).
+        """
+        with self.rw_lock.read():
             return dict(self._devices.device_history)
 
     # ── Alert emission ───────────────────────────────────────
@@ -234,8 +413,12 @@ class GlobalState:
     # ── Memory stats ─────────────────────────────────────────
 
     def memory_stats(self) -> Dict[str, int]:
-        """Thread-safe summary of all in-memory data structure sizes."""
-        with self.lock:
+        """Thread-safe summary of all in-memory data structure sizes.
+
+        OPTIMIZATION: Uses read lock for concurrent reader access (high-frequency metric).
+        """
+        # Read lock allows concurrent readers without blocking writes
+        with self.rw_lock.read():
             stats = {
                 "device_history": len(self.device_history),
                 "ble_devices": len(self.ble_devices),
@@ -257,6 +440,137 @@ class GlobalState:
         stats["alert_queue"] = self.alert_queue.qsize()
         return stats
 
+    def check_memory_pressure(self) -> Dict:
+        """Check tracker sizes against configured limits and return pressure status.
+
+        Returns a dict with:
+            status: "ok" | "warning" | "critical"
+            warnings: list of tracker names at warning/critical levels
+            total_tracked_objects: sum of all tracker sizes
+            tracker_sizes: dict mapping tracker name -> {current_size, limit, percent_used}
+
+        Warning threshold: 80% of TRACKER_LIMITS
+        Critical threshold: 95% of TRACKER_LIMITS
+        """
+        stats = self.memory_stats()
+
+        # Get tracker limits from _DetectionState
+        limits = getattr(self._detection, 'TRACKER_LIMITS', {})
+
+        status = "ok"
+        warnings = []
+        tracker_sizes = {}
+
+        # Check each tracked tracker
+        for tracker_name, limit in limits.items():
+            current = stats.get(tracker_name, 0)
+            if current > 0:
+                percent_used = (current / limit) * 100 if limit > 0 else 0
+                tracker_sizes[tracker_name] = {
+                    "current_size": current,
+                    "limit": limit,
+                    "percent_used": round(percent_used, 1),
+                }
+
+                # Check thresholds
+                if percent_used >= 95:
+                    status = "critical"
+                    warnings.append(f"{tracker_name}: {current}/{limit} (95%+ critical)")
+                elif percent_used >= 80:
+                    if status != "critical":
+                        status = "warning"
+                    warnings.append(f"{tracker_name}: {current}/{limit} (80%+ warning)")
+
+        total_tracked = sum(stats.values())
+
+        return {
+            "status": status,
+            "warnings": warnings,
+            "total_tracked_objects": total_tracked,
+            "tracker_sizes": tracker_sizes,
+        }
+
+
+    # ── Pruning helper methods ───────────────────────────────
+
+    def _prune_tracker_by_age(self, tracker: dict, cutoff: float,
+                              time_field: Optional[str] = None) -> int:
+        """Remove tracker entries older than cutoff timestamp.
+
+        For dicts where values are plain timestamps, compare directly.
+        For dicts where values are deques/lists of timestamps, filter the deque.
+
+        Args:
+            tracker: dict to prune (modified in-place)
+            cutoff: timestamp; entries with timestamp < cutoff are removed
+            time_field: if set, values are objects with this field (e.g. "last_seen").
+                       if None, values are assumed to be direct timestamps or deques.
+
+        Returns:
+            count of pruned entries.
+        """
+        pruned = 0
+        keys_to_delete = []
+
+        for key, value in tracker.items():
+            # Handle deque of timestamps
+            if isinstance(value, deque):
+                # Filter deque to keep only timestamps >= cutoff
+                original_len = len(value)
+                while value and value[0] <= cutoff:
+                    value.popleft()
+                pruned += original_len - len(value)
+                # Mark empty deques for deletion
+                if not value:
+                    keys_to_delete.append(key)
+            # Handle object with time_field
+            elif time_field and hasattr(value, time_field):
+                ts = getattr(value, time_field, 0)
+                if ts <= cutoff:
+                    keys_to_delete.append(key)
+            # Handle dict values with time_field
+            elif time_field and isinstance(value, dict):
+                ts = value.get(time_field, 0)
+                if ts <= cutoff:
+                    keys_to_delete.append(key)
+            # Handle direct timestamp values
+            else:
+                try:
+                    if float(value) <= cutoff:
+                        keys_to_delete.append(key)
+                except (TypeError, ValueError):
+                    pass
+
+        for key in keys_to_delete:
+            del tracker[key]
+            pruned += 1
+
+        return pruned
+
+    def _prune_tracker_by_size(self, tracker: dict, max_size: int) -> int:
+        """Remove oldest entries if tracker exceeds max_size.
+
+        For plain dicts, evicts keys in order (arbitrary but deterministic).
+        For deque values, pops from left. Returns count of pruned entries.
+
+        Args:
+            tracker: dict to prune (modified in-place)
+            max_size: maximum allowed size; if exceeded, oldest entries removed
+
+        Returns:
+            count of pruned entries.
+        """
+        if len(tracker) <= max_size:
+            return 0
+
+        excess = len(tracker) - max_size
+        keys_to_delete = list(tracker.keys())[:excess]
+
+        for key in keys_to_delete:
+            del tracker[key]
+
+        return excess
+
     # ── Pruning methods ──────────────────────────────────────
 
     def prune_core(self, now: float, max_device_age: float = 3600,
@@ -264,44 +578,39 @@ class GlobalState:
         """Prune device_history, deauth entries, probe_tracker, p2p_sessions, ble_devices.
 
         Lock: must be called under self.lock (caller's responsibility).
+        Note: This is a write operation; when called under self.lock, it implicitly
+        has write permission to device_history and related structures.
         Returns: count of pruned entries.
         """
         pruned = 0
 
-        # Device history
-        stale = [b for b, d in self.device_history.items()
-                 if now - d.last_seen > max_device_age]
-        for b in stale:
-            del self.device_history[b]
-            pruned += 1
+        # Device history — prune old entries by last_seen timestamp
+        cutoff_device = now - max_device_age
+        pruned += self._prune_tracker_by_age(
+            self.device_history, cutoff_device, time_field='last_seen'
+        )
 
-        # Deauth pseudo-entries
+        # Deauth pseudo-entries — separate logic for deauth_ prefixed keys
+        # (same dict but different age threshold)
+        cutoff_deauth = now - max_deauth_age
         stale_deauth = [k for k, dev in self.device_history.items()
                         if k.startswith("deauth_") and now - dev.last_seen > max_deauth_age]
         for k in stale_deauth:
             del self.device_history[k]
             pruned += 1
 
-        # Probe tracker
-        if len(self.probe_tracker) > max_probe_clients:
-            excess = len(self.probe_tracker) - max_probe_clients
-            for key in list(self.probe_tracker.keys())[:excess]:
-                del self.probe_tracker[key]
-            pruned += excess
+        # Probe tracker — capped by size
+        pruned += self._prune_tracker_by_size(self.probe_tracker, max_probe_clients)
 
-        # P2P sessions
-        stale_p2p = [k for k, v in self.p2p_sessions.items()
-                     if hasattr(v, 'last_seen') and now - v.last_seen > max_device_age]
-        for k in stale_p2p:
-            del self.p2p_sessions[k]
-            pruned += 1
+        # P2P sessions — prune by age
+        pruned += self._prune_tracker_by_age(
+            self.p2p_sessions, cutoff_device, time_field='last_seen'
+        )
 
-        # BLE devices
-        stale_ble = [mac for mac, d in self.ble_devices.items()
-                     if now - d.last_seen > max_device_age]
-        for mac in stale_ble:
-            del self.ble_devices[mac]
-            pruned += 1
+        # BLE devices — prune by age
+        pruned += self._prune_tracker_by_age(
+            self.ble_devices, cutoff_device, time_field='last_seen'
+        )
 
         return pruned
 
@@ -314,13 +623,12 @@ class GlobalState:
         """
         pruned = 0
         det = self._detection
+        cutoff = now - max_age
 
-        # mac_seq_tracker
-        stale = [mac for mac, t in det.mac_seq_tracker.items()
-                 if now - t.get("last_time", 0) > max_age]
-        for mac in stale:
-            del det.mac_seq_tracker[mac]
-            pruned += 1
+        # mac_seq_tracker (dict with "last_time" field)
+        pruned += self._prune_tracker_by_age(
+            det.mac_seq_tracker, cutoff, time_field='last_time'
+        )
 
         # mac_bssid_map (orphaned entries)
         stale_bssid = [mac for mac in det.mac_bssid_map
@@ -330,36 +638,23 @@ class GlobalState:
             del det.mac_bssid_map[mac]
             pruned += 1
 
-        # tods_burst_tracker
-        stale_burst = [mac for mac, dq in det.tods_burst_tracker.items()
-                       if not dq or (now - max(dq) > max_age)]
-        for mac in stale_burst:
-            del det.tods_burst_tracker[mac]
-            pruned += 1
+        # tods_burst_tracker (deque of timestamps)
+        pruned += self._prune_tracker_by_age(det.tods_burst_tracker, cutoff)
 
-        # broadcast_reflection_tracker
-        stale_bcast = [mac for mac, dq in det.broadcast_reflection_tracker.items()
-                       if not dq or (now - max(dq) > max_age)]
-        for mac in stale_bcast:
-            del det.broadcast_reflection_tracker[mac]
-            pruned += 1
+        # broadcast_reflection_tracker (deque of timestamps)
+        pruned += self._prune_tracker_by_age(det.broadcast_reflection_tracker, cutoff)
 
-        # Capped trackers
+        # Capped trackers (size-based eviction)
         for tracker in (det.ap_broadcast_rate, det.ap_rssi_baseline,
                         det.ap_broadcast_baseline):
-            if len(tracker) > max_size:
-                excess = list(tracker.keys())[: len(tracker) - max_size]
-                for k in excess:
-                    del tracker[k]
-                pruned += len(excess)
+            pruned += self._prune_tracker_by_size(tracker, max_size)
 
-        # Mesh tracking
-        stale_mesh = [b for b, info in det.mesh_beacons.items()
-                      if now - info.get("last_seen", 0) > max_age]
-        for b in stale_mesh:
-            del det.mesh_beacons[b]
-            pruned += 1
+        # Mesh tracking (dict with "last_seen" field)
+        pruned += self._prune_tracker_by_age(
+            det.mesh_beacons, cutoff, time_field='last_seen'
+        )
 
+        # Mesh action sources (orphaned entries)
         stale_mesh_act = [m for m in det.mesh_action_sources
                           if m not in self.device_history]
         for m in stale_mesh_act[:200]:
@@ -378,6 +673,7 @@ class GlobalState:
         det = self._detection
         op = self._operator
 
+        # Trackers with custom sort keys (by timestamp field)
         _CAPS = [
             (det.suspicion_tracker, lambda x: x[1].get("last_flagged", 0), 5000),
             (det.detection_hits, lambda x: max(x[1].values()) if x[1] else 0, 5000),
@@ -392,35 +688,23 @@ class GlobalState:
                     del tracker[k]
                 pruned += len(evict)
 
-        # Smaller dicts — hard-cap to max_size
+        # Smaller dicts — hard-cap to max_size using simple eviction
         for tracker in (det.clock_skew_cache, det.sn_continuity_candidates,
                         det.ie_fingerprint_to_macs, det.beacon_hash_baseline,
                         det.dual_role_tracker, det.esp_vendor_ies,
                         det.mac_to_identity, det.probe_response_tracker):
-            if len(tracker) > max_size:
-                excess = list(tracker.keys())[: len(tracker) - max_size]
-                for k in excess:
-                    del tracker[k]
-                pruned += len(excess)
+            pruned += self._prune_tracker_by_size(tracker, max_size)
 
         # AirSnitch bounded trackers
         for tracker in (det.ap_broadcast_baseline, det.ap_broadcast_rate,
                         det.ap_rssi_baseline):
-            if len(tracker) > max_size:
-                excess = list(tracker.keys())[: len(tracker) - max_size]
-                for k in excess:
-                    del tracker[k]
-                pruned += len(excess)
+            pruned += self._prune_tracker_by_size(tracker, max_size)
 
         # SSID / deauth / flow trackers
         for tracker in (self.ssid_bssid_map,
                         det.deauth_source_tracker,
                         det.sustained_flow_tracker):
-            if len(tracker) > max_size:
-                excess = list(tracker.keys())[: len(tracker) - max_size]
-                for k in excess:
-                    del tracker[k]
-                pruned += len(excess)
+            pruned += self._prune_tracker_by_size(tracker, max_size)
 
         return pruned
 

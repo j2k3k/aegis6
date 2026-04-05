@@ -23,7 +23,8 @@ ALLOWED_TABLES = frozenset({
     "countermeasure_log", "gps_track", "chain_detections", "p2p_sessions",
     "rule_hits", "device_identities", "autoencoder_state", "rsn_baselines",
     "rsn_changes", "deauth_baselines", "adversarial_detections", "situations",
-    "investigations", "investigation_items", "investigation_timeline",
+    "investigations", "investigation_items", "investigation_timeline", "pcap_metadata",
+    "audit_log",
 })
 
 
@@ -36,7 +37,11 @@ def _safe_table(name: str) -> str:
 
 # ── Schema ────────────────────────────────────────────────────────
 
+# Schema version: increment when adding a new migration batch
+_SCHEMA_VERSION = 1
+
 # Schema migrations: (table_name, column_name, column_type)
+# Each batch should increment _SCHEMA_VERSION
 _SCHEMA_MIGRATIONS = [
     ("ble_devices", "distance_m", "FLOAT DEFAULT 0.0"),
     ("mission_notes", "tag", "VARCHAR DEFAULT ''"),
@@ -44,6 +49,8 @@ _SCHEMA_MIGRATIONS = [
     ("mission_notes", "investigation_id", "VARCHAR DEFAULT ''"),
     ("signals", "mfp_capable", "BOOLEAN DEFAULT false"),
     ("signals", "is_randomized_mac", "BOOLEAN DEFAULT false"),
+    ("alerts", "channel", "INTEGER DEFAULT 0"),
+    ("audit_log", "ts_us", "BIGINT DEFAULT 0"),
 ]
 
 
@@ -69,7 +76,7 @@ def _create_core_tables(con):
         );
         CREATE TABLE IF NOT EXISTS alerts (
             timestamp TIMESTAMP, bssid VARCHAR, anomaly_type VARCHAR,
-            severity VARCHAR, details VARCHAR
+            severity VARCHAR, details VARCHAR, channel INTEGER DEFAULT 0
         );
     """)
 
@@ -94,6 +101,15 @@ def _create_metadata_tables(con):
         CREATE TABLE IF NOT EXISTS gps_track (
             timestamp TIMESTAMP, lat FLOAT, lon FLOAT, alt FLOAT,
             speed FLOAT, heading FLOAT
+        );
+        CREATE TABLE IF NOT EXISTS audit_log (
+            timestamp TIMESTAMP, event VARCHAR, user VARCHAR, details VARCHAR,
+            ts_us BIGINT DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS schema_version (
+            id INTEGER PRIMARY KEY DEFAULT 1,
+            version INTEGER DEFAULT 0,
+            updated_at TIMESTAMP DEFAULT current_timestamp
         );
     """)
 
@@ -232,6 +248,30 @@ def _create_investigation_tables(con):
     """)
 
 
+def _create_pcap_tables(con):
+    """Create PCAP metadata and indexing tables."""
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS pcap_metadata (
+            id VARCHAR PRIMARY KEY,
+            filename VARCHAR NOT NULL,
+            filepath VARCHAR NOT NULL,
+            capture_type VARCHAR DEFAULT 'manual',
+            trigger_alert_type VARCHAR DEFAULT '',
+            trigger_bssid VARCHAR DEFAULT '',
+            trigger_severity VARCHAR DEFAULT '',
+            start_time TIMESTAMP,
+            end_time TIMESTAMP,
+            packet_count INTEGER DEFAULT 0,
+            file_size_bytes BIGINT DEFAULT 0,
+            bssids_seen VARCHAR DEFAULT '',
+            ssids_seen VARCHAR DEFAULT '',
+            channels_seen VARCHAR DEFAULT '',
+            frame_types VARCHAR DEFAULT '',
+            created_at TIMESTAMP DEFAULT current_timestamp
+        );
+    """)
+
+
 def _create_indexes(con):
     """Create all database indexes."""
     con.execute("""
@@ -278,8 +318,38 @@ def _migrate_legacy_data(con):
         logger.error(f"Failed to migrate mission_logs to mission_notes: {e}")
 
 
+def _get_schema_version(con) -> int:
+    """Retrieve current schema version from schema_version table."""
+    try:
+        result = con.execute("SELECT version FROM schema_version WHERE id = 1").fetchone()
+        if result:
+            return result[0]
+    except Exception:
+        pass
+    return 0
+
+
+def _set_schema_version(con, version: int):
+    """Update schema version in schema_version table."""
+    try:
+        con.execute(
+            "INSERT OR REPLACE INTO schema_version (id, version) VALUES (1, ?)",
+            [version]
+        )
+    except Exception as e:
+        logger.warning(f"Failed to update schema version: {e}")
+
+
 def _apply_schema_migrations(con):
-    """Apply pending schema migrations (add missing columns)."""
+    """Apply pending schema migrations (add missing columns) and track version."""
+    current_version = _get_schema_version(con)
+
+    if current_version >= _SCHEMA_VERSION:
+        logger.debug(f"Schema version up to date: {current_version}")
+        return
+
+    logger.info(f"Applying schema migrations: v{current_version} → v{_SCHEMA_VERSION}")
+
     for table, column, col_type in _SCHEMA_MIGRATIONS:
         try:
             cols = [r[0] for r in con.execute(
@@ -292,6 +362,9 @@ def _apply_schema_migrations(con):
         except Exception as e:
             logger.warning(f"Schema migration failed for {table}.{column}: {e}")
 
+    _set_schema_version(con, _SCHEMA_VERSION)
+    logger.info(f"Schema migration completed: v{_SCHEMA_VERSION}")
+
 
 def init_db():
     """Create tables and load authorized devices into memory."""
@@ -302,6 +375,7 @@ def init_db():
     _create_analysis_tables(con)
     _create_engine_tables(con)
     _create_investigation_tables(con)
+    _create_pcap_tables(con)
 
     _migrate_legacy_data(con)
     _apply_schema_migrations(con)

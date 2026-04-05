@@ -495,6 +495,67 @@ def api_unified_search():
     return jsonify(results)
 
 
+# ── Audit Log Routes ─────────────────────────────────────────
+
+def api_audit_log():
+    """Query audit log entries."""
+    from engines.audit_log import audit_log
+    entries = audit_log.query(
+        category=request.args.get("category", ""),
+        action=request.args.get("action", ""),
+        operator=request.args.get("operator", ""),
+        target=request.args.get("target", ""),
+        limit=int(request.args.get("limit", 100)),
+    )
+    return jsonify({"entries": entries, "count": len(entries)})
+
+
+def api_audit_verify():
+    """Verify audit log hash chain integrity."""
+    from engines.audit_log import audit_log
+    result = audit_log.verify_chain()
+    return jsonify(result)
+
+
+# ── Privacy Routes ───────────────────────────────────────────
+
+def api_privacy_config():
+    """Get or update privacy configuration."""
+    from engines.privacy import privacy_manager
+
+    if request.method == "GET":
+        return jsonify(privacy_manager.get_config())
+
+    data = request.get_json(force=True)
+    privacy_manager.update_config(
+        mac_hashing=data.get("mac_hashing"),
+        retention=data.get("retention"),
+    )
+    return jsonify({"ok": True, "config": privacy_manager.get_config()})
+
+
+def api_privacy_enforce_retention():
+    """Manually trigger retention enforcement."""
+    from engines.privacy import privacy_manager
+    result = privacy_manager.enforce_retention()
+    return jsonify({"deleted": result})
+
+
+# ── Coverage Routes ──────────────────────────────────────────
+
+def api_coverage():
+    """Get monitoring coverage analysis."""
+    from engines.coverage_analysis import coverage_analyzer
+    return jsonify(coverage_analyzer.get_coverage_report())
+
+
+# ── Memory Monitoring ─────────────────────────────────────────
+
+def api_memory():
+    """Get memory pressure status and tracker sizes."""
+    return jsonify(state.check_memory_pressure())
+
+
 def register_core_routes(app):
     """Register core routes using app.add_url_rule()."""
     # Health Check (minimal liveness) + Diagnostics (auth-gated telemetry)
@@ -526,3 +587,17 @@ def register_core_routes(app):
 
     # Chain Detection
     app.add_url_rule('/api/chains', 'api_chains', api_chains)
+
+    # Audit Log
+    app.add_url_rule('/api/audit/log', 'api_audit_log', api_audit_log)
+    app.add_url_rule('/api/audit/verify', 'api_audit_verify', api_audit_verify)
+
+    # Privacy
+    app.add_url_rule('/api/privacy/config', 'api_privacy_config', api_privacy_config, methods=['GET', 'PUT'])
+    app.add_url_rule('/api/privacy/retention/enforce', 'api_privacy_enforce_retention', api_privacy_enforce_retention, methods=['POST'])
+
+    # Coverage
+    app.add_url_rule('/api/coverage', 'api_coverage', api_coverage)
+
+    # Memory Monitoring
+    app.add_url_rule('/api/memory', 'api_memory', api_memory)

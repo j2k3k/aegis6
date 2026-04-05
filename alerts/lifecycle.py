@@ -20,6 +20,8 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 from collections import defaultdict
 
+from config import CONFIG
+
 logger = logging.getLogger(__name__)
 
 
@@ -56,27 +58,32 @@ _INITIAL_CONFIDENCE = {
 }
 
 # Auto-resolve windows by anomaly type (seconds, 0 = never)
-_AUTO_RESOLVE = {
-    "DEAUTH_FLOOD": 300,
-    "BURST_EXFIL": 300,
-    "REGULAR_TIMING_EXFIL": 600,
-    "VOLUME_EXFIL": 600,
-    "SIGNAL_ANOMALY": 600,
-    "BSS_COLOR_COLLISION": 600,
-    "TWT_ANOMALY": 600,
-    "BROADCAST_REFLECTION": 300,
-    "GTK_ABUSE": 600,
-    "PORT_STEALING": 300,
-    "GATEWAY_BOUNCE": 300,
-    "MAC_SPOOFING": 600,
-    "BEHAVIORAL_ANOMALY": 900,
-    "EVIL_TWIN": 3600,
-    "KARMA_ATTACK": 3600,
-    "PMKID_HARVEST": 3600,
-    "ROGUE_MESH": 0,        # never auto-resolve
-    "MESH_BEACON": 0,
-    "CHAIN_EXFIL_MULTI_HOP": 0,
-}
+# Values are loaded from CONFIG, with defaults provided
+def _get_auto_resolve_config() -> dict:
+    """Build auto-resolve windows from CONFIG."""
+    return {
+        "DEAUTH_FLOOD": CONFIG.get("alert_lifecycle_auto_resolve_deauth_flood", 300),
+        "BURST_EXFIL": CONFIG.get("alert_lifecycle_auto_resolve_burst_exfil", 300),
+        "REGULAR_TIMING_EXFIL": CONFIG.get("alert_lifecycle_auto_resolve_regular_timing_exfil", 600),
+        "VOLUME_EXFIL": CONFIG.get("alert_lifecycle_auto_resolve_volume_exfil", 600),
+        "SIGNAL_ANOMALY": CONFIG.get("alert_lifecycle_auto_resolve_signal_anomaly", 600),
+        "BSS_COLOR_COLLISION": CONFIG.get("alert_lifecycle_auto_resolve_bss_color_collision", 600),
+        "TWT_ANOMALY": CONFIG.get("alert_lifecycle_auto_resolve_twt_anomaly", 600),
+        "BROADCAST_REFLECTION": CONFIG.get("alert_lifecycle_auto_resolve_broadcast_reflection", 300),
+        "GTK_ABUSE": CONFIG.get("alert_lifecycle_auto_resolve_gtk_abuse", 600),
+        "PORT_STEALING": CONFIG.get("alert_lifecycle_auto_resolve_port_stealing", 300),
+        "GATEWAY_BOUNCE": CONFIG.get("alert_lifecycle_auto_resolve_gateway_bounce", 300),
+        "MAC_SPOOFING": CONFIG.get("alert_lifecycle_auto_resolve_mac_spoofing", 600),
+        "BEHAVIORAL_ANOMALY": CONFIG.get("alert_lifecycle_auto_resolve_behavioral_anomaly", 900),
+        "EVIL_TWIN": CONFIG.get("alert_lifecycle_auto_resolve_evil_twin", 3600),
+        "KARMA_ATTACK": CONFIG.get("alert_lifecycle_auto_resolve_karma_attack", 3600),
+        "PMKID_HARVEST": CONFIG.get("alert_lifecycle_auto_resolve_pmkid_harvest", 3600),
+        "ROGUE_MESH": CONFIG.get("alert_lifecycle_auto_resolve_rogue_mesh", 0),
+        "MESH_BEACON": CONFIG.get("alert_lifecycle_auto_resolve_mesh_beacon", 0),
+        "CHAIN_EXFIL_MULTI_HOP": CONFIG.get("alert_lifecycle_auto_resolve_chain_exfil_multi_hop", 0),
+    }
+
+_AUTO_RESOLVE = _get_auto_resolve_config()
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -245,11 +252,13 @@ class AlertLifecycleManager:
         alert.updated_at = now
 
         # State transitions
-        if alert.confidence > 0.8 and alert.state == AlertState.CREATED:
+        confidence_threshold = CONFIG.get("alert_lifecycle_confidence_enrichment", 0.8)
+        if alert.confidence > confidence_threshold and alert.state == AlertState.CREATED:
             alert.state = AlertState.ENRICHED
             logger.debug(f"Alert {alert.alert_id} → ENRICHED (conf={alert.confidence:.2f})")
 
-        if alert.corroboration_count >= 5 and alert.severity != "CRITICAL":
+        corroboration_threshold = CONFIG.get("alert_lifecycle_corroboration_escalation", 5)
+        if alert.corroboration_count >= corroboration_threshold and alert.severity != "CRITICAL":
             alert.severity = _next_severity(alert.severity)
             if alert.state in (AlertState.CREATED, AlertState.ENRICHED):
                 alert.state = AlertState.ESCALATED
@@ -285,9 +294,11 @@ class AlertLifecycleManager:
     def check_timeouts(self):
         """
         Auto-resolve stale alerts and prune old resolved ones.
-        Called periodically (every 30s) from a background thread.
+        Called periodically (every N seconds, configurable) from a background thread.
         """
         now = time.time()
+        resolved_prune_age = CONFIG.get("alert_lifecycle_resolved_prune_age", 3600)
+
         with self._lock:
             for alert in list(self.live_alerts.values()):
                 # Auto-resolve if past threshold with no recent corroboration
@@ -300,12 +311,12 @@ class AlertLifecycleManager:
                         alert.resolution = "auto_timeout"
                         alert.updated_at = now
 
-            # Prune resolved alerts older than 1 hour
+            # Prune resolved alerts older than configured age
             stale = [
                 aid for aid, a in self.live_alerts.items()
                 if a.state == AlertState.RESOLVED
                 and a.resolved_at
-                and now - a.resolved_at > 3600
+                and now - a.resolved_at > resolved_prune_age
             ]
             for aid in stale:
                 a = self.live_alerts.pop(aid)

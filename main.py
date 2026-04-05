@@ -453,6 +453,10 @@ def _parse_args():
         help="Enable debug logging (verbose engine init, thresholds, threads)",
     )
     parser.add_argument(
+        "--json-log", action="store_true",
+        help="Enable JSON-formatted structured logging output (machine-parseable)",
+    )
+    parser.add_argument(
         "--host", type=str, default=None,
         help="Bind address (default: web_host from config, or 127.0.0.1). "
              "Use 0.0.0.0 to allow LAN access.",
@@ -470,6 +474,13 @@ def main():
     from thread_defs import build_all_thread_defs
 
     args = _parse_args()
+
+    # Apply CLI overrides before configure_logging so json_log is set in CONFIG
+    # Uses config_update(persist=False) for temporary runtime settings
+    if args.json_log:
+        from config import config_update
+        config_update("log_json", True, persist=False)
+
     _configure_logging(debug=args.debug)
 
     # CLI overrides — applied before anything reads CONFIG for host/port,

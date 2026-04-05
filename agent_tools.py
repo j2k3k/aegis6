@@ -237,9 +237,10 @@ def _exec_query_devices(params: dict) -> dict:
     now = time.time()
     cutoff = now - (last_minutes * 60) if last_minutes else 0
 
-    # Snapshot raw data under lock — no string formatting or vendor lookups here
+    # Snapshot raw data under read lock — no string formatting or vendor lookups here
+    # OPTIMIZATION: Uses RWLock read mode for concurrent reader access (high-frequency query)
     snapshots = []
-    with state.lock:
+    with state.rw_lock.read():
         auth_set = set(state.authorized_devices)
         for bssid, dev in state.device_history.items():
             if bssid.startswith("deauth_"):
@@ -350,7 +351,8 @@ def _exec_query_device_detail(params: dict) -> dict:
     result = {"bssid": bssid}
     now = time.time()
 
-    with state.lock:
+    # OPTIMIZATION: Uses RWLock read mode for single device detail query
+    with state.rw_lock.read():
         dev = state.device_history.get(bssid)
         if not dev:
             return {"error": f"Device {bssid} not found"}
@@ -433,9 +435,10 @@ def _exec_query_ble_devices(params: dict) -> dict:
     limit = min(params.get("limit", 25), 100)
     now = time.time()
 
-    # Snapshot under lock
+    # Snapshot under read lock
+    # OPTIMIZATION: Uses RWLock read mode for concurrent reader access (high-frequency query)
     snapshots = []
-    with state.lock:
+    with state.rw_lock.read():
         for mac, d in state.ble_devices.items():
             if name_filter and name_filter not in (d.name or "").lower():
                 continue
@@ -472,7 +475,8 @@ def _exec_query_airsnitch(params: dict) -> dict:
         return {"error": "bssid is required"}
 
     now = time.time()
-    with state.lock:
+    # OPTIMIZATION: Uses RWLock read mode for AirSnitch query
+    with state.rw_lock.read():
         tracker = state.mac_seq_tracker.get(bssid, {})
         multi_bssid = list(state.mac_bssid_map.get(bssid, set()))
         broadcast_60s = sum(
@@ -508,7 +512,8 @@ def _exec_query_airsnitch(params: dict) -> dict:
 def _exec_query_mesh_clusters(params: dict) -> dict:
     cluster_id = params.get("cluster_id")
 
-    with state.lock:
+    # OPTIMIZATION: Uses RWLock read mode for mesh cluster query
+    with state.rw_lock.read():
         clusters_raw = getattr(state, 'mesh_clusters', {})
         if cluster_id:
             cluster = clusters_raw.get(cluster_id)

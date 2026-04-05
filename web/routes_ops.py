@@ -124,11 +124,15 @@ def api_notes_list():
         # return empty rather than silently broadening scope.
         if investigation_id:
             logger.warning("investigation_id filter unavailable on legacy schema; returning empty")
-            return json_ok([])
+            return json_error("investigation_id filter not available on legacy schema", 400)
         fallback_filters = {"investigation_id": "", "mission": mission, "limit": limit}
-        sql, params = _query(core_cols, fallback_filters)
-        rows = db_read(sql, params)
-        return json_ok(_build_rows(rows, full=False))
+        try:
+            sql, params = _query(core_cols, fallback_filters)
+            rows = db_read(sql, params)
+            return json_ok(_build_rows(rows, full=False))
+        except Exception as e2:
+            logger.error(f"Notes query failed even with fallback: {e2}", exc_info=True)
+            return json_error("Failed to retrieve notes", 500)
 
 
 def api_notes_create():
@@ -1150,6 +1154,32 @@ def mesh_detection_status():
     })
 
 
+# ── Detection Metrics & Tuning ─────────────────────────────────
+
+def api_detection_metrics():
+    """Get detection accuracy metrics (precision/recall/F1)."""
+    from engines.detection_metrics import detection_metrics
+    return jsonify(detection_metrics.get_all_metrics())
+
+
+def api_detection_feedback():
+    """Record operator feedback on an alert accuracy."""
+    from engines.detection_metrics import detection_metrics
+    data = request.get_json(force=True)
+    rule_id = data.get("rule_id", "")
+    bssid = data.get("bssid", "")
+    verdict = data.get("verdict", "")
+    operator = data.get("operator", "")
+
+    if not rule_id or not verdict:
+        return json_error("rule_id and verdict required", 400)
+    if verdict not in ("tp", "fp", "fn"):
+        return json_error("verdict must be tp, fp, or fn", 400)
+
+    detection_metrics.record_feedback(rule_id, bssid, verdict, operator)
+    return jsonify({"ok": True, "metrics": detection_metrics.get_rule_metrics(rule_id)})
+
+
 def register_ops_routes(app):
     """Register all operations routes with the Flask app."""
     # Mission Notes
@@ -1223,3 +1253,7 @@ def register_ops_routes(app):
 
     # Mesh Detection Status
     app.add_url_rule('/api/mesh/status', 'mesh_detection_status', mesh_detection_status, methods=['GET'])
+
+    # Detection Metrics & Tuning
+    app.add_url_rule('/api/detection/metrics', 'api_detection_metrics', api_detection_metrics)
+    app.add_url_rule('/api/detection/feedback', 'api_detection_feedback', api_detection_feedback, methods=['POST'])

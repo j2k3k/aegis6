@@ -5,9 +5,9 @@ Consolidates common alert throttling and tracking shared between multiple handle
 
 import logging
 import queue
-import threading
 from config import CONFIG, typed_config
 from state import state
+from utils.throttle import AlertThrottler
 
 logger = logging.getLogger(__name__)
 
@@ -16,48 +16,26 @@ logger = logging.getLogger(__name__)
 tc = typed_config()
 _AIRSNITCH_ALERT_COOLDOWN = tc.airsnitch.alert_cooldown
 _AIRSNITCH_ALERT_MAX_SIZE = tc.airsnitch.cache_max_size
-_airsnitch_last_alert: dict = {}  # (detector_name, mac) → timestamp
-_airsnitch_lock = threading.Lock()
+_airsnitch_throttler = AlertThrottler(default_window=_AIRSNITCH_ALERT_COOLDOWN)
 
 
 def airsnitch_throttled(detector: str, mac: str, timestamp: float) -> bool:
     """Return True if this alert should be suppressed (too recent).
 
     Thread-safe. Shared across all handler modules for consistent alert throttling.
+    Internally uses AlertThrottler for rate limiting.
     """
     key = (detector, mac)
-    with _airsnitch_lock:
-        last = _airsnitch_last_alert.get(key, 0)
-        if timestamp - last < _AIRSNITCH_ALERT_COOLDOWN:
-            return True
-        _airsnitch_last_alert[key] = timestamp
-        # Evict oldest entries if cache grows too large
-        if len(_airsnitch_last_alert) > _AIRSNITCH_ALERT_MAX_SIZE:
-            import time
-            cutoff = time.time() - 300  # 5 minute window
-            stale = [k for k, t in _airsnitch_last_alert.items() if t < cutoff]
-            for k in stale:
-                del _airsnitch_last_alert[k]
+    if _airsnitch_throttler.should_suppress(key, window=_AIRSNITCH_ALERT_COOLDOWN):
+        return True
+    _airsnitch_throttler.record(key)
     return False
 
 
 def prune_airsnitch_throttle_cache(now: float = None):
-    """Remove stale entries from _airsnitch_last_alert. Called by memory_pruner."""
-    import time
-    if now is None:
-        now = time.time()
-    with _airsnitch_lock:
-        # Prune entries older than one cooldown period for more aggressive cleanup
-        cutoff = now - _AIRSNITCH_ALERT_COOLDOWN
-        stale = [k for k, ts in _airsnitch_last_alert.items() if ts < cutoff]
-        for k in stale:
-            del _airsnitch_last_alert[k]
-        # If still above 500 entries, keep only the 500 most recent
-        if len(_airsnitch_last_alert) > 500:
-            sorted_entries = sorted(_airsnitch_last_alert.items(), key=lambda x: x[1])
-            excess = sorted_entries[:-500]
-            for k, _ in excess:
-                del _airsnitch_last_alert[k]
+    """Remove stale entries from AirSnitch throttle cache. Called by memory_pruner."""
+    # Prune entries using the configured max_size. Keep the oldest max_size entries.
+    _airsnitch_throttler.prune(max_age=_AIRSNITCH_ALERT_COOLDOWN)
 
 
 def enqueue_alert_nowait(alert, anomaly_name: str = "UNKNOWN"):

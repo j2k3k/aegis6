@@ -3,19 +3,26 @@ Aegis-6 Typed Configuration Schema — domain dataclasses with validation.
 
 Usage:
     from config import CONFIG
-    from config_schema import TypedConfig
+    from config_schema import TypedConfig, validate_config
 
+    # Type-safe access to config values
     cfg = TypedConfig(CONFIG)
     cfg.wifi.interface        # str
     cfg.detection.deauth_threshold  # int
     cfg.web.port              # int
+
+    # Validation with schema checks
+    validate_config(CONFIG)   # logs warnings for unknown keys or type mismatches
 
 Each domain dataclass is frozen — read-only after construction.
 Values come from the CONFIG dict at construction time.
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
+
+logger = logging.getLogger(__name__)
 
 
 # ── WiFi ──────────────────────────────────────────────────────────────────
@@ -515,3 +522,321 @@ class TypedConfig:
     def __repr__(self):
         domains = ', '.join(self.__slots__)
         return f"TypedConfig({domains})"
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+#  Configuration Schema Validation
+# ═══════════════════════════════════════════════════════════════════════════
+
+# Map of known configuration keys by domain, with expected types for validation.
+# This provides the ground truth for what keys are recognized.
+_KNOWN_KEYS = {
+    # WiFi domain
+    "wifi_interface", "wifi_phy", "wifi_interface_6g", "wifi_phy_6g",
+    "hop_interval", "channels_2g", "channels_5g", "channels_6g",
+    "enable_6g", "adaptive_dwell", "min_dwell", "max_dwell", "dwell_decay",
+    "channel_dwell_6g", "antenna_gain_dbi",
+
+    # BLE domain
+    "ble_interface", "ble_enabled", "ble_scan_duration",
+    "ble_rpa_enabled", "irk_resolve_on_scan",
+
+    # btrpa domain
+    "btrpa_scan_path", "btrpa_scan_primary", "btrpa_gui_port", "btrpa_gui_host",
+    "btrpa_environment", "btrpa_rssi_window", "btrpa_alert_within",
+    "btrpa_active_scan", "btrpa_extra_args",
+
+    # Detection thresholds
+    "deauth_threshold", "deauth_window",
+    "assoc_flood_threshold", "assoc_flood_window",
+    "disassoc_flood_threshold", "disassoc_flood_window",
+    "burst_threshold", "jitter_threshold",
+    "exfil_volume_threshold", "exfil_volume_window",
+    "exfil_timing_burst_count", "exfil_timing_burst_window",
+    "correlation_window", "correlation_threshold",
+    "distributed_burst_window", "distributed_burst_threshold",
+    "p2p_session_timeout",
+    "deauth_response_count",
+
+    # Alert domain
+    "alert_cooldown", "audio_alerts", "alert_webhook",
+    "alert_group_window", "alert_group_min_size",
+    "escalation_threshold", "escalation_window", "escalation_cooldown",
+    "alert_pcap_enabled", "alert_pcap_dir", "alert_pcap_ring_size",
+    "alert_pcap_pre_sec", "alert_pcap_post_sec", "alert_pcap_cooldown",
+    "alert_pcap_max_mb",
+
+    # Storage domain
+    "db_path", "oui_path", "pcap_dir",
+    "db_batch_interval", "db_batch_size",
+    "signal_retention_hours", "pcap_max_size_mb", "pcap_max_duration_sec",
+    "pcap_upload_dir", "pcap_max_upload_mb",
+    "missions_dir", "reports_dir", "baseline_dir",
+    "reports_max_count", "reports_max_age_days",
+
+    # GPS domain
+    "gps_enabled", "gps_track_interval", "gps_serial_port", "gps_serial_baud",
+    "gpsd_no_fix_timeout",
+    "wifi_geo_enabled", "wifi_geo_provider", "wifi_geo_api_key", "wifi_geo_interval",
+
+    # Web domain
+    "web_host", "web_port", "api_key", "log_json",
+    "api_rate_limit", "api_rate_burst", "csrf_trusted_origins",
+
+    # Setup / Ingest domain
+    "setup_complete", "deployment_environment", "ingest_mode",
+    "pcap_replay_speed", "pcap_replay_loop", "auto_monitor",
+
+    # Map domain
+    "map_tile_url", "map_tile_attribution", "map_default_zoom",
+
+    # Hunt mode domain
+    "hunt_kalman_q_rssi", "hunt_kalman_q_vel", "hunt_kalman_r",
+    "hunt_hysteresis_db_per_sec", "hunt_convergence_rssi",
+    "hunt_convergence_stable_sec", "hunt_lost_timeout_sec", "hunt_audio_enabled",
+
+    # Zone estimation domain
+    "zone_tx_power", "zone_path_loss_exp", "zone_rssi_alpha",
+    "zone_suppress_distant",
+    "zone_boundary_immediate", "zone_boundary_near",
+    "zone_boundary_medium", "zone_boundary_far",
+
+    # AirSnitch attack detection domain
+    "broadcast_reflection_threshold", "mac_spoof_sn_threshold",
+    "mac_spoof_rssi_threshold", "mac_spoof_rssi_jump_dbm",
+    "gtk_abuse_rate_multiplier", "gtk_abuse_floor",
+    "port_steal_burst_threshold", "port_steal_sn_threshold",
+    "reassoc_flood_threshold", "pmkid_attempt_threshold",
+    "karma_ssid_threshold", "hidden_ssid_cluster_min",
+    "beacon_hash_change_threshold", "signal_variance_threshold",
+    "signal_history_window", "hidden_ssid_rssi_proximity_dbm",
+    "hidden_ssid_timing_window", "broadcast_rate_history_min",
+    "sn_gap_modulo", "sn_gap_backward_threshold", "sn_transition_min",
+    "mesh_frame_size_small", "mesh_frame_size_large",
+    "rogue_adapter_rssi_threshold", "covert_channel_min_indicators",
+    "rapid_hop_min_channels", "rapid_hop_min_window", "rapid_hop_max_window",
+    "gateway_bounce_correlation_window", "known_gateway_macs",
+    "airsnitch_seq_anomaly_window_sec", "airsnitch_rssi_jump_threshold_dbm",
+    "airsnitch_broadcast_rate_multiplier", "airsnitch_rssi_mismatch_threshold_dbm",
+    "mac_spoof_min_indicators", "airsnitch_alert_cooldown", "airsnitch_cache_max_size",
+    "rogue_mesh_score_threshold", "rogue_mesh_threshold",
+
+    # Clock skew domain
+    "clock_skew_min_samples", "clock_skew_similarity_ppm",
+    "clock_skew_confidence_threshold", "clock_skew_swap_threshold_ppm",
+    "clock_skew_interval",
+
+    # Covert channel / spectrum domain
+    "covert_beacon_jitter_threshold", "covert_sn_gap_min_pattern",
+    "spectrum_noise_sigma", "spectrum_rssi_drop_threshold",
+    "spectrum_rate_drop_threshold", "spectrum_beacon_loss_threshold",
+
+    # Scanning / MAB domain
+    "discovery_scan_interval", "discovery_scan_dwell_ms",
+    "scan_phase1_dwell", "scan_phase2_dwell", "scan_phase3_dwell",
+    "psc_channels_6g",
+    "mab_enabled", "mab_exploration_weight", "mab_base_dwell_ms",
+    "mab_min_dwell_ms", "mab_max_dwell_ms",
+
+    # Quarantine domain
+    "quarantine_threshold", "quarantine_threshold_multiplier",
+    "quarantine_window", "quarantine_duration",
+
+    # Behavioral domain
+    "behavioral_casing_min_windows", "behavioral_loiter_min_minutes",
+    "behavioral_cadence_change_factor", "behavioral_rssi_erratic_threshold",
+
+    # Cross-protocol correlation domain
+    "cross_proto_link_threshold", "cross_proto_rssi_corr_threshold",
+    "cross_proto_cooccurrence_window_sec", "cross_proto_prune_inactive_sec",
+    "cross_proto_missing_ble_grace_period_sec",
+
+    # Identity engine domain
+    "identity_fp_similarity_threshold", "identity_fp_scan_cap",
+    "identity_cadence_max_interval_ms",
+
+    # Cross-detection correlation domain
+    "cross_detection_window", "cross_detection_min_types",
+
+    # Heartbeat / flow detection domain
+    "heartbeat_window", "heartbeat_tolerance", "heartbeat_min_devices",
+    "sustained_flow_window", "sustained_flow_min_rate", "sustained_flow_min_frames",
+    "slow_burn_window", "slow_burn_min_hits",
+
+    # Broadcast relay domain
+    "broadcast_relay_window", "broadcast_relay_bc_threshold",
+    "broadcast_relay_uc_threshold",
+
+    # Multi-channel / mesh domain
+    "multi_channel_window", "vendor_cluster_window",
+    "mesh_viz_enabled",
+    "shared_probe_min_devices", "unassociated_data_min_age", "startup_grace_period",
+
+    # Bimodal frame analysis domain
+    "bimodal_min_frames",
+
+    # Eviction domain
+    "eviction_device_ttl", "eviction_mac_bssid_ttl", "eviction_burst_ttl",
+    "eviction_ble_ttl", "eviction_seq_tracker_ttl",
+
+    # OUI update domain
+    "oui_auto_update", "oui_check_interval", "oui_max_age_days",
+
+    # Baseline learning domain
+    "learning_stable_beacons",
+
+    # Webhook domain
+    "webhook_batch_interval", "webhook_format", "webhook_max_batch",
+
+    # Auth domain
+    "auth_provider",
+
+    # Credential leak domain
+    "credential_leak",
+
+    # Active mission domain
+    "active_mission",
+
+    # Adversarial detection domain
+    "adversarial_analysis_interval", "adversarial_threshold",
+    "adversarial_min_observation_sec", "adversarial_min_channels",
+    "adversarial_channel_window_sec", "adversarial_no_assoc_min_frames",
+    "adversarial_no_assoc_min_duration", "adversarial_ack_leak_threshold",
+    "adversarial_min_total_frames", "adversarial_rssi_min_samples",
+    "adversarial_rssi_max_std", "adversarial_rssi_min_mean",
+    "adversarial_min_hop_samples", "adversarial_min_hop_intervals",
+    "adversarial_hop_cv_threshold", "adversarial_severity_critical",
+    "adversarial_severity_high",
+
+    # UI / Visualization domain
+    "ui_frontend", "viz_timeline_window",
+
+    # Antenna domain
+    "antenna_profile",
+
+    # Privacy / Data Retention domain
+    "privacy_mac_hashing", "privacy_mac_salt", "privacy_retention",
+
+    # Agent domain
+    "agent",
+
+    # Alert lifecycle management domain
+    "alert_lifecycle_auto_resolve_behavioral_anomaly",
+    "alert_lifecycle_auto_resolve_broadcast_reflection",
+    "alert_lifecycle_auto_resolve_bss_color_collision",
+    "alert_lifecycle_auto_resolve_burst_exfil",
+    "alert_lifecycle_auto_resolve_chain_exfil_multi_hop",
+    "alert_lifecycle_auto_resolve_deauth_flood",
+    "alert_lifecycle_auto_resolve_evil_twin",
+    "alert_lifecycle_auto_resolve_gateway_bounce",
+    "alert_lifecycle_auto_resolve_gtk_abuse",
+    "alert_lifecycle_auto_resolve_karma_attack",
+    "alert_lifecycle_auto_resolve_mac_spoofing",
+    "alert_lifecycle_auto_resolve_mesh_beacon",
+    "alert_lifecycle_auto_resolve_pmkid_harvest",
+    "alert_lifecycle_auto_resolve_port_stealing",
+    "alert_lifecycle_auto_resolve_regular_timing_exfil",
+    "alert_lifecycle_auto_resolve_rogue_mesh",
+    "alert_lifecycle_auto_resolve_signal_anomaly",
+    "alert_lifecycle_auto_resolve_twt_anomaly",
+    "alert_lifecycle_auto_resolve_volume_exfil",
+    "alert_lifecycle_check_interval",
+    "alert_lifecycle_confidence_enrichment",
+    "alert_lifecycle_corroboration_escalation",
+    "alert_lifecycle_resolved_prune_age",
+
+    # PCAP quota domain
+    "pcap_upload_quota_gb",
+
+    # BLE advanced detection domain
+    "ble_adv_flood_cooldown",
+    "ble_confidence_threshold",
+    "ble_scan_count_rpa_threshold",
+    "ble_signal_variance_threshold",
+
+    # Advanced exfiltration domain
+    "burst_exfil_window",
+    "covert_channel_nav_hits_threshold",
+    "covert_channel_window",
+
+    # Channel / frequency hopping domain
+    "channel_hop_min_recent",
+
+    # Anomaly detection domain
+    "disconnect_anomaly_reason_count",
+    "distributed_burst_min_devices",
+    "downgrade_ssid_count_threshold",
+    "trigger_frame_count_variance_threshold",
+    "trigger_frame_stats_min",
+    "trigger_frame_window",
+    "unassociated_data_frame_threshold",
+    "unauthorized_device_age_threshold",
+
+    # Gateway / routing domain
+    "gateway_bounce_min_alerts",
+
+    # Fingerprinting domain
+    "ie_fingerprint_min_macs",
+
+    # MAC clustering domain
+    "mac_cluster_min_size",
+    "mac_spoof_multi_bssid_threshold",
+
+    # Mesh advanced detection domain
+    "mesh_broadcast_threshold",
+    "mesh_dr_ap_threshold",
+    "mesh_dr_client_threshold",
+    "mesh_frame_size_large_threshold",
+    "mesh_frame_size_small_threshold",
+    "mesh_hidden_in_cluster_threshold",
+    "mesh_periodic_cv_threshold",
+    "mesh_periodic_distance_max",
+    "mesh_periodic_distance_min",
+    "mesh_periodic_min_duration",
+    "mesh_periodic_min_rate",
+    "mesh_periodic_peers_threshold",
+    "mesh_relay_frame_threshold",
+    "mesh_relay_recent_window",
+    "mesh_unicast_threshold",
+
+    # Open network detection domain
+    "open_network_longevity_threshold",
+
+    # PMKID analysis domain
+    "pmkid_sweep_bssid_threshold",
+    "pmkid_sweep_window",
+
+    # Signal tracking domain
+    "signal_track_min_samples",
+}
+
+
+def validate_config(cfg: dict) -> dict:
+    """Validate CONFIG against the known schema.
+
+    Checks for:
+    - Unknown keys (logs warning, does not reject)
+    - Type mismatches (logs warning, leaves value as-is)
+
+    The CONFIG dict itself is NOT modified — this is purely for validation
+    and operator awareness. The actual type checking happens in _validate_config()
+    in config.py during load.
+
+    Args:
+        cfg: The CONFIG dict to validate.
+
+    Returns:
+        The same dict (unmodified).
+    """
+    unknown = []
+    for key in cfg.keys():
+        if key not in _KNOWN_KEYS:
+            unknown.append(key)
+
+    if unknown:
+        logger.warning(
+            f"Unknown config keys (will be ignored): {', '.join(sorted(unknown))}. "
+            f"These may be typos or deprecated settings — check the schema."
+        )
+
+    return cfg

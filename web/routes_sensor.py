@@ -623,6 +623,23 @@ def api_infra_channel_survey():
     })
 
 
+# ── PCAP Search & Metadata ────────────────────────────────────
+
+def api_pcap_search():
+    """Search indexed PCAP captures by metadata."""
+    from engines.pcap_indexer import pcap_indexer
+    results = pcap_indexer.search(
+        bssid=request.args.get("bssid", ""),
+        ssid=request.args.get("ssid", ""),
+        alert_type=request.args.get("alert_type", ""),
+        channel=int(request.args.get("channel", 0)),
+        capture_type=request.args.get("type", ""),
+        limit=int(request.args.get("limit", 50)),
+    )
+    stats = pcap_indexer.get_stats()
+    return jsonify({"captures": results, "stats": stats})
+
+
 # ── Route Registration ─────────────────────────────────────────
 
 def register_sensor_routes(app):
@@ -631,6 +648,7 @@ def register_sensor_routes(app):
     app.add_url_rule('/api/pcap/upload', 'api_pcap_upload', api_pcap_upload, methods=['POST'])
     app.add_url_rule('/api/pcap/list', 'api_pcap_list', api_pcap_list)
     app.add_url_rule('/api/pcap/delete', 'api_pcap_delete', api_pcap_delete, methods=['POST'])
+    app.add_url_rule('/api/pcap/search', 'api_pcap_search', api_pcap_search)
     # PCAP Replay
     app.add_url_rule('/api/pcap/replay/start', 'api_pcap_replay_start', api_pcap_replay_start, methods=['POST'])
     app.add_url_rule('/api/pcap/replay/stop', 'api_pcap_replay_stop', api_pcap_replay_stop, methods=['POST'])

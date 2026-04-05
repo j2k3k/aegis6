@@ -351,3 +351,47 @@ def _eval_mesh_beacon(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, st
             _mesh_cluster_hashes[bssid] = cluster_hash
         return True, f"Unauthorized mesh network: {'; '.join(indicators)} [cluster={len(cluster_members)} nodes]"
     return False, ""
+
+
+def _eval_flood(bssid: str, tracker_attr: str, threshold_key: str,
+                 window_key: str, label: str,
+                 default_threshold: int = 50, default_window: int = 10) -> Tuple[bool, str]:
+    """Shared flood detection logic for assoc/disassoc/deauth floods."""
+    now = time.time()
+    window = CONFIG.get(window_key, default_window)
+    threshold = CONFIG.get(threshold_key, default_threshold)
+
+    with state.lock:
+        tracker = getattr(state, tracker_attr, {}).get(bssid)
+        if not tracker:
+            return False, ""
+        recent = [t for t in tracker if now - t < window]
+
+    count = len(recent)
+    if count >= threshold:
+        elapsed = now - min(recent) if recent else window
+        rate = count / max(elapsed, 0.1)
+        return True, f"{count} {label} in {elapsed:.1f}s ({rate:.0f}/s)"
+    return False, ""
+
+
+def _eval_assoc_flood(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """Detect association request flood attacks.
+
+    Note: This evaluator has automatic error handling via @rule_evaluator decorator
+    applied in rules_engine.py to catch KeyError/AttributeError gracefully.
+    """
+    return _eval_flood(bssid, "assoc_flood_tracker",
+                       "assoc_flood_threshold", "assoc_flood_window",
+                       "association requests")
+
+
+def _eval_disassoc_flood(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
+    """Detect disassociation flood attacks.
+
+    Note: This evaluator has automatic error handling via @rule_evaluator decorator
+    applied in rules_engine.py to catch KeyError/AttributeError gracefully.
+    """
+    return _eval_flood(bssid, "disassoc_flood_tracker",
+                       "disassoc_flood_threshold", "disassoc_flood_window",
+                       "disassociations")

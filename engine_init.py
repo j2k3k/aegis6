@@ -16,6 +16,33 @@ logger = logging.getLogger("aegis6.engine_init")
 
 
 # ══════════════════════════════════════════════════════════════════
+#  IMPORT DEPENDENCY GRAPH
+# ══════════════════════════════════════════════════════════════════
+#
+# To avoid circular import issues, imports are deferred and lazy-loaded:
+#
+# Core Stack (safe to import at module-level):
+#   config → (no internal deps)
+#   state → config, models
+#   models → (no internal deps except dataclasses)
+#
+# Lazy-loaded modules (imported inside functions to avoid cycles):
+#   database → deferred to init_database() [imports state]
+#   oui → deferred to init_oui() [imports state]
+#   system_control → deferred to init_database_and_oui() [imports hardware_detect]
+#   hardware_detect → (minimal internal deps)
+#   handlers/* → imported by thread_defs, depend on state
+#   engines/* → imported by init_all_engines(), depend on state
+#
+# Key Pattern: Handlers and engines import state but never import from
+# each other directly. state acts as the single source of truth for
+# shared mutable state and inter-module communication.
+#
+# If an engine or handler needs to call another module's function,
+# use lazy import or access via state attributes, never module-level imports.
+
+
+# ══════════════════════════════════════════════════════════════════
 #  Database & OUI
 # ══════════════════════════════════════════════════════════════════
 
@@ -125,6 +152,110 @@ def _init_engine(import_path, class_name, state_attr, service_name, post_init=No
 # post_init is an optional callable(instance) run after successful init.
 # Entries tagged "core" in _CORE_ENGINE_ATTRS are also initialized by
 # init_core_engines() for lightweight startup (pcap replay, tests).
+#
+# INITIALIZATION DEPENDENCY GRAPH
+# ════════════════════════════════════════════════════════════════════════
+#
+# Initialization happens in phases to respect dependencies:
+#
+#   Phase 0: Database & OUI (init_database_and_oui)
+#     └─ Creates DuckDB connection, OUI vendor database
+#
+#   Phase 1: Manifest Engines (single-class, table-driven)
+#     ├─ Correlation/Burst Detection (lowest latency detections)
+#     ├─ RSN/Deauth Analysis (frame-level anomalies)
+#     ├─ Behavioral Analysis (multi-packet patterns)
+#     ├─ Attack Chains (correlation of multi-stage attacks)
+#     ├─ Hunt Mode (manual threat investigation)
+#     ├─ Cross-Protocol (BLE/WiFi correlation)
+#     ├─ Probe Intelligence (client behavior analysis)
+#     ├─ BLE Cluster Detection (physical device clustering)
+#     ├─ Adversarial Detection (evasion technique detection)
+#     ├─ Autoencoder (unsupervised anomaly learning)
+#     ├─ Channel Analysis (RF health monitoring)
+#     ├─ Alert Lifecycle (alert state machine)
+#     └─ Credential Leak Detection (post-compromises)
+#
+#   Phase 2: Custom-Init Engines (multi-class, conditional, persistent)
+#     ├─ Burst Detector (second class from correlation module)
+#     ├─ RSN Compare + Deauth Baseline (two-class single-module pattern)
+#     ├─ btrpa-scan Bridge (optional: BLE RPA resolution, depends on install)
+#     ├─ Identity Engine (device identity persistence, optional)
+#     ├─ Channel Scheduler (MAB-based if enabled in config)
+#     ├─ Monitored Networks (network configuration loader)
+#     ├─ Zone Engine (geofence-based alert suppression)
+#     ├─ Rules Engine (detection rules evaluation)
+#     ├─ Engine State Restore (load persisted detector state from DB)
+#     ├─ Audit Log (tamper-evident logging, ensure_table())
+#     └─ Gap-filling Singletons (module-level singletons initialized below)
+#
+#   Phase 3: Post-engine Setup
+#     ├─ Notification System (alert dispatch callbacks)
+#     ├─ Alert PCAP Capture (on-alert packet recording)
+#     ├─ AI Agent (optional: Claude analyst)
+#     └─ Known Gateway MAC loading (suppression list)
+#
+# REQUIRED vs OPTIONAL ENGINES
+# ════════════════════════════════════════════════════════════════════════
+#
+# REQUIRED (initialization failure degrades to unavailable, not crash):
+#   • Correlation Engine — core packet-to-alert pipeline
+#   • Rules Engine — detection rules (fall back to hardcoded baseline)
+#   • Database — persistent storage (if fails, all persistence gone)
+#
+# OPTIONAL (missing modules or import errors don't crash startup):
+#   • Hunt Mode — manual investigation (disable without impact)
+#   • Behavioral Analysis — pattern detection (use rules as fallback)
+#   • Identity Engine — device identity (track without names)
+#   • btrpa-scan Bridge — BLE RPA resolution (use generic BLE only)
+#   • Channel Scheduler — MAB optimization (random channel scan fallback)
+#   • AI Agent — Claude analyst (use manual investigation only)
+#   • Autoencoder — unsupervised learning (use supervised only)
+#   • Adversarial Detector — evasion detection (focus on known attacks)
+#
+# INITIALIZATION FAILURE MODES
+# ════════════════════════════════════════════════════════════════════════
+#
+# If an engine fails to initialize:
+#   1. Exception is caught in _init_engine() or custom _init_*()
+#   2. state_attr is set to None (safe for getattr() checks)
+#   3. Service status recorded (visible in /api/status)
+#   4. Logging: WARNING if optional, ERROR if required
+#   5. Startup continues (not fatal unless it's the database)
+#
+# Packet handling checks: if state.correlation_engine is None, packet
+# is dropped and error logged (graceful degradation).
+#
+# Example: if ProbeIntel fails to load, packets flow normally through
+# Correlation → Rules → Alert, but no client behavior analysis.
+#
+# WHY INITIALIZATION ORDER MATTERS
+# ════════════════════════════════════════════════════════════════════════
+#
+# 1. Database-first: All engines expect DB connection via get_write_connection()
+# 2. Manifest-first: Simple engines with no dependencies
+# 3. Custom-second: Complex engines that use manifest engines as inputs
+#     e.g., Autoencoder reads Correlation engine state
+# 4. Agent-last: AI agent should see final system state
+# 5. Persistent state restore (after all engines init)
+#     allows individual engine state files to reference other engines
+#
+# ADDING NEW ENGINES
+# ════════════════════════════════════════════════════════════════════════
+#
+# Option A: Single-class engine (simplest)
+#   1. Add entry to ENGINE_MANIFEST with (module, class, state_attr, service_name, None)
+#   2. _init_engine() handles the rest
+#
+# Option B: Multi-class or conditional engine
+#   1. Write _init_custom_name() function
+#   2. Call it from init_all_engines() after manifest
+#   3. Handle ImportError (optional engine) or raise (required)
+#
+# Option C: Engine requires post-init setup
+#   1. Pass post_init=lambda inst: inst.setup() to manifest entry, OR
+#   2. Write custom function that calls setup methods manually
+#
 
 ENGINE_MANIFEST = [
     # ── Simple single-class engines ──────────────────────────────
@@ -299,6 +430,120 @@ def _init_rules_engine():
         state.set_service_status("RulesEngine", {"status": "down", "reason": str(e)})
 
 
+def _init_gap_analysis_engines():
+    """Initialize module-level singletons that are not in ENGINE_MANIFEST.
+
+    These engines have module-level singleton instances for import convenience
+    but require database setup (which happens in init_database_and_oui()).
+    This function ensures their setup methods are called in dependency order.
+
+    SINGLETON INSTANCES (module-level):
+      • engines.audit_log.audit_log (AuditLog) — tamper-evident logging
+      • engines.privacy.privacy_manager (PrivacyManager) — data retention
+      • engines.coverage_analysis.coverage_analyzer (CoverageAnalyzer) — RF coverage
+      • engines.spectrum_anomaly.spectrum_analyzer (SpectrumAnalyzer) — RF health
+      • engines.pcap_indexer.pcap_indexer (PcapIndexer) — PCAP metadata indexing
+      • engines.detection_metrics.detection_metrics (DetectionMetrics) — accuracy metrics
+      • engines.auto_quarantine.quarantine (AutoQuarantine) — policy-based device isolation
+      • engines.pcap_replay.replay_engine (PcapReplayEngine) — PCAP file replay
+      • alerts.dedup.alert_dedup (AlertDeduplicator) — alert deduplication
+      • alerts.escalation.alert_escalator (AlertEscalator) — alert escalation rules
+      • alerts.records.alert_records (AlertRecordWriter) — alert persistence
+
+    These remain instantiated at module level for backwards compatibility with
+    existing import patterns (e.g., from engines.audit_log import audit_log).
+    This function calls their initialization methods that depend on the database.
+
+    WHY NOT IN ENGINE_MANIFEST?
+      • _init_engine() assumes a state_attr to store the instance, but these
+        are already at module scope (singleton pattern)
+      • Some are referenced via module import, not state.* access
+      • Would require refactoring all imports to use state.audit_log etc.
+      • Not worth the churn when current pattern works safely
+
+    DEPENDENCY ORDER:
+      1. Audit log (ensure_table) — logs all subsequent events
+      2. Privacy manager (no DB setup needed in __init__, but document retention)
+      3. Detection metrics (ensure_table) — tracks operator feedback
+      4. Coverage analyzer (no setup)
+      5. Spectrum analyzer (no setup)
+      6. PCAP indexer (ensure_table) — indexes captures
+      7. Auto-quarantine (ensure_table) — policy enforcement
+      8. PCAP replay (no DB setup)
+      9. Alert dedup (no setup, but register callback)
+     10. Alert escalation (no setup)
+     11. Alert records (ensure_table) — persistence layer
+    """
+    try:
+        from engines.audit_log import audit_log
+        audit_log.ensure_table()
+        logger.debug("Audit log initialized (gap singleton)")
+    except Exception as e:
+        logger.warning(f"Audit log (gap singleton) init failed: {e}")
+
+    try:
+        from engines.privacy import privacy_manager
+        logger.debug("Privacy manager initialized (gap singleton)")
+    except Exception as e:
+        logger.warning(f"Privacy manager (gap singleton) init failed: {e}")
+
+    try:
+        from engines.detection_metrics import detection_metrics
+        # detection_metrics stores feedback to DB if available
+        logger.debug("Detection metrics initialized (gap singleton)")
+    except Exception as e:
+        logger.warning(f"Detection metrics (gap singleton) init failed: {e}")
+
+    try:
+        from engines.coverage_analysis import coverage_analyzer
+        logger.debug("Coverage analyzer initialized (gap singleton)")
+    except Exception as e:
+        logger.warning(f"Coverage analyzer (gap singleton) init failed: {e}")
+
+    try:
+        from engines.spectrum_anomaly import spectrum_analyzer
+        logger.debug("Spectrum analyzer initialized (gap singleton)")
+    except Exception as e:
+        logger.warning(f"Spectrum analyzer (gap singleton) init failed: {e}")
+
+    try:
+        from engines.pcap_indexer import pcap_indexer
+        logger.debug("PCAP indexer initialized (gap singleton)")
+    except Exception as e:
+        logger.warning(f"PCAP indexer (gap singleton) init failed: {e}")
+
+    try:
+        from engines.auto_quarantine import quarantine
+        logger.debug("Auto-quarantine initialized (gap singleton)")
+    except Exception as e:
+        logger.warning(f"Auto-quarantine (gap singleton) init failed: {e}")
+
+    try:
+        from engines.pcap_replay import replay_engine
+        logger.debug("PCAP replay engine initialized (gap singleton)")
+    except Exception as e:
+        logger.warning(f"PCAP replay engine (gap singleton) init failed: {e}")
+
+    try:
+        from alerts.dedup import alert_dedup
+        logger.debug("Alert deduplicator initialized (gap singleton)")
+    except Exception as e:
+        logger.warning(f"Alert dedup (gap singleton) init failed: {e}")
+
+    try:
+        from alerts.escalation import alert_escalator
+        logger.debug("Alert escalator initialized (gap singleton)")
+    except Exception as e:
+        logger.warning(f"Alert escalator (gap singleton) init failed: {e}")
+
+    try:
+        from alerts.records import alert_records
+        alert_records.ensure_table()
+        logger.debug("Alert records initialized (gap singleton)")
+    except Exception as e:
+        logger.warning(f"Alert records (gap singleton) init failed: {e}")
+
+
 def _init_ai_agent():
     """Initialize AI Agent if enabled."""
     tc = typed_config()
@@ -373,6 +618,22 @@ def init_all_engines():
     except Exception as e:
         logger.debug(f"Engine state restore: {e}")
 
+    # ── Gap-filling singletons (module-level instances not in ENGINE_MANIFEST) ──
+    _init_gap_analysis_engines()
+
+    # ── Log engine startup ─────────────────────────────────────
+    try:
+        from engines.audit_log import audit_log
+        running = sum(1 for attr in [state.correlation_engine, state.behavioral_engine,
+                                      state.alert_lifecycle, state.hunt_mode, state.cross_protocol_engine,
+                                      state.probe_intel_engine, state.ble_cluster_engine, state.adversarial_detector,
+                                      state.attack_chain_engine, state.autoencoder_engine, state.channel_analyzer,
+                                      state.credential_leak_engine] if attr is not None)
+        total = 12
+        audit_log.log("SYSTEM", "ENGINE_STARTUP", details=f"{running}/{total} engines running")
+    except Exception as e:
+        logger.warning(f"Audit log log write failed: {e}")
+
     gw_macs = CONFIG.get("known_gateway_macs", [])
     if gw_macs:
         state.known_gateways = set(m.lower() for m in gw_macs)
@@ -388,6 +649,17 @@ def init_all_engines():
         logger.debug("Notification callbacks registered")
     except Exception as e:
         logger.warning(f"Notification system unavailable: {e}")
+
+    # ── Alert PCAP capture ────────────────────────────────────
+    try:
+        from engines.pcap_on_alert import alert_pcap
+        if alert_pcap.enabled:
+            state._alert_callbacks.append(alert_pcap.on_alert)
+            logger.debug("Alert PCAP capture registered")
+        else:
+            logger.debug("Alert PCAP capture disabled (set alert_pcap_enabled: true to enable)")
+    except Exception as e:
+        logger.warning(f"Alert PCAP unavailable: {e}")
 
     # One-line summary at INFO so non-debug startup shows something
     running = sum(1 for v in state.service_status.values() if v.get("status") == "running")

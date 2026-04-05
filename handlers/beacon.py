@@ -346,6 +346,7 @@ def _run_mesh_detections(bssid, pkt, timestamp, phy_caps=None):
             timestamp=timestamp, bssid=bssid,
             anomaly_type="MESH_BEACON", severity="HIGH",
             details=vie_result,
+            channel=state.current_channel,
         )
         enqueue_alert_nowait(alert, "MESH_VENDOR_IE")
 
@@ -423,6 +424,7 @@ def _queue_mesh_beacon_alert(bssid, pkt, timestamp):
             timestamp=timestamp, bssid=bssid,
             anomaly_type="MESH_BEACON", severity="HIGH",
             details=mesh_result,
+            channel=state.current_channel,
         )
         enqueue_alert_nowait(alert, "MESH_BEACON")
 
@@ -544,6 +546,13 @@ def handle_beacon(pkt):
     frequency = meta["frequency"]
     dist_ft = meta["dist_ft"]
     he_op = meta["he_op"]
+
+    # ── Spectrum tracking ───────────────────────────────────
+    try:
+        from engines.spectrum_anomaly import spectrum_analyzer
+        spectrum_analyzer.feed_beacon(channel, bssid)
+    except Exception:
+        pass
 
     is_new, vendor = _update_device_state(bssid, meta, timestamp,
                                           skip_authorized=IGNORE_AUTHORIZED)

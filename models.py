@@ -57,6 +57,7 @@ class AlertRecord:
     anomaly_type: str
     severity: str
     details: str = ""
+    channel: int = 0  # Channel where the alert was observed
 
 
 # ═══════════════════════════════════════════════════════════════════

@@ -33,6 +33,15 @@ def api_engines_status():
         engines["behavioral"] = {"status": "running"}
     if state.identity_engine:
         engines["identity"] = {"status": "running"}
+
+    # Include memory pressure info
+    memory_info = state.check_memory_pressure()
+    engines["memory"] = {
+        "status": memory_info["status"],
+        "warnings": memory_info["warnings"],
+        "total_tracked_objects": memory_info["total_tracked_objects"],
+    }
+
     return jsonify(engines)
 
 
@@ -90,8 +99,17 @@ def api_credential_leak_networks(engine):
     return jsonify(engine.get_leaked_networks())
 
 
+# ── Spectrum Anomaly Detection ──────────────────────────────────────────
+
+def api_spectrum():
+    """Get spectrum health report."""
+    from engines.spectrum_anomaly import spectrum_analyzer
+    return jsonify(spectrum_analyzer.get_spectrum_report())
+
+
 def register_status_routes(app):
     app.add_url_rule('/api/engines/status', 'api_engines_status', api_engines_status)
     app.add_url_rule('/api/mesh_clusters', 'api_mesh_clusters', api_mesh_clusters)
     app.add_url_rule('/api/credential_leak/stats', 'api_credential_leak_stats', api_credential_leak_stats)
     app.add_url_rule('/api/credential_leak/networks', 'api_credential_leak_networks', api_credential_leak_networks)
+    app.add_url_rule('/api/spectrum', 'api_spectrum', api_spectrum)

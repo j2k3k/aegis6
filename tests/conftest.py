@@ -68,7 +68,7 @@ def _do_state_reset():
 
     # Clear any instance-dict shadows (e.g. state.foo = val bypassing domains)
     _KEEP_KEYS = frozenset({
-        'lock', 'alert_lock', 'shutdown', 'start_time',
+        'lock', 'alert_lock', 'rw_lock', 'shutdown', 'start_time',
         'write_queue', 'signal_queue', 'alert_queue',
         'replay_packet_time',
         '_devices', '_engines', '_sensor', '_alerts',
@@ -331,6 +331,88 @@ def mock_config():
         return ConfigPatcher(config_dict)
 
     return _patch_config
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  CONFIG Fixture: frozen_config — prevents config bleed between tests
+# ═══════════════════════════════════════════════════════════════════
+
+# ═══════════════════════════════════════════════════════════════════
+#  Singleton Reset Fixture: cleanup module-level singletons — Finding #25
+# ═══════════════════════════════════════════════════════════════════
+
+@pytest.fixture
+def reset_singletons():
+    """
+    Fixture that resets module-level singletons to fresh state.
+
+    Singletons that accumulate state between tests:
+      • detection_metrics (engines.detection_metrics.DetectionMetrics)
+      • coverage_analyzer (engines.coverage_analysis.CoverageAnalyzer)
+      • spectrum_analyzer (engines.spectrum_anomaly.SpectrumAnalyzer)
+
+    Use this in tests that interact with these engines to prevent
+    test pollution from one test affecting the next.
+
+    Usage (request explicitly, not autouse):
+        def test_with_fresh_engines(reset_singletons):
+            from engines.detection_metrics import detection_metrics
+            # detection_metrics has been reset to fresh state
+    """
+    yield  # Test runs here with existing singletons
+
+    # After test: reset singletons by re-initializing them
+    try:
+        from engines.detection_metrics import DetectionMetrics
+        import engines.detection_metrics as dm_module
+        dm_module.detection_metrics = DetectionMetrics()
+    except Exception:
+        pass
+
+    try:
+        from engines.coverage_analysis import CoverageAnalyzer
+        import engines.coverage_analysis as ca_module
+        ca_module.coverage_analyzer = CoverageAnalyzer()
+    except Exception:
+        pass
+
+    try:
+        from engines.spectrum_anomaly import SpectrumAnalyzer
+        import engines.spectrum_anomaly as sa_module
+        sa_module.spectrum_analyzer = SpectrumAnalyzer()
+    except Exception:
+        pass
+
+
+@pytest.fixture
+def frozen_config():
+    """
+    Fixture that saves and restores CONFIG state between tests.
+
+    Use this when a test modifies global CONFIG and you want to ensure
+    it doesn't affect other tests. Automatically restores CONFIG after test.
+
+    Usage (with autouse=False, so you must request it explicitly):
+        def test_something(frozen_config):
+            from config import CONFIG
+            # Test can safely modify CONFIG
+            CONFIG["some_key"] = "test_value"
+            # CONFIG is restored after test
+
+    Note: This fixture is NOT autouse=True (unlike reset_state). You must
+    explicitly request it in tests that modify CONFIG. This prevents overhead
+    for tests that don't need it.
+    """
+    from config import CONFIG as actual_config
+
+    # Save current CONFIG state (deep copy of dict)
+    saved_config = dict(actual_config)
+
+    yield  # Test runs here
+
+    # Restore CONFIG after test
+    actual_config.clear()
+    actual_config.update(saved_config)
 
 
 # ═══════════════════════════════════════════════════════════════════

@@ -89,6 +89,7 @@ def handle_deauth(pkt):
             timestamp=timestamp, bssid=bssid, anomaly_type="DEAUTH_FLOOD",
             severity="CRITICAL",
             details=f">{tc.detection.deauth_threshold} in {tc.detection.deauth_window}s",
+            channel=state.current_channel,
         )
         enqueue_alert_nowait(alert, "DEAUTH_FLOOD")
         execute_countermeasure(bssid, "DEAUTH_FLOOD")
@@ -130,6 +131,15 @@ def handle_deauth(pkt):
                     r["severity"], r["chain_name"])
         except Exception as e:
             logger.debug(f"Attack chain disassoc error: {e}")
+
+    # ── Disassociation flood tracking ─────────────────────────────
+    if pkt.haslayer(Dot11Disas):
+        with state.lock:
+            state.disassoc_flood_tracker[bssid].append(timestamp)
+            cutoff = timestamp - 30
+            state.disassoc_flood_tracker[bssid] = [
+                t for t in state.disassoc_flood_tracker[bssid] if t > cutoff
+            ]
 
     # ── Kr00k tracking (CVE-2019-15126) — DISABLED ────────────────
     # Previous implementation counted reason-7 disassocs (≥3 in 30s) and
@@ -245,6 +255,7 @@ def handle_eapol(pkt):
         alert = AlertRecord(
             timestamp=timestamp, bssid=bssid, anomaly_type="PMKID_HARVEST",
             severity="HIGH", details=f"{attempts} incomplete EAPOL exchanges",
+            channel=state.current_channel,
         )
         enqueue_alert_nowait(alert, "PMKID_HARVEST")
 
@@ -281,6 +292,7 @@ def handle_eapol(pkt):
                 details=f"EAPOL msg3 retransmitted {max_repeats}x to {client_mac} "
                         f"(replay_counter={replay_counter:#x}) — exceeds max normal "
                         f"retry (vendor default 2-4). CVE-2017-13077 patched since 2017.",
+                channel=state.current_channel,
             )
             enqueue_alert_nowait(alert, "KRACK_ATTACK")
     elif msg_num > 0 and client_mac:
@@ -414,6 +426,16 @@ def handle_association(pkt):
     except Exception as e:
         logger.error(f"Failed to extract fingerprint for association frame ({client_mac}): {e}")
 
+    # ── Association flood tracking ────────────────────────────────
+    if subtype in (0, 2) and ap_bssid:  # Association or reassociation REQUEST
+        with state.lock:
+            state.assoc_flood_tracker[ap_bssid].append(timestamp)
+            # Prune old entries
+            cutoff = timestamp - 30
+            state.assoc_flood_tracker[ap_bssid] = [
+                t for t in state.assoc_flood_tracker[ap_bssid] if t > cutoff
+            ]
+
     # ── Reassociation flood detection ──────────────────────────────
     # Subtype 2 = reassociation request. High volume of reassoc requests
     # to a single AP can indicate a DoS attack or forced roaming exploit.
@@ -435,6 +457,7 @@ def handle_association(pkt):
                 severity="HIGH",
                 details=f"{recent} reassociation requests in {reassoc_window}s "
                         f"from {client_mac}",
+                channel=state.current_channel,
             )
             enqueue_alert_nowait(alert, "REASSOC_FLOOD")
 
