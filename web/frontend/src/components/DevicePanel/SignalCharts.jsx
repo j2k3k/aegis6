@@ -18,7 +18,7 @@ export function SignalSparkline({ signalHistory }) {
       <div className="text-[10px] font-medium mb-1" style={{ color: 'var(--aegis-muted)' }}>
         Signal History
       </div>
-      <ResponsiveContainer width="100%" height={60}>
+      <ResponsiveContainer width="100%" height={60} minWidth={0} minHeight={0}>
         <AreaChart data={data}>
           <defs>
             <linearGradient id="signalGrad" x1="0" y1="0" x2="0" y2="1">
@@ -56,7 +56,7 @@ export function JitterSparkline({ jitter }) {
           σ={jitter.std_dev_ms}ms · μ={jitter.mean_interval_ms}ms
         </span>
       </div>
-      <ResponsiveContainer width="100%" height={40}>
+      <ResponsiveContainer width="100%" height={40} minWidth={0} minHeight={0}>
         <BarChart data={data}>
           <Tooltip contentStyle={chartTooltipStyle}
                    formatter={(v) => [`${v} ms`, 'Interval']} />

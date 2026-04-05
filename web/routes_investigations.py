@@ -252,34 +252,31 @@ def api_investigations_list():
     status_filter = request.args.get('status', '')
     limit = _clamp_int(request.args.get('limit', 50), 1, 200, 50)
 
-    _LIST_COLS = ("id, title, description, status, severity, operator, "
-                  "created_at, updated_at, closed_at, auto_created, tags, mission")
+    # Single query with LEFT JOINs for counts (eliminates N+1)
+    _BASE_COLS = ("i.id, i.title, i.description, i.status, i.severity, i.operator, "
+                  "i.created_at, i.updated_at, i.closed_at, i.auto_created, i.tags, i.mission")
+    _JOIN_SQL = (
+        f"SELECT {_BASE_COLS}, "
+        "COALESCE(ic.cnt, 0) AS item_count, "
+        "COALESCE(nc.cnt, 0) AS note_count "
+        "FROM investigations i "
+        "LEFT JOIN (SELECT investigation_id, count(*) AS cnt "
+        "           FROM investigation_items GROUP BY investigation_id) ic "
+        "  ON ic.investigation_id = i.id "
+        "LEFT JOIN (SELECT investigation_id, count(*) AS cnt "
+        "           FROM mission_notes WHERE deleted = false GROUP BY investigation_id) nc "
+        "  ON nc.investigation_id = i.id "
+    )
     if status_filter and status_filter in VALID_STATUSES:
         rows = db_read_dict(
-            f"SELECT {_LIST_COLS} FROM investigations WHERE status = ? "
-            "ORDER BY updated_at DESC LIMIT ?",
+            _JOIN_SQL + "WHERE i.status = ? ORDER BY i.updated_at DESC LIMIT ?",
             [status_filter, limit]
         )
     else:
         rows = db_read_dict(
-            f"SELECT {_LIST_COLS} FROM investigations ORDER BY updated_at DESC LIMIT ?",
+            _JOIN_SQL + "ORDER BY i.updated_at DESC LIMIT ?",
             [limit]
         )
-
-    # Enrich with item counts
-    for inv in rows:
-        inv_id = inv['id']
-        count_rows = db_read(
-            "SELECT count(*) FROM investigation_items WHERE investigation_id = ?",
-            [inv_id]
-        )
-        inv['item_count'] = count_rows[0][0] if count_rows else 0
-        note_rows = db_read(
-            "SELECT count(*) FROM mission_notes "
-            "WHERE investigation_id = ? AND deleted = false",
-            [inv_id]
-        )
-        inv['note_count'] = note_rows[0][0] if note_rows else 0
 
     return json_ok(rows)
 

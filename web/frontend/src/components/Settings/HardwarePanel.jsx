@@ -22,16 +22,18 @@ export function HardwarePanel() {
   }
 
   const loadHardware = async () => {
-    const [wifi, ble, gpsData, ant, act] = await Promise.all([
+    const [wifi, ble, gpsData, ant, act, gpsLive] = await Promise.all([
       apiFetch('/api/hardware/wifi'),
       apiFetch('/api/hardware/ble'),
       apiFetch('/api/hardware/gps'),
       apiFetch('/api/antenna/profiles'),
       apiFetch('/api/antenna/active'),
+      apiFetch('/api/gps/source'),
     ])
     if (wifi) setWifiAdapters(wifi)
     if (ble) setBleIfaces(ble)
-    if (gpsData) setGps(gpsData)
+    // Merge hardware detection with live GPS status (source, accuracy, configured_source)
+    if (gpsData || gpsLive) setGps({ ...(gpsData || {}), ...(gpsLive || {}) })
     if (ant) setAntennaProfiles(ant)
     if (act) setActiveAntenna(act)
   }
@@ -97,18 +99,37 @@ export function HardwarePanel() {
 
       {/* GPS */}
       <Section title="GPS">
-        <div>
+        <div className="space-y-2">
           {gps ? (
             <div className="space-y-0.5">
-              <div>Mode: <span className="font-medium">{
-                gps.mode >= 2 ? `${gps.mode}D Fix` :
-                gps.mode === 1 ? `WiFi (±${gps.accuracy?.toFixed(0) || '?'}m)` :
+              <div>Status: <span className="font-medium" style={{ color: gps.mode >= 2 ? '#30d158' : gps.mode === 1 ? '#ff9f0a' : '#ff453a' }}>{
+                gps.mode >= 2 ? `${gps.mode}D Satellite Fix (${gps.satellites_used || '?'} sats)` :
+                gps.mode === 1 ? `WiFi Geolocation (±${gps.accuracy?.toFixed(0) || '?'}m)` :
                 'No Fix'
               }</span></div>
-              {gps.lat && <div>Lat: {gps.lat?.toFixed(6)}, Lon: {gps.lon?.toFixed(6)}</div>}
-              {gps.source === 'wifi' && <div style={{ color: 'var(--aegis-muted)', fontSize: '0.75rem' }}>WiFi geolocation (approximate)</div>}
+              {gps.lat ? <div>Position: {gps.lat?.toFixed(6)}, {gps.lon?.toFixed(6)}</div> : null}
+              {gps.source === 'wifi' && <div style={{ color: '#ff9f0a', fontSize: '0.75rem' }}>WiFi position is approximate (~1-25km accuracy)</div>}
             </div>
           ) : <span style={{ color: 'var(--aegis-muted)' }}>GPS data unavailable</span>}
+          <div>
+            <div style={{ fontSize: '0.75rem', color: 'var(--aegis-muted)', marginBottom: '0.25rem' }}>Position Source</div>
+            <div className="flex gap-1">
+              {['both', 'gps', 'wifi'].map(src => (
+                <button key={src} onClick={async () => {
+                  await action('/api/gps/source', { source: src })
+                }}
+                  className="px-2 py-0.5 rounded text-xs"
+                  style={{
+                    background: (gps?.configured_source || 'both') === src ? 'var(--aegis-accent)' : 'var(--aegis-card)',
+                    color: (gps?.configured_source || 'both') === src ? '#000' : 'var(--aegis-text)',
+                    border: '1px solid var(--aegis-border)',
+                  }}
+                >
+                  {src === 'both' ? 'GPS + WiFi Fallback' : src === 'gps' ? 'GPS Only' : 'WiFi Only'}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       </Section>
 

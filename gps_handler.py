@@ -151,6 +151,28 @@ def _auto_add_device_to_gpsd() -> bool:
     return False
 
 
+def _detect_pl2303() -> bool:
+    """Check if a Prolific PL2303 USB-serial adapter is present.
+    Clone PL2303 chips are extremely common in BU-353N and similar GPS pucks.
+    They crash when DTR/RTS control lines are set, which gpsd does on open.
+    Returns True if PL2303 detected (should use serial-first strategy)."""
+    if sys.platform == "win32":
+        return False  # Windows PL2303 drivers handle clones fine
+    try:
+        by_id = glob.glob("/dev/serial/by-id/*Prolific*") + glob.glob("/dev/serial/by-id/*PL2303*")
+        if by_id:
+            logger.debug(f"GPS: PL2303 detected via /dev/serial/by-id: {by_id}")
+            return True
+        # Also check lsusb output for Prolific vendor ID (067b)
+        result = subprocess.run(["lsusb"], capture_output=True, text=True, timeout=5)
+        if "067b:" in result.stdout.lower():
+            logger.debug("GPS: PL2303 detected via lsusb (vendor 067b)")
+            return True
+    except Exception as e:
+        logger.debug(f"GPS: PL2303 detection failed: {e}")
+    return False
+
+
 # ═══════════════════════════════════════════════════════════════════
 #  Primary: gpsd via raw TCP JSON protocol (no 'gps' module needed)
 # ═══════════════════════════════════════════════════════════════════
@@ -480,6 +502,20 @@ def _serial_check_port_accessible(serial, port):
         return True
     except serial.SerialException as e:
         if "busy" in str(e).lower() or "in use" in str(e).lower() or "resource" in str(e).lower():
+            # If PL2303 detected, try to release port by stopping gpsd
+            # (gpsd will crash the PL2303 clone when it sets DTR)
+            if _detect_pl2303():
+                logger.info(f"GPS: {port} is busy (gpsd) — stopping gpsd to protect PL2303 clone chip")
+                try:
+                    subprocess.run(["systemctl", "stop", "gpsd", "gpsd.socket"],
+                                   capture_output=True, timeout=5)
+                    time.sleep(1)
+                    # Retry open
+                    test = _open_serial_safe(serial, port, 4800, timeout=0.5)
+                    test.close()
+                    return True
+                except Exception:
+                    pass
             logger.info(f"GPS: {port} is busy (likely held by gpsd). "
                         f"Using gpsd backend instead. If gpsd isn't working, "
                         f"stop it with: sudo systemctl stop gpsd")
@@ -891,14 +927,28 @@ def gps_poller():
         state.shutdown.wait()
         return
 
-    while not state.shutdown.is_set():
-        # Try gpsd first
-        if _try_gpsd():
-            break  # gpsd ran until shutdown
+    # Detect PL2303 clone chips — these crash when gpsd sets DTR/RTS,
+    # which can also take down other USB devices on the same bus (e.g. wlan1).
+    # If detected, try serial first (DTR-safe) to avoid USB bus crashes.
+    serial_first = _detect_pl2303()
+    if serial_first:
+        logger.info("GPS: PL2303 USB-serial adapter detected — trying direct serial first "
+                     "(gpsd sets DTR/RTS which crashes clone PL2303 chips)")
 
-        # gpsd failed or unavailable — try serial
-        if _try_serial_gps():
-            break  # serial ran until shutdown
+    while not state.shutdown.is_set():
+        if serial_first:
+            # PL2303 detected: serial first, gpsd as fallback
+            if _try_serial_gps():
+                break
+            logger.info("GPS: serial failed — trying gpsd (may crash PL2303 clones)")
+            if _try_gpsd():
+                break
+        else:
+            # Normal order: gpsd first (better features), serial fallback
+            if _try_gpsd():
+                break
+            if _try_serial_gps():
+                break
 
         # Neither worked — wait and retry
         logger.info("GPS: no backend available — retrying in 10s. "

@@ -8,6 +8,7 @@ import logging
 from datetime import datetime
 from flask import jsonify, request
 
+from config import CONFIG
 from state import state
 from database import db_read
 from oui import get_vendor, resolve_vendor

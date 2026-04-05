@@ -787,23 +787,21 @@ def _emit_investigations():
         logger.debug(f"Auto-investigation check error: {e}")
     try:
         rows = db_read(
-            "SELECT id, title, status, severity, operator, created_at, updated_at, "
-            "auto_created, tags "
-            "FROM investigations WHERE status != 'closed' "
-            "ORDER BY updated_at DESC LIMIT 30"
+            "SELECT i.id, i.title, i.status, i.severity, i.operator, "
+            "i.created_at, i.updated_at, i.auto_created, i.tags, "
+            "COALESCE(ic.cnt, 0) AS item_count "
+            "FROM investigations i "
+            "LEFT JOIN (SELECT investigation_id, count(*) AS cnt "
+            "           FROM investigation_items GROUP BY investigation_id) ic "
+            "  ON ic.investigation_id = i.id "
+            "WHERE i.status != 'closed' "
+            "ORDER BY i.updated_at DESC LIMIT 30"
         )
         data = [{
             "id": r[0], "title": r[1], "status": r[2], "severity": r[3],
             "operator": r[4], "created_at": str(r[5]), "updated_at": str(r[6]),
-            "auto_created": r[7], "tags": r[8],
+            "auto_created": r[7], "tags": r[8], "item_count": r[9],
         } for r in rows]
-        # Also count items per investigation
-        for inv in data:
-            count_rows = db_read(
-                "SELECT count(*) FROM investigation_items WHERE investigation_id = ?",
-                [inv["id"]]
-            )
-            inv["item_count"] = count_rows[0][0] if count_rows else 0
         _broadcast("investigations", data)
     except Exception as e:
         logger.debug(f"Investigations emit error: {e}")

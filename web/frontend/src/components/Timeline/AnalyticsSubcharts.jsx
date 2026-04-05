@@ -12,7 +12,7 @@ export const SignalChart = memo(function SignalChart({ data, height = 120 }) {
     <div className="text-xs text-center py-6" style={{ color: 'var(--aegis-muted)' }}>No signal data yet</div>
   )
   return (
-    <ResponsiveContainer width="100%" height={height}>
+    <ResponsiveContainer width="100%" height={height} minWidth={0} minHeight={0}>
       <LineChart data={data}>
         <CartesianGrid strokeDasharray="3 3" stroke="var(--aegis-border)" />
         <XAxis dataKey="time" tick={axisTickStyle} interval="preserveStartEnd" />
@@ -35,7 +35,7 @@ export const RiskChart = memo(function RiskChart({ data, onBarClick, height = 10
     <div className="text-xs text-center py-6" style={{ color: 'var(--aegis-muted)' }}>No risk data yet</div>
   )
   return (
-    <ResponsiveContainer width="100%" height={height}>
+    <ResponsiveContainer width="100%" height={height} minWidth={0} minHeight={0}>
       <BarChart data={data}>
         <CartesianGrid strokeDasharray="3 3" stroke="var(--aegis-border)" vertical={false} />
         <XAxis dataKey="range" tick={axisTickStyle}
@@ -63,7 +63,7 @@ export const ChannelChart = memo(function ChannelChart({ data, height = 100 }) {
     </div>
   )
   return (
-    <ResponsiveContainer width="100%" height={height}>
+    <ResponsiveContainer width="100%" height={height} minWidth={0} minHeight={0}>
       <BarChart data={data}>
         <CartesianGrid strokeDasharray="3 3" stroke="var(--aegis-border)" vertical={false} />
         <XAxis dataKey="channel" tick={axisTickStyle} />
@@ -84,7 +84,7 @@ export const DetectionChart = memo(function DetectionChart({ data, height }) {
   )
   const chartHeight = height || Math.max(80, data.length * 22 + 20)
   return (
-    <ResponsiveContainer width="100%" height={chartHeight}>
+    <ResponsiveContainer width="100%" height={chartHeight} minWidth={0} minHeight={0}>
       <BarChart data={data} layout="vertical" margin={{ left: 10 }}>
         <CartesianGrid strokeDasharray="3 3" stroke="var(--aegis-border)" horizontal={false} />
         <XAxis type="number" tick={axisTickStyle} allowDecimals={false} />
