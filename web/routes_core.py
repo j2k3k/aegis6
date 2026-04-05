@@ -42,10 +42,8 @@ def api_health():
     """Minimal liveness check — no operational telemetry."""
     status = "ok"
 
-    db_ok = False
     try:
         db_read("SELECT 1")
-        db_ok = True
     except Exception as e:
         logger.warning(f"Database health check failed: {e}", exc_info=True)
         status = "degraded"

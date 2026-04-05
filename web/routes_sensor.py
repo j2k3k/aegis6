@@ -498,7 +498,7 @@ def api_clear_events():
             state.alert_queue.get_nowait()
         except Exception:
             # Queue.Empty is the expected exception, safe to ignore
-            logger.debug(f"Alert queue drained", exc_info=False)
+            logger.debug("Alert queue drained", exc_info=False)
             break
     logger.info("Cleared in-memory event state")
     # Also clear tile cache if requested (or if full reset)

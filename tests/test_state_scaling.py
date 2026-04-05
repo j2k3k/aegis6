@@ -140,7 +140,7 @@ class TestPruneUnboundedSizeCaps:
         # With max_size=10000, 6000 entries won't trigger pruning since 6000 < 10000
         # So we test with max_size=5000 instead to trigger the cap
         with state.lock:
-            pruned = state.prune_unbounded(max_size=5000)
+            state.prune_unbounded(max_size=5000)
 
         with state.lock:
             # Should reduce to 5000 (keeping newest 5000)
@@ -164,7 +164,7 @@ class TestPruneUnboundedSizeCaps:
 
         # Use max_size=5000 to trigger the cap (6000 > 5000)
         with state.lock:
-            pruned = state.prune_unbounded(max_size=5000)
+            state.prune_unbounded(max_size=5000)
 
         with state.lock:
             assert len(state.detection_hits) <= 5000
@@ -188,7 +188,7 @@ class TestPruneUnboundedSizeCaps:
 
         # Use max_size=5000 to trigger the cap
         with state.lock:
-            pruned = state.prune_unbounded(max_size=5000)
+            state.prune_unbounded(max_size=5000)
 
         with state.lock:
             assert len(state.vendor_cluster_tracker) <= 5000
@@ -217,7 +217,7 @@ class TestPruneAirsnitchLargeDict:
 
         # Prune with 600s max_age
         with state.lock:
-            pruned = state.prune_airsnitch(now, max_age=600)
+            state.prune_airsnitch(now, max_age=600)
 
         with state.lock:
             # All should be removed as they're > 600s old
@@ -237,7 +237,7 @@ class TestPruneAirsnitchLargeDict:
 
         # Prune — orphaned entries should be removed
         with state.lock:
-            pruned = state.prune_airsnitch(now, max_age=600)
+            state.prune_airsnitch(now, max_age=600)
 
         with state.lock:
             assert len(state.mac_bssid_map) == 0
@@ -261,7 +261,7 @@ class TestPruneAirsnitchLargeDict:
             assert len(state.mesh_beacons) == 1000
 
         with state.lock:
-            pruned = state.prune_airsnitch(now, max_age=600)
+            state.prune_airsnitch(now, max_age=600)
 
         with state.lock:
             assert len(state.mesh_beacons) == 0
@@ -369,7 +369,7 @@ class TestEnforceMemoryBounds:
         with state.lock:
             assert len(state.suspicion_tracker) == 12000
             # enforce_memory_bounds should be called
-            evicted = state.enforce_memory_bounds()
+            state.enforce_memory_bounds()
 
         with state.lock:
             limit = state._detection.TRACKER_LIMITS.get("suspicion_tracker", 10000)
@@ -385,7 +385,7 @@ class TestEnforceMemoryBounds:
                 state.detection_hits[key] = {i: now for now in [time.time()]}
 
         with state.lock:
-            evicted = state.enforce_memory_bounds()
+            state.enforce_memory_bounds()
 
         with state.lock:
             limit = state._detection.TRACKER_LIMITS.get("detection_hits", 50000)
@@ -406,7 +406,7 @@ class TestEnforceMemoryBounds:
                 }
 
         with state.lock:
-            evicted = state.enforce_memory_bounds()
+            state.enforce_memory_bounds()
 
         with state.lock:
             limit = state._detection.TRACKER_LIMITS.get("vendor_cluster_tracker", 10000)
@@ -456,7 +456,7 @@ class TestEnforceMemoryBounds:
                 }
 
         with state.lock:
-            evicted = state.enforce_memory_bounds()
+            state.enforce_memory_bounds()
 
         # Verify newer entries are preserved
         with state.lock:

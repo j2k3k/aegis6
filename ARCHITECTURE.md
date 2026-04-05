@@ -26,7 +26,7 @@ Aegis-6 is a passive WiFi 6 / BLE wireless intrusion detection system designed f
      ▼            ▼            ▼
 ┌──────────────────────────────────────────────────────┐
 │             Detection & Analysis Engines              │
-│  engines/ (33 modules) │ analysis/ (10 sub-modules)  │
+│  engines/ (39 modules) │ analysis/ (10 sub-modules)  │
 │  rules/ (53 rules, 10 evaluator modules)             │
 └──────────────────────┬───────────────────────────────┘
                        │
@@ -157,7 +157,7 @@ aegis6/
 │   ├── src/stores/          #   Zustand 5 state stores
 │   └── src/hooks/           #   Custom React hooks (SSE, API, etc.)
 │
-├── tests/                   # 3,092 tests across 93 files
+├── tests/                   # 3,137 tests across 97 files
 └── docs/                    # ADRs and reference docs
 ```
 
@@ -169,15 +169,17 @@ The handler pipeline was extracted from monolithic handler files into focused mo
 
 ### State Management (`state.py`)
 
-Central shared state with thread-safe access via lock hierarchy:
+Central shared state with thread-safe access via 4-level lock hierarchy (acquire in ascending order):
 
 ```
-service_lock → alert_lock → lock
+state.lock (L1) → state.alert_lock (L2) → state.service_lock (L3) → state.gps_cache_lock (L4)
 ```
 
 - `state.lock` — Protects device_history, probe_tracker, mac_fingerprints, mac_clusters, ble_devices, ssid_bssid_map, and all tracker dicts
 - `state.alert_lock` — Protects alert cooldowns, recent_alerts
 - `state.service_lock` — Protects service status dict
+- `state.gps_cache_lock` — GPS position cache
+- `state.rw_lock` — RWLock for read-heavy query paths (concurrent readers, exclusive writers)
 
 Key pattern: **Snapshot-read-release** — acquire lock to snapshot state (O(1)), release immediately, process outside lock. See `THREADING.md` for full lock hierarchy and domains.
 
@@ -201,7 +203,7 @@ AI agent init (optional)
 
 ### Detection Engines (`engines/`)
 
-33 engine modules covering anomaly detection, behavioral analysis, attack pattern matching, identity correlation, geofencing, and more. Key engines:
+39 engine modules covering anomaly detection, behavioral analysis, attack pattern matching, identity correlation, geofencing, and more. Key engines:
 
 | Engine | Module | Purpose |
 |--------|--------|---------|
@@ -267,6 +269,77 @@ Critical threads (auto-restart on crash): DBWriter, MemPruner, RulesEngine, Life
 `aegis6.yaml` holds all non-secret configuration. API keys and session secrets are stored in `~/.aegis6/` and never written to the yaml file (enforced by `_YAML_SECRET_EXCLUSIONS`).
 
 Key settings are documented in `config.py` with typed access via `typed_config()`.
+
+## Gap Analysis Engines (Sprint 1–4)
+
+Six new engine modules address coverage gaps in audit, privacy, metrics, spectrum, and PCAP management. All use module-level singletons initialized in `engine_init.py → _init_gap_analysis_engines()`.
+
+### Engine Summary
+
+| Engine | Module | Purpose | Storage |
+|--------|--------|---------|---------|
+| AuditLog | `engines/audit_log.py` | SHA-256 hash-chain append-only log | DuckDB `audit_log` table |
+| PrivacyManager | `engines/privacy.py` | MAC hashing + per-table retention enforcement | Config-driven |
+| DetectionMetrics | `engines/detection_metrics.py` | TP/FP/FN feedback tracking, precision/recall/F1 | DuckDB `detection_feedback` |
+| CoverageAnalyzer | `engines/coverage_analysis.py` | Channel coverage scoring + gap identification | In-memory (1h window) |
+| SpectrumAnalyzer | `engines/spectrum_anomaly.py` | 4-method RF anomaly detection (noise, utilization, RSSI, beacon loss) | In-memory (bounded deques) |
+| PcapIndexer | `engines/pcap_indexer.py` | PCAP file metadata indexing + search | DuckDB `pcap_metadata` |
+
+### Audit Log Hash Chain
+
+Each entry contains `prev_hash` — the SHA-256 of the previous entry's `(ts_us, category, action, details, prev_hash)`. `verify_chain()` walks all rows to detect retroactive tampering. Timestamps use integer microseconds (`ts_us BIGINT`) to avoid IEEE 754 precision loss.
+
+### Detection Rules (New)
+
+| Rule Module | Rules Added |
+|-------------|-------------|
+| `rules/eval_rogue_classify.py` | Rogue AP classification (NEIGHBOR, ON_WIRE, EVIL_TWIN, MISCONFIGURED) |
+| `rules/eval_attack.py` | Association/disassociation flood detection via shared `_eval_flood()` helper |
+
+All rule functions use the `@rule_evaluator` decorator (`rules/__init__.py`) for consistent error handling across 55+ rules.
+
+## Concurrency & Memory Architecture
+
+### Lock Hierarchy (4 levels, acquire in order)
+
+```
+Level 1: state.lock          — device_history, detection state, all trackers
+Level 2: state.alert_lock    — alert emission, cooldowns, recent_alerts
+Level 3: state.service_lock  — service status dict
+Level 4: state.gps_cache_lock — GPS position cache
+```
+
+**RWLock** (`utils/locks.py`): Read-heavy paths (`agent_tools.py` query functions) use `state.rw_lock.read()` for concurrent readers. Writers use `state.rw_lock.write()` for exclusive access.
+
+**OrderedLock** (`utils/locks.py`): Debug-mode wrapper that validates lock acquisition order via thread-local tracking. Enable with `enable_debug_lock_ordering(True)`.
+
+### Memory Bounding
+
+`state_domains.py → _DetectionState.TRACKER_LIMITS` defines size caps for 23 tracker types:
+
+```
+suspicion_tracker: 10,000    detection_hits: 50,000
+vendor_cluster_tracker: 10,000    probe_tracker: 20,000
+mac_seq_tracker: 10,000      mesh_beacons: 5,000
+```
+
+`state.enforce_memory_bounds()` evicts oldest entries when limits are exceeded. Pruning helpers `_prune_tracker_by_age()` and `_prune_tracker_by_size()` eliminate duplicated pruning logic.
+
+### Alert Throttling
+
+`AlertThrottler` (`utils/throttle.py`) rate-limits alerts by key (detector + MAC). Used by `handlers/shared.py` to prevent duplicate alert flooding. Supports explicit timestamps for deterministic testing.
+
+## API Endpoints (New)
+
+| Endpoint | Method | Purpose |
+|----------|--------|---------|
+| `/api/audit/log` | GET | Query audit log entries |
+| `/api/audit/verify` | GET | Verify hash chain integrity |
+| `/api/privacy/config` | GET | View retention policies |
+| `/api/privacy/retention/enforce` | POST | Trigger data purge |
+| `/api/coverage` | GET | RF coverage analysis |
+| `/api/memory` | GET | Memory/tracker statistics |
+| `/api/detection/feedback` | POST | Record TP/FP/FN feedback |
 
 ## Security Model
 

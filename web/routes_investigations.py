@@ -359,7 +359,7 @@ def api_investigation_update(inv_id):
     """Update investigation metadata (title, description, status, severity)."""
     _UPD_COLS = ("id, title, description, status, severity, operator, "
                  "created_at, updated_at, closed_at, auto_created, tags, mission")
-    rows = db_read(f"SELECT id FROM investigations WHERE id = ?", [inv_id])
+    rows = db_read("SELECT id FROM investigations WHERE id = ?", [inv_id])
     if not rows:
         return json_error("Investigation not found", 404)
 
@@ -400,7 +400,7 @@ def api_investigation_update(inv_id):
     if new_severity != existing['severity']:
         changes.append(f"severity: {existing['severity']} → {new_severity}")
     if data.get('title') and data['title'] != existing['title']:
-        changes.append(f"title updated")
+        changes.append("title updated")
     if changes:
         _log_action(inv_id, "updated", "; ".join(changes))
 

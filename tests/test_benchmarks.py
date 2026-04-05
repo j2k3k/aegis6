@@ -257,7 +257,7 @@ class TestMemoryStatsBenchmark:
         # Measure memory_stats() time
         start = time.time()
         for _ in range(100):
-            stats = state.memory_stats()
+            state.memory_stats()
         elapsed = time.time() - start
 
         avg_time_ms = (elapsed / 100) * 1000
@@ -291,7 +291,7 @@ class TestMemoryStatsBenchmark:
         # Measure memory_stats() time
         start = time.time()
         for _ in range(50):
-            stats = state.memory_stats()
+            state.memory_stats()
         elapsed = time.time() - start
 
         avg_time_ms = (elapsed / 50) * 1000

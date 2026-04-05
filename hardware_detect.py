@@ -603,7 +603,7 @@ def start_monitor_mode(iface=None, phy=None, is_6g=False) -> tuple:
         r = subprocess.run(["rfkill", "list", "wifi"], capture_output=True, text=True, timeout=5)
         if "Soft blocked: yes" in r.stdout:
             rfkill_was_blocked = True
-            logger.info(f"WiFi rfkill soft-blocked — unblocking")
+            logger.info("WiFi rfkill soft-blocked — unblocking")
         subprocess.run(["rfkill", "unblock", "wifi"], capture_output=True, timeout=5)
         if rfkill_was_blocked:
             # Give the kernel a moment to re-enable the interface

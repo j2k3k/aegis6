@@ -592,7 +592,6 @@ class GlobalState:
 
         # Deauth pseudo-entries — separate logic for deauth_ prefixed keys
         # (same dict but different age threshold)
-        cutoff_deauth = now - max_deauth_age
         stale_deauth = [k for k, dev in self.device_history.items()
                         if k.startswith("deauth_") and now - dev.last_seen > max_deauth_age]
         for k in stale_deauth:

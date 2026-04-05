@@ -18,6 +18,9 @@ _AIRSNITCH_ALERT_COOLDOWN = tc.airsnitch.alert_cooldown
 _AIRSNITCH_ALERT_MAX_SIZE = tc.airsnitch.cache_max_size
 _airsnitch_throttler = AlertThrottler(default_window=_AIRSNITCH_ALERT_COOLDOWN)
 
+# Backward-compat: tests and pipeline.py import this dict directly
+_airsnitch_last_alert = _airsnitch_throttler._last_fired
+
 
 def airsnitch_throttled(detector: str, mac: str, timestamp: float) -> bool:
     """Return True if this alert should be suppressed (too recent).
@@ -26,9 +29,9 @@ def airsnitch_throttled(detector: str, mac: str, timestamp: float) -> bool:
     Internally uses AlertThrottler for rate limiting.
     """
     key = (detector, mac)
-    if _airsnitch_throttler.should_suppress(key, window=_AIRSNITCH_ALERT_COOLDOWN):
+    if _airsnitch_throttler.should_suppress(key, window=_AIRSNITCH_ALERT_COOLDOWN, now=timestamp):
         return True
-    _airsnitch_throttler.record(key)
+    _airsnitch_throttler.record(key, now=timestamp)
     return False
 
 

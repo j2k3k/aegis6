@@ -192,7 +192,7 @@ DEFAULTS = {
 
     # Antenna Gain
     "antenna_gain_dbi": 5.0,
-    
+
     # Discovery scan
     "discovery_scan_interval": 300,    # seconds between auto-scans
     "discovery_scan_dwell_ms": 200,    # dwell per channel on auto-scan (>102.4ms beacon interval)

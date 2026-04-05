@@ -36,12 +36,13 @@ class AlertThrottler:
         self._last_fired = {}  # key → timestamp of last fire
         self._lock = threading.Lock()
 
-    def should_suppress(self, key: str, window: float = None) -> bool:
+    def should_suppress(self, key: str, window: float = None, now: float = None) -> bool:
         """Check if this key should be suppressed (fired recently).
 
         Args:
             key: identifier for this alert (e.g., "detector:mac", "bssid:type")
             window: cooldown window in seconds (defaults to self._default_window)
+            now: current timestamp (defaults to time.time())
 
         Returns:
             True if this key fired within the window (suppress this alert).
@@ -49,21 +50,24 @@ class AlertThrottler:
         """
         if window is None:
             window = self._default_window
+        if now is None:
+            now = time.time()
 
-        now = time.time()
         with self._lock:
             last = self._last_fired.get(key, 0)
             if now - last < window:
                 return True
         return False
 
-    def record(self, key: str):
+    def record(self, key: str, now: float = None):
         """Record that this key fired now.
 
         Args:
             key: identifier for this alert
+            now: current timestamp (defaults to time.time())
         """
-        now = time.time()
+        if now is None:
+            now = time.time()
         with self._lock:
             self._last_fired[key] = now
 

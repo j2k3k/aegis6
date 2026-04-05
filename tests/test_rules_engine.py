@@ -704,7 +704,14 @@ class TestAlertQueueIntegration(unittest.TestCase):
         wep_fired = any(r["rule_id"] == "WEP_NETWORK" for r in results)
 
         if wep_fired:
-            alert = mock_state_module.alert_queue.get_nowait()
+            # Drain queue until we find the WEP_NETWORK alert (other rules may fire first)
+            alert = None
+            while not mock_state_module.alert_queue.empty():
+                candidate = mock_state_module.alert_queue.get_nowait()
+                if candidate.anomaly_type == "WEP_NETWORK":
+                    alert = candidate
+                    break
+            self.assertIsNotNone(alert, "WEP_NETWORK alert not found in queue")
 
             # Verify all fields exist and are correct for WEP rule
             self.assertIsNotNone(alert.timestamp)

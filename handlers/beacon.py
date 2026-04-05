@@ -190,7 +190,7 @@ def _update_device_state(bssid, meta, timestamp, skip_authorized=False):
             # WiFi 6 fields
             if twt_info:
                 dev.twt_info = twt_info
-            if he_op.get("bss_color") is not None:
+            if he_op and he_op.get("bss_color") is not None:
                 dev.bss_color = he_op["bss_color"]
             # Phase 1A: Store full HE fingerprint
             if he_fp:
@@ -214,7 +214,7 @@ def _update_device_state(bssid, meta, timestamp, skip_authorized=False):
             dev.device_type = "WIFI"
             if twt_info:
                 dev.twt_info = twt_info
-            if he_op.get("bss_color") is not None:
+            if he_op and he_op.get("bss_color") is not None:
                 dev.bss_color = he_op["bss_color"]
             # Phase 1A: Store full HE fingerprint on new device
             if he_fp:
@@ -568,7 +568,7 @@ def handle_beacon(pkt):
 
     # ── Analysis functions (isolated — failures must not block core path) ──
     try:
-        if he_op.get("bss_color") is not None:
+        if he_op and he_op.get("bss_color") is not None:
             track_bss_color(bssid, he_op["bss_color"])
         _queue_mesh_beacon_alert(bssid, pkt, timestamp)
         track_vendor_cluster(bssid, timestamp)

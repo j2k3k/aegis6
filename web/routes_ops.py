@@ -124,7 +124,7 @@ def api_notes_list():
         # return empty rather than silently broadening scope.
         if investigation_id:
             logger.warning("investigation_id filter unavailable on legacy schema; returning empty")
-            return json_error("investigation_id filter not available on legacy schema", 400)
+            return json_ok([])
         fallback_filters = {"investigation_id": "", "mission": mission, "limit": limit}
         try:
             sql, params = _query(core_cols, fallback_filters)

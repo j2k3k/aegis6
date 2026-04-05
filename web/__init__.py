@@ -86,8 +86,8 @@ def create_app() -> Flask:
     _csrf_trusted_origins.add(f"http://{_bind_host}:{_bind_port}")
     _csrf_trusted_origins.add(f"http://localhost:{_bind_port}")
     _csrf_trusted_origins.add(f"http://127.0.0.1:{_bind_port}")
-    _csrf_trusted_origins.add(f"http://localhost")
-    _csrf_trusted_origins.add(f"http://127.0.0.1")
+    _csrf_trusted_origins.add("http://localhost")
+    _csrf_trusted_origins.add("http://127.0.0.1")
     # When binding to all interfaces, auto-trust the machine's real IPs
     # so the dashboard works from any device on the LAN without manual config
     if _bind_host in ("0.0.0.0", "::"):

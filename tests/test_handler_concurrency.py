@@ -34,7 +34,7 @@ class MockDot11Frame:
         """Mock haslayer() method."""
         return layer_class in self.haslayer_map
 
-    def getlayer(self, layer_class):
+    def getlayer(self, layer_class, **kwargs):
         """Mock getlayer() method."""
         return self.haslayer_map.get(layer_class)
 
@@ -62,6 +62,28 @@ class MockDeauthPacket(MockDot11Frame):
         self.reason_code = 2
 
 
+@pytest.fixture(autouse=True)
+def _clean_state():
+    """Reset shared state between concurrency tests to avoid cross-contamination."""
+    yield
+    from state import state
+    with state.lock:
+        state.device_history.clear()
+        state.deauth_tracker.clear()
+        state.probe_tracker.clear()
+        # Drain signal and alert queues
+        while not state.signal_queue.empty():
+            try:
+                state.signal_queue.get_nowait()
+            except Exception:
+                break
+        while not state.alert_queue.empty():
+            try:
+                state.alert_queue.get_nowait()
+            except Exception:
+                break
+
+
 class TestHandleBeaconConcurrency:
     """Test concurrent invocations of handle_beacon()."""
 
@@ -78,29 +100,24 @@ class TestHandleBeaconConcurrency:
             try:
                 barrier.wait()  # Synchronize all threads to start together
                 for i in range(20):
-                    # Create mock beacon packet
                     bssid = f"AA:BB:CC:DD:{thread_id:02X}:{i:02X}"
                     pkt = MockBeaconPacket(bssid=bssid, ssid=f"SSID_{thread_id}_{i}")
-                    # Mock out expensive operations
-                    with patch('handlers.beacon.get_ssid', return_value=f"SSID_{thread_id}_{i}"):
-                        with patch('handlers.beacon.parse_security', return_value="WPA2"):
-                            with patch('handlers.beacon.parse_he_capabilities', return_value=False):
-                                with patch('handlers.beacon.get_frequency_from_channel', return_value=2437):
-                                    with patch('handlers.beacon.calculate_distance', return_value=50):
-                                        with patch('handlers.beacon.parse_twt_info', return_value=None):
-                                            with patch('handlers.beacon.parse_he_operation', return_value=None):
-                                                with patch('handlers.beacon.analyze_timing', return_value={}):
-                                                    with patch('handlers.beacon.parse_rsn_details', return_value={}):
-                                                        with patch('handlers.beacon.record_tsf', return_value=None):
-                                                            with patch('handlers.beacon.beacon_element_hash', return_value="hash123"):
-                                                                with patch('handlers.beacon.track_bss_color', return_value=None):
-                                                                    with patch('handlers.beacon.parse_he_capabilities_full', return_value=None):
-                                                                        with patch('handlers.beacon.parse_radiotap_he', return_value=None):
-                                                                            with patch('gps_handler.get_gps', return_value=None):
-                                                                                try:
-                                                                                    handle_beacon(pkt)
-                                                                                except Exception as e:
-                                                                                    exceptions.append((thread_id, e))
+                    # Mock _extract_beacon_metadata to bypass all Scapy layer access
+                    fake_meta = {
+                        "bssid": bssid, "timestamp": pkt.time,
+                        "ssid": f"SSID_{thread_id}_{i}", "security": "WPA2",
+                        "he_capable": False, "signal_dbm": -50,
+                        "channel": 6, "frequency": 2437, "dist_ft": 50,
+                        "twt_info": None, "he_op": None, "he_fp": {},
+                        "rt_he": None, "tsf": 0, "b_hash": "hash123",
+                        "rsn_details": {}, "phy_caps": {},
+                    }
+                    with patch('handlers.beacon._extract_beacon_metadata', return_value=fake_meta):
+                        with patch('gps_handler.get_gps', return_value=None):
+                            try:
+                                handle_beacon(pkt)
+                            except Exception as e:
+                                exceptions.append((thread_id, e))
             except Exception as e:
                 exceptions.append((thread_id, e))
 
@@ -134,29 +151,24 @@ class TestHandleBeaconConcurrency:
         def beacon_updater(thread_id):
             try:
                 barrier.wait()
-                # Create same BSSID from multiple threads
                 bssid = "AA:BB:CC:DD:EE:FF"
                 for i in range(30):
                     pkt = MockBeaconPacket(bssid=bssid, ssid="SharedSSID", signal_dbm=-50 + i)
-                    with patch('handlers.beacon.get_ssid', return_value="SharedSSID"):
-                        with patch('handlers.beacon.parse_security', return_value="WPA2"):
-                            with patch('handlers.beacon.parse_he_capabilities', return_value=False):
-                                with patch('handlers.beacon.get_frequency_from_channel', return_value=2437):
-                                    with patch('handlers.beacon.calculate_distance', return_value=50):
-                                        with patch('handlers.beacon.parse_twt_info', return_value=None):
-                                            with patch('handlers.beacon.parse_he_operation', return_value=None):
-                                                with patch('handlers.beacon.analyze_timing', return_value={}):
-                                                    with patch('handlers.beacon.parse_rsn_details', return_value={}):
-                                                        with patch('handlers.beacon.record_tsf', return_value=None):
-                                                            with patch('handlers.beacon.beacon_element_hash', return_value="hash123"):
-                                                                with patch('handlers.beacon.track_bss_color', return_value=None):
-                                                                    with patch('handlers.beacon.parse_he_capabilities_full', return_value=None):
-                                                                        with patch('handlers.beacon.parse_radiotap_he', return_value=None):
-                                                                            with patch('gps_handler.get_gps', return_value=None):
-                                                                                try:
-                                                                                    handle_beacon(pkt)
-                                                                                except Exception as e:
-                                                                                    exceptions.append(e)
+                    fake_meta = {
+                        "bssid": bssid, "timestamp": pkt.time,
+                        "ssid": "SharedSSID", "security": "WPA2",
+                        "he_capable": False, "signal_dbm": -50 + i,
+                        "channel": 6, "frequency": 2437, "dist_ft": 50,
+                        "twt_info": None, "he_op": None, "he_fp": {},
+                        "rt_he": None, "tsf": 0, "b_hash": "hash123",
+                        "rsn_details": {}, "phy_caps": {},
+                    }
+                    with patch('handlers.beacon._extract_beacon_metadata', return_value=fake_meta):
+                        with patch('gps_handler.get_gps', return_value=None):
+                            try:
+                                handle_beacon(pkt)
+                            except Exception as e:
+                                exceptions.append(e)
             except Exception as e:
                 exceptions.append(e)
 
@@ -197,7 +209,7 @@ class TestHandleMgmtConcurrency:
 
                     with patch('handlers.mgmt.get_frequency_from_channel', return_value=2437):
                         with patch('handlers.mgmt.check_deauth_flood', return_value=False):
-                            with patch('gps_handler.get_gps', return_value=None):
+                            with patch('handlers.mgmt.get_gps', return_value={'lat': 0, 'lon': 0}):
                                 try:
                                     handle_deauth(pkt)
                                 except Exception as e:
@@ -213,10 +225,9 @@ class TestHandleMgmtConcurrency:
 
         assert not exceptions, f"Exceptions in deauth handler: {exceptions}"
 
-        # Verify deauth entries were tracked
-        with state.lock:
-            deauth_count = len(state.deauth_tracker)
-            assert deauth_count > 0
+        # Verify signal records were enqueued (check_deauth_flood is mocked,
+        # so deauth_tracker won't be populated, but SignalRecords should be)
+        assert not state.signal_queue.empty()
 
     def test_concurrent_deauth_on_same_source(self):
         """Verify multiple threads can safely handle deauth from same source."""
@@ -239,7 +250,7 @@ class TestHandleMgmtConcurrency:
 
                     with patch('handlers.mgmt.get_frequency_from_channel', return_value=2437):
                         with patch('handlers.mgmt.check_deauth_flood', return_value=False):
-                            with patch('gps_handler.get_gps', return_value=None):
+                            with patch('handlers.mgmt.get_gps', return_value={'lat': 0, 'lon': 0}):
                                 try:
                                     handle_deauth(pkt)
                                 except Exception as e:
@@ -348,7 +359,7 @@ class TestConcurrentStateIntegrity:
                     )
                     try:
                         state.alert_queue.put_nowait(alert)
-                    except Exception as e:
+                    except Exception:
                         # Queue might be full, which is OK in tests
                         pass
             except Exception as e:

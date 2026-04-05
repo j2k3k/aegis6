@@ -61,6 +61,11 @@ class TestExecuteTool(unittest.TestCase):
         """Executor failures return error dict, never raise."""
         mock_state.lock = MagicMock()
         mock_state.lock.__enter__ = MagicMock(side_effect=RuntimeError("boom"))
+        # query_devices uses rw_lock.read() context manager
+        mock_read_ctx = MagicMock()
+        mock_read_ctx.__enter__ = MagicMock(side_effect=RuntimeError("boom"))
+        mock_read_ctx.__exit__ = MagicMock(return_value=False)
+        mock_state.rw_lock.read.return_value = mock_read_ctx
 
         result = execute_tool("query_devices", {})
         self.assertIn("error", result)

@@ -380,7 +380,7 @@ def _run_web_server_and_wait():
         # Show the actual LAN IP so the user knows where to point their browser
         lan_ip = _get_lan_ip()
         logger.info(f"  Dashboard: http://{lan_ip}:{port}")
-        logger.info(f"  (listening on all interfaces)")
+        logger.info("  (listening on all interfaces)")
     else:
         logger.info(f"  Dashboard: http://{host}:{port}")
     if CONFIG.get("setup_complete"):
