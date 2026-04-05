@@ -403,7 +403,7 @@ def init_db():
     # Use domain object directly to avoid proxy shadowing
     with state.lock:
         state._devices.authorized_devices.clear()
-        state._devices.authorized_devices.update(r[0] for r in rows)
+        state._devices.authorized_devices.update(r[0].upper() for r in rows)
     logger.debug(f"Loaded {len(state._devices.authorized_devices)} authorized devices")
 
     con.close()

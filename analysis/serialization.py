@@ -79,7 +79,7 @@ def serialize_device(bssid: str, dev, now: float, authorized_set: set) -> Dict[s
         "frame_count": getattr(dev, "frame_count", 0),
         "device_type": getattr(dev, "device_type", "WIFI"),
         "anomaly_type": getattr(dev, "last_anomaly", "") or "STABLE",
-        "authorized": bssid in authorized_set,
+        "authorized": bssid.upper() in authorized_set,
         "beacon_seen": getattr(dev, "beacon_seen", False),
         "age_sec": round(now - dev.last_seen, 1),
         "device_class": cls_info["device_class"],

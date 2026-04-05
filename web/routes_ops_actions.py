@@ -136,12 +136,12 @@ def _discover_hardware_siblings(bssid: str) -> list:
 @require_confirmation
 def authorize_device():
     data = request.get_json(silent=True) or {}
-    bssid = data.get('bssid')
+    bssid = (data.get('bssid') or '').upper()
     if not bssid or not _valid_mac(bssid):
         return json_error("Invalid or missing MAC address", 400)
 
     with state.lock:
-        device_known = bssid.upper() in state.device_history or bssid in state.device_history
+        device_known = bssid in state.device_history
     if not device_known:
         return json_error("Device not found — only observed devices can be authorized", 404)
 
@@ -208,9 +208,10 @@ def bulk_authorize_devices():
     auto_siblings = data.get('auto_authorize_siblings', True)
     results, all_auto_authorized = [], []
 
-    for bssid in bssids:
-        if not _valid_mac(bssid):
+    for raw_bssid in bssids:
+        if not _valid_mac(raw_bssid):
             continue
+        bssid = raw_bssid.upper()
         if authorized:
             state.write_queue.put(("authorize", {
                 "bssid": bssid, "vendor": get_vendor(bssid),

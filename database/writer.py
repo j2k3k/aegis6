@@ -320,7 +320,7 @@ def _handle_retention_prune(con, data):
 
 def _do_authorize(con, data: dict):
     """Authorize a device — insert into DB and update in-memory set."""
-    bssid = data["bssid"]
+    bssid = data["bssid"].upper()
     try:
         con.execute(
             """INSERT INTO authorized_devices (bssid, vendor, ssid, added_at)
@@ -340,7 +340,7 @@ def _do_authorize(con, data: dict):
 
 def _do_unauthorize(con, data: dict):
     """Remove a device from the authorized list."""
-    bssid = data["bssid"]
+    bssid = data["bssid"].upper()
     try:
         con.execute("DELETE FROM authorized_devices WHERE bssid = ?", [bssid])
         with state.lock:
