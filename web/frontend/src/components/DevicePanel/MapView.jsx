@@ -280,14 +280,16 @@ export function MapView() {
     return () => clearInterval(interval)
   }, [])
 
-  // Center map on GPS when valid coordinates exist — ignore mode flapping
-  // (GPS mode oscillates 0↔3 even with good coords; centering on lat/lon != 0 is safe)
+  // Center map on GPS when valid coordinates exist — ALWAYS wins over track fitting.
+  // GPS mode oscillates 0↔3 even with good coords; center on lat/lon != 0 regardless.
+  const gpsCenteredRef = useRef(false)
   useEffect(() => {
-    if (!mapRef.current || hasFittedRef.current) return
+    if (!mapRef.current || gpsCenteredRef.current) return
     if (gpsStatus && gpsStatus.lat && gpsStatus.lon &&
         (gpsStatus.lat !== 0 || gpsStatus.lon !== 0)) {
       const zoom = gpsStatus.mode >= 2 ? 19 : 18
       mapRef.current.setView([gpsStatus.lat, gpsStatus.lon], zoom)
+      gpsCenteredRef.current = true
       hasFittedRef.current = true
     }
   }, [gpsStatus])
@@ -326,19 +328,21 @@ export function MapView() {
         group.addTo(mapRef.current)
         trackLayerRef.current = group
         if (!hasFittedRef.current) {
-          const bounds = leafletRef.current.latLngBounds(points)
-          // If all track points are the same location (stationary), center + zoom tight
-          // instead of fitBounds which may zoom way out on a zero-area bounding box
-          const ne = bounds.getNorthEast()
-          const sw = bounds.getSouthWest()
-          const spread = Math.abs(ne.lat - sw.lat) + Math.abs(ne.lng - sw.lng)
-          if (spread < 0.0005) {
-            // Stationary — center on the point at street level
-            mapRef.current.setView(bounds.getCenter(), 19)
-          } else {
-            mapRef.current.fitBounds(bounds.pad(0.1))
-          }
-          hasFittedRef.current = true
+          // Delay track fitting 500ms to let GPS center effect win the race
+          // (both states update on the same fetch, effects fire same cycle)
+          setTimeout(() => {
+            if (hasFittedRef.current || !mapRef.current) return
+            const bounds = leafletRef.current.latLngBounds(points)
+            const ne = bounds.getNorthEast()
+            const sw = bounds.getSouthWest()
+            const spread = Math.abs(ne.lat - sw.lat) + Math.abs(ne.lng - sw.lng)
+            if (spread < 0.0005) {
+              mapRef.current.setView(bounds.getCenter(), 19)
+            } else {
+              mapRef.current.fitBounds(bounds.pad(0.1))
+            }
+            hasFittedRef.current = true
+          }, 500)
         }
       }
     } catch (err) {
