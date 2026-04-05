@@ -7,6 +7,21 @@ import { CommandPalette } from './CommandPalette'
 import { AlertBadge } from './AlertBadge'
 import { NavBtn, StatusDot } from './StatusWidgets'
 
+/** Crosshair/target SVG icon for Hunt mode */
+function HuntIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="10" />
+      <circle cx="12" cy="12" r="3" />
+      <line x1="12" y1="2" x2="12" y2="6" />
+      <line x1="12" y1="18" x2="12" y2="22" />
+      <line x1="2" y1="12" x2="6" y2="12" />
+      <line x1="18" y1="12" x2="22" y2="12" />
+    </svg>
+  )
+}
+
 const MODE_LABELS = { monitor: 'Monitor', investigate: 'Investigate', hunt: 'Hunt', dashboard: 'Dashboard' }
 
 
@@ -24,6 +39,7 @@ export function StatusBar() {
   const mode = useUIStore(s => s.mode)
   const dashboardTab = useUIStore(s => s.dashboardTab)
   const enterMonitor = useUIStore(s => s.enterMonitor)
+  const enterHunt = useUIStore(s => s.enterHunt)
   const enterDashboard = useUIStore(s => s.enterDashboard)
   const enterSystem = useUIStore(s => s.enterSystem)
   const alerts = useEventStore(s => s.alerts)
@@ -162,12 +178,16 @@ export function StatusBar() {
             <rect x="3" y="14" width="7" height="7" /><rect x="14" y="14" width="7" height="7" />
           </svg>
         </NavBtn>
-        <NavBtn label="Monitor" active={mode === MODES.MONITOR || mode === MODES.INVESTIGATE || mode === MODES.HUNT}
+        <NavBtn label="Monitor" active={mode === MODES.MONITOR || mode === MODES.INVESTIGATE}
                 onClick={() => enterMonitor()}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M2 20h.01M7 20v-4M12 20v-8M17 20V8M22 4v16" />
           </svg>
+        </NavBtn>
+        <NavBtn label="Hunt" active={mode === MODES.HUNT}
+                onClick={() => enterHunt()}>
+          <HuntIcon />
         </NavBtn>
         <NavBtn label="System" active={mode === MODES.DASHBOARD && dashboardTab === 'system'}
                 onClick={() => enterSystem()}>

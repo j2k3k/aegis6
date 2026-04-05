@@ -122,10 +122,28 @@ def api_hunt_start(engine):
         device_type = 'WIFI'
     antenna_mode = 'directional' if str(data.get('antenna_mode', 'omni')).strip().lower() == 'directional' else 'omni'
     from engines.hunt_mode import HuntTarget, lock_channel
+    # Look up vendor from OUI database if not provided
+    vendor = str(data.get('vendor', ''))[:MAX_SSID_LENGTH]
+    if not vendor:
+        try:
+            oui_prefix = mac.upper()[:8]
+            vendor = state.oui_db.get(oui_prefix, '')
+        except Exception:
+            vendor = ''
+    # Fall back to device_history for SSID + vendor if not provided
+    ssid = str(data.get('ssid', ''))[:MAX_SSID_LENGTH]
+    if not ssid or not vendor:
+        with state.lock:
+            dev = state.device_history.get(mac)
+            if dev:
+                if not ssid:
+                    ssid = str(getattr(dev, 'ssid', '') or dev.get('ssid', '') if isinstance(dev, dict) else '')[:MAX_SSID_LENGTH]
+                if not vendor:
+                    vendor = str(getattr(dev, 'vendor', '') or dev.get('vendor', '') if isinstance(dev, dict) else '')[:MAX_SSID_LENGTH]
     target = HuntTarget(
         mac=mac, channel=channel, device_type=device_type,
-        ssid=str(data.get('ssid', ''))[:MAX_SSID_LENGTH],
-        vendor=str(data.get('vendor', ''))[:MAX_SSID_LENGTH],
+        ssid=ssid,
+        vendor=vendor,
         antenna_mode=antenna_mode,
         identity_id=data.get('identity_id'),
         reason=str(data.get('reason', ''))[:MAX_REASON_LENGTH],

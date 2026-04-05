@@ -105,7 +105,7 @@ def toggle_auth_filter():
 # ── GPS Source Configuration ───────────────────────────────────
 
 def api_gps_source():
-    """GET: return current GPS source config. PUT: change GPS source."""
+    """GET: return current GPS source config. PUT/POST: change GPS source."""
     from gps_handler import get_gps
     if request.method == 'GET':
         gps = get_gps()
@@ -296,6 +296,15 @@ def api_system_install():
             command, shell=True, capture_output=True, text=True,
             timeout=120, cwd="/tmp"
         )
+        # If clone failed because dir exists (race or missed check), retry with pull
+        if result.returncode == 128 and "already exists" in (result.stderr or ""):
+            repo_dir = command.rstrip("/").split("/")[-1].replace(".git", "")
+            pull_path = f"/tmp/{repo_dir}"
+            logger.info("Clone conflict — falling back to pull in %s", pull_path)
+            result = _sp.run(
+                f"git -C {pull_path} pull", shell=True, capture_output=True,
+                text=True, timeout=120,
+            )
         if result.returncode == 0:
             state.set_service_status(service, {
                 "status": "unavailable",
@@ -560,7 +569,7 @@ def register_hardware_routes(app):
     app.add_url_rule('/api/hardware/wifi', 'api_hardware_wifi', api_hardware_wifi)
     app.add_url_rule('/api/hardware/ble', 'api_hardware_ble', api_hardware_ble)
     app.add_url_rule('/api/hardware/gps', 'api_hardware_gps', api_hardware_gps)
-    app.add_url_rule('/api/gps/source', 'api_gps_source', api_gps_source, methods=['GET', 'PUT'])
+    app.add_url_rule('/api/gps/source', 'api_gps_source', api_gps_source, methods=['GET', 'PUT', 'POST'])
     app.add_url_rule('/api/hardware/auto_setup', 'api_auto_setup', api_auto_setup, methods=['POST'])
     app.add_url_rule('/api/setup/detect', 'api_setup_detect', api_setup_detect)
     app.add_url_rule('/api/setup/complete', 'api_setup_complete', api_setup_complete, methods=['POST'])

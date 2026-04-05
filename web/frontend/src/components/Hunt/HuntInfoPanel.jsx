@@ -1,6 +1,6 @@
 import { useState, useCallback } from 'react'
 import { useHuntStore } from '../../stores/huntStore'
-import { useUIStore } from '../../stores/uiStore'
+import { useSystemStore } from '../../stores/systemStore'
 import { apiFetch } from '../../hooks/useApi'
 import { showToast } from '../ActionToast'
 
@@ -15,7 +15,8 @@ export function HuntInfoPanel({ telemetry, rssiHistory, bearingDeg, bearingLock,
   const stopBearingScan = useHuntStore(s => s.stopBearingScan)
   const startBearingLock = useHuntStore(s => s.startBearingLock)
   const stopBearingLock = useHuntStore(s => s.stopBearingLock)
-  const enterInvestigate = useUIStore(s => s.enterInvestigate)
+  const services = useSystemStore(s => s.services)
+  const agentAvailable = services?.agent?.status === 'running' || services?.agent?.status === 'available'
 
   const [brief, setBrief] = useState(null)
   const [briefLoading, setBriefLoading] = useState(false)
@@ -44,6 +45,7 @@ export function HuntInfoPanel({ telemetry, rssiHistory, bearingDeg, bearingLock,
       <div className="rounded p-3" style={{ background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)' }}>
         <div className="text-[10px] font-medium mb-1" style={{ color: 'var(--aegis-muted)' }}>TARGET</div>
         <div className="font-mono text-sm font-bold" style={{ color: 'var(--aegis-accent)' }}>{telemetry.target?.mac}</div>
+        {telemetry.target?.vendor && <div className="text-xs mt-0.5" style={{ color: 'var(--aegis-text)' }}>{telemetry.target.vendor}</div>}
         {telemetry.target?.ssid && <div className="text-xs mt-0.5">{telemetry.target.ssid}</div>}
         <div className="flex gap-3 mt-1 text-[10px]" style={{ color: 'var(--aegis-muted)' }}>
           {telemetry.target?.channel > 0 && <span>Ch {telemetry.target.channel}</span>}
@@ -122,12 +124,17 @@ export function HuntInfoPanel({ telemetry, rssiHistory, bearingDeg, bearingLock,
       <div className="rounded p-3" style={{ background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)' }}>
         <div className="flex items-center justify-between mb-2">
           <div className="text-[10px] font-medium" style={{ color: 'var(--aegis-muted)' }}>AI ADVISOR</div>
-          <button onClick={getBrief} disabled={briefLoading}
+          <button onClick={getBrief} disabled={briefLoading || !agentAvailable}
                   className="px-2.5 py-1 rounded text-[10px] font-bold"
-                  style={{ background: 'var(--aegis-accent)', color: 'var(--aegis-on-color)', opacity: briefLoading ? 0.6 : 1 }}>
+                  style={{ background: 'var(--aegis-accent)', color: 'var(--aegis-on-color)', opacity: (briefLoading || !agentAvailable) ? 0.4 : 1, cursor: !agentAvailable ? 'not-allowed' : undefined }}>
             {briefLoading ? 'Analyzing...' : 'Get Brief'}
           </button>
         </div>
+        {!agentAvailable && !brief && (
+          <div className="text-[10px]" style={{ color: 'var(--aegis-muted)' }}>
+            Agent disabled in config — enable <span className="font-mono">agent.enabled</span> in YAML
+          </div>
+        )}
         {brief && (
           <div className="text-xs leading-relaxed" style={{ color: 'var(--aegis-text)', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
             {brief.text}
@@ -136,19 +143,22 @@ export function HuntInfoPanel({ telemetry, rssiHistory, bearingDeg, bearingLock,
             </div>
           </div>
         )}
-        {!brief && !briefLoading && (
+        {agentAvailable && !brief && !briefLoading && (
           <div className="text-[10px]" style={{ color: 'var(--aegis-muted)' }}>
             Get tactical intel on the target
           </div>
         )}
       </div>
 
-      {/* View device in Investigate */}
+      {/* View device in Investigate — opens in new tab to preserve hunt lock */}
       {telemetry.target?.mac && (
-        <button onClick={() => enterInvestigate('device', telemetry.target.mac)}
+        <button onClick={() => {
+                  const mac = encodeURIComponent(telemetry.target.mac)
+                  window.open(`${window.location.origin}?investigate=${mac}`, '_blank')
+                }}
                 className="px-3 py-2 rounded text-xs font-medium w-full"
                 style={{ background: 'var(--aegis-bg3)', border: '1px solid var(--aegis-border)', color: 'var(--aegis-text)' }}>
-          View Device Detail
+          View Device Detail &#x2197;
         </button>
       )}
     </div>
@@ -165,7 +175,10 @@ function BearingScanCard({ telemetry, bearingAngle, bearingDeg, onStart, onFeed,
       {scanning ? (
         <div className="space-y-2">
           <div className="text-xs" style={{ color: 'var(--aegis-warning)' }}>
-            Scanning... rotate to {bearingAngle} degrees
+            Scanning... rotate to {bearingAngle}&deg;
+          </div>
+          <div className="text-[9px] leading-snug" style={{ color: 'var(--aegis-muted)' }}>
+            0&deg; = your starting direction (front). Rotate clockwise: 90&deg; = right, 180&deg; = behind, 270&deg; = left. Mark each position to sample RSSI.
           </div>
           <div className="flex gap-2">
             <button onClick={onFeed} className="px-3 py-1 rounded text-xs font-medium"
