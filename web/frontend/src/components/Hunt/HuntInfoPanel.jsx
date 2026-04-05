@@ -6,7 +6,7 @@ import { showToast } from '../ActionToast'
 
 /**
  * Right-side info panel during active hunt: target, telemetry stats,
- * RSSI bar, sparkline, bearing controls, AI advisor, view device button.
+ * RSSI bar, sparkline with gridlines, bearing controls with compass, AI advisor, view device button.
  */
 export function HuntInfoPanel({ telemetry, rssiHistory, bearingDeg, bearingLock, lockActive }) {
   const bearingAngle = useHuntStore(s => s.bearingAngle)
@@ -20,6 +20,7 @@ export function HuntInfoPanel({ telemetry, rssiHistory, bearingDeg, bearingLock,
 
   const [brief, setBrief] = useState(null)
   const [briefLoading, setBriefLoading] = useState(false)
+  const [showAdvanced, setShowAdvanced] = useState(false)
 
   const rssiPercent = Math.max(0, Math.min(100, ((telemetry.filtered_rssi + 100) / 80) * 100))
 
@@ -53,27 +54,7 @@ export function HuntInfoPanel({ telemetry, rssiHistory, bearingDeg, bearingLock,
         </div>
       </div>
 
-      {/* Telemetry stats */}
-      <div className="rounded p-3" style={{ background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)' }}>
-        <div className="text-[10px] font-medium mb-2" style={{ color: 'var(--aegis-muted)' }}>TELEMETRY</div>
-        <div className="grid grid-cols-2 gap-2 text-[10px]">
-          {[
-            ['Duration', `${telemetry.duration_sec}s`],
-            ['Samples', telemetry.samples_total],
-            ['Rate', `${telemetry.sample_rate}/s`],
-            ['Peak', `${telemetry.peak_rssi} dBm`],
-            ['Raw RSSI', telemetry.raw_rssi],
-            ['Velocity', `${telemetry.rssi_velocity > 0 ? '+' : ''}${telemetry.rssi_velocity} dB/s`],
-          ].map(([label, val]) => (
-            <div key={label}>
-              <div style={{ color: 'var(--aegis-muted)' }}>{label}</div>
-              <div className="font-medium" style={{ color: 'var(--aegis-text)' }}>{val}</div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* RSSI bar */}
+      {/* Signal strength bar — promoted above telemetry */}
       <div className="rounded p-3" style={{ background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)' }}>
         <div className="text-[10px] font-medium mb-1" style={{ color: 'var(--aegis-muted)' }}>SIGNAL STRENGTH</div>
         <div className="rounded overflow-hidden" style={{ background: 'var(--aegis-bg)', height: '16px' }}>
@@ -85,21 +66,53 @@ export function HuntInfoPanel({ telemetry, rssiHistory, bearingDeg, bearingLock,
         </div>
       </div>
 
-      {/* RSSI sparkline */}
+      {/* Telemetry stats — core stats + expandable advanced */}
+      <div className="rounded p-3" style={{ background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)' }}>
+        <div className="text-[10px] font-medium mb-2" style={{ color: 'var(--aegis-muted)' }}>TELEMETRY</div>
+        <div className="grid grid-cols-2 gap-2 text-[11px]">
+          {[
+            ['Duration', `${telemetry.duration_sec}s`],
+            ['Samples', telemetry.samples_total],
+            ['Peak', `${telemetry.peak_rssi} dBm`],
+            ['Raw RSSI', telemetry.raw_rssi],
+          ].map(([label, val]) => (
+            <div key={label}>
+              <div style={{ color: 'var(--aegis-muted)' }}>{label}</div>
+              <div className="font-medium" style={{ color: 'var(--aegis-text)' }}>{val}</div>
+            </div>
+          ))}
+        </div>
+        <button onClick={() => setShowAdvanced(!showAdvanced)}
+                className="text-[9px] mt-2 w-full text-left"
+                style={{ color: 'var(--aegis-accent)' }}>
+          {showAdvanced ? 'Hide' : 'Show'} advanced
+        </button>
+        {showAdvanced && (
+          <div className="grid grid-cols-2 gap-2 text-[11px] mt-2 pt-2 border-t"
+               style={{ borderColor: 'var(--aegis-border)' }}>
+            <div>
+              <div style={{ color: 'var(--aegis-muted)' }}>Rate</div>
+              <div className="font-medium" style={{ color: 'var(--aegis-text)' }}>{telemetry.sample_rate}/s</div>
+            </div>
+            <div>
+              <div style={{ color: 'var(--aegis-muted)' }}>Velocity</div>
+              <div className="font-medium" style={{ color: 'var(--aegis-text)' }}>
+                {telemetry.rssi_velocity > 0 ? '+' : ''}{telemetry.rssi_velocity} dB/s
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* RSSI sparkline with reference gridlines */}
       {rssiHistory.length > 1 && (
         <div className="rounded p-3" style={{ background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)' }}>
           <div className="text-[10px] font-medium mb-1" style={{ color: 'var(--aegis-muted)' }}>RSSI HISTORY</div>
-          <svg width="100%" height="50" viewBox={`0 0 ${rssiHistory.length - 1} 50`} preserveAspectRatio="none">
-            <polyline fill="none" stroke="var(--aegis-accent)" strokeWidth="1.5"
-              points={rssiHistory.map((v, i) => {
-                const y = 50 - ((v + 100) / 80) * 50
-                return `${i},${Math.max(0, Math.min(50, y))}`
-              }).join(' ')} />
-          </svg>
+          <RssiSparkline rssiHistory={rssiHistory} />
         </div>
       )}
 
-      {/* Bearing scan */}
+      {/* Bearing scan with compass */}
       <BearingScanCard
         telemetry={telemetry}
         bearingAngle={bearingAngle}
@@ -166,26 +179,120 @@ export function HuntInfoPanel({ telemetry, rssiHistory, bearingDeg, bearingLock,
 }
 
 
+/**
+ * RSSI sparkline with -40/-60/-80 dBm reference gridlines and min/max labels.
+ */
+function RssiSparkline({ rssiHistory }) {
+  const W = Math.max(rssiHistory.length - 1, 1)
+  const H = 60
+  // Map RSSI -100...-20 to 0...H
+  const mapY = (rssi) => H - ((rssi + 100) / 80) * H
+
+  // Reference gridlines at -40, -60, -80
+  const gridlines = [-40, -60, -80]
+
+  return (
+    <svg width="100%" height={H + 10} viewBox={`-20 0 ${W + 20} ${H + 10}`} preserveAspectRatio="none"
+         style={{ overflow: 'visible' }}>
+      {/* Reference gridlines */}
+      {gridlines.map(rssi => {
+        const y = mapY(rssi)
+        return (
+          <g key={rssi}>
+            <line x1="0" y1={y} x2={W} y2={y} stroke="var(--aegis-border)" strokeWidth="0.5" strokeDasharray="2,2" />
+            <text x="-2" y={y + 3} textAnchor="end" fill="var(--aegis-muted)" fontSize="6">{rssi}</text>
+          </g>
+        )
+      })}
+
+      {/* Recent 5 seconds highlighted (last ~10 samples at 2Hz) */}
+      {rssiHistory.length > 10 && (
+        <polyline fill="none" stroke="var(--aegis-accent)" strokeWidth="2" strokeOpacity="0.3"
+          points={rssiHistory.slice(-10).map((v, i) => {
+            const x = rssiHistory.length - 10 + i
+            return `${x},${Math.max(0, Math.min(H, mapY(v)))}`
+          }).join(' ')} />
+      )}
+
+      {/* Main line */}
+      <polyline fill="none" stroke="var(--aegis-accent)" strokeWidth="1.5"
+        points={rssiHistory.map((v, i) => {
+          return `${i},${Math.max(0, Math.min(H, mapY(v)))}`
+        }).join(' ')} />
+    </svg>
+  )
+}
+
+
+/**
+ * Bearing scan card with visual compass showing progress.
+ */
 function BearingScanCard({ telemetry, bearingAngle, bearingDeg, onStart, onFeed, onStop }) {
   const scanning = telemetry.bearing?.scanning
+  const sampleCount = telemetry.bearing?.sample_count || 0
+  const totalSamples = 24 // 360° / 15° steps
 
   return (
     <div className="rounded p-3" style={{ background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)' }}>
       <div className="text-[10px] font-medium mb-2" style={{ color: 'var(--aegis-muted)' }}>BEARING SCAN</div>
       {scanning ? (
         <div className="space-y-2">
-          <div className="text-xs" style={{ color: 'var(--aegis-warning)' }}>
-            Scanning... rotate to {bearingAngle}&deg;
+          {/* Compass progress */}
+          <div className="flex items-center gap-3">
+            <svg viewBox="0 0 70 70" width="70" height="70">
+              <circle cx="35" cy="35" r="30" fill="none" stroke="var(--aegis-border)" strokeWidth="1" />
+              {/* Completed wedges */}
+              {Array.from({ length: sampleCount }, (_, i) => {
+                const angle = i * 15
+                const rad = (angle - 90) * Math.PI / 180
+                return (
+                  <line key={i} x1="35" y1="35"
+                        x2={35 + 28 * Math.cos(rad)} y2={35 + 28 * Math.sin(rad)}
+                        stroke="var(--aegis-success)" strokeWidth="2.5" strokeLinecap="round" opacity="0.7" />
+                )
+              })}
+              {/* Current angle indicator */}
+              {(() => {
+                const rad = (bearingAngle - 90) * Math.PI / 180
+                return (
+                  <line x1="35" y1="35"
+                        x2={35 + 28 * Math.cos(rad)} y2={35 + 28 * Math.sin(rad)}
+                        stroke="var(--aegis-accent)" strokeWidth="3" strokeLinecap="round" />
+                )
+              })()}
+              <circle cx="35" cy="35" r="3" fill="var(--aegis-accent)" />
+              {/* Cardinal labels */}
+              {[0, 90, 180, 270].map(d => (
+                <text key={d}
+                      x={35 + 24 * Math.sin(d * Math.PI / 180)}
+                      y={35 - 24 * Math.cos(d * Math.PI / 180) + 3}
+                      textAnchor="middle" fill="var(--aegis-muted)" fontSize="7">
+                  {['N','E','S','W'][d / 90]}
+                </text>
+              ))}
+            </svg>
+            <div className="flex-1">
+              <div className="text-xs font-bold" style={{ color: 'var(--aegis-warning)' }}>
+                Rotate to {bearingAngle}&deg;
+              </div>
+              <div className="text-[10px] mt-0.5" style={{ color: 'var(--aegis-muted)' }}>
+                {sampleCount}/{totalSamples} samples ({sampleCount * 15}&deg;)
+              </div>
+              <div className="mt-1 rounded overflow-hidden" style={{ background: 'var(--aegis-bg)', height: '4px' }}>
+                <div style={{ width: `${(sampleCount / totalSamples) * 100}%`, height: '100%', background: 'var(--aegis-success)', transition: 'width 0.2s' }} />
+              </div>
+            </div>
           </div>
+
           <div className="text-[9px] leading-snug" style={{ color: 'var(--aegis-muted)' }}>
-            0&deg; = your starting direction (front). Rotate clockwise: 90&deg; = right, 180&deg; = behind, 270&deg; = left. Mark each position to sample RSSI.
+            0&deg; = front. Rotate clockwise. Mark each position to sample RSSI.
           </div>
           <div className="flex gap-2">
-            <button onClick={onFeed} className="px-3 py-1 rounded text-xs font-medium"
+            <button onClick={onFeed} className="px-3 py-1.5 rounded text-xs font-medium flex-1"
                     style={{ background: 'var(--aegis-accent)', color: 'var(--aegis-on-color)' }}>
-              Mark {bearingAngle} degrees
+              Mark {bearingAngle}&deg;
             </button>
-            <button onClick={onStop} className="px-3 py-1 rounded text-xs font-medium"
+            <button onClick={onStop} className="px-3 py-1.5 rounded text-xs font-medium"
                     style={{ background: 'var(--aegis-warning)', color: 'var(--aegis-on-color)' }}>
               Done
             </button>
@@ -194,12 +301,12 @@ function BearingScanCard({ telemetry, bearingAngle, bearingDeg, onStart, onFeed,
       ) : (
         <button onClick={onStart} className="px-3 py-1 rounded text-xs font-medium"
                 style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-accent)', color: 'var(--aegis-accent)' }}>
-          Start 360 Scan
+          Start 360&deg; Scan
         </button>
       )}
-      {bearingDeg != null && (
+      {bearingDeg != null && !scanning && (
         <div className="mt-2 text-xs font-bold" style={{ color: 'var(--aegis-accent)' }}>
-          Estimated bearing: {Math.round(bearingDeg)} degrees
+          Estimated bearing: {Math.round(bearingDeg)}&deg;
         </div>
       )}
     </div>
@@ -240,7 +347,7 @@ function BearingLockCard({ bearingDeg, bearingLock, lockActive, onStartLock, onS
             </svg>
             <div>
               <div className="text-sm font-bold font-mono" style={{ color: 'var(--aegis-accent)' }}>
-                {Math.round(bearingLock.bearing_deg || 0)} degrees
+                {Math.round(bearingLock.bearing_deg || 0)}&deg;
               </div>
               <div className="text-[10px]" style={{ color: 'var(--aegis-muted)' }}>
                 {Math.round((bearingLock.confidence || 0) * 100)}% conf
@@ -286,7 +393,7 @@ function BearingLockCard({ bearingDeg, bearingLock, lockActive, onStartLock, onS
       ) : (
         <button onClick={onStartLock} className="px-3 py-1 rounded text-xs font-medium"
                 style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-accent)', color: 'var(--aegis-accent)' }}>
-          Lock Bearing ({Math.round(bearingDeg)} degrees)
+          Lock Bearing ({Math.round(bearingDeg)}&deg;)
         </button>
       )}
     </div>

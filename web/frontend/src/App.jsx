@@ -56,6 +56,20 @@ function AuthenticatedApp() {
   })
   useSoundAlerts(soundEnabled)
 
+  // Handle ?investigate=MAC query param (e.g. from Hunt "View Device Detail" new-tab link)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const mac = params.get('investigate')
+    if (mac) {
+      // Clean up URL so it doesn't re-trigger on refresh
+      window.history.replaceState({}, '', window.location.pathname)
+      // Small delay to let stores initialize
+      setTimeout(() => {
+        useUIStore.getState().enterInvestigate('device', decodeURIComponent(mac))
+      }, 500)
+    }
+  }, [])
+
   // First-run setup prompt
   useEffect(() => {
     const checkSetup = async () => {

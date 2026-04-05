@@ -4,6 +4,31 @@ import { useEventStore } from './eventStore'
 
 const HUNT_MAC_REGEX = /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/
 
+// ── Hunt History (localStorage) ──────────────────────────────────
+const HISTORY_KEY = 'aegis-hunt-history'
+const HISTORY_MAX = 10
+
+function loadHuntHistory() {
+  try {
+    return JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]').slice(0, HISTORY_MAX)
+  } catch { return [] }
+}
+
+function saveHuntHistory(history) {
+  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(0, HISTORY_MAX))) } catch {}
+}
+
+function addToHuntHistory({ mac, channel, vendor, ssid, peakRssi }) {
+  const history = loadHuntHistory().filter(h => h.mac !== mac)
+  history.unshift({ mac, channel, vendor, ssid, peakRssi, lastHunted: Date.now() })
+  saveHuntHistory(history)
+  return history.slice(0, HISTORY_MAX)
+}
+
+function clearHuntHistory() {
+  try { localStorage.removeItem(HISTORY_KEY) } catch {}
+}
+
 const DEFAULT_BEARING = {
   scanning: false,
   antenna_mode: 'omni',
@@ -115,6 +140,7 @@ export const useHuntStore = create((set, get) => ({
   errors: {},
   bearingAngle: 0,
   rssiHistory: [],
+  huntHistory: loadHuntHistory(),
 
   /**
    * Set target MAC and clear related errors.
@@ -156,6 +182,63 @@ export const useHuntStore = create((set, get) => ({
    * @returns {void}
    */
   setAudioOn: (on) => set({ audioOn: on }),
+
+  /**
+   * Auto-detect channel from device history when MAC changes.
+   * @param {string} mac - MAC address to look up.
+   * @returns {Promise<void>}
+   */
+  autoDetectChannel: async (mac) => {
+    if (!HUNT_MAC_REGEX.test(mac.trim())) return
+    try {
+      const data = await apiFetch(`/api/device/${encodeURIComponent(mac.trim().toLowerCase())}/detail`)
+      if (data?.channel && data.channel > 0) {
+        set({ targetChannel: String(data.channel), channelAutoDetected: true })
+      }
+    } catch {}
+  },
+
+  channelAutoDetected: false,
+
+  /**
+   * Quick-hunt: pre-fill MAC/channel/vendor/ssid and auto-start.
+   * Called from mesh context menu, monitor rows, alert cards, etc.
+   * @param {{mac: string, channel?: number, vendor?: string, ssid?: string, type?: string}} opts
+   * @returns {Promise<{ok: boolean, message?: string}>}
+   */
+  quickHunt: async ({ mac, channel, vendor, ssid, type }) => {
+    set({
+      targetMac: mac,
+      targetChannel: channel ? String(channel) : '',
+      targetType: type || 'WIFI',
+      audioOn: true,
+      errors: {},
+    })
+    // Auto-detect channel if not provided
+    if (!channel) await get().autoDetectChannel(mac)
+    // Start immediately
+    return get().start({ vendor, ssid })
+  },
+
+  /**
+   * Load a target from hunt history into setup form.
+   * @param {Object} entry - History entry.
+   */
+  loadFromHistory: (entry) => {
+    set({
+      targetMac: entry.mac,
+      targetChannel: entry.channel ? String(entry.channel) : '',
+      errors: {},
+    })
+  },
+
+  /**
+   * Clear hunt history from localStorage.
+   */
+  clearHistory: () => {
+    clearHuntHistory()
+    set({ huntHistory: [] })
+  },
 
   /**
    * Validate hunt parameters (MAC, channel).
@@ -205,22 +288,27 @@ export const useHuntStore = create((set, get) => ({
    * Start hunt session with current parameters.
    * @returns {Promise<{ok: boolean, message: string, kind: string, data?: Object}>} Result.
    */
-  start: async () => {
+  start: async (extraContext) => {
     const { targetMac, targetChannel, targetType, antennaMode, audioOn, validate } = get()
     const nextErrors = validate()
     if (Object.keys(nextErrors).length > 0) {
       return { ok: false, message: firstErrorMessage(nextErrors), kind: 'validation' }
     }
 
+    const mac = targetMac.trim().toLowerCase()
+    const channel = parseInt(targetChannel, 10) || 0
+
     const data = await apiFetch('/api/hunt/start', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        mac: targetMac.trim().toLowerCase(),
-        channel: parseInt(targetChannel, 10) || 0,
+        mac,
+        channel,
         device_type: targetType,
         audio: audioOn,
         antenna_mode: antennaMode,
+        vendor: extraContext?.vendor || undefined,
+        ssid: extraContext?.ssid || undefined,
       }),
     }, { retries: 1, confirm: true, allowHttpError: true })
 
@@ -234,11 +322,16 @@ export const useHuntStore = create((set, get) => ({
       return { ok: false, message, kind: 'network' }
     }
 
-    set({ errors: {}, rssiHistory: [], bearingAngle: 0 })
+    // Save to hunt history
+    const history = addToHuntHistory({
+      mac, channel, vendor: extraContext?.vendor || '', ssid: extraContext?.ssid || '', peakRssi: null,
+    })
+
+    set({ errors: {}, rssiHistory: [], bearingAngle: 0, huntHistory: history, channelAutoDetected: false })
     _setTelemetry(
       buildOptimisticTelemetry(_getTelemetry(), {
-        mac: targetMac.trim().toLowerCase(),
-        channel: parseInt(targetChannel, 10) || 0,
+        mac,
+        channel,
         deviceType: targetType,
         antennaMode,
         audioEnabled: audioOn,

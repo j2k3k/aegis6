@@ -42,7 +42,7 @@ class AlertPcapCapture:
         self._lock = threading.Lock()
         self._cooldowns: dict = {}  # bssid → last capture timestamp
         self._capture_tasks: deque = deque(maxlen=20)  # pending post-alert captures
-        self._enabled = CONFIG.get("alert_pcap_enabled", True)
+        self._enabled = CONFIG.get("alert_pcap_enabled", False)
         self._captures_dir = CONFIG.get("alert_pcap_dir",
                                          os.path.join(CONFIG.get("pcap_dir", "captures"), "alerts"))
 
@@ -52,7 +52,7 @@ class AlertPcapCapture:
 
     @property
     def enabled(self) -> bool:
-        return self._enabled and CONFIG.get("alert_pcap_enabled", True)
+        return self._enabled and CONFIG.get("alert_pcap_enabled", False)
 
     def feed(self, pkt):
         """Feed a packet into the ring buffer. Called from packet_handler."""
@@ -143,7 +143,7 @@ class AlertPcapCapture:
 
             self._total_captures += 1
             size_kb = os.path.getsize(filepath) / 1024
-            logger.info(f"Alert PCAP: {len(matching)} pkts → {filepath} ({size_kb:.1f} KB)")
+            logger.debug(f"Alert PCAP: {len(matching)} pkts → {filepath} ({size_kb:.1f} KB)")
 
             # Index the capture
             try:

@@ -5,6 +5,7 @@ import { downloadApiFile } from '../../lib/apiAuth'
 import { useEventStore } from '../../stores/eventStore'
 import * as PS from '../panelStyles'
 import { ErrorBoundary } from './ErrorBoundary'
+import { IngestModePhase } from './IngestModePhase'
 import { HardwarePhase } from './HardwarePhase'
 import { OUIPhase } from './OUIPhase'
 import { EnvironmentPhase } from './EnvironmentPhase'
@@ -16,13 +17,19 @@ import { ReviewPhase } from './ReviewPhase'
 import { DonePhase } from './DonePhase'
 import { IconCheck } from '../Icons'
 
-const STEPS_LIVE = ['Hardware', 'OUI', 'Profile', 'Scan', 'Review', 'Done']
+const STEPS_LIVE = ['Mode', 'Hardware', 'OUI', 'Profile', 'Scan', 'Review', 'Done']
 const STEPS_PCAP = ['Mode', 'OUI', 'Profile', 'Upload', 'Done']
-const PHASE = { HARDWARE: 0, OUI: 1, ENVIRONMENT: 2, CHANNELS: 3, SCAN_INTRO: 4, SCANNING: 5, REVIEW: 6, DONE: 7 }
-// Channels removed from live steps — channel data folded into Review
-const phaseToStep = (p) => p <= 2 ? p : p <= 5 ? 3 : p === 6 ? 4 : 5
+const PHASE = { MODE_SELECT: -1, HARDWARE: 0, OUI: 1, ENVIRONMENT: 2, CHANNELS: 3, SCAN_INTRO: 4, SCANNING: 5, REVIEW: 6, DONE: 7 }
+// Map internal phase to step index for the progress indicator
+const phaseToStep = (p) => {
+  if (p === -1) return 0   // MODE_SELECT → step 0
+  if (p <= 2) return p + 1 // HARDWARE(0)→1, OUI(1)→2, ENVIRONMENT(2)→3
+  if (p <= 5) return 4     // CHANNELS/SCAN_INTRO/SCANNING → 4 (Scan)
+  if (p === 6) return 5    // REVIEW → 5
+  return 6                 // DONE → 6
+}
 const phaseToStepPcap = (p) => {
-  if (p === 0) return 0
+  if (p === -1) return 0
   if (p === 1) return 1
   if (p === 2) return 2
   if (p === 3) return 3
@@ -38,7 +45,7 @@ function summarizeAutoSetup(data) {
 }
 
 export function SetupWizard({ onClose, onComplete }) {
-  const [phase, setPhase] = useState(PHASE.HARDWARE)
+  const [phase, setPhase] = useState(PHASE.MODE_SELECT)
   const [ingestMode, setIngestMode] = useState('live')
   const isPcap = ingestMode === 'pcap'
 
@@ -595,6 +602,16 @@ export function SetupWizard({ onClose, onComplete }) {
         {/* ── Content area ── */}
         <div style={{ flex: 1, overflow: 'auto', padding: 24 }}>
           <ErrorBoundary>
+            {phase === PHASE.MODE_SELECT && (
+              <IngestModePhase
+                ingestMode={ingestMode}
+                onSelectMode={async (mode) => {
+                  setIngestMode(mode)
+                  await selectIngestMode(mode)
+                }}
+              />
+            )}
+
             {phase === PHASE.HARDWARE && (
               <HardwarePhase
                 hwDetected={hwDetected}
@@ -706,9 +723,18 @@ export function SetupWizard({ onClose, onComplete }) {
           alignItems: 'center', gap: 8,
           padding: '12px 24px', borderTop: '1px solid var(--aegis-border)',
         }}>
-          {phase === PHASE.HARDWARE && (
+          {phase === PHASE.MODE_SELECT && (
             <>
               <button onClick={skipSetup} style={PS.btnGhost}>Skip for Now</button>
+              <button onClick={() => {
+                if (isPcap) setPhase(PHASE.OUI)
+                else setPhase(PHASE.HARDWARE)
+              }} style={PS.btnPrimary}>Next</button>
+            </>
+          )}
+          {phase === PHASE.HARDWARE && (
+            <>
+              <button onClick={() => setPhase(PHASE.MODE_SELECT)} style={PS.btnGhost}>Back</button>
               <div style={{ display: 'flex', gap: 8 }}>
                 {!isPcap && hwDetected && !hwConfigured && (
                   <button onClick={autoConfigureHw} disabled={hwLoading} style={{
@@ -719,14 +745,14 @@ export function SetupWizard({ onClose, onComplete }) {
                   <button onClick={detectHardware} style={PS.btnPrimary}>Retry Detection</button>
                 )}
                 <button onClick={() => setPhase(PHASE.OUI)} style={PS.btnPrimary}>
-                  {isPcap ? 'Next' : hwConfigured ? 'Next' : 'Skip to OUI'}
+                  {hwConfigured ? 'Next' : 'Skip to OUI'}
                 </button>
               </div>
             </>
           )}
           {phase === PHASE.OUI && (
             <>
-              <button onClick={() => setPhase(PHASE.HARDWARE)} style={PS.btnGhost}>Back</button>
+              <button onClick={() => setPhase(isPcap ? PHASE.MODE_SELECT : PHASE.HARDWARE)} style={PS.btnGhost}>Back</button>
               <button onClick={() => setPhase(PHASE.ENVIRONMENT)} style={PS.btnPrimary}>Next</button>
             </>
           )}

@@ -410,7 +410,7 @@ DEFAULTS = {
     "ui_frontend": "kernelcon",  # "kernelcon" or "legacy"
 
     # ── Alert PCAP capture ────────────────────────────────────
-    "alert_pcap_enabled": True,
+    "alert_pcap_enabled": False,
     "alert_pcap_dir": "captures/alerts",
     "alert_pcap_ring_size": 5000,
     "alert_pcap_pre_sec": 10,

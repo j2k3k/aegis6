@@ -250,7 +250,9 @@ class AudioClicker:
                     if self._click_obj:
                         self._click_obj.play()
                 except Exception as e:
-                    logger.error(f"Failed to play hunt mode click sound: {e}")
+                    logger.debug(f"Failed to play hunt mode click sound: {e}")
+                    self._click_obj = None   # stop retrying on audio failure
+                    self.available = False
 
     def stop(self):
         """Stop all audio."""

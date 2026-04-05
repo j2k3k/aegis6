@@ -14,6 +14,7 @@ export function HardwarePanel() {
   const [activeAntenna, setActiveAntenna] = useState(null)
   const [actionMsg, setActionMsg] = useState('')
   const actionTimerRef = useRef(null)
+  const [alertPcapEnabled, setAlertPcapEnabled] = useState(false)
 
   const showActionMessage = (text, duration = 3000) => {
     if (actionTimerRef.current) clearTimeout(actionTimerRef.current)
@@ -22,13 +23,14 @@ export function HardwarePanel() {
   }
 
   const loadHardware = async () => {
-    const [wifi, ble, gpsData, ant, act, gpsLive] = await Promise.all([
+    const [wifi, ble, gpsData, ant, act, gpsLive, pcapCfg] = await Promise.all([
       apiFetch('/api/hardware/wifi'),
       apiFetch('/api/hardware/ble'),
       apiFetch('/api/hardware/gps'),
       apiFetch('/api/antenna/profiles'),
       apiFetch('/api/antenna/active'),
       apiFetch('/api/gps/source'),
+      apiFetch('/api/pcap/alert-capture'),
     ])
     if (wifi) setWifiAdapters(wifi)
     if (ble) setBleIfaces(ble)
@@ -36,6 +38,7 @@ export function HardwarePanel() {
     if (gpsData || gpsLive) setGps({ ...(gpsData || {}), ...(gpsLive || {}) })
     if (ant) setAntennaProfiles(ant)
     if (act) setActiveAntenna(act)
+    if (pcapCfg) setAlertPcapEnabled(!!pcapCfg.enabled)
   }
 
   useEffect(() => {
@@ -142,6 +145,37 @@ export function HardwarePanel() {
               <SmallBtn key={i} label={p.name || p.id || p}
                         onClick={() => action('/api/antenna/set', { profile: p.id || p.name || p })} />
             ))}
+          </div>
+        </div>
+      </Section>
+
+      {/* Alert PCAP Capture */}
+      <Section title="Alert PCAP Capture">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <button onClick={async () => {
+              const next = !alertPcapEnabled
+              const data = await apiFetch('/api/pcap/alert-capture', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ enabled: next }),
+              }, { retries: 1, confirm: true, allowHttpError: true })
+              if (data && !data.error) {
+                setAlertPcapEnabled(data.enabled)
+                showActionMessage(data.enabled ? 'Alert PCAP capture enabled' : 'Alert PCAP capture disabled')
+              }
+            }}
+              className="px-2 py-0.5 rounded border text-[10px] font-medium"
+              style={{
+                background: alertPcapEnabled ? 'var(--aegis-accent)' : 'var(--aegis-bg)',
+                borderColor: alertPcapEnabled ? 'var(--aegis-accent)' : 'var(--aegis-border)',
+                color: alertPcapEnabled ? '#000' : 'var(--aegis-text)',
+              }}>
+              {alertPcapEnabled ? 'Enabled' : 'Disabled'}
+            </button>
+            <span className="text-[10px]" style={{ color: 'var(--aegis-muted)' }}>
+              Save packet captures around HIGH/CRITICAL alerts
+            </span>
           </div>
         </div>
       </Section>

@@ -8,7 +8,8 @@ import { DeviceDetail } from '../DevicePanel/DeviceDetail'
 import { ContextBar } from './ContextBar'
 import { EventDrawer } from './EventDrawer'
 import { ErrorBoundary } from '../ErrorBoundary'
-import { useState, useCallback } from 'react'
+import { showToast } from '../ActionToast'
+import { useState, useCallback, useEffect, useRef } from 'react'
 
 /**
  * MONITOR mode — Full-screen device table.
@@ -26,6 +27,59 @@ export function MonitorView() {
   const setHistorySearchQuery = useDeviceStore(s => s.setHistorySearchQuery)
   const eventDrawerOpen = useUIStore(s => s.eventDrawerOpen)
 
+  // PCAP capture state
+  const [pcapActive, setPcapActive] = useState(false)
+  const [pcapFile, setPcapFile] = useState(null)
+  const [pcapLoading, setPcapLoading] = useState(false)
+  const pcapTimerRef = useRef(0)
+  const pcapIntervalRef = useRef(null)
+  const [pcapElapsed, setPcapElapsed] = useState(0)
+
+  // Poll PCAP active state on mount (in case we refreshed mid-capture)
+  useEffect(() => {
+    // No status endpoint exists — just start fresh. The backend auto-stops on restart anyway.
+    return () => { if (pcapIntervalRef.current) clearInterval(pcapIntervalRef.current) }
+  }, [])
+
+  const togglePcap = useCallback(async () => {
+    setPcapLoading(true)
+    try {
+      if (pcapActive) {
+        const res = await fetch('/api/pcap/stop', { method: 'POST' })
+        const data = await res.json()
+        setPcapActive(false)
+        setPcapFile(data.file || null)
+        if (pcapIntervalRef.current) { clearInterval(pcapIntervalRef.current); pcapIntervalRef.current = null }
+        showToast(`PCAP saved: ${data.file || 'capture complete'}`)
+      } else {
+        const res = await fetch('/api/pcap/start', { method: 'POST' })
+        const data = await res.json()
+        if (res.ok) {
+          setPcapActive(true)
+          setPcapFile(data.file || null)
+          pcapTimerRef.current = Date.now()
+          setPcapElapsed(0)
+          pcapIntervalRef.current = setInterval(() => {
+            setPcapElapsed(Math.floor((Date.now() - pcapTimerRef.current) / 1000))
+          }, 1000)
+          showToast('PCAP capture started')
+        } else {
+          showToast(data.message || 'Failed to start capture', 'error')
+        }
+      }
+    } catch {
+      showToast('PCAP request failed', 'error')
+    } finally {
+      setPcapLoading(false)
+    }
+  }, [pcapActive])
+
+  const formatElapsed = (s) => {
+    const m = Math.floor(s / 60)
+    const sec = s % 60
+    return `${m}:${sec.toString().padStart(2, '0')}`
+  }
+
   const handleTabSwitch = useCallback((mode) => {
     setViewMode(mode)
   }, [setViewMode])
@@ -35,7 +89,7 @@ export function MonitorView() {
 
   return (
     <div className="flex flex-col h-full">
-      {/* Tab bar: Live / History — glowing underline */}
+      {/* Tab bar: Live / History + PCAP capture */}
       <div className="flex items-center justify-between border-b shrink-0"
            style={{ borderColor: 'var(--aegis-border)', background: 'var(--aegis-bg2)' }}>
         <div className="glow-tabs" role="tablist" style={{ borderBottom: 'none' }}>
@@ -58,6 +112,35 @@ export function MonitorView() {
                   style={{ background: 'var(--aegis-bg)', border: '1px solid var(--aegis-border)', color: 'var(--aegis-muted)' }}>
               {historyCount}
             </span>
+          </button>
+        </div>
+
+        {/* PCAP capture toggle */}
+        <div className="flex items-center gap-2 pr-3">
+          <button
+            onClick={togglePcap}
+            disabled={pcapLoading}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded text-[10px] font-bold"
+            style={{
+              background: pcapActive ? 'var(--aegis-danger)' : 'var(--aegis-bg)',
+              color: pcapActive ? 'var(--aegis-on-color)' : 'var(--aegis-text)',
+              border: `1px solid ${pcapActive ? 'var(--aegis-danger)' : 'var(--aegis-border)'}`,
+              cursor: pcapLoading ? 'wait' : 'pointer',
+              opacity: pcapLoading ? 0.6 : 1,
+            }}
+            title={pcapActive ? 'Stop PCAP capture' : 'Start capturing all ingested packets to PCAP file'}
+          >
+            {pcapActive ? (
+              <>
+                <span className="w-2 h-2 rounded-full" style={{ background: 'var(--aegis-on-color)', animation: 'pulse 1s infinite' }} />
+                REC {formatElapsed(pcapElapsed)}
+              </>
+            ) : (
+              <>
+                <span className="w-2 h-2 rounded-full" style={{ background: 'var(--aegis-danger)' }} />
+                Record PCAP
+              </>
+            )}
           </button>
         </div>
       </div>

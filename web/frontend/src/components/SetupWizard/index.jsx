@@ -3,6 +3,7 @@ export { SetupWizard } from './SetupWizard'
 export { ErrorBoundary } from './ErrorBoundary'
 
 // Also export phase components for advanced use cases
+export { IngestModePhase } from './IngestModePhase'
 export { HardwarePhase } from './HardwarePhase'
 export { OUIPhase } from './OUIPhase'
 export { EnvironmentPhase } from './EnvironmentPhase'

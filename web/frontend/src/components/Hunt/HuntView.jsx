@@ -1,4 +1,4 @@
-import { useEffect, useRef, lazy, Suspense } from 'react'
+import { useEffect, useRef, useCallback, lazy, Suspense } from 'react'
 import { useHuntStore } from '../../stores/huntStore'
 import { useEventStore } from '../../stores/eventStore'
 import { useUIStore } from '../../stores/uiStore'
@@ -18,6 +18,7 @@ const STATE_COLORS = { idle: 'var(--aegis-muted)', acquiring: 'var(--aegis-accen
  * Setup form when idle, radar + map + info panel when active.
  * Layout: left column (radar top, map bottom), right column (info panel full height).
  * Geiger-counter audio runs here (view-level side effect).
+ * Keyboard shortcuts: Space=mark bearing, Escape=stop/exit, M=mute, L=lock, B=scan.
  */
 export function HuntView() {
   const telemetry = useEventStore(s => s.huntTelemetry)
@@ -37,7 +38,7 @@ export function HuntView() {
   // Track RSSI history only when filtered_rssi changes
   useEffect(() => {
     updateRssiHistory(telemetry)
-  }, [telemetry?.filtered_rssi, updateRssiHistory]) // eslint-disable-line react-hooks/exhaustive-deps -- intentional: only fire on RSSI value change, not full telemetry object
+  }, [telemetry?.filtered_rssi, updateRssiHistory]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Reset when hunt goes idle
   useEffect(() => {
@@ -88,11 +89,62 @@ export function HuntView() {
     return () => { try { audioCtxRef.current?.close() } catch {} }
   }, [])
 
-  const handleStop = async () => {
+  const handleStop = useCallback(async () => {
     const result = await stop()
     if (result.ok) showToast('Hunt stopped')
     else showToast(result.message, 'error')
-  }
+  }, [stop])
+
+  // ── Keyboard shortcuts ──────────────────────────────────────────
+  useEffect(() => {
+    const handler = (e) => {
+      // Don't intercept when typing in an input
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return
+
+      const store = useHuntStore.getState()
+      const telem = useEventStore.getState().huntTelemetry
+      const active = telem && telem.state !== 'idle'
+
+      switch (e.key) {
+        case ' ':  // Space — mark bearing sample during scan
+          if (active && telem?.bearing?.scanning) {
+            e.preventDefault()
+            store.feedBearingSample()
+          }
+          break
+        case 'Escape':  // Escape — stop hunt or exit
+          e.preventDefault()
+          if (active) handleStop()
+          else exitHunt()
+          break
+        case 'm':
+        case 'M':  // M — mute/unmute
+          if (active) {
+            e.preventDefault()
+            store.setAudioOn(!store.audioOn)
+            showToast(store.audioOn ? 'Audio OFF' : 'Audio ON')
+          }
+          break
+        case 'l':
+        case 'L':  // L — lock/unlock bearing
+          if (active && telem?.bearing?.estimated_bearing != null) {
+            e.preventDefault()
+            if (telem?.bearing_lock?.active) store.stopBearingLock()
+            else store.startBearingLock()
+          }
+          break
+        case 'b':
+        case 'B':  // B — start bearing scan
+          if (active && !telem?.bearing?.scanning) {
+            e.preventDefault()
+            store.startBearingScan()
+          }
+          break
+      }
+    }
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
+  }, [handleStop, exitHunt])
 
   return (
     <div className="hunt-view">
@@ -110,10 +162,16 @@ export function HuntView() {
         </div>
         <div className="flex items-center gap-2">
           {isActive && (
-            <button onClick={handleStop} className="px-4 py-1.5 rounded text-xs font-bold"
-                    style={{ background: 'var(--aegis-danger)', color: 'var(--aegis-on-color)' }}>
-              Stop Hunt
-            </button>
+            <>
+              <span className="text-[9px] font-mono" style={{ color: 'var(--aegis-muted)' }}
+                    title="Keyboard shortcuts: Space=mark, Esc=stop, M=mute, L=lock, B=scan">
+                [?] shortcuts
+              </span>
+              <button onClick={handleStop} className="px-4 py-1.5 rounded text-xs font-bold"
+                      style={{ background: 'var(--aegis-danger)', color: 'var(--aegis-on-color)' }}>
+                Stop Hunt
+              </button>
+            </>
           )}
           <button onClick={exitHunt} className="px-3 py-1.5 rounded text-xs font-medium"
                   style={{ background: 'var(--aegis-bg3)', color: 'var(--aegis-muted)', border: '1px solid var(--aegis-border)' }}>

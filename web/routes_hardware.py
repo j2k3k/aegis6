@@ -282,13 +282,17 @@ def api_system_install():
             return json_error("Command not permitted", 403)
 
     # For git clone: if destination already exists, do a pull instead
-    if command.startswith("git clone "):
+    clone_part = parts[0] if parts[0].startswith("git clone ") else None
+    if clone_part:
         import os
-        repo_dir = command.rstrip("/").split("/")[-1].replace(".git", "")
+        # Extract repo dir from the clone URL (first part only), not the full compound command
+        repo_dir = clone_part.rstrip("/").split("/")[-1].replace(".git", "")
         clone_path = f"/tmp/{repo_dir}"
         if os.path.isdir(clone_path):
             logger.info("Install: %s already exists — pulling latest", clone_path)
-            command = f"git -C {clone_path} pull"
+            # Replace only the clone part; keep remaining commands (pip install, etc.)
+            parts[0] = f"git -C {clone_path} pull"
+            command = " && ".join(parts)
 
     logger.info("Installing %s: %s", service, command)
     try:
@@ -296,14 +300,17 @@ def api_system_install():
             command, shell=True, capture_output=True, text=True,
             timeout=120, cwd="/tmp"
         )
-        # If clone failed because dir exists (race or missed check), retry with pull
+        # If clone failed because dir exists (race or missed check), retry with pull + remaining parts
         if result.returncode == 128 and "already exists" in (result.stderr or ""):
-            repo_dir = command.rstrip("/").split("/")[-1].replace(".git", "")
+            clone_cmd = parts[0] if parts[0].startswith("git clone ") or parts[0].startswith("git -C ") else parts[0]
+            repo_dir = clone_cmd.rstrip("/").split("/")[-1].replace(".git", "")
             pull_path = f"/tmp/{repo_dir}"
             logger.info("Clone conflict — falling back to pull in %s", pull_path)
+            retry_parts = [f"git -C {pull_path} pull"] + parts[1:]
+            retry_cmd = " && ".join(retry_parts)
             result = _sp.run(
-                f"git -C {pull_path} pull", shell=True, capture_output=True,
-                text=True, timeout=120,
+                retry_cmd, shell=True, capture_output=True,
+                text=True, timeout=120, cwd="/tmp"
             )
         if result.returncode == 0:
             state.set_service_status(service, {
@@ -557,6 +564,27 @@ def api_pcap_stop():
 
 # ── Route Registration ─────────────────────────────────────────
 
+def api_alert_pcap_toggle():
+    """Get or set alert_pcap_enabled. GET returns current state, POST toggles/sets."""
+    from config import CONFIG, config_update
+    if request.method == 'GET':
+        return jsonify({"enabled": CONFIG.get("alert_pcap_enabled", False)})
+    data = request.get_json(silent=True) or {}
+    enabled = bool(data.get("enabled", not CONFIG.get("alert_pcap_enabled", False)))
+    snapshot, user_overrides = _snapshot_config_state()
+    config_update("alert_pcap_enabled", enabled)
+    persist_error = _save_config_or_rollback(snapshot, user_overrides, "Failed to persist alert PCAP setting")
+    if persist_error:
+        return persist_error
+    # Update the live singleton
+    try:
+        from engines.pcap_on_alert import alert_pcap
+        alert_pcap._enabled = enabled
+    except Exception:
+        pass
+    return jsonify({"enabled": enabled})
+
+
 def register_hardware_routes(app):
     """Register all hardware route handlers with the Flask app."""
     app.add_url_rule('/api/system/status', 'api_system_status', api_system_status)
@@ -582,3 +610,4 @@ def register_hardware_routes(app):
     app.add_url_rule('/api/system/diagnostics', 'api_system_diagnostics', api_system_diagnostics)
     app.add_url_rule('/api/pcap/start', 'api_pcap_start', api_pcap_start, methods=['POST'])
     app.add_url_rule('/api/pcap/stop', 'api_pcap_stop', api_pcap_stop, methods=['POST'])
+    app.add_url_rule('/api/pcap/alert-capture', 'api_alert_pcap_toggle', api_alert_pcap_toggle, methods=['GET', 'POST'])

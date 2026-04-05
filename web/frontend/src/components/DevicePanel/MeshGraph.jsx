@@ -17,6 +17,8 @@
 import { useRef, useEffect, useCallback, useState, useMemo } from 'react'
 import { useDeviceStore } from '../../stores/deviceStore'
 import { useEventStore } from '../../stores/eventStore'
+import { useUIStore } from '../../stores/uiStore'
+import { useHuntStore } from '../../stores/huntStore'
 import { addItemToInvestigation } from '../../hooks/useInvestigationActions'
 import {
   EDGE_COLORS, EDGE_LABELS, NODE_RADIUS, LABEL_OFFSET, GROUP_PAD,
@@ -121,7 +123,7 @@ function EdgeTypeToggles({ edgeTypes, hiddenEdgeTypes, setHiddenEdgeTypes }) {
 
 // ── Context Menu ──────────────────────────────────────────────
 
-function NodeContextMenu({ x, y, nodeId, nodeData, onClose, onDim, onHide, onDimSSID, onHideSSID, onInvestigate, onAuthorize }) {
+function NodeContextMenu({ x, y, nodeId, nodeData, onClose, onDim, onHide, onDimSSID, onHideSSID, onInvestigate, onAuthorize, onHunt }) {
   const investigations = useEventStore(s => s.investigations)
   const openInvestigations = (investigations || []).filter(i => i.status !== 'closed')
   const [showInvSub, setShowInvSub] = useState(false)
@@ -252,6 +254,15 @@ function NodeContextMenu({ x, y, nodeId, nodeData, onClose, onDim, onHide, onDim
             </div>
           </div>
         )}
+      </div>
+
+      <div style={{ borderTop: '1px solid var(--aegis-border)', margin: '2px 0' }} />
+
+      <div className={hoverClass} style={itemStyle}
+           onMouseEnter={e => e.currentTarget.style.background = 'var(--aegis-bg3)'}
+           onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+           onClick={() => { onHunt(nodeId, nodeData); onClose() }}>
+        <span style={{ opacity: 0.5 }}>🎯</span> Hunt this Device
       </div>
 
       <div style={{ borderTop: '1px solid var(--aegis-border)', margin: '2px 0' }} />
@@ -825,6 +836,16 @@ export function MeshGraph() {
           onHideSSID={handleHideSSID}
           onInvestigate={handleInvestigate}
           onAuthorize={handleAuthorize}
+          onHunt={(mac, nodeData) => {
+            const { quickHunt } = useHuntStore.getState()
+            useUIStore.getState().enterHunt(mac)
+            quickHunt({
+              mac,
+              channel: nodeData?.channel || 0,
+              vendor: nodeData?.vendor || '',
+              ssid: nodeData?.ssid || '',
+            })
+          }}
         />
       )}
 
