@@ -688,6 +688,24 @@ def get_alert_info(anomaly_type: str) -> dict:
     return ALERT_INFO.get(anomaly_type, _DEFAULT)
 
 
+class AlertRecordWriter:
+    """Lightweight persistence layer for alert records.
+
+    ensure_table() is a no-op because the alerts table is already
+    created by database.py schema init and batch-written by
+    db_batch_writer.  This singleton exists so engine_init's gap
+    initialization sequence has something to call.
+    """
+
+    def ensure_table(self):
+        """No-op — alerts table is managed by database.py."""
+        pass
+
+
+# Module-level singleton (matches alert_dedup / alert_escalator pattern)
+alert_records = AlertRecordWriter()
+
+
 def format_alert_plain(alert) -> dict:
     """Format an AlertRecord into a human-readable dict."""
     info = get_alert_info(alert.anomaly_type)

@@ -1016,6 +1016,19 @@ def _handle_clear_events(con, data: dict):
     logger.info("Cleared in-memory alerts and cooldowns")
 
 
+def _handle_audit_log(con, data):
+    """Insert an audit log entry."""
+    con.execute(
+        """INSERT INTO audit_log
+           (seq_id, timestamp, ts_us, category, action, operator, target,
+            details, prev_hash, entry_hash)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        [data["seq_id"], data["timestamp"], data["ts_us"], data["category"],
+         data["action"], data.get("operator", ""), data.get("target", ""),
+         data.get("details", ""), data["prev_hash"], data["entry_hash"]]
+    )
+
+
 def _handle_pcap_metadata(con, data):
     """Insert or update PCAP capture metadata."""
     con.execute(
@@ -1076,6 +1089,7 @@ ACTION_HANDLERS = {
     "investigation_remove_item": _handle_investigation_remove_item,
     "investigation_log": _handle_investigation_log,
     "pcap_metadata": _handle_pcap_metadata,
+    "audit_log": _handle_audit_log,
 }
 
 

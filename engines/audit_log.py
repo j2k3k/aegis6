@@ -39,8 +39,8 @@ class AuditLog:
     def ensure_table(self):
         """Create the audit_log table if it doesn't exist."""
         try:
-            from database import get_write_connection
-            con = get_write_connection()
+            from database import get_read_connection
+            con = get_read_connection()
             con.execute("""
                 CREATE TABLE IF NOT EXISTS audit_log (
                     seq_id      BIGINT,
