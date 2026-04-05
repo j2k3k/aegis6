@@ -90,6 +90,8 @@ ignore = [
     "E501",   # line too long — not worth fighting
     "E401",   # multiple imports on one line — common in test files
     "E402",   # module-level import order — intentional in some init files
+    "E701",   # multiple statements on one line (colon) — codebase uses compact guards
+    "E702",   # multiple statements on one line (semicolon) — codebase uses compact guards
     "E721",   # type comparison with == — intentional for threshold_resolver
     "E731",   # lambda assignment — fine for simple one-liners
     "F401",   # unused imports — many are re-exports

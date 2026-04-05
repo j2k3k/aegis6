@@ -41,7 +41,7 @@ def extract_features() -> np.ndarray:
     new_count = sum(1 for d in devices if d.first_seen and d.first_seen > cutoff)
     disappeared = sum(1 for d in devices if d.last_seen and d.last_seen < cutoff)
     hidden_count = sum(1 for d in devices if not getattr(d, 'last_ssid', '') or
-                       getattr(d, 'last_ssid') in ('<hidden>', '<HIDDEN>'))
+                       d.last_ssid in ('<hidden>', '<HIDDEN>'))
     open_count = sum(1 for d in devices if getattr(d, 'security', None) == 'OPEN')
     channels = {d.channel for d in devices if hasattr(d, 'channel') and d.channel}
     total_frames = sum(getattr(d, 'frame_count', 0) or 0 for d in devices)

@@ -25,7 +25,8 @@ def api_pcap_upload():
     max_files, quota_bytes = CONFIG.get("pcap_max_files", 100), CONFIG.get("pcap_upload_quota_gb", 10) * 1024 * 1024 * 1024
     upload_size = None
     try:
-        stream, pos = f.stream, stream.tell()
+        stream = f.stream
+        pos = stream.tell()
         stream.seek(0, os.SEEK_END)
         upload_size = stream.tell()
         stream.seek(pos, os.SEEK_SET)

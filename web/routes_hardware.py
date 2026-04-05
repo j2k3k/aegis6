@@ -252,7 +252,8 @@ def _diag_wifi_2g5g(_sp, now):
     return wifi_diag
 
 def _diag_wifi_6g():
-    wifi6g_iface, wifi6g_diag = CONFIG.get("wifi_interface_6g", ""), {"interface": wifi6g_iface or "(none)", "monitor_mode": state.monitor_mode_6g_active, "current_channel": state.current_channel_6g}
+    wifi6g_iface = CONFIG.get("wifi_interface_6g", "")
+    wifi6g_diag = {"interface": wifi6g_iface or "(none)", "monitor_mode": state.monitor_mode_6g_active, "current_channel": state.current_channel_6g}
     with state.lock:
         svc6 = dict(state.service_status.get("WiFiSniffer6G", {}))
     wifi6g_diag["service_status"] = svc6.get("status", "not_configured" if not wifi6g_iface else "unknown")
