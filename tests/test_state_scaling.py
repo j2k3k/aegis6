@@ -382,7 +382,7 @@ class TestEnforceMemoryBounds:
         with state.lock:
             for i in range(60000):
                 key = f"detection_{i}"
-                state.detection_hits[key] = {i: now for now in [time.time()]}
+                state.detection_hits[key] = {i: time.time()}
 
         with state.lock:
             state.enforce_memory_bounds()

@@ -109,8 +109,10 @@ def api_gps_source():
     from gps_handler import get_gps
     if request.method == 'GET':
         gps = get_gps()
+        configured = CONFIG.get("gps_source", "both")
         return json_ok({
-            "source": CONFIG.get("gps_source", "both"),
+            "source": configured,
+            "configured_source": configured,
             "mode": gps.get("mode", 0),
             "lat": gps.get("lat", 0),
             "lon": gps.get("lon", 0),
@@ -127,8 +129,10 @@ def api_gps_source():
         return json_error("source must be 'both', 'gps', or 'wifi'", 400)
     from config import config_update
     config_update("gps_source", new_source)
-    logger.info("GPS source changed to: %s (restart required to take full effect)", new_source)
-    return json_ok({"source": new_source, "note": "Restart Aegis-6 for GPS source change to take effect"})
+    # Signal GPS poller to restart with new config (no app restart needed)
+    state.gps_reload.set()
+    logger.info("GPS source changed to: %s (hot-reload signalled)", new_source)
+    return json_ok({"source": new_source, "configured_source": new_source})
 
 
 # ── Hardware Detection ─────────────────────────────────────────

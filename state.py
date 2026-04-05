@@ -216,6 +216,7 @@ class GlobalState:
         self.rw_lock = RWLock()
 
         self.shutdown = threading.Event()
+        self.gps_reload = threading.Event()  # Signal GPS poller to restart with new config
         self.start_time: float = time.time()
 
         # ── Write / signal queues ─────────────────────────────

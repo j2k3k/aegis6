@@ -1016,6 +1016,38 @@ def _handle_clear_events(con, data: dict):
     logger.info("Cleared in-memory alerts and cooldowns")
 
 
+def _handle_pcap_metadata(con, data):
+    """Insert or update PCAP capture metadata."""
+    con.execute(
+        """INSERT INTO pcap_metadata
+           (id, filename, filepath, capture_type, trigger_alert_type,
+            trigger_bssid, trigger_severity, start_time, end_time,
+            packet_count, file_size_bytes, bssids_seen, ssids_seen,
+            channels_seen, frame_types)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (id) DO UPDATE SET
+               packet_count = EXCLUDED.packet_count,
+               file_size_bytes = EXCLUDED.file_size_bytes,
+               end_time = EXCLUDED.end_time,
+               bssids_seen = EXCLUDED.bssids_seen,
+               ssids_seen = EXCLUDED.ssids_seen,
+               channels_seen = EXCLUDED.channels_seen,
+               frame_types = EXCLUDED.frame_types""",
+        [data["id"], data["filename"], data["filepath"],
+         data.get("capture_type", "manual"),
+         data.get("trigger_alert_type", ""),
+         data.get("trigger_bssid", ""),
+         data.get("trigger_severity", ""),
+         data.get("start_time"), data.get("end_time"),
+         data.get("packet_count", 0),
+         data.get("file_size_bytes", 0),
+         data.get("bssids_seen", ""),
+         data.get("ssids_seen", ""),
+         data.get("channels_seen", ""),
+         data.get("frame_types", "")]
+    )
+
+
 ACTION_HANDLERS = {
     "authorize": _do_authorize,
     "unauthorize": _do_unauthorize,
@@ -1043,6 +1075,7 @@ ACTION_HANDLERS = {
     "investigation_add_item": _handle_investigation_add_item,
     "investigation_remove_item": _handle_investigation_remove_item,
     "investigation_log": _handle_investigation_log,
+    "pcap_metadata": _handle_pcap_metadata,
 }
 
 

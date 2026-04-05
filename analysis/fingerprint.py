@@ -19,7 +19,10 @@ def extract_mac_fingerprint(pkt) -> MACFingerprint:
     vendor_ies = []
 
     elt = pkt.getlayer(Dot11Elt)
-    while elt:
+    max_iter = 100
+    i = 0
+    while elt and i < max_iter:
+        i += 1
         eid = elt.ID if hasattr(elt, "ID") else -1
         info = elt.info if hasattr(elt, "info") else b""
 

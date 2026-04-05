@@ -26,7 +26,10 @@ def ie_fingerprint_hash(pkt) -> int:
     """
     ie_tuples = []
     elt = pkt.getlayer(Dot11Elt)
-    while elt:
+    max_iter = 100
+    i = 0
+    while elt and i < max_iter:
+        i += 1
         eid = elt.ID if hasattr(elt, "ID") else -1
         info = elt.info if hasattr(elt, "info") else b""
         ie_tuples.append((eid, len(info), hashlib.md5(info).digest()[:8]))
@@ -40,7 +43,10 @@ def extract_wps_uuid(pkt) -> Optional[bytes]:
     UUID-E persists across MAC changes — strong de-randomization signal.
     """
     elt = pkt.getlayer(Dot11Elt, ID=221)
-    while elt:
+    max_iter = 100
+    i = 0
+    while elt and i < max_iter:
+        i += 1
         info = elt.info if hasattr(elt, "info") else b""
         # WPS OUI = 00:50:F2:04
         if len(info) >= 4 and info[:4] == b"\x00\x50\xf2\x04":
@@ -67,7 +73,10 @@ def beacon_element_hash(pkt) -> str:
     """
     ie_data = []
     elt = pkt.getlayer(Dot11Elt)
-    while elt:
+    max_iter = 100
+    i = 0
+    while elt and i < max_iter:
+        i += 1
         eid = elt.ID if hasattr(elt, "ID") else -1
         info = elt.info if hasattr(elt, "info") else b""
         ie_data.append(struct.pack("<BH", eid, len(info)) + info)

@@ -57,7 +57,10 @@ def _iter_ext_ies(pkt) -> Generator:
     Eliminates the duplicated getlayer/while/payload walk across all HE parsers.
     """
     elt = pkt.getlayer(Dot11Elt, ID=255)
-    while elt:
+    max_iter = 100
+    i = 0
+    while elt and i < max_iter:
+        i += 1
         if hasattr(elt, "info") and len(elt.info) > 0:
             yield elt.info[0], elt.info
         elt = elt.payload.getlayer(Dot11Elt, ID=255)

@@ -361,7 +361,7 @@ def _try_gpsd() -> bool:
     # or the port is held open but not forwarding NMEA.
     gpsd_no_fix_timeout = CONFIG.get("gpsd_no_fix_timeout", 60)
 
-    while not state.shutdown.is_set():
+    while not _should_stop_gps():
         try:
             if sock is None:
                 sock, buf, connected, _reconnect_count = _gpsd_connect(sock, buf, connected, _reconnect_count)
@@ -678,7 +678,7 @@ def _try_serial_gps() -> bool:
     try:
         ser = _open_serial_safe(serial, port, working_baud, timeout=2)
 
-        while not state.shutdown.is_set():
+        while not _should_stop_gps():
             try:
                 raw = ser.readline()
                 line = raw.decode("ascii", errors="ignore").strip()
@@ -843,9 +843,9 @@ def _wifi_geo_loop():
                 f"(provider={CONFIG.get('wifi_geo_provider', 'beacondb')}, "
                 f"interval={interval}s)")
 
-    while not state.shutdown.is_set():
+    while not _should_stop_gps():
         state.shutdown.wait(interval)
-        if state.shutdown.is_set():
+        if _should_stop_gps():
             break
 
         # Check gps_source config: "both" (default), "gps", "wifi"
@@ -898,6 +898,11 @@ def _wifi_geo_loop():
 #  Entry point — called from main.py as a thread target
 # ═══════════════════════════════════════════════════════════════════
 
+def _should_stop_gps():
+    """Check if GPS poller should stop (shutdown or reload requested)."""
+    return state.shutdown.is_set() or state.gps_reload.is_set()
+
+
 def gps_poller():
     """
     Background GPS thread. Tries gpsd first, then falls back to
@@ -908,54 +913,71 @@ def gps_poller():
       - "both": GPS hardware + WiFi fallback when no satellite fix
       - "gps":  GPS hardware only, no WiFi geolocation
       - "wifi": WiFi geolocation only, skip GPS hardware entirely
+
+    Supports hot-reload: setting state.gps_reload triggers a restart
+    with the new gps_source config without restarting the application.
     """
     import threading
 
-    gps_source = CONFIG.get("gps_source", "both")
-    logger.info(f"GPS: source mode = {gps_source}")
-
-    # Start WiFi geolocation fallback thread (runs alongside GPS in "both" and "wifi" modes)
-    if CONFIG.get("wifi_geo_enabled", True) and gps_source in ("both", "wifi"):
-        wifi_t = threading.Thread(target=_wifi_geo_loop, daemon=True, name="WiFiGeo")
-        wifi_t.start()
-
-    # In wifi-only mode, skip hardware GPS entirely
-    if gps_source == "wifi":
-        logger.info("GPS: wifi-only mode — skipping hardware GPS")
-        state.service_status["GPS"] = {"status": "running", "detail": "WiFi geolocation only (by config)"}
-        # Just keep thread alive until shutdown
-        state.shutdown.wait()
-        return
-
-    # Detect PL2303 clone chips — these crash when gpsd sets DTR/RTS,
-    # which can also take down other USB devices on the same bus (e.g. wlan1).
-    # If detected, try serial first (DTR-safe) to avoid USB bus crashes.
-    serial_first = _detect_pl2303()
-    if serial_first:
-        logger.info("GPS: PL2303 USB-serial adapter detected — trying direct serial first "
-                     "(gpsd sets DTR/RTS which crashes clone PL2303 chips)")
-
     while not state.shutdown.is_set():
-        if serial_first:
-            # PL2303 detected: serial first, gpsd as fallback
-            if _try_serial_gps():
-                break
-            logger.info("GPS: serial failed — trying gpsd (may crash PL2303 clones)")
-            if _try_gpsd():
-                break
-        else:
-            # Normal order: gpsd first (better features), serial fallback
-            if _try_gpsd():
-                break
-            if _try_serial_gps():
-                break
+        # Clear reload flag at the start of each cycle
+        state.gps_reload.clear()
 
-        # Neither worked — wait and retry
-        logger.info("GPS: no backend available — retrying in 10s. "
-                     "Start gpsd or connect a USB GPS receiver. "
-                     "If using BU-353N, ensure you're in the 'dialout' group.")
-        state.service_status["GPS"] = {"status": "failed", "detail": "no GPS backend — start gpsd or connect USB GPS"}
-        state.shutdown.wait(10)
+        gps_source = CONFIG.get("gps_source", "both")
+        logger.info(f"GPS: source mode = {gps_source}")
+
+        # Start WiFi geolocation fallback thread (runs alongside GPS in "both" and "wifi" modes)
+        if CONFIG.get("wifi_geo_enabled", True) and gps_source in ("both", "wifi"):
+            wifi_t = threading.Thread(target=_wifi_geo_loop, daemon=True, name="WiFiGeo")
+            wifi_t.start()
+
+        # In wifi-only mode, skip hardware GPS entirely
+        if gps_source == "wifi":
+            logger.info("GPS: wifi-only mode — skipping hardware GPS")
+            state.service_status["GPS"] = {"status": "running", "detail": "WiFi geolocation only (by config)"}
+            # Wait until shutdown or reload
+            while not state.shutdown.is_set() and not state.gps_reload.is_set():
+                state.shutdown.wait(1)
+            if state.gps_reload.is_set():
+                logger.info("GPS: reload requested — restarting with new config")
+                continue
+            return
+
+        # Detect PL2303 clone chips — these crash when gpsd sets DTR/RTS,
+        # which can also take down other USB devices on the same bus (e.g. wlan1).
+        # If detected, try serial first (DTR-safe) to avoid USB bus crashes.
+        serial_first = _detect_pl2303()
+        if serial_first:
+            logger.info("GPS: PL2303 USB-serial adapter detected — trying direct serial first "
+                         "(gpsd sets DTR/RTS which crashes clone PL2303 chips)")
+
+        while not state.shutdown.is_set() and not state.gps_reload.is_set():
+            if serial_first:
+                # PL2303 detected: serial first, gpsd as fallback
+                if _try_serial_gps():
+                    break
+                logger.info("GPS: serial failed — trying gpsd (may crash PL2303 clones)")
+                if _try_gpsd():
+                    break
+            else:
+                # Normal order: gpsd first (better features), serial fallback
+                if _try_gpsd():
+                    break
+                if _try_serial_gps():
+                    break
+
+            # Neither worked — wait and retry
+            logger.info("GPS: no backend available — retrying in 10s. "
+                         "Start gpsd or connect a USB GPS receiver. "
+                         "If using BU-353N, ensure you're in the 'dialout' group.")
+            state.service_status["GPS"] = {"status": "failed", "detail": "no GPS backend — start gpsd or connect USB GPS"}
+            state.shutdown.wait(10)
+
+        if state.gps_reload.is_set():
+            logger.info("GPS: reload requested — restarting with new config")
+            continue
+        # Normal exit (backend found or shutdown)
+        break
 
 
 def get_gps() -> dict:
