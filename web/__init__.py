@@ -304,8 +304,8 @@ def create_app() -> Flask:
             f.write(new_secret)
         try:
             os.chmod(secret_path, 0o600)
-        except OSError:
-            pass
+        except OSError as e:
+            logger.debug(f"Failed to set secret file permissions: {e}")
         session.clear()
         session["authenticated"] = True
         session["session_id"] = secrets.token_hex(16)

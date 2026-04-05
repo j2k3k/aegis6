@@ -156,20 +156,23 @@ state.gps_cache_lock:
 
 ═══════════════════════════════════════════════════════════════════════════════
 """
+from __future__ import annotations
+
 import time
 import threading
 import logging
 import queue
 from queue import Queue
-from typing import Dict, Optional
+from typing import Dict, Optional, Any
 from collections import deque
 
-from models import AlertRecord
+from config import CONFIG
+from models import AlertRecord, DeviceState
 from state_domains import (
     _DeviceTracking, _EngineRegistry, _SensorHardware,
     _AlertState, _DetectionState, _OperatorConfig,
 )
-from utils.locks import RWLock
+from utils.locks import RWLock, OrderedLock, enable_debug_lock_ordering
 
 logger = logging.getLogger(__name__)
 
@@ -190,8 +193,16 @@ class GlobalState:
         #   3. state.service_lock  — service_status dict (in state_domains._OperatorConfig)
         #   4. state.gps_cache_lock — GPS cache (in state_domains._SensorHardware)
         # Never acquire a lower-numbered lock while holding a higher-numbered one.
-        self.lock = threading.Lock()
-        self.alert_lock = threading.Lock()
+
+        # Debug mode integration: Use OrderedLock when debug=True to validate lock ordering
+        debug_mode = CONFIG.get("debug", False)
+        if debug_mode:
+            enable_debug_lock_ordering(True)
+            self.lock = OrderedLock("state.lock", order=1)
+            self.alert_lock = OrderedLock("state.alert_lock", order=2)
+        else:
+            self.lock = threading.Lock()
+            self.alert_lock = threading.Lock()
 
         # ── Read-write lock for high-frequency read paths ─────
         # Allows concurrent readers (e.g., query_devices, memory_stats) but exclusive
@@ -267,26 +278,26 @@ class GlobalState:
 
     # ── Service status (thread-safe) ─────────────────────────
 
-    def set_service_status(self, name: str, status: dict):
+    def set_service_status(self, name: str, status: dict) -> None:
         """Thread-safe update to service_status[name]."""
         with self.service_lock:
             self.service_status[name] = status
 
-    def get_service_status_snapshot(self) -> dict:
+    def get_service_status_snapshot(self) -> dict[str, Any]:
         """Thread-safe copy of all service statuses."""
         with self.service_lock:
             return dict(self.service_status)
 
     # ── GPS helpers ──────────────────────────────────────────
 
-    def set_gps_cache_atomic(self, **kwargs):
+    def set_gps_cache_atomic(self, **kwargs: Any) -> None:
         """Atomically update GPS cache by building new dict and swapping reference."""
         with self.gps_cache_lock:
             new_cache = dict(self.gps_cache)
             new_cache.update(kwargs)
             self.gps_cache = new_cache
 
-    def get_gps_track_fresh(self, max_age: float = 30.0) -> 'deque':
+    def get_gps_track_fresh(self, max_age: float = 30.0) -> deque:
         """Return GPS track points not older than max_age seconds."""
         with self.lock:
             now = time.time()
@@ -296,7 +307,7 @@ class GlobalState:
                     result.append(point)
             return result
 
-    def get_gps_if_fresh(self, max_age: float = 30.0) -> Optional[Dict]:
+    def get_gps_if_fresh(self, max_age: float = 30.0) -> dict[str, Any] | None:
         """Return GPS cache dict only if timestamp is within max_age seconds."""
         with self.gps_cache_lock:
             now = time.time()
@@ -307,7 +318,7 @@ class GlobalState:
 
     # ── Device accessors ─────────────────────────────────────
 
-    def get_device(self, bssid: str):
+    def get_device(self, bssid: str) -> DeviceState | None:
         """Thread-safe single device lookup.
 
         OPTIMIZATION: Uses read lock for concurrent reader access (frequent lookup).
@@ -315,7 +326,7 @@ class GlobalState:
         with self.rw_lock.read():
             return self._devices.device_history.get(bssid)
 
-    def get_device_snapshot(self) -> dict:
+    def get_device_snapshot(self) -> dict[str, DeviceState]:
         """Thread-safe shallow copy of device_history.
 
         OPTIMIZATION: Uses read lock for concurrent reader access (frequent operation).
@@ -326,7 +337,7 @@ class GlobalState:
     # ── Alert emission ───────────────────────────────────────
 
     def emit_alert(self, anomaly_type: str, bssid: str, severity: str,
-                   details: str = "", cooldown: float = 30.0):
+                   details: str = "", cooldown: float = 30.0) -> None:
         """Thread-safe alert emission with per-type+bssid cooldown."""
         from utils.validation import sanitize_alert_details
         details = sanitize_alert_details(details)
@@ -358,8 +369,8 @@ class GlobalState:
                         f"Alert suppressed by zone policy: {anomaly_type} for {bssid}"
                     )
                     return
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug(f"State update failed: {e}")
 
         key = f"{anomaly_type}:{bssid}"
         now = time.time()
@@ -388,8 +399,8 @@ class GlobalState:
                 try:
                     self.alert_queue.get_nowait()
                     self.alert_queue.put_nowait(alert)
-                except queue.Empty:
-                    pass
+                except queue.Empty as e:
+                    logger.debug(f"Queue operation timed out: {e}")
             self.recent_alerts.append(alert)
 
         # Alert lifecycle
@@ -413,7 +424,7 @@ class GlobalState:
 
     # ── Memory stats ─────────────────────────────────────────
 
-    def memory_stats(self) -> Dict[str, int]:
+    def memory_stats(self) -> dict[str, int]:
         """Thread-safe summary of all in-memory data structure sizes.
 
         OPTIMIZATION: Uses read lock for concurrent reader access (high-frequency metric).
@@ -441,7 +452,7 @@ class GlobalState:
         stats["alert_queue"] = self.alert_queue.qsize()
         return stats
 
-    def check_memory_pressure(self) -> Dict:
+    def check_memory_pressure(self) -> dict[str, Any]:
         """Check tracker sizes against configured limits and return pressure status.
 
         Returns a dict with:
@@ -494,8 +505,8 @@ class GlobalState:
 
     # ── Pruning helper methods ───────────────────────────────
 
-    def _prune_tracker_by_age(self, tracker: dict, cutoff: float,
-                              time_field: Optional[str] = None) -> int:
+    def _prune_tracker_by_age(self, tracker: dict[str, Any], cutoff: float,
+                              time_field: str | None = None) -> int:
         """Remove tracker entries older than cutoff timestamp.
 
         For dicts where values are plain timestamps, compare directly.
@@ -539,8 +550,8 @@ class GlobalState:
                 try:
                     if float(value) <= cutoff:
                         keys_to_delete.append(key)
-                except (TypeError, ValueError):
-                    pass
+                except (TypeError, ValueError) as e:
+                    logger.debug(f"State conversion failed: {e}")
 
         for key in keys_to_delete:
             del tracker[key]
@@ -548,7 +559,7 @@ class GlobalState:
 
         return pruned
 
-    def _prune_tracker_by_size(self, tracker: dict, max_size: int) -> int:
+    def _prune_tracker_by_size(self, tracker: dict[str, Any], max_size: int) -> int:
         """Remove oldest entries if tracker exceeds max_size.
 
         For plain dicts, evicts keys in order (arbitrary but deterministic).

@@ -4,12 +4,9 @@ Tests for rules/eval_downgrade.py — Protocol downgrade and confusion attack de
 Covers: _eval_wpa3_downgrade, _eval_ssid_confusion
 """
 
-import sys
-import os
 import time
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from models import DeviceState
 from state import state

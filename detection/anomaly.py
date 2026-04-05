@@ -1,5 +1,7 @@
+from __future__ import annotations
+
 import logging
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 from state import state
 from config import CONFIG, typed_config
 from utils.validation import validate_mac, sanitize_ssid, validate_timestamp
@@ -118,7 +120,7 @@ def check_signal_anomaly(bssid: str, signal_dbm: int) -> bool:
 # ═══════════════════════════════════════════════════════════════════
 
 def record_near_miss(bssid: str, score: int, threshold: int,
-                     timestamp: float):
+                     timestamp: float) -> None:
     """
     Record a rogue mesh evaluation that didn't quite trigger.
     Repeated near-misses over time indicate an attacker deliberately
@@ -205,7 +207,7 @@ def check_slow_burn(bssid: str, timestamp: float) -> Optional[str]:
 # ═══════════════════════════════════════════════════════════════════
 
 def flag_suspicion(mac: str, reason: str, score: int,
-                   timestamp: float):
+                   timestamp: float) -> None:
     """
     Mark a device as suspicious. This flag survives state eviction —
     even if the attacker goes quiet, the suspicion persists so future
@@ -270,7 +272,7 @@ def get_suspicion_bonus(mac: str) -> int:
 # ═══════════════════════════════════════════════════════════════════
 
 def record_detection_hit(mac: str, detection_type: str,
-                         timestamp: float):
+                         timestamp: float) -> None:
     """
     Record that a specific detection type fired for this device.
     When multiple independent detectors flag the same MAC in a window,
@@ -441,7 +443,7 @@ def compute_beacon_interval_stats(bssid: str) -> Optional[Dict[str, float]]:
     }
 
 
-def check_duration_nav_anomaly(pkt) -> Optional[str]:
+def check_duration_nav_anomaly(pkt: Any) -> Optional[str]:
     """
     Check Duration/ID field for covert channel encoding.
     Normal values follow RTS/CTS/Data conventions.

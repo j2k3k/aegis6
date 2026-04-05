@@ -584,8 +584,8 @@ def api_alert_pcap_toggle():
     try:
         from engines.pcap_on_alert import alert_pcap
         alert_pcap._enabled = enabled
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug(f"Failed to update alert_pcap singleton: {e}")
     return jsonify({"enabled": enabled})
 
 

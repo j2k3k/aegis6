@@ -140,8 +140,8 @@ def _get_tracked_size_mb() -> float:
                 for f in cache.rglob("*.png"):
                     try:
                         total += f.stat().st_size
-                    except OSError:
-                        pass
+                    except OSError as e:
+                        logger.debug(f"Tile cache cleanup failed: {e}")
             _cache_size_bytes = total
         return _cache_size_bytes / (1024 * 1024)
 
@@ -161,8 +161,8 @@ def get_cached_tile(z: int, x: int, y: int) -> Optional[bytes]:
         if os.path.isfile(path):
             with open(path, "rb") as f:
                 return f.read()
-    except OSError:
-        pass
+    except OSError as e:
+        logger.debug(f"Tile cache file removal failed: {e}")
     return None
 
 
@@ -243,8 +243,8 @@ def _cache_size_mb() -> float:
     for f in cache.rglob("*.png"):
         try:
             total += f.stat().st_size
-        except OSError:
-            pass
+        except OSError as e:
+            logger.debug(f"Tile cache directory cleanup failed: {e}")
     return total / (1024 * 1024)
 
 

@@ -1,10 +1,27 @@
 import hashlib
 import logging
 import struct
-from typing import Optional
+from typing import Generator, Optional
 from scapy.layers.dot11 import Dot11Elt
 
 logger = logging.getLogger(__name__)
+
+
+def iter_dot11_elts(pkt, eid=None, max_iter=100) -> Generator:
+    """Yield Dot11Elt layers from a packet with an iteration safety guard.
+
+    Args:
+        pkt: Scapy packet (or any object with .getlayer/.payload).
+        eid: If set, filter to elements with this ID (e.g. 221 for vendor).
+        max_iter: Hard cap to prevent infinite loops on malformed/mock packets.
+    """
+    kw = {"ID": eid} if eid is not None else {}
+    elt = pkt.getlayer(Dot11Elt, **kw) if kw else pkt.getlayer(Dot11Elt)
+    i = 0
+    while elt and i < max_iter:
+        i += 1
+        yield elt
+        elt = elt.payload.getlayer(Dot11Elt, **kw) if kw else elt.payload.getlayer(Dot11Elt)
 
 
 def get_ssid(pkt) -> str:
@@ -25,15 +42,10 @@ def ie_fingerprint_hash(pkt) -> int:
     More granular than MACFingerprint.similarity() — exact IE ordering/content.
     """
     ie_tuples = []
-    elt = pkt.getlayer(Dot11Elt)
-    max_iter = 100
-    i = 0
-    while elt and i < max_iter:
-        i += 1
+    for elt in iter_dot11_elts(pkt):
         eid = elt.ID if hasattr(elt, "ID") else -1
         info = elt.info if hasattr(elt, "info") else b""
         ie_tuples.append((eid, len(info), hashlib.md5(info).digest()[:8]))
-        elt = elt.payload.getlayer(Dot11Elt)
     return hash(tuple(ie_tuples))
 
 
@@ -42,11 +54,7 @@ def extract_wps_uuid(pkt) -> Optional[bytes]:
     Extract WPS UUID-E from Vendor Specific IE (221) with WPS OUI.
     UUID-E persists across MAC changes — strong de-randomization signal.
     """
-    elt = pkt.getlayer(Dot11Elt, ID=221)
-    max_iter = 100
-    i = 0
-    while elt and i < max_iter:
-        i += 1
+    for elt in iter_dot11_elts(pkt, eid=221):
         info = elt.info if hasattr(elt, "info") else b""
         # WPS OUI = 00:50:F2:04
         if len(info) >= 4 and info[:4] == b"\x00\x50\xf2\x04":
@@ -62,7 +70,6 @@ def extract_wps_uuid(pkt) -> Optional[bytes]:
                 if idx + 4 + attr_len > len(wps_data):
                     break  # Malformed TLV — stop parsing
                 idx += 4 + attr_len
-        elt = elt.payload.getlayer(Dot11Elt, ID=221)
     return None
 
 
@@ -72,15 +79,10 @@ def beacon_element_hash(pkt) -> str:
     Detects beacon content changes (firmware update, AP replacement, evil twin).
     """
     ie_data = []
-    elt = pkt.getlayer(Dot11Elt)
-    max_iter = 100
-    i = 0
-    while elt and i < max_iter:
-        i += 1
+    for elt in iter_dot11_elts(pkt):
         eid = elt.ID if hasattr(elt, "ID") else -1
         info = elt.info if hasattr(elt, "info") else b""
         ie_data.append(struct.pack("<BH", eid, len(info)) + info)
-        elt = elt.payload.getlayer(Dot11Elt)
 
     if not ie_data:
         return ""

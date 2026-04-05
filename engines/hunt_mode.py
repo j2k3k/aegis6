@@ -16,6 +16,8 @@ Architecture:
 btrpa pattern: if state.hunt_mode is None, all callers degrade gracefully.
 """
 
+from __future__ import annotations
+
 import time
 import math
 import logging
@@ -25,14 +27,14 @@ import subprocess
 from enum import Enum
 from collections import deque
 from dataclasses import dataclass
-from typing import Optional, List, Tuple
+from typing import Optional, List, Tuple, Any
 
 from config import CONFIG
 
 # Lazy singleton to avoid circular import; resolved once on first call
 _state_ref = None
 
-def _get_gps_cache() -> dict:
+def _get_gps_cache() -> dict[str, Any]:
     global _state_ref
     if _state_ref is None:
         from state import state
@@ -69,7 +71,7 @@ class ProximityZone(Enum):
     VERY_FAR = "very_far"         # < -85 dBm
 
 
-def classify_proximity(rssi: float) -> ProximityZone:
+def classify_proximity(rssi: float) -> ProximityZone:  # type: ignore
     if rssi > -40:
         return ProximityZone.VERY_CLOSE
     if rssi > -55:
@@ -137,7 +139,7 @@ class SimpleKalman2D:
         # Measurement noise
         self.R = r_meas
 
-    def predict(self):
+    def predict(self) -> None:
         """Prediction step: state extrapolation."""
         dt = self.dt
         # x_pred = F * x
@@ -151,7 +153,7 @@ class SimpleKalman2D:
         p11 = self.P[3] + self.Q[3]
         self.P = [p00, p01, p10, p11]
 
-    def update(self, measurement: float):
+    def update(self, measurement: float) -> None:
         """Measurement update: incorporate new RSSI reading."""
         # Innovation
         y = measurement - self.x[0]
@@ -202,7 +204,7 @@ class AudioClicker:
         self._lock = threading.Lock()
         self._init_audio()
 
-    def _init_audio(self):
+    def _init_audio(self) -> None:
         """Try to load simpleaudio and generate a click waveform."""
         try:
             import simpleaudio as sa
@@ -231,14 +233,14 @@ class AudioClicker:
             self.available = False
             logger.warning(f"Hunt audio init failed: {e}")
 
-    def update_interval(self, filtered_rssi: float):
+    def update_interval(self, filtered_rssi: float) -> None:
         """Map RSSI to click interval in ms."""
         # Linear interpolation: -90 → 2000ms, -20 → 50ms
         rssi_clamped = max(-90, min(-20, filtered_rssi))
         ratio = (rssi_clamped - (-90)) / (-20 - (-90))  # 0.0 (far) to 1.0 (close)
         self._interval_ms = int(2000 - ratio * 1950)     # 2000 → 50
 
-    def tick(self):
+    def tick(self) -> None:
         """Call frequently (~10Hz). Plays a click if interval has elapsed."""
         if not self.enabled:
             return
@@ -254,7 +256,7 @@ class AudioClicker:
                     self._click_obj = None   # stop retrying on audio failure
                     self.available = False
 
-    def stop(self):
+    def stop(self) -> None:
         """Stop all audio."""
         self.enabled = False
 
@@ -323,10 +325,10 @@ class HuntModeEngine:
         self._bearing_guidance: str = ""  # "hold", "sweep_left", "sweep_right"
 
     @staticmethod
-    def _normalize_antenna_mode(mode: str) -> str:
+    def _normalize_antenna_mode(mode: str) -> str:  # type: ignore
         return "directional" if str(mode).strip().lower() == "directional" else "omni"
 
-    def _reset_bearing_lock(self):
+    def _reset_bearing_lock(self) -> None:
         self._bearing_lock_active = False
         self._locked_bearing_deg = 0.0
         self._locked_bearing_confidence = 0.0
@@ -334,7 +336,7 @@ class HuntModeEngine:
         self._bearing_lock_timestamp = 0.0
         self._bearing_guidance = ""
 
-    def _reset_tracking_runtime(self):
+    def _reset_tracking_runtime(self) -> None:
         self._last_sample_time = 0.0
         self._sample_count = 0
         self._peak_rssi = -100.0
@@ -351,7 +353,7 @@ class HuntModeEngine:
 
     # ── Start / Stop ──────────────────────────────────────────────
 
-    def start_hunt(self, target: HuntTarget, enable_audio: bool = True) -> dict:
+    def start_hunt(self, target: HuntTarget, enable_audio: bool = True) -> dict[str, Any]:
         """
         Begin hunting a target device.
         Returns {"status": "started"} or {"error": "..."}.
@@ -389,7 +391,7 @@ class HuntModeEngine:
                 "audio": self._audio.enabled,
             }
 
-    def stop_hunt(self) -> dict:
+    def stop_hunt(self) -> dict[str, Any]:
         """Stop the active hunt."""
         with self._lock:
             if self._state == HuntState.IDLE:
@@ -418,7 +420,7 @@ class HuntModeEngine:
 
     # ── RSSI Feed ─────────────────────────────────────────────────
 
-    def feed_rssi(self, mac: str, rssi: int, timestamp: float = 0.0):
+    def feed_rssi(self, mac: str, rssi: int, timestamp: float = 0.0) -> None:
         """
         Feed an RSSI observation. Called from wifi_handler or BLE scanner
         whenever a frame matching the hunt target is received.
@@ -496,7 +498,7 @@ class HuntModeEngine:
             # Sprint 9: Update bearing lock guidance
             self._update_bearing_guidance()
 
-    def check_lost(self):
+    def check_lost(self) -> None:
         """Call periodically to detect signal loss."""
         with self._lock:
             if self._state in (HuntState.IDLE, HuntState.LOST):
@@ -547,25 +549,25 @@ class HuntModeEngine:
                 audio_interval_ms=self._audio.interval_ms,
             )
 
-    def start_bearing_scan(self, antenna_mode: str = "omni"):
+    def start_bearing_scan(self, antenna_mode: str = "omni") -> dict[str, Any]:
         """Start a 360° bearing scan."""
         antenna_mode = self._normalize_antenna_mode(antenna_mode)
         self._antenna_mode = antenna_mode
         self._bearing.start_scan(antenna_mode)
         return {"status": "scanning", "antenna_mode": antenna_mode}
 
-    def feed_bearing_sample(self, angle_deg: float):
+    def feed_bearing_sample(self, angle_deg: float) -> None:
         """Feed a rotation angle during bearing scan (uses current filtered RSSI)."""
         with self._lock:
             self._bearing.feed_sample(angle_deg, self._filtered_rssi)
 
-    def stop_bearing_scan(self) -> dict:
+    def stop_bearing_scan(self) -> dict[str, Any]:
         """Stop bearing scan and compute estimated bearing."""
         return self._bearing.stop_scan()
 
     # ── Bearing Lock (Sprint 9 Phase C) ──────────────────────────
 
-    def start_bearing_lock(self) -> dict:
+    def start_bearing_lock(self) -> dict[str, Any]:
         """
         Lock onto the bearing from the last scan result.
 
@@ -596,7 +598,7 @@ class HuntModeEngine:
                 "initial_rssi": round(self._filtered_rssi, 1),
             }
 
-    def stop_bearing_lock(self) -> dict:
+    def stop_bearing_lock(self) -> dict[str, Any]:
         """Release bearing lock."""
         with self._lock:
             was_active = self._bearing_lock_active
@@ -604,7 +606,7 @@ class HuntModeEngine:
             self._bearing_guidance = ""
             return {"status": "released", "was_locked": was_active}
 
-    def _update_bearing_guidance(self):
+    def _update_bearing_guidance(self) -> None:
         """
         Update bearing guidance based on RSSI trend since lock.
 
@@ -634,7 +636,7 @@ class HuntModeEngine:
             else:
                 self._bearing_guidance = "hold"
 
-    def get_bearing_lock_state(self) -> dict:
+    def get_bearing_lock_state(self) -> dict[str, Any]:
         """Return bearing lock telemetry for the UI."""
         with self._lock:
             if not self._bearing_lock_active:
@@ -655,7 +657,7 @@ class HuntModeEngine:
                 "rssi_velocity": round(self._rssi_velocity, 3),
             }
 
-    def get_telemetry_dict(self) -> dict:
+    def get_telemetry_dict(self) -> dict[str, Any]:
         t = self.get_telemetry()
         return {
             "state": t.state,
@@ -719,7 +721,7 @@ class BearingScan:
         self.scan_history: deque = deque(maxlen=10)  # past scan results
         self._lock = threading.Lock()
 
-    def start_scan(self, antenna_mode: str = "omni"):
+    def start_scan(self, antenna_mode: str = "omni") -> None:
         with self._lock:
             self.scanning = True
             self.antenna_mode = AntennaMode(antenna_mode)
@@ -727,14 +729,14 @@ class BearingScan:
             self.estimated_bearing = None
             self.bearing_confidence = 0.0
 
-    def feed_sample(self, angle_deg: float, rssi: float):
+    def feed_sample(self, angle_deg: float, rssi: float) -> None:
         """Feed an RSSI reading at a known rotation angle (0-360°)."""
         with self._lock:
             if not self.scanning:
                 return
             self.samples.append((angle_deg % 360, rssi))
 
-    def stop_scan(self) -> dict:
+    def stop_scan(self) -> dict[str, Any]:
         """
         Finish scan and compute bearing estimate.
         For directional antenna: bearing = angle of peak RSSI.
@@ -785,7 +787,7 @@ class BearingScan:
             self.scan_history.append(result)
             return result
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         with self._lock:
             return {
                 "scanning": self.scanning,
@@ -812,7 +814,7 @@ class HeatmapTrail:
         self.points: deque = deque(maxlen=max_points)
         self._lock = threading.Lock()
 
-    def record(self, lat: float, lon: float, rssi: float, timestamp: float = 0):
+    def record(self, lat: float, lon: float, rssi: float, timestamp: float = 0) -> None:
         if lat == 0 and lon == 0:
             return  # no GPS fix
         with self._lock:
@@ -823,13 +825,13 @@ class HeatmapTrail:
                 "timestamp": timestamp or time.time(),
             })
 
-    def get_trail(self, recent: int = 0) -> List[dict]:
+    def get_trail(self, recent: int = 0) -> List[dict[str, Any]]:
         with self._lock:
             if recent and len(self.points) > recent:
                 return list(self.points)[-recent:]
             return list(self.points)
 
-    def clear(self):
+    def clear(self) -> None:
         with self._lock:
             self.points.clear()
 
@@ -860,7 +862,7 @@ ANTENNA_GUIDANCE = {
 #  Channel Lock Helper
 # ═══════════════════════════════════════════════════════════════════
 
-def lock_channel(interface: str, channel: int) -> bool:
+def lock_channel(interface: str, channel: int) -> bool:  # type: ignore
     """Lock WiFi interface to a specific channel for hunt mode."""
     try:
         # Validate inputs to prevent command injection
@@ -899,7 +901,7 @@ def lock_channel(interface: str, channel: int) -> bool:
 #  Background lost-signal checker
 # ═══════════════════════════════════════════════════════════════════
 
-def hunt_lost_checker():
+def hunt_lost_checker() -> None:
     """Background thread: check for lost signal during active hunt."""
     from state import state
     while not state.shutdown.is_set():

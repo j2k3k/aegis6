@@ -15,6 +15,7 @@ Usage:
     if quarantine.is_quarantined(bssid):
         # Apply stricter thresholds
 """
+from __future__ import annotations
 
 import time
 import logging
@@ -58,7 +59,7 @@ class QuarantineEntry:
             return float("inf")
         return max(0, self.expires_at - time.time())
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, any]:
         return {
             "bssid": self.bssid,
             "quarantined_at": self.quarantined_at,
@@ -84,7 +85,7 @@ class AutoQuarantine:
         self._total_manual_quarantined = 0
 
     def on_alert(self, anomaly_type: str, bssid: str, severity: str,
-                 details: str = ""):
+                 details: str = "") -> None:
         """Alert callback — tracks frequency and auto-quarantines if threshold hit."""
         if not bssid or bssid == "ff:ff:ff:ff:ff:ff":
             return
@@ -134,7 +135,7 @@ class AutoQuarantine:
                     cooldown=duration,
                 )
 
-    def quarantine_manual(self, bssid: str, reason: str = "Manual quarantine"):
+    def quarantine_manual(self, bssid: str, reason: str = "Manual quarantine") -> None:
         """Manually quarantine a device (no auto-expiry)."""
         with self._lock:
             self._quarantined[bssid] = QuarantineEntry(
@@ -173,7 +174,7 @@ class AutoQuarantine:
                               DEFAULT_THRESHOLD_MULTIPLIER)
         return 1.0
 
-    def get_quarantined(self) -> List[dict]:
+    def get_quarantined(self) -> list[dict[str, any]]:
         """Return all currently quarantined devices."""
         self._prune_expired()
         with self._lock:
@@ -187,7 +188,7 @@ class AutoQuarantine:
                 del self._quarantined[b]
                 logger.debug(f"Quarantine expired: {b}")
 
-    def prune_history(self, max_age: float = None):
+    def prune_history(self, max_age: float | None = None) -> None:
         """Remove stale alert history entries."""
         if max_age is None:
             max_age = CONFIG.get("quarantine_window", DEFAULT_QUARANTINE_WINDOW) * 5
@@ -203,7 +204,7 @@ class AutoQuarantine:
             for b in stale:
                 del self._alert_history[b]
 
-    def get_stats(self) -> dict:
+    def get_stats(self) -> dict[str, any]:
         self._prune_expired()
         with self._lock:
             return {
@@ -213,7 +214,7 @@ class AutoQuarantine:
                 "total_manual_quarantined": self._total_manual_quarantined,
             }
 
-    def clear(self):
+    def clear(self) -> None:
         with self._lock:
             self._quarantined.clear()
             self._alert_history.clear()

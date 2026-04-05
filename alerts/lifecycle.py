@@ -324,13 +324,13 @@ class AlertLifecycleManager:
                 if a.bssid in self.bssid_alerts:
                     try:
                         self.bssid_alerts[a.bssid].remove(aid)
-                    except ValueError:
-                        pass
+                    except ValueError as e:
+                        logger.debug(f"Alert value validation failed: {e}")
                 if a.identity_id and a.identity_id in self.identity_alerts:
                     try:
                         self.identity_alerts[a.identity_id].remove(aid)
-                    except ValueError:
-                        pass
+                    except ValueError as e:
+                        logger.debug(f"Alert value validation failed: {e}")
 
             if stale:
                 logger.debug(f"Pruned {len(stale)} resolved alerts")

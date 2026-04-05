@@ -1,671 +1,493 @@
-"""
-Tests for rogue mesh detection — methodology-based, vendor-agnostic.
-
-Covers: OUI cluster detection (any vendor), broadcast relay patterns,
-vendor IE detection (known + shared unknown), coordinated heartbeat,
-dual-role SoftAP+STA detection, sustained flow detection, and the
-enhanced _eval_rogue_mesh composite rule.
-"""
-import sys
-import os
-import time
-import unittest
-from unittest.mock import patch, MagicMock
-
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import time, unittest
+from unittest.mock import MagicMock, patch
 
 from state import state
-from analysis import (
-    _get_oui_prefix, _MESH_PLATFORM_OUIS, is_known_mesh_oui,
-    track_vendor_cluster, check_vendor_cluster,
-    track_broadcast_relay, check_broadcast_relay_pattern,
-    check_esp_mesh_vendor_ie, check_mesh_vendor_ie,
-    track_periodic_frame, check_coordinated_heartbeat,
-    track_dual_role, check_dual_role_device,
-    track_sustained_flow, check_sustained_flow,
-    get_vendor_cluster_info,
+from detection.mesh import (
+    _is_authorized_inline, check_mesh_beacon, check_mesh_action_frame,
+    _get_oui_prefix, is_known_mesh_oui, track_vendor_cluster, check_vendor_cluster,
+    track_broadcast_relay, check_broadcast_relay_pattern, check_mesh_vendor_ie,
+    check_coordinated_heartbeat, track_periodic_frame, track_dual_role,
+    check_dual_role_device, check_ie_fingerprint_mesh, track_new_ap,
+    check_multi_channel_mesh, track_frame_size, check_frame_size_bimodal,
+    detect_easymesh_ie, build_mesh_clusters, eval_external_mesh, eval_suspicious_mesh,
+    check_rssi_spatial_consistency, _EASYMESH_OUI, _EASYMESH_MULTIAP_TYPE,
 )
 
 
-class TestGetOuiPrefix(unittest.TestCase):
-    def test_standard_mac(self):
-        self.assertEqual(_get_oui_prefix("98:A3:16:8D:FC:08"), "98:A3:16")
+class T(unittest.TestCase):
+    def setUp(self):
+        with state.lock:
+            self.s = {k: (dict if isinstance(getattr(state, k), dict) else set)(getattr(state, k))
+                     for k in ["authorized_devices", "mesh_beacons", "mesh_action_sources",
+                              "vendor_cluster_tracker", "broadcast_relay_tracker", "dual_role_tracker",
+                              "esp_vendor_ies", "periodic_frame_tracker", "mac_clusters", "hidden_ssid_map",
+                              "new_ap_tracker", "frame_size_tracker", "ssid_bssid_map", "device_history",
+                              "mesh_clusters", "ap_rssi_baseline", "beacon_hash_baseline"]}
+            for k in self.s:
+                getattr(state, k).clear()
 
-    def test_lowercase(self):
-        self.assertEqual(_get_oui_prefix("98:a3:16:8d:fc:08"), "98:A3:16")
+    def tearDown(self):
+        with state.lock:
+            for k, v in self.s.items():
+                getattr(state, k).clear()
+                getattr(state, k).update(v)
 
-    def test_dash_separated(self):
-        self.assertEqual(_get_oui_prefix("98-A3-16-8D-FC-08"), "98:A3:16")
+    def _b(self, cfg=False, mid=None):
+        p, e = MagicMock(), []
+        if cfg:
+            x = MagicMock()
+            x.ID, x.info = 113, b"\x00" * 7
+            e.append(x)
+        if mid:
+            x = MagicMock()
+            x.ID = 114
+            x.info = mid if isinstance(mid, bytes) else mid.encode()
+            e.append(x)
+        for i, x in enumerate(e):
+            x.payload = MagicMock()
+            x.payload.getlayer = MagicMock(return_value=e[i+1] if i+1 < len(e) else None)
+        p.getlayer = MagicMock(return_value=e[0] if e else None)
+        return p
 
-    def test_empty_string(self):
+    def _v(self, ies):
+        p, e = MagicMock(), []
+        for o, s in ies:
+            x = MagicMock()
+            x.ID = 221
+            x.info = o + bytes([s])
+            e.append(x)
+        for i, x in enumerate(e):
+            x.payload = MagicMock()
+            x.payload.getlayer = MagicMock(return_value=e[i+1] if i+1 < len(e) else None)
+        p.getlayer = MagicMock(return_value=e[0] if e else None)
+        return p
+
+
+class TestOUI(T):
+    def test_oui_formats(self):
+        self.assertEqual(_get_oui_prefix("18:FE:34:AA:BB:CC"), "18:FE:34")
+        self.assertEqual(_get_oui_prefix("18-FE-34-AA-BB-CC"), "18:FE:34")
+        self.assertEqual(_get_oui_prefix("18:fe:34:aa:bb:cc"), "18:FE:34")
         self.assertEqual(_get_oui_prefix(""), "")
 
-
-class TestMeshPlatformOuis(unittest.TestCase):
-    def test_espressif_ouis_present(self):
-        self.assertIn("98:A3:16", _MESH_PLATFORM_OUIS)
-        self.assertEqual(_MESH_PLATFORM_OUIS["98:A3:16"], "Espressif")
-
-    def test_multiple_espressif_ouis(self):
-        esp_count = sum(1 for v in _MESH_PLATFORM_OUIS.values() if v == "Espressif")
-        self.assertGreater(esp_count, 10)
-
-    def test_is_known_mesh_oui(self):
-        self.assertTrue(is_known_mesh_oui("98:A3:16"))
+    def test_known_oui(self):
+        self.assertTrue(is_known_mesh_oui("18:FE:34"))
+        self.assertTrue(is_known_mesh_oui("E7:B0:1A"))
         self.assertFalse(is_known_mesh_oui("AA:BB:CC"))
 
 
-class VendorClusterTestBase(unittest.TestCase):
-    def setUp(self):
+class TestAuth(T):
+    def test_auth_checks(self):
         with state.lock:
-            state.vendor_cluster_tracker.clear()
-            state.authorized_devices.discard("98:A3:16:8D:FC:08")
-            state.authorized_devices.discard("98:A3:16:8D:EE:D4")
+            state.authorized_devices.add("AA:BB:CC:DD:EE:FF")
+        self.assertTrue(_is_authorized_inline("AA:BB:CC:DD:EE:FF"))
+        self.assertTrue(_is_authorized_inline("aa:bb:cc:dd:ee:ff"))
+        self.assertFalse(_is_authorized_inline("XX:XX:XX:XX:XX:XX"))
 
-    def tearDown(self):
+    def test_auth_la_bit(self):
         with state.lock:
-            state.vendor_cluster_tracker.clear()
+            state.authorized_devices.add("A8:BB:CC:DD:EE:FF")
+        self.assertTrue(_is_authorized_inline("AA:BB:CC:DD:EE:FF"))
 
 
-class TestTrackVendorCluster(VendorClusterTestBase):
-    def test_espressif_mac_tracked(self):
-        track_vendor_cluster("98:A3:16:8D:FC:08", time.time())
+class TestBeacon(T):
+    @patch('analysis.mac_utils.is_authorized_or_mesh_sibling')
+    def test_beacon_auth(self, m):
+        m.return_value = True
         with state.lock:
-            cluster = state.vendor_cluster_tracker.get("98:A3:16")
-            self.assertIsNotNone(cluster)
-            self.assertIn("98:A3:16:8D:FC:08", cluster["macs"])
-            self.assertEqual(cluster["vendor"], "Espressif")
-            self.assertTrue(cluster["known_mesh"])
+            state.authorized_devices.add("AA:BB:CC:DD:EE:FF")
+        self.assertIsNone(check_mesh_beacon("AA:BB:CC:DD:EE:FF", self._b(cfg=True, mid=b"Test")))
 
-    def test_unknown_vendor_also_tracked(self):
-        """All OUIs are now tracked — not just known mesh vendors."""
-        track_vendor_cluster("AA:BB:CC:DD:EE:FF", time.time())
-        with state.lock:
-            cluster = state.vendor_cluster_tracker.get("AA:BB:CC")
-            self.assertIsNotNone(cluster)
-            self.assertIsNone(cluster["vendor"])
-            self.assertFalse(cluster["known_mesh"])
+    @patch('analysis.mac_utils.is_authorized_or_mesh_sibling')
+    def test_beacon_unauth(self, m):
+        m.return_value = False
+        result = check_mesh_beacon("AA:BB:CC:DD:EE:FF", self._b(cfg=True, mid=b"Test"))
+        self.assertIsNotNone(result)
+        self.assertIn("802.11s mesh beacon", result)
 
-    def test_multiple_devices_same_oui(self):
+    @patch('analysis.mac_utils.is_authorized_or_mesh_sibling')
+    def test_beacon_no_cfg(self, m):
+        m.return_value = False
+        self.assertIsNone(check_mesh_beacon("AA:BB:CC:DD:EE:FF", self._b(cfg=False)))
+
+
+class TestAction(T):
+    @patch('analysis.mac_utils.is_authorized_or_mesh_sibling')
+    def test_action_unauth(self, m):
+        m.return_value = False
+        r = check_mesh_action_frame("AA:BB:CC:DD:EE:FF", "FF:FF:FF:FF:FF:FF", 13, time.time())
+        self.assertIn("Mesh Path Selection", r)
+        r = check_mesh_action_frame("AA:BB:CC:DD:EE:FF", "FF:FF:FF:FF:FF:FF", 14, time.time())
+        self.assertIn("Multihop", r)
+        r = check_mesh_action_frame("AA:BB:CC:DD:EE:FF", "FF:FF:FF:FF:FF:FF", 15, time.time())
+        self.assertIn("Self-Protected", r)
+
+    @patch('analysis.mac_utils.is_authorized_or_mesh_sibling')
+    def test_action_other(self, m):
+        m.return_value = False
+        self.assertIsNone(check_mesh_action_frame("AA:BB:CC:DD:EE:FF", "FF:FF:FF:FF:FF:FF", 10, time.time()))
+
+
+class TestVendor(T):
+    def test_vendor_pair(self):
         now = time.time()
-        track_vendor_cluster("98:A3:16:8D:FC:08", now)
-        track_vendor_cluster("98:A3:16:8D:EE:D4", now)
-        with state.lock:
-            cluster = state.vendor_cluster_tracker["98:A3:16"]
-            self.assertEqual(len(cluster["macs"]), 2)
-
-
-class TestCheckVendorCluster(VendorClusterTestBase):
-    def test_two_devices_triggers_alert(self):
-        now = time.time()
-        track_vendor_cluster("98:A3:16:8D:FC:08", now)
-        track_vendor_cluster("98:A3:16:8D:EE:D4", now)
-        result = check_vendor_cluster("98:A3:16:8D:FC:08", now)
+        track_vendor_cluster("18:FE:34:AA:BB:CC", now)
+        track_vendor_cluster("18:FE:34:DD:EE:FF", now)
+        result = check_vendor_cluster("18:FE:34:AA:BB:CC", now)
         self.assertIsNotNone(result)
         self.assertIn("OUI cluster", result)
-        self.assertIn("known mesh platform", result)
 
-    def test_unknown_vendor_two_devices_triggers(self):
-        """Even unknown vendors trigger if 2+ same-OUI devices appear."""
+    def test_vendor_single(self):
+        track_vendor_cluster("18:FE:34:AA:BB:CC", time.time())
+        result = check_vendor_cluster("18:FE:34:AA:BB:CC", time.time())
+        self.assertIsNone(result)
+
+    def test_vendor_auth(self):
         now = time.time()
-        track_vendor_cluster("AA:BB:CC:11:22:33", now)
-        track_vendor_cluster("AA:BB:CC:44:55:66", now)
-        result = check_vendor_cluster("AA:BB:CC:11:22:33", now)
+        with state.lock:
+            state.authorized_devices.add("18:FE:34:AA:BB:CC")
+            state.authorized_devices.add("18:FE:34:DD:EE:FF")
+        track_vendor_cluster("18:FE:34:AA:BB:CC", now)
+        track_vendor_cluster("18:FE:34:DD:EE:FF", now)
+        self.assertIsNone(check_vendor_cluster("18:FE:34:AA:BB:CC", now))
+
+    def test_vendor_window(self):
+        now = time.time()
+        old = now - 400
+        track_vendor_cluster("18:FE:34:AA:BB:CC", old)
+        track_vendor_cluster("18:FE:34:DD:EE:FF", old)
+        self.assertIsNone(check_vendor_cluster("18:FE:34:AA:BB:CC", now))
+
+    def test_vendor_unknown(self):
+        now = time.time()
+        track_vendor_cluster("AA:BB:CC:AA:BB:CC", now)
+        track_vendor_cluster("AA:BB:CC:DD:EE:FF", now)
+        result = check_vendor_cluster("AA:BB:CC:AA:BB:CC", now)
         self.assertIsNotNone(result)
-        self.assertIn("OUI cluster", result)
-        self.assertNotIn("known mesh platform", result)
-
-    def test_single_device_no_alert(self):
-        now = time.time()
-        track_vendor_cluster("98:A3:16:8D:FC:08", now)
-        result = check_vendor_cluster("98:A3:16:8D:FC:08", now)
-        self.assertIsNone(result)
-
-    def test_authorized_devices_no_alert(self):
-        now = time.time()
-        track_vendor_cluster("98:A3:16:8D:FC:08", now)
-        track_vendor_cluster("98:A3:16:8D:EE:D4", now)
-        with state.lock:
-            state.authorized_devices.add("98:A3:16:8D:FC:08")
-            state.authorized_devices.add("98:A3:16:8D:EE:D4")
-        result = check_vendor_cluster("98:A3:16:8D:FC:08", now)
-        self.assertIsNone(result)
-        with state.lock:
-            state.authorized_devices.discard("98:A3:16:8D:FC:08")
-            state.authorized_devices.discard("98:A3:16:8D:EE:D4")
-
-    def test_expired_window_no_alert(self):
-        old = time.time() - 600
-        track_vendor_cluster("98:A3:16:8D:FC:08", old)
-        track_vendor_cluster("98:A3:16:8D:EE:D4", old)
-        result = check_vendor_cluster("98:A3:16:8D:FC:08", time.time())
-        self.assertIsNone(result)
-
-    def test_three_devices_mentions_count(self):
-        now = time.time()
-        track_vendor_cluster("98:A3:16:8D:FC:08", now)
-        track_vendor_cluster("98:A3:16:8D:EE:D4", now)
-        track_vendor_cluster("98:A3:16:11:22:33", now)
-        result = check_vendor_cluster("98:A3:16:8D:FC:08", now)
-        self.assertIn("3 same-vendor", result)
+        self.assertIn("unknown vendor", result)
 
 
-class BroadcastRelayTestBase(unittest.TestCase):
-    def setUp(self):
-        with state.lock:
-            state.broadcast_relay_tracker.clear()
-            state.vendor_cluster_tracker.clear()
-            state.authorized_devices.discard("98:A3:16:8D:FC:08")
-
-    def tearDown(self):
-        with state.lock:
-            state.broadcast_relay_tracker.clear()
-            state.vendor_cluster_tracker.clear()
-
-
-class TestTrackBroadcastRelay(BroadcastRelayTestBase):
-    def test_tracks_frames(self):
-        now = time.time()
-        track_broadcast_relay("AA:BB:CC:DD:EE:FF", now, True, 100)
-        with state.lock:
-            self.assertEqual(len(state.broadcast_relay_tracker["AA:BB:CC:DD:EE:FF"]), 1)
-
-
-class TestCheckBroadcastRelayPattern(BroadcastRelayTestBase):
-    def test_mixed_bc_uc_triggers(self):
-        """Device with both broadcast and unicast data frames = relay pattern."""
-        now = time.time()
-        mac = "98:A3:16:8D:FC:08"
-        for i in range(8):
-            track_broadcast_relay(mac, now + i * 0.5, True, 100)
-        for i in range(8):
-            track_broadcast_relay(mac, now + i * 0.5 + 0.1, False, 100)
-
-        result = check_broadcast_relay_pattern(mac, now + 5)
+class TestRelay(T):
+    def test_relay_on(self):
+        mac, now = "AA:BB:CC:DD:EE:FF", time.time()
+        for i in range(7):
+            track_broadcast_relay(mac, now - 60 + i, True, 100)
+        for i in range(7):
+            track_broadcast_relay(mac, now - 60 + i, False, 1000)
+        result = check_broadcast_relay_pattern(mac, now)
         self.assertIsNotNone(result)
-        self.assertIn("broadcast relay", result.lower())
+        self.assertIn("Broadcast relay pattern", result)
 
-    def test_unknown_vendor_also_triggers(self):
-        """Broadcast relay works for ANY vendor — not just known mesh."""
-        now = time.time()
-        mac = "AA:BB:CC:DD:EE:FF"
-        for i in range(8):
-            track_broadcast_relay(mac, now + i * 0.5, True, 100)
-        for i in range(8):
-            track_broadcast_relay(mac, now + i * 0.5 + 0.1, False, 100)
+    def test_relay_off(self):
+        mac, now = "AA:BB:CC:DD:EE:FF", time.time()
+        for i in range(5):
+            track_broadcast_relay(mac, now - 30 + i, True, 100)
+        self.assertIsNone(check_broadcast_relay_pattern(mac, now))
 
-        result = check_broadcast_relay_pattern(mac, now + 5)
-        self.assertIsNotNone(result)
-
-    def test_unicast_only_no_alert(self):
-        now = time.time()
-        mac = "98:A3:16:8D:FC:08"
-        for i in range(20):
-            track_broadcast_relay(mac, now + i * 0.5, False, 100)
-        result = check_broadcast_relay_pattern(mac, now + 10)
-        self.assertIsNone(result)
-
-    def test_broadcast_only_no_alert(self):
-        now = time.time()
-        mac = "98:A3:16:8D:FC:08"
-        for i in range(20):
-            track_broadcast_relay(mac, now + i * 0.5, True, 100)
-        result = check_broadcast_relay_pattern(mac, now + 10)
-        self.assertIsNone(result)
-
-    def test_too_few_frames_no_alert(self):
-        now = time.time()
-        mac = "98:A3:16:8D:FC:08"
-        track_broadcast_relay(mac, now, True, 100)
-        track_broadcast_relay(mac, now + 1, False, 100)
-        result = check_broadcast_relay_pattern(mac, now + 2)
-        self.assertIsNone(result)
-
-    def test_authorized_device_no_alert(self):
-        now = time.time()
-        mac = "98:A3:16:8D:FC:08"
+    def test_relay_auth(self):
+        mac, now = "AA:BB:CC:DD:EE:FF", time.time()
         with state.lock:
             state.authorized_devices.add(mac)
-        for i in range(8):
-            track_broadcast_relay(mac, now + i * 0.5, True, 100)
-        for i in range(8):
-            track_broadcast_relay(mac, now + i * 0.5 + 0.1, False, 100)
-        result = check_broadcast_relay_pattern(mac, now + 5)
-        self.assertIsNone(result)
+        for i in range(7):
+            track_broadcast_relay(mac, now - 30 + i, True, 100)
+        for i in range(7):
+            track_broadcast_relay(mac, now - 30 + i, False, 1000)
+        self.assertIsNone(check_broadcast_relay_pattern(mac, now))
+
+
+class TestDual(T):
+    def test_dual_on(self):
+        now = time.time()
+        for i in range(3):
+            track_dual_role("AA:BB:CC:DD:EE:FF", now + i, "ap")
+            track_dual_role("AA:BB:CC:DD:EE:FF", now + i, "client")
+        result = check_dual_role_device("AA:BB:CC:DD:EE:FF", now)
+        self.assertIsNotNone(result)
+        self.assertIn("Dual-role device", result)
+
+    def test_dual_off(self):
+        now = time.time()
+        for i in range(3):
+            track_dual_role("AA:BB:CC:DD:EE:FF", now + i, "ap")
+        self.assertIsNone(check_dual_role_device("AA:BB:CC:DD:EE:FF", now))
+        track_dual_role("AA:BB:CC:DD:EE:FF", now, "client")
+        self.assertIsNone(check_dual_role_device("AA:BB:CC:DD:EE:FF", now))
+
+    def test_dual_auth(self):
         with state.lock:
-            state.authorized_devices.discard(mac)
+            state.authorized_devices.add("AA:BB:CC:DD:EE:FF")
+        now = time.time()
+        for i in range(3):
+            track_dual_role("AA:BB:CC:DD:EE:FF", now + i, "ap")
+            track_dual_role("AA:BB:CC:DD:EE:FF", now + i, "client")
+        self.assertIsNone(check_dual_role_device("AA:BB:CC:DD:EE:FF", now))
 
 
-class TestMeshVendorIE(unittest.TestCase):
-    def setUp(self):
-        with state.lock:
-            state.esp_vendor_ies.clear()
-            state.authorized_devices.discard("AA:BB:CC:DD:EE:01")
-            state.authorized_devices.discard("AA:BB:CC:DD:EE:02")
-
-    def tearDown(self):
-        with state.lock:
-            state.esp_vendor_ies.clear()
-
-    def _make_pkt_with_vendor_ie(self, oui_bytes, subtype=0x01, extra=b"\x00"):
-        from scapy.layers.dot11 import Dot11Elt
-        ie_data = oui_bytes + bytes([subtype]) + extra
-        pkt = Dot11Elt(ID=221, info=ie_data) / Dot11Elt(ID=0, info=b"TestSSID")
-        return pkt
-
-    def test_known_mesh_oui_detected(self):
-        pkt = self._make_pkt_with_vendor_ie(b'\x18\xfe\x34', subtype=0x04)
-        result = check_mesh_vendor_ie("AA:BB:CC:DD:EE:01", pkt)
+class TestIE(T):
+    @patch('analysis.mac_utils.is_authorized_or_mesh_sibling')
+    def test_ie_esp(self, m):
+        m.return_value = False
+        result = check_mesh_vendor_ie("AA:BB:CC:DD:EE:FF", self._v([(b'\xe0\x98\x06', 0x01)]))
         self.assertIsNotNone(result)
         self.assertIn("Known mesh vendor IE", result)
 
-    def test_backward_compat_alias(self):
-        """check_esp_mesh_vendor_ie is an alias for check_mesh_vendor_ie."""
-        self.assertIs(check_esp_mesh_vendor_ie, check_mesh_vendor_ie)
+    @patch('analysis.mac_utils.is_authorized_or_mesh_sibling')
+    def test_ie_none(self, m):
+        m.return_value = False
+        p = MagicMock()
+        p.getlayer = MagicMock(return_value=None)
+        self.assertIsNone(check_mesh_vendor_ie("AA:BB:CC:DD:EE:FF", p))
 
-    def test_unknown_single_ie_no_alert(self):
-        """Single unknown vendor IE on one AP doesn't trigger."""
-        pkt = self._make_pkt_with_vendor_ie(b'\x00\x50\xf2')
-        result = check_mesh_vendor_ie("AA:BB:CC:DD:EE:01", pkt)
-        self.assertIsNone(result)
-
-    def test_shared_unknown_ie_across_aps_triggers(self):
-        """Same unknown vendor IE on 4 different APs = coordinated infra."""
-        # Threshold requires sharing_count >= 3 (i.e., 4+ APs with same IE)
-        for i in range(1, 4):
-            pkt = self._make_pkt_with_vendor_ie(b'\xDE\xAD\x01', subtype=0x05)
-            check_mesh_vendor_ie(f"AA:BB:CC:DD:EE:0{i}", pkt)
-        # Fourth AP — should detect shared IE (3 others already seen)
-        pkt4 = self._make_pkt_with_vendor_ie(b'\xDE\xAD\x01', subtype=0x05)
-        result = check_mesh_vendor_ie("AA:BB:CC:DD:EE:04", pkt4)
+    @patch('analysis.mac_utils.is_authorized_or_mesh_sibling')
+    def test_ie_shared(self, m):
+        m.return_value = False
+        with state.lock:
+            for i in range(3):
+                state.esp_vendor_ies[f"AA:BB:CC:DD:EE:{i:02X}"].add(("aabbcc", 0x42))
+        result = check_mesh_vendor_ie("AA:BB:CC:DD:EE:FF", self._v([(b'\xaa\xbb\xcc', 0x42)]))
         self.assertIsNotNone(result)
         self.assertIn("Shared vendor IE", result)
 
-    def test_authorized_device_no_alert(self):
-        with state.lock:
-            state.authorized_devices.add("AA:BB:CC:DD:EE:01")
-        pkt = self._make_pkt_with_vendor_ie(b'\x18\xfe\x34')
-        result = check_mesh_vendor_ie("AA:BB:CC:DD:EE:01", pkt)
-        self.assertIsNone(result)
-        with state.lock:
-            state.authorized_devices.discard("AA:BB:CC:DD:EE:01")
 
-    def test_state_tracks_vendor_ies(self):
-        pkt = self._make_pkt_with_vendor_ie(b'\x18\xfe\x34', subtype=0x0A)
-        check_mesh_vendor_ie("AA:BB:CC:DD:EE:01", pkt)
-        with state.lock:
-            self.assertIn("AA:BB:CC:DD:EE:01", state.esp_vendor_ies)
-            self.assertGreater(len(state.esp_vendor_ies["AA:BB:CC:DD:EE:01"]), 0)
-
-    def test_no_vendor_ie_no_alert(self):
-        from scapy.layers.dot11 import Dot11Elt
-        pkt = Dot11Elt(ID=0, info=b"TestSSID")
-        result = check_mesh_vendor_ie("AA:BB:CC:DD:EE:01", pkt)
-        self.assertIsNone(result)
-
-
-class HeartbeatTestBase(unittest.TestCase):
-    def setUp(self):
-        with state.lock:
-            state.periodic_frame_tracker.clear()
-            state.authorized_devices.discard("98:A3:16:8D:FC:08")
-            state.authorized_devices.discard("98:A3:16:8D:EE:D4")
-            state.authorized_devices.discard("AA:BB:CC:11:22:33")
-            state.authorized_devices.discard("AA:BB:CC:44:55:66")
-
-    def tearDown(self):
-        with state.lock:
-            state.periodic_frame_tracker.clear()
-
-
-class TestCoordinatedHeartbeat(HeartbeatTestBase):
-    def test_two_periodic_espressif_devices_triggers(self):
+class TestHB(T):
+    def test_hb_multi(self):
         now = time.time()
-        mac1 = "98:A3:16:8D:FC:08"
-        mac2 = "98:A3:16:8D:EE:D4"
-        mock_config = {
-            "heartbeat_min_devices": 2,
-            "heartbeat_window": 60,
-            "heartbeat_tolerance": 0.15
-        }
-        with patch('detection.mesh.CONFIG', mock_config):
-            for i in range(10):
-                track_periodic_frame(mac1, now + i * 5.0, 28)
-                track_periodic_frame(mac2, now + i * 5.0 + 0.1, 28)
-            alerts = check_coordinated_heartbeat(now + 50)
-            self.assertGreater(len(alerts), 0)
-            self.assertIn("Coordinated heartbeat", alerts[0])
+        for j in range(2):
+            mac = f"18:FE:34:AA:BB:{j:02X}"
+            for i in range(5):
+                track_periodic_frame(mac, now - 60 + i * 5, 100)
+        result = check_coordinated_heartbeat(now)
+        self.assertTrue(any("Coordinated heartbeat" in r for r in result))
 
-    def test_unknown_vendor_heartbeat_also_triggers(self):
-        """Heartbeat detection now works for ANY OUI, not just known vendors."""
-        now = time.time()
-        mock_config = {
-            "heartbeat_min_devices": 2,
-            "heartbeat_window": 60,
-            "heartbeat_tolerance": 0.15
-        }
-        with patch('detection.mesh.CONFIG', mock_config):
-            for i in range(10):
-                track_periodic_frame("AA:BB:CC:11:22:33", now + i * 5.0, 28)
-                track_periodic_frame("AA:BB:CC:44:55:66", now + i * 5.0 + 0.1, 28)
-            alerts = check_coordinated_heartbeat(now + 50)
-            self.assertGreater(len(alerts), 0)
-
-    def test_single_device_no_alert(self):
-        now = time.time()
-        mac1 = "98:A3:16:8D:FC:08"
-        for i in range(10):
-            track_periodic_frame(mac1, now + i * 5.0, 28)
-        alerts = check_coordinated_heartbeat(now + 50)
-        self.assertEqual(len(alerts), 0)
-
-    def test_irregular_timing_no_alert(self):
-        now = time.time()
-        import random
-        mac1 = "98:A3:16:8D:FC:08"
-        mac2 = "98:A3:16:8D:EE:D4"
-        for i in range(10):
-            track_periodic_frame(mac1, now + i * random.uniform(1, 20), 28)
-            track_periodic_frame(mac2, now + i * random.uniform(1, 20), 28)
-        alerts = check_coordinated_heartbeat(now + 200)
-        self.assertIsInstance(alerts, list)
-
-    def test_authorized_devices_no_alert(self):
-        now = time.time()
-        mac1 = "98:A3:16:8D:FC:08"
-        mac2 = "98:A3:16:8D:EE:D4"
-        with state.lock:
-            state.authorized_devices.add(mac1)
-            state.authorized_devices.add(mac2)
-        for i in range(10):
-            track_periodic_frame(mac1, now + i * 5.0, 28)
-            track_periodic_frame(mac2, now + i * 5.0, 28)
-        alerts = check_coordinated_heartbeat(now + 50)
-        self.assertEqual(len(alerts), 0)
-        with state.lock:
-            state.authorized_devices.discard(mac1)
-            state.authorized_devices.discard(mac2)
-
-
-# ── Dual-role (SoftAP + STA) tests ────────────────────────────────
-
-class DualRoleTestBase(unittest.TestCase):
-    def setUp(self):
-        with state.lock:
-            state.dual_role_tracker.clear()
-            state.authorized_devices.discard("AA:BB:CC:DD:EE:01")
-
-    def tearDown(self):
-        with state.lock:
-            state.dual_role_tracker.clear()
-
-
-class TestDualRole(DualRoleTestBase):
-    def test_ap_only_no_alert(self):
+    def test_hb_single(self):
         now = time.time()
         for i in range(5):
-            track_dual_role("AA:BB:CC:DD:EE:01", now + i, "ap")
-        result = check_dual_role_device("AA:BB:CC:DD:EE:01", now + 5)
-        self.assertIsNone(result)
+            track_periodic_frame("18:FE:34:AA:BB:CC", now - 60 + i * 5, 100)
+        self.assertEqual(len(check_coordinated_heartbeat(now)), 0)
 
-    def test_client_only_no_alert(self):
+    def test_hb_few(self):
         now = time.time()
-        for i in range(5):
-            track_dual_role("AA:BB:CC:DD:EE:01", now + i, "client")
-        result = check_dual_role_device("AA:BB:CC:DD:EE:01", now + 5)
-        self.assertIsNone(result)
+        for j in range(2):
+            mac = f"18:FE:34:AA:BB:{j:02X}"
+            for i in range(3):
+                track_periodic_frame(mac, now - 60 + i * 5, 100)
+        self.assertEqual(len(check_coordinated_heartbeat(now)), 0)
 
-    def test_both_roles_triggers(self):
+
+class TestFP(T):
+    def test_fp_on(self):
         now = time.time()
-        for i in range(5):
-            track_dual_role("AA:BB:CC:DD:EE:01", now + i, "ap")
-            track_dual_role("AA:BB:CC:DD:EE:01", now + i + 0.1, "client")
-        result = check_dual_role_device("AA:BB:CC:DD:EE:01", now + 5)
+        with state.lock:
+            state.mac_clusters["c"] = {"AA:BB:CC:11:11:11", "AA:BB:CC:22:22:22"}
+            state.hidden_ssid_map["AA:BB:CC:11:11:11"] = ""
+            state.hidden_ssid_map["AA:BB:CC:22:22:22"] = ""
+        result = check_ie_fingerprint_mesh("AA:BB:CC:11:11:11", now)
         self.assertIsNotNone(result)
-        self.assertIn("Dual-role", result)
-        self.assertIn("SoftAP+STA", result)
+        self.assertIn("IE fingerprint cluster", result)
 
-    def test_too_few_frames_no_alert(self):
-        now = time.time()
-        track_dual_role("AA:BB:CC:DD:EE:01", now, "ap")
-        track_dual_role("AA:BB:CC:DD:EE:01", now + 1, "client")
-        result = check_dual_role_device("AA:BB:CC:DD:EE:01", now + 2)
-        self.assertIsNone(result)
-
-    def test_authorized_no_alert(self):
+    def test_fp_off(self):
         now = time.time()
         with state.lock:
-            state.authorized_devices.add("AA:BB:CC:DD:EE:01")
-        for i in range(5):
-            track_dual_role("AA:BB:CC:DD:EE:01", now + i, "ap")
-            track_dual_role("AA:BB:CC:DD:EE:01", now + i + 0.1, "client")
-        result = check_dual_role_device("AA:BB:CC:DD:EE:01", now + 5)
-        self.assertIsNone(result)
-        with state.lock:
-            state.authorized_devices.discard("AA:BB:CC:DD:EE:01")
+            state.mac_clusters["c"] = {"AA:BB:CC:11:11:11"}
+            state.hidden_ssid_map["AA:BB:CC:11:11:11"] = ""
+        self.assertIsNone(check_ie_fingerprint_mesh("AA:BB:CC:11:11:11", now))
 
-
-# ── Sustained flow (streaming) tests ──────────────────────────────
-
-class SustainedFlowTestBase(unittest.TestCase):
-    def setUp(self):
-        with state.lock:
-            state.sustained_flow_tracker.clear()
-            state.authorized_devices.discard("AA:BB:CC:DD:EE:01")
-
-    def tearDown(self):
-        with state.lock:
-            state.sustained_flow_tracker.clear()
-
-
-class TestSustainedFlow(SustainedFlowTestBase):
-    def test_high_rate_flow_triggers(self):
+    def test_fp_auth(self):
         now = time.time()
-        src = "AA:BB:CC:DD:EE:01"
-        dst = "AA:BB:CC:DD:EE:02"
-        # 200 frames over 20s = 10 fps, duration > 10s
-        for i in range(200):
-            track_sustained_flow(src, dst, now + i * 0.1, 1400)
-        result = check_sustained_flow(src, now + 20)
+        with state.lock:
+            state.mac_clusters["c"] = {"AA:BB:CC:11:11:11", "AA:BB:CC:22:22:22"}
+            state.hidden_ssid_map["AA:BB:CC:11:11:11"] = ""
+            state.hidden_ssid_map["AA:BB:CC:22:22:22"] = ""
+            state.authorized_devices.add("AA:BB:CC:11:11:11")
+            state.authorized_devices.add("AA:BB:CC:22:22:22")
+        self.assertIsNone(check_ie_fingerprint_mesh("AA:BB:CC:11:11:11", now))
+
+
+class TestMC(T):
+    def test_mc_on(self):
+        now = time.time()
+        track_new_ap("AP:01:01:01:01:01", 1, now, True, False)
+        track_new_ap("AP:02:02:02:02:02", 6, now, True, False)
+        track_new_ap("AP:03:03:03:03:03", 11, now, True, False)
+        result = check_multi_channel_mesh("AP:01:01:01:01:01", now)
         self.assertIsNotNone(result)
-        self.assertIn("Sustained data flow", result)
+        self.assertIn("Multi-channel", result)
 
-    def test_low_rate_no_alert(self):
+    def test_mc_off(self):
         now = time.time()
-        src = "AA:BB:CC:DD:EE:01"
-        dst = "AA:BB:CC:DD:EE:02"
-        # 10 frames over 60s = 0.16 fps (too low)
-        for i in range(10):
-            track_sustained_flow(src, dst, now + i * 6, 1400)
-        result = check_sustained_flow(src, now + 60)
-        self.assertIsNone(result)
+        track_new_ap("AP:01:01:01:01:01", 6, now, True, False)
+        track_new_ap("AP:02:02:02:02:02", 6, now, True, False)
+        track_new_ap("AP:03:03:03:03:03", 6, now, True, False)
+        self.assertIsNone(check_multi_channel_mesh("AP:01:01:01:01:01", now))
 
-    def test_broadcast_ignored(self):
-        """Broadcast destinations are not tracked."""
+    def test_mc_window(self):
         now = time.time()
-        track_sustained_flow("AA:BB:CC:DD:EE:01", "ff:ff:ff:ff:ff:ff", now, 100)
-        with state.lock:
-            self.assertEqual(len(state.sustained_flow_tracker), 0)
+        old = now - 400
+        track_new_ap("AP:01:01:01:01:01", 1, old, True, False)
+        track_new_ap("AP:02:02:02:02:02", 6, old, True, False)
+        track_new_ap("AP:03:03:03:03:03", 11, now, True, False)
+        self.assertIsNone(check_multi_channel_mesh("AP:03:03:03:03:03", now))
 
-    def test_authorized_no_alert(self):
+
+class TestFS(T):
+    def test_fs_on(self):
+        mac = "AA:BB:CC:DD:EE:FF"
+        for _ in range(25):
+            track_frame_size(mac, 48)
+        for _ in range(25):
+            track_frame_size(mac, 1400)
+        for _ in range(3):
+            track_frame_size(mac, 300)
+        result = check_frame_size_bimodal(mac)
+        self.assertIsNotNone(result)
+        self.assertIn("Bimodal", result)
+
+    def test_fs_off(self):
+        mac = "AA:BB:CC:DD:EE:FF"
+        for _ in range(60):
+            track_frame_size(mac, 1200)
+        self.assertIsNone(check_frame_size_bimodal(mac))
+
+    def test_fs_auth(self):
+        mac = "AA:BB:CC:DD:EE:FF"
+        with state.lock:
+            state.authorized_devices.add(mac)
+        for _ in range(25):
+            track_frame_size(mac, 48)
+        for _ in range(25):
+            track_frame_size(mac, 1400)
+        for _ in range(3):
+            track_frame_size(mac, 300)
+        self.assertIsNone(check_frame_size_bimodal(mac))
+
+
+class TestClust(T):
+    def test_clust_auth(self):
         now = time.time()
-        src = "AA:BB:CC:DD:EE:01"
         with state.lock:
-            state.authorized_devices.add(src)
-        for i in range(100):
-            track_sustained_flow(src, "AA:BB:CC:DD:EE:02", now + i * 0.05, 1400)
-        result = check_sustained_flow(src, now + 5)
-        self.assertIsNone(result)
-        with state.lock:
-            state.authorized_devices.discard(src)
+            state.authorized_devices.add("AP:01:01:01:01:01")
+            state.authorized_devices.add("AP:02:02:02:02:02")
+            state.ssid_bssid_map["Net"] = {("AP:01:01:01:01:01", "WPA2"), ("AP:02:02:02:02:02", "WPA2")}
+        clusters = build_mesh_clusters(now)
+        for c in clusters.values():
+            if c["ssid"] == "Net":
+                self.assertEqual(c["classification"], "authorized")
 
-
-# ── Vendor cluster info (API helper) ──────────────────────────────
-
-class TestGetVendorClusterInfo(VendorClusterTestBase):
-    def test_returns_active_clusters(self):
+    def test_clust_ext(self):
         now = time.time()
-        track_vendor_cluster("98:A3:16:8D:FC:08", now)
-        track_vendor_cluster("98:A3:16:8D:EE:D4", now)
-        info = get_vendor_cluster_info()
-        self.assertEqual(len(info), 1)
-        self.assertEqual(info[0]["vendor"], "Espressif")
-        self.assertTrue(info[0]["known_mesh"])
-        self.assertEqual(info[0]["device_count"], 2)
+        with state.lock:
+            state.ssid_bssid_map["Net"] = {("AP:01:01:01:01:01", "WPA2"), ("AP:02:02:02:02:02", "WPA2")}
+        clusters = build_mesh_clusters(now)
+        for c in clusters.values():
+            if c["ssid"] == "Net":
+                self.assertEqual(c["classification"], "external")
 
-    def test_single_device_not_returned(self):
-        track_vendor_cluster("98:A3:16:8D:FC:08", time.time())
-        info = get_vendor_cluster_info()
-        self.assertEqual(len(info), 0)
-
-    def test_unknown_vendor_cluster_returned(self):
+    def test_clust_partial(self):
         now = time.time()
-        track_vendor_cluster("AA:BB:CC:11:22:33", now)
-        track_vendor_cluster("AA:BB:CC:44:55:66", now)
-        info = get_vendor_cluster_info()
-        self.assertEqual(len(info), 1)
-        self.assertEqual(info[0]["vendor"], "unknown")
-        self.assertFalse(info[0]["known_mesh"])
-
-
-# ── Composite rule tests ──────────────────────────────────────────
-
-class TestRogueMeshRuleWithVendorCluster(unittest.TestCase):
-    def setUp(self):
         with state.lock:
-            state.vendor_cluster_tracker.clear()
-            state.esp_vendor_ies.clear()
-            state.broadcast_relay_tracker.clear()
-            state.periodic_frame_tracker.clear()
-            state.dual_role_tracker.clear()
-            state.sustained_flow_tracker.clear()
-            state.detected_chains.clear()
-            state.mac_clusters.clear()
-            state.hidden_ssid_map.clear()
-            state.unassociated_data_devices.clear()
-            state.authorized_devices.discard("98:A3:16:8D:FC:08")
+            state.authorized_devices.add("AP:01:01:01:01:01")
+            state.ssid_bssid_map["Net"] = {("AP:01:01:01:01:01", "WPA2"), ("AP:02:02:02:02:02", "WPA2")}
+        clusters = build_mesh_clusters(now)
+        for c in clusters.values():
+            if c["ssid"] == "Net":
+                self.assertEqual(c["classification"], "partial")
 
-    def tearDown(self):
-        with state.lock:
-            state.vendor_cluster_tracker.clear()
-            state.esp_vendor_ies.clear()
-            state.broadcast_relay_tracker.clear()
-            state.periodic_frame_tracker.clear()
-            state.dual_role_tracker.clear()
-            state.sustained_flow_tracker.clear()
-            state.device_history.pop("98:A3:16:8D:FC:08", None)
-
-    def test_vendor_cluster_plus_known_mesh_ie_triggers(self):
-        """OUI cluster (25) + known mesh vendor bonus (10) + known mesh IE (25) >= 50."""
-        from engines.rules_engine import _eval_rogue_mesh
-        bssid = "98:A3:16:8D:FC:08"
+    def test_eval_ext(self):
         now = time.time()
-
-        track_vendor_cluster(bssid, now)
-        track_vendor_cluster("98:A3:16:8D:EE:D4", now)
-
         with state.lock:
-            state.esp_vendor_ies[bssid] = {("18fe34", 4)}
+            state.ssid_bssid_map["Ext"] = {("AP:01:01:01:01:01", "WPA2"), ("AP:01:01:01:02:02", "WPA2")}
+        build_mesh_clusters(now)
+        result = eval_external_mesh("AP:01:01:01:01:01", now)
+        self.assertIsNotNone(result)
+        self.assertIn("External mesh", result)
 
-        dev = MagicMock()
-        dev.he_capable = False
-        dev.wds_peers = set()
-        ctx = {"ssid": "TestNet", "he_capable": False}
-
-        triggered, details = _eval_rogue_mesh(bssid, dev, ctx)
-        self.assertTrue(triggered)
-        self.assertIn("OUI cluster", details)
-
-    def test_vendor_cluster_plus_broadcast_relay_triggers(self):
-        """OUI cluster (25) + broadcast relay (25) >= 50."""
-        from engines.rules_engine import _eval_rogue_mesh
-        bssid = "98:A3:16:8D:FC:08"
+    def test_eval_sus(self):
         now = time.time()
-
-        track_vendor_cluster(bssid, now)
-        track_vendor_cluster("98:A3:16:8D:EE:D4", now)
-
         with state.lock:
-            for i in range(6):
-                state.broadcast_relay_tracker[bssid].append(
-                    (now + i * 0.5, True, 100))
-            for i in range(6):
-                state.broadcast_relay_tracker[bssid].append(
-                    (now + i * 0.5 + 0.1, False, 100))
+            state.authorized_devices.add("Net:11:22:33:44:55:66")
+            state.device_history["Net:11:22:33:44:55:66"] = MagicMock(last_ssid="Known")
+            state.ssid_bssid_map["Known"] = {("AP:01:01:01:01:01", "WPA2"), ("AP:01:01:01:02:02", "WPA2")}
+        build_mesh_clusters(now)
+        result = eval_suspicious_mesh("AP:01:01:01:01:01", now)
+        self.assertIsNotNone(result)
+        self.assertIn("Suspicious mesh", result)
 
-        dev = MagicMock()
-        dev.he_capable = False
-        dev.wds_peers = set()
-        ctx = {"ssid": "TestNet", "he_capable": False}
 
-        triggered, details = _eval_rogue_mesh(bssid, dev, ctx)
-        self.assertTrue(triggered)
-        self.assertIn("broadcast relay", details)
-
-    def test_dual_role_plus_hidden_ssid_triggers(self):
-        """Dual-role (30) + hidden SSID (25) >= 50."""
-        from engines.rules_engine import _eval_rogue_mesh
-        bssid = "98:A3:16:8D:FC:08"
+class TestRSSI(T):
+    def test_rssi_near(self):
         now = time.time()
-
+        cid = "Test::AA:BB:CC"
         with state.lock:
-            state.dual_role_tracker[bssid.upper()] = {
-                "ap_seen": True, "client_seen": True,
-                "ap_first": now, "client_first": now,
-                "ap_count": 10, "client_count": 10,
-                "last_seen": now,
-            }
+            state.mesh_clusters[cid] = {
+                "ssid": "Test", "bssids": {"AP:01:01:01:01:01", "AP:02:02:02:02:02"},
+                "node_count": 2, "classification": "external", "beacon_hashes": {},
+                "unique_hashes": 0, "is_802_11s": False, "is_easymesh": False, "auth_count": 0, "timestamp": now}
+            state.ap_rssi_baseline["AP:01:01:01:01:01"] = [-65, -64, -63, -65, -64]
+            state.ap_rssi_baseline["AP:02:02:02:02:02"] = [-67, -68, -67, -66, -67]
+        result = check_rssi_spatial_consistency(cid)
+        self.assertTrue(result["co_located"])
+        self.assertLessEqual(result["spread"], 10)
 
-        dev = MagicMock()
-        dev.he_capable = False
-        dev.wds_peers = set()
-        ctx = {"ssid": "", "he_capable": False}  # hidden SSID
-
-        triggered, details = _eval_rogue_mesh(bssid, dev, ctx)
-        self.assertTrue(triggered)
-        self.assertIn("dual-role", details)
-
-    def test_vendor_cluster_three_nodes_triggers(self):
-        """3+ same-vendor (25+15) + hidden SSID (25) + known mesh (10) >= 50."""
-        from engines.rules_engine import _eval_rogue_mesh
-        bssid = "98:A3:16:8D:FC:08"
+    def test_rssi_far(self):
         now = time.time()
-
-        track_vendor_cluster(bssid, now)
-        track_vendor_cluster("98:A3:16:8D:EE:D4", now)
-        track_vendor_cluster("98:A3:16:11:22:33", now)
-
-        dev = MagicMock()
-        dev.he_capable = False
-        dev.wds_peers = set()
-        ctx = {"ssid": "", "he_capable": False}
-
-        triggered, details = _eval_rogue_mesh(bssid, dev, ctx)
-        self.assertTrue(triggered)
-        self.assertIn("3-node topology", details)
-
-    def test_authorized_device_never_triggers(self):
-        from engines.rules_engine import _eval_rogue_mesh
-        bssid = "98:A3:16:8D:FC:08"
+        cid = "Test::AA:BB:CC"
         with state.lock:
-            state.authorized_devices.add(bssid)
-        dev = MagicMock()
-        dev.he_capable = True
-        dev.wds_peers = set()
-        ctx = {"ssid": "", "he_capable": True}
-        triggered, _ = _eval_rogue_mesh(bssid, dev, ctx)
-        self.assertFalse(triggered)
-        with state.lock:
-            state.authorized_devices.discard(bssid)
+            state.mesh_clusters[cid] = {
+                "ssid": "Test", "bssids": {"AP:01:01:01:01:01", "AP:02:02:02:02:02"},
+                "node_count": 2, "classification": "external", "beacon_hashes": {},
+                "unique_hashes": 0, "is_802_11s": False, "is_easymesh": False, "auth_count": 0, "timestamp": now}
+            state.ap_rssi_baseline["AP:01:01:01:01:01"] = [-55, -54, -53, -55, -54]
+            state.ap_rssi_baseline["AP:02:02:02:02:02"] = [-75, -76, -75, -74, -75]
+        result = check_rssi_spatial_consistency(cid)
+        self.assertFalse(result["co_located"])
+        self.assertGreater(result["spread"], 10)
 
-    def test_no_indicators_no_trigger(self):
-        from engines.rules_engine import _eval_rogue_mesh
-        dev = MagicMock()
-        dev.he_capable = False
-        dev.wds_peers = set()
-        ctx = {"ssid": "NormalNet", "he_capable": False}
-        triggered, _ = _eval_rogue_mesh("AA:BB:CC:DD:EE:FF", dev, ctx)
-        self.assertFalse(triggered)
+    def test_rssi_few(self):
+        now = time.time()
+        cid = "Test::AA:BB:CC"
+        with state.lock:
+            state.mesh_clusters[cid] = {
+                "ssid": "Test", "bssids": {"AP:01:01:01:01:01", "AP:02:02:02:02:02"},
+                "node_count": 2, "classification": "external", "beacon_hashes": {},
+                "unique_hashes": 0, "is_802_11s": False, "is_easymesh": False, "auth_count": 0, "timestamp": now}
+            state.ap_rssi_baseline["AP:01:01:01:01:01"] = [-65, -64]
+        self.assertIsNone(check_rssi_spatial_consistency(cid))
+
+
+class TestEM(T):
+    def _em(self, role):
+        p = MagicMock()
+        e = MagicMock()
+        e.ID = 221
+        e.info = _EASYMESH_OUI + bytes([_EASYMESH_MULTIAP_TYPE, role])
+        e.payload = MagicMock()
+        e.payload.getlayer = MagicMock(return_value=None)
+        p.getlayer = MagicMock(return_value=e)
+        return p
+
+    @patch('analysis.mac_utils.is_authorized_or_mesh_sibling')
+    def test_em_role(self, m):
+        m.return_value = False
+        result = detect_easymesh_ie("AA:BB:CC:DD:EE:FF", self._em(0x20))
+        self.assertIsNotNone(result)
+        self.assertIn("EasyMesh", result)
+        self.assertIn("backhaul-STA", result)
+
+    @patch('analysis.mac_utils.is_authorized_or_mesh_sibling')
+    def test_em_multi(self, m):
+        m.return_value = False
+        result = detect_easymesh_ie("AA:BB:CC:DD:EE:FF", self._em(0xE0))
+        self.assertIsNotNone(result)
+        self.assertIn("backhaul-STA", result)
+        self.assertIn("backhaul-BSS", result)
+        self.assertIn("fronthaul-BSS", result)
+
+    @patch('analysis.mac_utils.is_authorized_or_mesh_sibling')
+    def test_em_auth(self, m):
+        m.return_value = True
+        with state.lock:
+            state.authorized_devices.add("AA:BB:CC:DD:EE:FF")
+        self.assertIsNone(detect_easymesh_ie("AA:BB:CC:DD:EE:FF", self._em(0x20)))
 
 
 if __name__ == "__main__":

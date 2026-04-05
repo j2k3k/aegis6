@@ -17,9 +17,11 @@ burst_log, device_type.
 TransmitEvent: added signal_dbm field (wifi_handler passes it).
 """
 
+from __future__ import annotations
+
 import hashlib
 from dataclasses import dataclass, field
-from typing import Optional, Set, List, Tuple
+from typing import Optional, Set, List, Tuple, Any
 from collections import deque
 
 
@@ -115,15 +117,15 @@ class DeviceState:
     # These properties let old code keep working without changes.
 
     @property
-    def signals(self) -> deque:
+    def signals(self) -> deque[int]:
         return self.signal_history
 
     @property
-    def ssids(self) -> Set[str]:
+    def ssids(self) -> set[str]:
         return self.ssids_probed
 
     @property
-    def channels(self) -> Set[int]:
+    def channels(self) -> set[int]:
         return self.channels_seen
 
     wds_peers: Set[str] = field(default_factory=set)  # WDS/4-addr frame peers (mesh indicator)
@@ -236,7 +238,7 @@ class MACFingerprint:
     he_mac_cap_hash: str = ""   # SHA256 of HE MAC capability bits (Phase 1A)
     he_phy_cap_hash: str = ""   # SHA256 of HE PHY capability bits (Phase 1A)
 
-    def similarity(self, other: "MACFingerprint") -> float:
+    def similarity(self, other: MACFingerprint) -> float:
         """
         Multi-axis fingerprint similarity score (0.0–1.0) for clustering randomized MACs
         to the same physical device despite MAC rotation.

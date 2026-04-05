@@ -10,9 +10,6 @@ import tempfile
 import unittest
 from collections import deque
 
-import sys
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-
 from state import state
 from models import DeviceState
 from engines.baseline import (

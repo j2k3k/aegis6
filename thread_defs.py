@@ -123,8 +123,8 @@ def build_hunt_and_lifecycle_threads():
         try:
             from engines.hunt_mode import hunt_lost_checker
             thread_defs.append(("HuntLostChecker", hunt_lost_checker))
-        except ImportError:
-            pass
+        except ImportError as e:
+            logger.debug(f"ImportError for module: {e}")
     if state.alert_lifecycle:
         try:
             from engines.alert_lifecycle import lifecycle_timeout_checker
@@ -132,8 +132,8 @@ def build_hunt_and_lifecycle_threads():
             func_name = getattr(lifecycle_timeout_checker, '__name__', '')
             if func_name in _RESTARTABLE_TARGETS:
                 RESTARTABLE.add("LifecycleTimeout")
-        except ImportError:
-            pass
+        except ImportError as e:
+            logger.debug(f"ImportError for module: {e}")
     return thread_defs
 
 

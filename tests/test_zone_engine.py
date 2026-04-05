@@ -123,13 +123,6 @@ class TestAlertSuppression:
         engine.update_zone("near:00:00:00:00:01", -50)
         assert engine.should_suppress_alert("near:00:00:00:00:01", "EVIL_TWIN") is False
 
-    def test_no_suppression_when_disabled(self):
-        """zone_engine=None → no suppression (btrpa degradation)."""
-        engine = None
-        suppressed = False
-        if engine:
-            suppressed = engine.should_suppress_alert("test", "EVIL_TWIN")
-        assert suppressed is False
 
 
 class TestGeofenceCRUD:

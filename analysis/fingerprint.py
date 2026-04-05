@@ -1,9 +1,8 @@
 """MAC fingerprinting and randomized-MAC clustering."""
 from __future__ import annotations
 
-from scapy.layers.dot11 import Dot11Elt
-
 from models import MACFingerprint
+from parsers.ie import iter_dot11_elts
 from state import state
 
 
@@ -18,11 +17,7 @@ def extract_mac_fingerprint(pkt) -> MACFingerprint:
     he = None
     vendor_ies = []
 
-    elt = pkt.getlayer(Dot11Elt)
-    max_iter = 100
-    i = 0
-    while elt and i < max_iter:
-        i += 1
+    for elt in iter_dot11_elts(pkt):
         eid = elt.ID if hasattr(elt, "ID") else -1
         info = elt.info if hasattr(elt, "info") else b""
 
@@ -40,8 +35,6 @@ def extract_mac_fingerprint(pkt) -> MACFingerprint:
             if len(info) >= 3:
                 oui = bytes(info[:3])
                 vendor_ies.append((oui, bytes(info[3:])))
-
-        elt = elt.payload.getlayer(Dot11Elt)
 
     return MACFingerprint(
         supported_rates=rates,

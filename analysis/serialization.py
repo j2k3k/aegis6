@@ -2,9 +2,11 @@
 from __future__ import annotations
 from collections import OrderedDict
 from typing import Dict, Any
-
+import logging
 from state import state
 from utils.distance import estimate_distance_ft
+
+logger = logging.getLogger(__name__)
 
 _CLASSIFY_CACHE_MAX = 2000
 _CLASSIFY_CACHE_EVICT = 200  # evict oldest N when full
@@ -50,8 +52,8 @@ def serialize_device(bssid: str, dev, now: float, authorized_set: set) -> Dict[s
     elif dev.ssids_probed:
         try:
             ssid = next(iter(dev.ssids_probed))
-        except StopIteration:
-            pass
+        except StopIteration as e:
+            logger.debug(f"Iterator exhausted: {e}")
 
     signal_dbm = list(dev.signal_history)[-1] if dev.signal_history else -100
     if signal_dbm is None:

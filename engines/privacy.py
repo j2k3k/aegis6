@@ -7,11 +7,14 @@ Supports:
   - Retention enforcement on schedule
 """
 
+from __future__ import annotations
+
 import hashlib
 import logging
 import time
 import threading
 from datetime import datetime, timedelta
+from typing import Any
 
 from config import CONFIG
 
@@ -33,7 +36,7 @@ class PrivacyManager:
             "audit_log": 8760,   # 365 days
         })
 
-    def hash_mac(self, mac: str) -> str:
+    def hash_mac(self, mac: str) -> str:  # type: ignore
         """One-way hash a MAC address. Returns original if hashing disabled."""
         if not self._mac_hashing:
             return mac
@@ -48,7 +51,7 @@ class PrivacyManager:
         "rule_hits", "audit_log", "pcap_metadata",
     }
 
-    def enforce_retention(self):
+    def enforce_retention(self) -> dict[str, int]:
         """Delete data older than configured retention periods."""
         try:
             from database import get_write_connection
@@ -78,23 +81,23 @@ class PrivacyManager:
                     from engines.audit_log import audit_log
                     audit_log.log("SYSTEM", "RETENTION_ENFORCED",
                                   details=str(deleted_counts))
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.debug(f"Failed to log retention enforcement to audit log: {e}")
 
             return deleted_counts
         except Exception as e:
             logger.error(f"Retention enforcement failed: {e}")
             return {}
 
-    def get_config(self) -> dict:
+    def get_config(self) -> dict[str, Any]:
         """Get current privacy configuration."""
         return {
             "mac_hashing_enabled": self._mac_hashing,
             "retention_policies": dict(self._retention_policies),
         }
 
-    def update_config(self, mac_hashing: bool = None,
-                      retention: dict = None):
+    def update_config(self, mac_hashing: bool | None = None,
+                      retention: dict[str, int] | None = None) -> None:
         """Update privacy configuration."""
         if mac_hashing is not None:
             self._mac_hashing = mac_hashing
@@ -111,8 +114,8 @@ class PrivacyManager:
             from engines.audit_log import audit_log
             audit_log.log("CONFIG", "PRIVACY_UPDATED",
                           details=f"hashing={self._mac_hashing}, retention={self._retention_policies}")
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"Failed to log privacy update to audit log: {e}")
 
 
 # Module-level singleton

@@ -14,6 +14,8 @@ risk_scoring.py:_score_beacon_jitter — no duplication here.
 Reference: Jana & Kasera, MobiCom 2008
 """
 
+from __future__ import annotations
+
 import logging
 from typing import Dict
 
@@ -27,7 +29,7 @@ logger = logging.getLogger(__name__)
 _previous_skew: Dict[str, float] = {}
 
 
-def _analyze_all():
+def _analyze_all() -> None:
     """Single pass: warm skew cache + detect device swaps."""
     confidence = CONFIG.get("clock_skew_confidence_threshold", 0.95)
     swap_threshold = CONFIG.get("clock_skew_swap_threshold_ppm", 2.0)
@@ -65,7 +67,7 @@ def _analyze_all():
             )
 
 
-def clock_skew_loop():
+def clock_skew_loop() -> None:
     """Background thread entry point."""
     logger.debug("[ClockSkew] Engine started")
     interval = CONFIG.get("clock_skew_interval", 15)
@@ -82,7 +84,7 @@ def clock_skew_loop():
             logger.error(f"[ClockSkew] Analysis error: {e}")
 
 
-def prune():
+def prune() -> None:
     """Remove tracking for BSSIDs no longer in tsf_tracker."""
     with state.lock:
         active = set(state.tsf_tracker.keys())

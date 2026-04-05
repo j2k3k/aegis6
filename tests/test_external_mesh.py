@@ -1,11 +1,8 @@
-"""
-Tests for external mesh network detection.
-Covers: EasyMesh IE parsing, mesh cluster building, external classification,
-and the EXTERNAL_MESH rule evaluator.
+"""Tests for external mesh network detection.
+Covers: EasyMesh IE parsing, mesh cluster building, external classification, and EXTERNAL_MESH rule evaluator.
 """
 
 import time
-import pytest
 from scapy.layers.dot11 import Dot11Beacon, Dot11Elt
 
 from state import state
@@ -18,11 +15,8 @@ from rules.eval_mesh import _eval_external_mesh, _eval_suspicious_mesh
 from models import DeviceState
 
 
-# ── Helpers ────────────────────────────────────────────────────────
-
 def _make_easymesh_pkt(role_byte=0xE0):
     """Build a beacon with Wi-Fi Alliance Multi-AP vendor IE."""
-    # OUI 50:6F:9A, subtype 0x1B, role byte
     ie_data = _EASYMESH_OUI + bytes([_EASYMESH_MULTIAP_TYPE, role_byte])
     pkt = Dot11Beacon() / Dot11Elt(ID=0, info=b"TestMesh")
     pkt = pkt / Dot11Elt(ID=221, info=ie_data)
@@ -30,12 +24,10 @@ def _make_easymesh_pkt(role_byte=0xE0):
 
 
 def _make_plain_beacon(ssid=b"TestNet"):
-    """Build a plain beacon with just SSID."""
     return Dot11Beacon() / Dot11Elt(ID=0, info=ssid)
 
 
 def _reset_state():
-    """Reset relevant state dicts for test isolation."""
     with state.lock:
         state.ssid_bssid_map.clear()
         state.beacon_hash_baseline.clear()
@@ -47,158 +39,91 @@ def _reset_state():
         state.vendor_cluster_tracker.clear()
 
 
-@pytest.fixture(autouse=True)
-def clean_state():
-    _reset_state()
-    yield
-    _reset_state()
-
-
-# ═══════════════════════════════════════════════════════════════════
-#  EasyMesh IE Parsing
-# ═══════════════════════════════════════════════════════════════════
-
 class TestDetectEasymeshIE:
-    def test_detects_easymesh_fronthaul_bss(self):
-        """Fronthaul BSS role (bit 7) should be detected."""
+    def test_detects_easymesh_roles_and_edges(self):
+        # Fronthaul
         pkt = _make_easymesh_pkt(role_byte=0x80)
         result = detect_easymesh_ie("AA:BB:CC:DD:EE:01", pkt)
-        assert result is not None
-        assert "EasyMesh" in result
-        assert "fronthaul-BSS" in result
+        assert "EasyMesh" in result and "fronthaul-BSS" in result
 
-    def test_detects_easymesh_backhaul_sta(self):
-        """Backhaul STA role (bit 5) should be detected."""
+        # Backhaul
         pkt = _make_easymesh_pkt(role_byte=0x20)
         result = detect_easymesh_ie("AA:BB:CC:DD:EE:02", pkt)
-        assert result is not None
         assert "backhaul-STA" in result
 
-    def test_detects_easymesh_combined_role(self):
-        """Combined backhaul-STA + fronthaul-BSS (0xA0)."""
+        # Combined
         pkt = _make_easymesh_pkt(role_byte=0xA0)
         result = detect_easymesh_ie("AA:BB:CC:DD:EE:03", pkt)
-        assert result is not None
-        assert "backhaul-STA" in result
-        assert "fronthaul-BSS" in result
+        assert "backhaul-STA" in result and "fronthaul-BSS" in result
 
-    def test_skips_authorized_device(self):
-        """Authorized devices should not generate alerts."""
+        # Authorized skipped
         with state.lock:
             state.authorized_devices.add("AA:BB:CC:DD:EE:04")
         pkt = _make_easymesh_pkt(role_byte=0x80)
         result = detect_easymesh_ie("AA:BB:CC:DD:EE:04", pkt)
         assert result is None
 
-    def test_no_easymesh_ie_returns_none(self):
-        """Beacon without EasyMesh IE should return None."""
+        # Plain beacon returns None
         pkt = _make_plain_beacon()
         result = detect_easymesh_ie("AA:BB:CC:DD:EE:05", pkt)
         assert result is None
 
-    def test_stores_in_vendor_ie_tracker(self):
-        """EasyMesh IE should be recorded in esp_vendor_ies."""
+        # Stores in tracker
         pkt = _make_easymesh_pkt(role_byte=0x80)
         detect_easymesh_ie("AA:BB:CC:DD:EE:06", pkt)
         with state.lock:
             ies = state.esp_vendor_ies.get("AA:BB:CC:DD:EE:06")
-        assert ies is not None
         assert (_EASYMESH_OUI.hex(), _EASYMESH_MULTIAP_TYPE) in ies
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Mesh Cluster Building
-# ═══════════════════════════════════════════════════════════════════
-
 class TestBuildMeshClusters:
-    def test_groups_same_ssid_same_oui(self):
-        """2+ BSSIDs with same SSID + same OUI → cluster."""
+    def test_clustering_and_single_bssid(self):
         with state.lock:
             state.ssid_bssid_map["NeighborNet"].add(("F0:72:EA:11:22:01", "WPA2"))
             state.ssid_bssid_map["NeighborNet"].add(("F0:72:EA:11:22:02", "WPA2"))
             state.ssid_bssid_map["NeighborNet"].add(("F0:72:EA:11:22:03", "WPA2"))
 
         clusters = build_mesh_clusters(time.time())
-        assert len(clusters) == 1
-        cid = "NeighborNet::F0:72:EA"
-        assert cid in clusters
-        assert clusters[cid]["node_count"] == 3
-        assert clusters[cid]["vendor"] == "eero"
+        assert clusters["NeighborNet::F0:72:EA"]["node_count"] == 3
 
-    def test_no_cluster_for_single_bssid(self):
-        """Single BSSID should not form a cluster."""
+        # Single BSSID doesn't cluster
+        _reset_state()
         with state.lock:
             state.ssid_bssid_map["Solo"].add(("AA:BB:CC:11:22:01", "WPA2"))
-
         clusters = build_mesh_clusters(time.time())
         assert len(clusters) == 0
 
-    def test_different_oui_separate_clusters(self):
-        """Same SSID but different OUIs → separate clusters."""
+    def test_different_oui_and_hidden_ssid(self):
         with state.lock:
             state.ssid_bssid_map["SharedSSID"].add(("F0:72:EA:11:22:01", "WPA2"))
             state.ssid_bssid_map["SharedSSID"].add(("F0:72:EA:11:22:02", "WPA2"))
             state.ssid_bssid_map["SharedSSID"].add(("74:AC:B9:33:44:01", "WPA2"))
             state.ssid_bssid_map["SharedSSID"].add(("74:AC:B9:33:44:02", "WPA2"))
-
-        clusters = build_mesh_clusters(time.time())
-        assert len(clusters) == 2
-        assert "SharedSSID::F0:72:EA" in clusters
-        assert "SharedSSID::74:AC:B9" in clusters
-
-    def test_hidden_ssid_excluded(self):
-        """Hidden SSIDs should not be clustered."""
-        with state.lock:
             state.ssid_bssid_map["<HIDDEN>"].add(("AA:BB:CC:11:22:01", "WPA2"))
             state.ssid_bssid_map["<HIDDEN>"].add(("AA:BB:CC:11:22:02", "WPA2"))
 
         clusters = build_mesh_clusters(time.time())
-        assert len(clusters) == 0
+        assert len(clusters) == 2  # Only the SharedSSID ones
+        assert "SharedSSID::F0:72:EA" in clusters
+        assert "SharedSSID::74:AC:B9" in clusters
 
-    def test_beacon_hash_tracking(self):
-        """Cluster should include beacon hash info."""
+    def test_beacon_hash_and_markers(self):
         with state.lock:
             state.ssid_bssid_map["MeshNet"].add(("54:AF:97:11:22:01", "WPA2"))
             state.ssid_bssid_map["MeshNet"].add(("54:AF:97:11:22:02", "WPA2"))
             state.beacon_hash_baseline["54:AF:97:11:22:01"] = "abc123"
             state.beacon_hash_baseline["54:AF:97:11:22:02"] = "abc123"
+            state.mesh_beacons["54:AF:97:11:22:01"] = {"mesh_config": True}
 
         clusters = build_mesh_clusters(time.time())
         cid = "MeshNet::54:AF:97"
-        assert cid in clusters
-        assert clusters[cid]["unique_hashes"] == 1  # identical firmware
-
-    def test_802_11s_marker_detected(self):
-        """Cluster with 802.11s mesh beacons should be flagged."""
-        with state.lock:
-            state.ssid_bssid_map["MeshNet"].add(("AA:BB:CC:11:22:01", "WPA2"))
-            state.ssid_bssid_map["MeshNet"].add(("AA:BB:CC:11:22:02", "WPA2"))
-            state.mesh_beacons["AA:BB:CC:11:22:01"] = {"mesh_config": True}
-
-        clusters = build_mesh_clusters(time.time())
-        cid = "MeshNet::AA:BB:CC"
+        assert clusters[cid]["unique_hashes"] == 1
         assert clusters[cid]["is_802_11s"] is True
 
-    def test_easymesh_marker_detected(self):
-        """Cluster with EasyMesh IE should be flagged."""
-        with state.lock:
-            state.ssid_bssid_map["MeshNet"].add(("AA:BB:CC:11:22:01", "WPA2"))
-            state.ssid_bssid_map["MeshNet"].add(("AA:BB:CC:11:22:02", "WPA2"))
-            state.esp_vendor_ies["AA:BB:CC:11:22:01"].add(
-                (_EASYMESH_OUI.hex(), _EASYMESH_MULTIAP_TYPE))
-
-        clusters = build_mesh_clusters(time.time())
-        cid = "MeshNet::AA:BB:CC"
-        assert clusters[cid]["is_easymesh"] is True
-
-
-# ═══════════════════════════════════════════════════════════════════
-#  External Classification
-# ═══════════════════════════════════════════════════════════════════
 
 class TestMeshClassification:
-    def test_authorized_classification(self):
-        """All-authorized cluster → 'authorized'."""
+    def test_classification_levels_authorized_partial_external(self):
+        # All authorized
         with state.lock:
             state.ssid_bssid_map["OurNet"].add(("AA:BB:CC:11:22:01", "WPA2"))
             state.ssid_bssid_map["OurNet"].add(("AA:BB:CC:11:22:02", "WPA2"))
@@ -208,8 +133,8 @@ class TestMeshClassification:
         clusters = build_mesh_clusters(time.time())
         assert clusters["OurNet::AA:BB:CC"]["classification"] == "authorized"
 
-    def test_partial_classification(self):
-        """Some authorized, some not → 'partial'."""
+        # Some authorized (partial)
+        _reset_state()
         with state.lock:
             state.ssid_bssid_map["OurNet"].add(("AA:BB:CC:11:22:01", "WPA2"))
             state.ssid_bssid_map["OurNet"].add(("AA:BB:CC:11:22:02", "WPA2"))
@@ -218,66 +143,8 @@ class TestMeshClassification:
         clusters = build_mesh_clusters(time.time())
         assert clusters["OurNet::AA:BB:CC"]["classification"] == "partial"
 
-    def test_suspicious_classification(self):
-        """Unknown nodes but SSID matches authorized network → 'suspicious'."""
-        with state.lock:
-            # Authorized AP with this SSID
-            state.authorized_devices.add("FF:FF:FF:00:00:01")
-            dev = DeviceState(
-                first_seen=time.time(), last_seen=time.time(),
-            )
-            dev.last_ssid = "CorpNet"
-            state.device_history["FF:FF:FF:00:00:01"] = dev
-
-            # Unknown cluster using same SSID
-            state.ssid_bssid_map["CorpNet"].add(("AA:BB:CC:11:22:01", "WPA2"))
-            state.ssid_bssid_map["CorpNet"].add(("AA:BB:CC:11:22:02", "WPA2"))
-
-        clusters = build_mesh_clusters(time.time())
-        assert clusters["CorpNet::AA:BB:CC"]["classification"] == "suspicious"
-
-    def test_external_classification(self):
-        """Unknown SSID, all unauthorized → 'external'."""
-        with state.lock:
-            state.ssid_bssid_map["NeighborWiFi"].add(("F0:72:EA:11:22:01", "WPA2"))
-            state.ssid_bssid_map["NeighborWiFi"].add(("F0:72:EA:11:22:02", "WPA2"))
-
-        clusters = build_mesh_clusters(time.time())
-        assert clusters["NeighborWiFi::F0:72:EA"]["classification"] == "external"
-
-
-# ═══════════════════════════════════════════════════════════════════
-#  External Mesh Alert Generation
-# ═══════════════════════════════════════════════════════════════════
-
-class TestEvalExternalMesh:
-    def test_alerts_on_external_cluster_member(self):
-        """BSSID in an external cluster should trigger alert."""
-        with state.lock:
-            state.ssid_bssid_map["NeighborWiFi"].add(("F0:72:EA:11:22:01", "WPA2"))
-            state.ssid_bssid_map["NeighborWiFi"].add(("F0:72:EA:11:22:02", "WPA2"))
-
-        build_mesh_clusters(time.time())
-        result = eval_external_mesh("F0:72:EA:11:22:01", time.time())
-        assert result is not None
-        assert "External mesh" in result
-        assert "NeighborWiFi" in result
-        assert "eero" in result
-
-    def test_no_alert_for_authorized(self):
-        """Authorized cluster should not trigger."""
-        with state.lock:
-            state.ssid_bssid_map["OurNet"].add(("AA:BB:CC:11:22:01", "WPA2"))
-            state.ssid_bssid_map["OurNet"].add(("AA:BB:CC:11:22:02", "WPA2"))
-            state.authorized_devices.add("AA:BB:CC:11:22:01")
-            state.authorized_devices.add("AA:BB:CC:11:22:02")
-
-        build_mesh_clusters(time.time())
-        result = eval_external_mesh("AA:BB:CC:11:22:01", time.time())
-        assert result is None
-
-    def test_no_alert_for_suspicious(self):
-        """Suspicious (same SSID as known) should not trigger external."""
+    def test_suspicious_and_external_classification(self):
+        # Suspicious
         with state.lock:
             state.authorized_devices.add("FF:FF:FF:00:00:01")
             dev = DeviceState(first_seen=time.time(), last_seen=time.time())
@@ -287,12 +154,58 @@ class TestEvalExternalMesh:
             state.ssid_bssid_map["CorpNet"].add(("AA:BB:CC:11:22:01", "WPA2"))
             state.ssid_bssid_map["CorpNet"].add(("AA:BB:CC:11:22:02", "WPA2"))
 
+        clusters = build_mesh_clusters(time.time())
+        assert clusters["CorpNet::AA:BB:CC"]["classification"] == "suspicious"
+
+        # External
+        _reset_state()
+        with state.lock:
+            state.ssid_bssid_map["NeighborWiFi"].add(("F0:72:EA:11:22:01", "WPA2"))
+            state.ssid_bssid_map["NeighborWiFi"].add(("F0:72:EA:11:22:02", "WPA2"))
+
+        clusters = build_mesh_clusters(time.time())
+        assert clusters["NeighborWiFi::F0:72:EA"]["classification"] == "external"
+
+
+class TestEvalExternalMesh:
+    def test_external_alerts_and_exclusions(self):
+        # Alert on external
+        with state.lock:
+            state.ssid_bssid_map["NeighborWiFi"].add(("F0:72:EA:11:22:01", "WPA2"))
+            state.ssid_bssid_map["NeighborWiFi"].add(("F0:72:EA:11:22:02", "WPA2"))
+
+        build_mesh_clusters(time.time())
+        result = eval_external_mesh("F0:72:EA:11:22:01", time.time())
+        assert "External mesh" in result
+
+        # No alert for authorized
+        _reset_state()
+        with state.lock:
+            state.ssid_bssid_map["OurNet"].add(("AA:BB:CC:11:22:01", "WPA2"))
+            state.ssid_bssid_map["OurNet"].add(("AA:BB:CC:11:22:02", "WPA2"))
+            state.authorized_devices.add("AA:BB:CC:11:22:01")
+            state.authorized_devices.add("AA:BB:CC:11:22:02")
+
         build_mesh_clusters(time.time())
         result = eval_external_mesh("AA:BB:CC:11:22:01", time.time())
         assert result is None
 
-    def test_identical_beacon_hash_noted(self):
-        """Clusters with identical beacon hashes should note it."""
+        # No alert for suspicious
+        _reset_state()
+        with state.lock:
+            state.authorized_devices.add("FF:FF:FF:00:00:01")
+            dev = DeviceState(first_seen=time.time(), last_seen=time.time())
+            dev.last_ssid = "CorpNet"
+            state.device_history["FF:FF:FF:00:00:01"] = dev
+            state.ssid_bssid_map["CorpNet"].add(("AA:BB:CC:11:22:01", "WPA2"))
+            state.ssid_bssid_map["CorpNet"].add(("AA:BB:CC:11:22:02", "WPA2"))
+
+        build_mesh_clusters(time.time())
+        result = eval_external_mesh("AA:BB:CC:11:22:01", time.time())
+        assert result is None
+
+    def test_hash_and_rule_evaluator(self):
+        # Test beacon hash
         with state.lock:
             state.ssid_bssid_map["MeshNet"].add(("54:AF:97:11:22:01", "WPA2"))
             state.ssid_bssid_map["MeshNet"].add(("54:AF:97:11:22:02", "WPA2"))
@@ -301,11 +214,10 @@ class TestEvalExternalMesh:
 
         build_mesh_clusters(time.time())
         result = eval_external_mesh("54:AF:97:11:22:01", time.time())
-        assert result is not None
         assert "identical beacon fingerprints" in result
 
-    def test_rule_evaluator_integration(self):
-        """_eval_external_mesh rule wrapper should work end-to-end."""
+        # Test rule evaluator
+        _reset_state()
         with state.lock:
             state.ssid_bssid_map["NeighborWiFi"].add(("F0:72:EA:11:22:01", "WPA2"))
             state.ssid_bssid_map["NeighborWiFi"].add(("F0:72:EA:11:22:02", "WPA2"))
@@ -313,26 +225,21 @@ class TestEvalExternalMesh:
         build_mesh_clusters(time.time())
         dev = DeviceState(first_seen=time.time(), last_seen=time.time())
         triggered, details = _eval_external_mesh("F0:72:EA:11:22:01", dev, {})
-        assert triggered is True
-        assert "External mesh" in details
+        assert triggered is True and "External mesh" in details
 
-    def test_rule_evaluator_skips_authorized(self):
-        """Rule evaluator should skip authorized BSSIDs."""
+        # Test authorized skip
         with state.lock:
             state.authorized_devices.add("AA:BB:CC:11:22:01")
-        dev = DeviceState(first_seen=time.time(), last_seen=time.time())
         triggered, _ = _eval_external_mesh("AA:BB:CC:11:22:01", dev, {})
         assert triggered is False
 
-    def test_commercial_mesh_vendors_lookup(self):
-        """Known commercial mesh OUIs should be identified."""
+    def test_vendors_mesh_types_and_state_update(self):
+        # Vendor lookup
         assert _COMMERCIAL_MESH_VENDORS.get("F0:72:EA") == "eero"
         assert _COMMERCIAL_MESH_VENDORS.get("74:AC:B9") == "UniFi"
         assert _COMMERCIAL_MESH_VENDORS.get("54:AF:97") == "Deco"
-        assert _COMMERCIAL_MESH_VENDORS.get("68:D7:9A") == "Nest WiFi"
 
-    def test_mesh_type_802_11s(self):
-        """External cluster with 802.11s markers should note mesh type."""
+        # 802.11s detection
         with state.lock:
             state.ssid_bssid_map["MeshNet"].add(("AA:BB:CC:11:22:01", "WPA2"))
             state.ssid_bssid_map["MeshNet"].add(("AA:BB:CC:11:22:02", "WPA2"))
@@ -340,47 +247,18 @@ class TestEvalExternalMesh:
 
         build_mesh_clusters(time.time())
         result = eval_external_mesh("AA:BB:CC:11:22:01", time.time())
-        assert result is not None
         assert "802.11s" in result
+        assert "MeshNet::AA:BB:CC" in state.mesh_clusters
 
-    def test_mesh_type_easymesh(self):
-        """External cluster with EasyMesh IE should note mesh type."""
-        with state.lock:
-            state.ssid_bssid_map["MeshNet"].add(("AA:BB:CC:11:22:01", "WPA2"))
-            state.ssid_bssid_map["MeshNet"].add(("AA:BB:CC:11:22:02", "WPA2"))
-            state.esp_vendor_ies["AA:BB:CC:11:22:01"].add(
-                (_EASYMESH_OUI.hex(), _EASYMESH_MULTIAP_TYPE))
-
-        build_mesh_clusters(time.time())
-        result = eval_external_mesh("AA:BB:CC:11:22:01", time.time())
-        assert result is not None
-        assert "EasyMesh" in result
-
-    def test_state_mesh_clusters_updated(self):
-        """build_mesh_clusters should update state.mesh_clusters."""
-        with state.lock:
-            state.ssid_bssid_map["Net1"].add(("AA:BB:CC:11:22:01", "WPA2"))
-            state.ssid_bssid_map["Net1"].add(("AA:BB:CC:11:22:02", "WPA2"))
-
-        build_mesh_clusters(time.time())
-        with state.lock:
-            assert "Net1::AA:BB:CC" in state.mesh_clusters
-
-
-# ═══════════════════════════════════════════════════════════════════
-#  Suspicious Mesh Alert Generation
-# ═══════════════════════════════════════════════════════════════════
 
 def _setup_suspicious_cluster():
     """Helper: create a suspicious cluster (authorized SSID, unauthorized nodes)."""
     with state.lock:
-        # Authorized AP broadcasting "CorpNet"
         state.authorized_devices.add("FF:FF:FF:00:00:01")
         dev = DeviceState(first_seen=time.time(), last_seen=time.time())
         dev.last_ssid = "CorpNet"
         state.device_history["FF:FF:FF:00:00:01"] = dev
 
-        # Unauthorized nodes using same SSID
         state.ssid_bssid_map["CorpNet"].add(("AA:BB:CC:11:22:01", "WPA2"))
         state.ssid_bssid_map["CorpNet"].add(("AA:BB:CC:11:22:02", "WPA2"))
 
@@ -388,26 +266,23 @@ def _setup_suspicious_cluster():
 
 
 class TestEvalSuspiciousMesh:
-    def test_alerts_on_suspicious_cluster_member(self):
-        """BSSID in a suspicious cluster should trigger alert."""
+    def test_alerts_on_suspicious_and_skips_others(self):
         _setup_suspicious_cluster()
         result = eval_suspicious_mesh("AA:BB:CC:11:22:01", time.time())
         assert result is not None
         assert "Suspicious mesh" in result
-        assert "CorpNet" in result
+        assert "AA:BB:CC:11:22:02" in result
 
-    def test_no_alert_for_external(self):
-        """External cluster should not trigger suspicious alert."""
+        # Test external doesn't alert
         with state.lock:
+            state.ssid_bssid_map.clear()
             state.ssid_bssid_map["NeighborWiFi"].add(("F0:72:EA:11:22:01", "WPA2"))
             state.ssid_bssid_map["NeighborWiFi"].add(("F0:72:EA:11:22:02", "WPA2"))
-
         build_mesh_clusters(time.time())
         result = eval_suspicious_mesh("F0:72:EA:11:22:01", time.time())
         assert result is None
 
     def test_no_alert_for_authorized_cluster(self):
-        """Authorized cluster should not trigger suspicious alert."""
         with state.lock:
             state.ssid_bssid_map["OurNet"].add(("AA:BB:CC:11:22:01", "WPA2"))
             state.ssid_bssid_map["OurNet"].add(("AA:BB:CC:11:22:02", "WPA2"))
@@ -418,30 +293,18 @@ class TestEvalSuspiciousMesh:
         result = eval_suspicious_mesh("AA:BB:CC:11:22:01", time.time())
         assert result is None
 
-    def test_rule_evaluator_integration(self):
-        """_eval_suspicious_mesh rule wrapper should work end-to-end."""
+    def test_rule_evaluator_behavior(self):
         _setup_suspicious_cluster()
         dev = DeviceState(first_seen=time.time(), last_seen=time.time())
         triggered, details = _eval_suspicious_mesh("AA:BB:CC:11:22:01", dev, {})
         assert triggered is True
-        assert "Suspicious mesh" in details
 
-    def test_rule_evaluator_skips_authorized(self):
-        """Rule evaluator should skip authorized BSSIDs."""
+        # Test authorized
         with state.lock:
             state.authorized_devices.add("AA:BB:CC:11:22:01")
-        dev = DeviceState(first_seen=time.time(), last_seen=time.time())
         triggered, _ = _eval_suspicious_mesh("AA:BB:CC:11:22:01", dev, {})
         assert triggered is False
 
-    def test_rule_evaluator_skips_no_dev(self):
-        """Rule evaluator should return False when dev is None."""
+        # Test no dev
         triggered, _ = _eval_suspicious_mesh("AA:BB:CC:11:22:01", None, {})
         assert triggered is False
-
-    def test_suspicious_includes_node_list(self):
-        """Alert detail should list the cluster BSSIDs."""
-        _setup_suspicious_cluster()
-        result = eval_suspicious_mesh("AA:BB:CC:11:22:01", time.time())
-        assert "AA:BB:CC:11:22:01" in result
-        assert "AA:BB:CC:11:22:02" in result

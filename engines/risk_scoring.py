@@ -14,6 +14,7 @@ Score ranges:
 from __future__ import annotations
 
 import math
+from typing import Any
 import time
 import logging
 import numpy as np
@@ -28,7 +29,7 @@ logger = logging.getLogger(__name__)
 # ── Scoring Weights ───────────────────────────────────────────────
 # Each factor returns (points, reason_string)
 
-def _score_newness(bssid: str, dev) -> Tuple[int, str]:
+def _score_newness(bssid: str, dev: Any) -> Tuple[int, str]:
     """New devices are inherently suspicious."""
     age = time.time() - dev.first_seen
     if age < 60:
@@ -40,7 +41,7 @@ def _score_newness(bssid: str, dev) -> Tuple[int, str]:
     return 0, ""
 
 
-def _score_baseline(bssid: str, dev) -> Tuple[int, str]:
+def _score_baseline(bssid: str, dev: Any) -> Tuple[int, str]:
     """Not in baseline = suspicious."""
     if not state.active_baseline:
         return 0, ""
@@ -54,7 +55,7 @@ def _score_baseline(bssid: str, dev) -> Tuple[int, str]:
     return 0, ""
 
 
-def _score_security(bssid: str, dev) -> Tuple[int, str]:
+def _score_security(bssid: str, dev: Any) -> Tuple[int, str]:
     """Weak or open security increases risk."""
     if dev.security == "OPEN":
         return 15, "Open (unsecured) network"
@@ -103,7 +104,7 @@ def _score_alerts(bssid: str, alerts_by_device: Dict[str, list] = None) -> Tuple
     return points, reason
 
 
-def _score_signal_anomaly(bssid: str, dev) -> Tuple[int, str]:
+def _score_signal_anomaly(bssid: str, dev: Any) -> Tuple[int, str]:
     """Sudden signal jumps indicate movement or spoofing."""
     sigs = list(getattr(dev, 'signals', []))
     if len(sigs) < 10:
@@ -120,7 +121,7 @@ def _score_signal_anomaly(bssid: str, dev) -> Tuple[int, str]:
     return 0, ""
 
 
-def _score_ssid_count(bssid: str, dev) -> Tuple[int, str]:
+def _score_ssid_count(bssid: str, dev: Any) -> Tuple[int, str]:
     """Multiple SSIDs from one BSSID = Karma/MANA attack."""
     ssids = getattr(dev, 'ssids', set())
     count = len(ssids) if ssids else 0
@@ -159,7 +160,7 @@ def _score_unauthorized(bssid: str) -> Tuple[int, str]:
     return 0, ""
 
 
-def _score_longevity(bssid: str, dev) -> Tuple[int, str]:
+def _score_longevity(bssid: str, dev: Any) -> Tuple[int, str]:
     """Long-lived stable devices are less suspicious.
 
     Neighbor APs that have been seen for minutes with stable signals
@@ -374,13 +375,13 @@ def _score_cross_protocol(bssid: str) -> Tuple[int, str]:
                         if time.time() - w.first_seen > 120:
                             if not engine._has_ble_link(bssid):
                                 return 10, "Expected BLE signature missing — possible spoofed vendor"
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug(f"Error checking cross-protocol BLE link for {bssid}: {e}")
 
     return 0, ""
 
 
-def _score_beacon_jitter(bssid: str, dev=None) -> Tuple[int, str]:
+def _score_beacon_jitter(bssid: str, dev: Any = None) -> Tuple[int, str]:
     """
     Beacon interval jitter scoring — detects software-based APs.
 
@@ -422,8 +423,8 @@ def _score_beacon_jitter(bssid: str, dev=None) -> Tuple[int, str]:
             # Suspiciously perfect — could be a well-configured attacker
             # but more likely just normal hardware. No penalty.
             pass
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug(f"Error computing beacon jitter for {bssid}: {e}")
 
     return 0, ""
 
@@ -515,8 +516,8 @@ def _score_bandit_device(bssid: str, dev=None) -> Tuple[int, str]:
     first_octet = 0
     try:
         first_octet = int(mac_upper.split(":")[0], 16)
-    except (ValueError, IndexError):
-        pass
+    except (ValueError, IndexError) as e:
+        logger.debug(f"Failed to parse MAC address {mac_upper}: {e}")
     if first_octet & 0x02 and not he:
         # Locally-administered MAC + no WiFi 6 = possible SDR/injection
         with state.lock:

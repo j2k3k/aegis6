@@ -222,7 +222,7 @@ class AttackChainEngine:
     # Event retention (seconds)
     EVENT_TTL = 300
 
-    def __init__(self, templates: Optional[List[AttackTemplate]] = None):
+    def __init__(self, templates: list[AttackTemplate] | None = None) -> None:
         self._lock = threading.Lock()
         self.templates = templates or list(DEFAULT_TEMPLATES)
         # Event stream per MAC and per BSSID
@@ -237,7 +237,7 @@ class AttackChainEngine:
         # Completed chain log
         self.completed_chains: deque = deque(maxlen=200)
 
-    def push_event(self, event: ChainEvent) -> List[dict]:
+    def push_event(self, event: ChainEvent) -> list[dict[str, any]]:
         """
         Push a new event and check for chain completions.
 
@@ -262,7 +262,7 @@ class AttackChainEngine:
 
             return results
 
-    def _advance_chains(self, event: ChainEvent) -> List[dict]:
+    def _advance_chains(self, event: ChainEvent) -> list[dict[str, any]]:
         """Try to advance all active chains with this event."""
         results = []
         completed_indices = []
@@ -362,7 +362,7 @@ class AttackChainEngine:
 
             self._active.append(chain)
 
-    def _complete_chain(self, chain: _ActiveChain) -> Optional[dict]:
+    def _complete_chain(self, chain: _ActiveChain) -> dict[str, any] | None:
         """Mark a chain as completed and return result dict."""
         tmpl = chain.template
 
@@ -418,12 +418,12 @@ class AttackChainEngine:
 
     # ----- query -----
 
-    def get_recent_chains(self, n: int = 20) -> List[dict]:
+    def get_recent_chains(self, n: int = 20) -> list[dict[str, any]]:
         """Return the N most recent completed chains."""
         with self._lock:
             return list(self.completed_chains)[-n:]
 
-    def get_active_chains(self, n: int = 30) -> List[dict]:
+    def get_active_chains(self, n: int = 30) -> list[dict[str, any]]:
         """Return active + recently completed chains for SSE emission."""
         with self._lock:
             active = []
@@ -453,7 +453,7 @@ class AttackChainEngine:
         with self._lock:
             return len(self._active)
 
-    def get_statistics(self) -> dict:
+    def get_statistics(self) -> dict[str, any]:
         """Return engine statistics."""
         with self._lock:
             return {

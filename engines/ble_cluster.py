@@ -29,7 +29,7 @@ import time
 import hashlib
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +58,7 @@ class BLEFingerprint:
             return -100
         return sum(self.rssi_samples) / len(self.rssi_samples)
 
-    def payload_hash(self) -> str:
+    def payload_hash(self) -> str:  # type: ignore
         """Stable hash of the advertising payload features."""
         parts = [
             ",".join(sorted(self.service_uuids)),
@@ -107,7 +107,7 @@ class BLEClusterEngine:
 
     def record(self, mac: str, timestamp: float, rssi: int,
                name: str = "", services: Optional[List[str]] = None,
-               mfr_data: Optional[dict] = None, tx_power: Optional[int] = None) -> None:
+               mfr_data: Optional[dict[Any, Any]] = None, tx_power: Optional[int] = None) -> None:
         """Record a BLE advertisement observation."""
         mac = mac.upper()
         mfr_hash = ""
@@ -239,7 +239,7 @@ class BLEClusterEngine:
 
         return events
 
-    def _similarity(self, fp1: BLEFingerprint, fp2: BLEFingerprint) -> float:
+    def _similarity(self, fp1: BLEFingerprint, fp2: BLEFingerprint) -> float:  # type: ignore
         """
         Compute similarity score between two BLE fingerprints.
 

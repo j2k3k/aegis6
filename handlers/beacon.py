@@ -3,10 +3,14 @@ Aegis-6 Beacon Frame Handler
 Extracts and processes 802.11 beacon frames for AP detection and rogue network identification.
 """
 
+from __future__ import annotations
+
 import logging
 from scapy.layers.dot11 import Dot11Elt
+from typing import Any
 
 from config import CONFIG, typed_config
+from constants import DEFAULT_RSSI_DBM
 from state import state
 from models import SignalRecord, AlertRecord, DeviceState, TransmitEvent
 from oui import get_vendor
@@ -59,7 +63,7 @@ def _maybe_rebuild_mesh_clusters(timestamp: float):
 
 # ── Beacon Handler ────────────────────────────────────────────────
 
-def _extract_beacon_metadata(pkt):
+def _extract_beacon_metadata(pkt: Any) -> dict[str, Any]:
     """Extract metadata from beacon packet.
 
     Returns dict with: bssid, ssid, security, he_capable, signal_dbm, channel,
@@ -71,7 +75,7 @@ def _extract_beacon_metadata(pkt):
     ssid = get_ssid(pkt)
     security = parse_security(pkt)
     he_capable = parse_he_capabilities(pkt)
-    signal_dbm = pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else -100
+    signal_dbm = pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else DEFAULT_RSSI_DBM
     channel = state.current_channel
     frequency = get_frequency_from_channel(channel)
     dist_ft = calculate_distance(signal_dbm, frequency)
@@ -526,7 +530,7 @@ def _queue_signal_record(bssid, meta, timestamp, signal_dbm, channel, frequency,
     state.signal_queue.put(record)
 
 
-def handle_beacon(pkt):
+def handle_beacon(pkt: Any) -> None:
     """Main beacon handler — orchestrates all sub-operations."""
     global IGNORE_AUTHORIZED
 
@@ -551,8 +555,8 @@ def handle_beacon(pkt):
     try:
         from engines.spectrum_anomaly import spectrum_analyzer
         spectrum_analyzer.feed_beacon(channel, bssid)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug(f"Spectrum feed error for beacon {bssid}: {e}")
 
     is_new, vendor = _update_device_state(bssid, meta, timestamp,
                                           skip_authorized=IGNORE_AUTHORIZED)

@@ -11,6 +11,8 @@ This is not a replacement for SDR spectrum analysis but provides useful
 RF awareness from standard WiFi adapter data.
 """
 
+from __future__ import annotations
+
 import time
 import logging
 import threading
@@ -28,7 +30,7 @@ logger = logging.getLogger(__name__)
 class SpectrumAnalyzer:
     """Analyze RF spectrum health from WiFi frame metadata."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._lock = threading.Lock()
 
         # Per-channel noise floor tracking: channel -> deque of (timestamp, noise_dbm)
@@ -54,7 +56,7 @@ class SpectrumAnalyzer:
         self._anomaly_cache_time = 0.0  # timestamp of last scan
         self._anomaly_cache_ttl = 5.0   # seconds
 
-    def feed_packet(self, channel: int, rssi: int, noise: int = 0):
+    def feed_packet(self, channel: int, rssi: int, noise: int = 0) -> None:
         """Feed packet metadata for spectrum analysis."""
         now = time.time()
         with self._lock:
@@ -64,13 +66,13 @@ class SpectrumAnalyzer:
                 self._channel_rssi[channel].append((now, rssi))
             self._channel_rates[channel].append((now,))
 
-    def feed_beacon(self, channel: int, bssid: str):
+    def feed_beacon(self, channel: int, bssid: str) -> None:
         """Track beacon reception for loss detection."""
         now = time.time()
         with self._lock:
             self._beacon_times[channel][bssid].append(now)
 
-    def _update_noise_baseline(self, channel: int):
+    def _update_noise_baseline(self, channel: int) -> None:
         """Update baseline noise floor statistics."""
         with self._lock:
             readings = list(self._noise_floor[channel])
@@ -88,7 +90,7 @@ class SpectrumAnalyzer:
         std = float(np.std(values))
         self._noise_baseline[channel] = (mean, std)
 
-    def check_anomalies(self, use_cache: bool = True) -> list:
+    def check_anomalies(self, use_cache: bool = True) -> list[dict[str, int | str | float]]:
         """Check for spectrum anomalies across all channels.
 
         Args:
@@ -136,7 +138,7 @@ class SpectrumAnalyzer:
 
         return anomalies
 
-    def _check_noise_spike(self, channel: int, now: float) -> dict:
+    def _check_noise_spike(self, channel: int, now: float) -> dict[str, int | str | float] | None:
         """Detect sudden noise floor increase (possible jamming)."""
         baseline = self._noise_baseline.get(channel)
         if not baseline:
@@ -173,7 +175,7 @@ class SpectrumAnalyzer:
 
         return None
 
-    def _check_rssi_degradation(self, channel: int, now: float) -> dict:
+    def _check_rssi_degradation(self, channel: int, now: float) -> dict[str, int | str | float] | None:
         """Detect simultaneous RSSI drop across all devices on a channel."""
         with self._lock:
             # Compare last 10s vs previous 60s
@@ -199,7 +201,7 @@ class SpectrumAnalyzer:
             }
         return None
 
-    def _check_rate_collapse(self, channel: int, now: float) -> dict:
+    def _check_rate_collapse(self, channel: int, now: float) -> dict[str, int | str | float] | None:
         """Detect sudden packet rate collapse (possible interference)."""
         with self._lock:
             recent = sum(1 for (t,) in self._channel_rates[channel] if now - t < 5)
@@ -225,7 +227,7 @@ class SpectrumAnalyzer:
             }
         return None
 
-    def _check_beacon_loss(self, channel: int, now: float) -> dict:
+    def _check_beacon_loss(self, channel: int, now: float) -> dict[str, int | str | float] | None:
         """Detect high beacon loss ratio (expected beacons not received)."""
         with self._lock:
             bssids = dict(self._beacon_times[channel])
@@ -262,7 +264,7 @@ class SpectrumAnalyzer:
             }
         return None
 
-    def get_spectrum_report(self) -> dict:
+    def get_spectrum_report(self) -> dict[str, dict | list]:
         """Get current spectrum health report."""
         now = time.time()
         channels = {}

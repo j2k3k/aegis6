@@ -10,9 +10,6 @@ import shutil
 import unittest
 from unittest.mock import patch
 
-import sys
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-
 from engines.heatmap_export import (
     export_heatmap_csv, export_heatmap_geojson, export_heatmap_kml,
     get_signal_summary, _signal_to_kml_color, _xml_escape,

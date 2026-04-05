@@ -3,9 +3,13 @@ Aegis-6 Probe Request/Response Handlers
 Processes 802.11 probe frames with MAC fingerprinting and detection engines.
 """
 
+from __future__ import annotations
+
 import logging
+from typing import Any
 from scapy.layers.dot11 import Dot11
 
+from constants import DEFAULT_RSSI_DBM
 from state import state
 from models import SignalRecord, TransmitEvent
 from oui import get_vendor
@@ -21,7 +25,7 @@ from engines.countermeasures import execute_countermeasure
 logger = logging.getLogger(__name__)
 
 
-def _extract_probe_metadata(pkt):
+def _extract_probe_metadata(pkt: Any) -> dict[str, Any]:
     """Extract metadata from probe request packet.
 
     Returns dict with: client_mac, ssid, timestamp, signal_dbm, randomized.
@@ -29,7 +33,7 @@ def _extract_probe_metadata(pkt):
     client_mac = pkt.addr2
     ssid = get_ssid(pkt)
     timestamp = float(pkt.time)
-    signal_dbm = pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else -100
+    signal_dbm = pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else DEFAULT_RSSI_DBM
     randomized = is_mac_randomized(client_mac)
 
     return {
@@ -217,7 +221,7 @@ def _run_probe_detections(client_mac, meta, pkt, fp=None, uuid_e=None):
         state.correlation_engine.add_event(event)
 
 
-def handle_probe_request(pkt):
+def handle_probe_request(pkt: Any) -> None:
     client_mac = pkt.addr2
     if not client_mac:
         return
@@ -248,7 +252,7 @@ def handle_probe_request(pkt):
     state.signal_queue.put(record)
 
 
-def handle_probe_response(pkt):
+def handle_probe_response(pkt: Any) -> None:
     bssid = pkt.addr3
     if not bssid:
         return
@@ -290,7 +294,7 @@ def handle_probe_response(pkt):
                 fingerprint=_fp,
                 clock_skew=state.clock_skew_cache.get(bssid),
                 ie_types=ie_types,
-                rssi=pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else -100,
+                rssi=pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else DEFAULT_RSSI_DBM,
                 channel=state.current_channel,
                 timestamp=timestamp,
             )

@@ -1,13 +1,11 @@
 """Tests for agent_memory.py — SituationTracker."""
 
-import sys
-import os
 import json
+import sys
 import time
 import unittest
 from unittest.mock import MagicMock, patch
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 
 def _mock_state_module():

@@ -35,6 +35,7 @@ def estimate_zone_distance_ft(
     tx_power: int = -40,
     path_loss_exp: float = 2.7,
 ) -> float:
+    """Estimate distance in feet from RSSI measurement."""
     """
     Indoor path-loss model with configurable exponent for zone classification.
     Default path_loss_exp=2.7 works for indoor with light walls.
@@ -105,7 +106,8 @@ class Geofence:
     policy: str                                  # "alert", "suppress", "watch"
     authorized_identities: Set[str] = field(default_factory=set)
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, str | list]:
+        """Convert geofence to dictionary."""
         return {
             "fence_id": self.fence_id,
             "name": self.name,
@@ -136,6 +138,7 @@ class ZoneEngine:
     # ── Zone Update ───────────────────────────────────────────────
 
     def update_zone(self, mac: str, rssi_dbm: int) -> Zone:
+        """Update device zone based on RSSI measurement."""
         """
         Update a device's zone based on RSSI observation.
         Uses EMA smoothing to prevent zone flapping.
@@ -157,7 +160,7 @@ class ZoneEngine:
             self.device_zones[mac] = zone
             return zone
 
-    def get_zone(self, mac: str) -> Optional[Zone]:
+    def get_zone(self, mac: str) -> Zone | None:
         """Get current zone for a MAC address."""
         with self._lock:
             return self.device_zones.get(mac.lower())
@@ -165,8 +168,8 @@ class ZoneEngine:
     # ── Geofence Enforcement ──────────────────────────────────────
 
     def check_geofence(
-        self, mac: str, identity_id: Optional[str] = None
-    ) -> Optional[dict]:
+        self, mac: str, identity_id: str | None = None
+    ) -> dict[str, dict | str] | None:
         """
         Check if device's current zone violates any geofence.
         Returns {"fence": Geofence.to_dict(), "violation": str} or None.
@@ -208,10 +211,7 @@ class ZoneEngine:
         return None
 
     def should_suppress_alert(self, mac: str, anomaly_type: str) -> bool:
-        """
-        Check if an alert should be suppressed based on device zone.
-        Returns True if the device is in a zone with a "suppress" geofence.
-        """
+        """Check if an alert should be suppressed based on device zone."""
         if not CONFIG.get("zone_suppress_distant", True):
             return False
 
@@ -246,14 +246,14 @@ class ZoneEngine:
                 return True
             return False
 
-    def get_geofences(self) -> List[dict]:
+    def get_geofences(self) -> list[dict[str, str | list]]:
         """Return all geofences as dicts."""
         with self._lock:
             return [f.to_dict() for f in self.geofences.values()]
 
     # ── Queries ───────────────────────────────────────────────────
 
-    def get_zone_summary(self) -> dict:
+    def get_zone_summary(self) -> dict[str, int | dict[str, int]]:
         """Return device count per zone."""
         with self._lock:
             counts = defaultdict(int)
@@ -280,7 +280,7 @@ class ZoneEngine:
             if stale:
                 logger.debug(f"Zone engine pruned {len(stale)} stale MACs")
 
-    def get_state_size(self) -> dict:
+    def get_state_size(self) -> dict[str, int]:
         """Return memory state metrics for monitoring unbounded growth."""
         with self._lock:
             return {

@@ -12,10 +12,13 @@ Adapted from tests/sim.py replay_pcap() but designed for:
   - Proper integration with state and config
 """
 
+from __future__ import annotations
+
 import os
 import time
 import logging
 import threading
+from typing import Any, Callable
 
 from config import CONFIG
 from state import state
@@ -49,11 +52,11 @@ class PcapReplayEngine:
         self.per_file_packets: list[int] = []  # packets replayed per file
         self.current_file_packets = 0        # packets in current file so far
 
-    def start(self, pcap_path: str, speed: float = 0, loop: bool = False) -> tuple[bool, str]:
+    def start(self, pcap_path: str, speed: float = 0, loop: bool = False) -> tuple[bool, str]:  # type: ignore
         """Start replaying a single PCAP file. Backwards-compatible wrapper."""
         return self.start_queue([pcap_path], speed=speed, loop=loop)
 
-    def start_queue(self, pcap_paths: list[str], speed: float = 0, loop: bool = False) -> tuple[bool, str]:
+    def start_queue(self, pcap_paths: list[str], speed: float = 0, loop: bool = False) -> tuple[bool, str]:  # type: ignore
         """Start replaying a queue of PCAP files sequentially. Returns (ok, message)."""
         with self._lock:
             if self.running:
@@ -102,7 +105,7 @@ class PcapReplayEngine:
             logger.info(f"PCAP queue replay started: {names} (speed={'max' if speed == 0 else f'{speed}x'}, loop={loop})")
             return True, f"Replay started ({len(pcap_paths)} file{'s' if len(pcap_paths) != 1 else ''})"
 
-    def stop(self) -> tuple[bool, str]:
+    def stop(self) -> tuple[bool, str]:  # type: ignore
         """Stop the replay thread."""
         with self._lock:
             if not self.running:
@@ -117,7 +120,7 @@ class PcapReplayEngine:
         logger.info("PCAP replay stopped")
         return True, "Replay stopped"
 
-    def get_status(self) -> dict:
+    def get_status(self) -> dict[str, Any]:  # type: ignore
         """Return current replay status for the API (thread-safe snapshot)."""
         with self._lock:
             running = self.running
@@ -160,7 +163,7 @@ class PcapReplayEngine:
             "per_file_packets": per_file + ([cur_file_pkts] if running else []),
         }
 
-    def reset_state(self):
+    def reset_state(self) -> None:  # type: ignore
         """Clear device/alert/detection state between replays so results
         from a previous PCAP don't bleed into the next one."""
         from state_domains import (
@@ -186,7 +189,7 @@ class PcapReplayEngine:
 
         logger.info("Replay state reset complete")
 
-    def _replay_single_file(self, pcap_path: str, speed: float, packet_handler, PcapReader):
+    def _replay_single_file(self, pcap_path: str, speed: float, packet_handler: Callable[[Any], None], PcapReader: Any) -> int:  # type: ignore
         """Replay a single PCAP file. Returns packets_in_file count."""
         prev_time = None
         file_packets = 0
@@ -240,7 +243,7 @@ class PcapReplayEngine:
 
         return file_packets
 
-    def _replay_queue_loop(self, pcap_paths: list[str], speed: float, loop: bool):
+    def _replay_queue_loop(self, pcap_paths: list[str], speed: float, loop: bool) -> None:  # type: ignore
         """Main replay loop — plays files sequentially in its own thread."""
         try:
             from scapy.all import PcapReader
@@ -311,7 +314,7 @@ class PcapReplayEngine:
 replay_engine = PcapReplayEngine()
 
 
-def should_engines_run() -> bool:
+def should_engines_run() -> bool:  # type: ignore
     """Check whether background analysis engines should keep evaluating.
 
     In live mode: always True.

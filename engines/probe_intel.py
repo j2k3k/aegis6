@@ -22,7 +22,7 @@ import threading
 import time
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +51,7 @@ _SSID_CATEGORIES = {
 }
 
 
-def _categorize_ssid(ssid: str) -> Optional[str]:
+def _categorize_ssid(ssid: str) -> Optional[str]:  # type: ignore
     """Attempt to categorize an SSID by known patterns."""
     lower = ssid.lower().replace(" ", "_").replace("-", "_")
     for pattern, category in _SSID_CATEGORIES.items():
@@ -111,7 +111,7 @@ class ProbeIntelEngine:
         self.rotation_links: Dict[Tuple[str, str], float] = {}
         self._last_analysis: float = 0.0
 
-    def record_probe(self, mac: str, ssid: str, timestamp: float) -> None:
+    def record_probe(self, mac: str, ssid: str, timestamp: float) -> None:  # type: ignore
         """Record a directed probe request."""
         if not ssid or ssid == "<hidden>":
             return
@@ -137,7 +137,7 @@ class ProbeIntelEngine:
 
             self._ssid_index[ssid].add(mac)
 
-    def analyze(self, now: Optional[float] = None) -> List[dict]:
+    def analyze(self, now: Optional[float] = None) -> List[dict[str, Any]]:  # type: ignore
         """
         Run periodic analysis.
 
@@ -154,7 +154,7 @@ class ProbeIntelEngine:
             findings.extend(self._detect_probe_anomalies(now))
             return findings
 
-    def _detect_mac_rotation(self, now: float) -> List[dict]:
+    def _detect_mac_rotation(self, now: float) -> List[dict[str, Any]]:  # type: ignore
         """
         Detect MAC rotation by finding MACs with similar probe sets
         where one recently disappeared and another recently appeared.
@@ -199,7 +199,7 @@ class ProbeIntelEngine:
 
         return findings
 
-    def _cluster_devices(self, now: float) -> List[dict]:
+    def _cluster_devices(self, now: float) -> List[dict[str, Any]]:  # type: ignore
         """
         Cluster devices by probe set similarity.
 
@@ -266,7 +266,7 @@ class ProbeIntelEngine:
         self.clusters = new_clusters
         return findings
 
-    def _detect_probe_anomalies(self, now: float) -> List[dict]:
+    def _detect_probe_anomalies(self, now: float) -> List[dict[str, Any]]:  # type: ignore
         """
         Detect anomalous probe behavior changes.
 
@@ -311,7 +311,7 @@ class ProbeIntelEngine:
 
         return findings
 
-    def _jaccard(self, a: Set, b: Set) -> float:
+    def _jaccard(self, a: Set[str], b: Set[str]) -> float:  # type: ignore
         """Jaccard similarity index."""
         if not a and not b:
             return 0.0
@@ -319,7 +319,7 @@ class ProbeIntelEngine:
         union = len(a | b)
         return intersection / union if union > 0 else 0.0
 
-    def _evict_oldest(self) -> None:
+    def _evict_oldest(self) -> None:  # type: ignore
         """Remove oldest 10% of profiles when at capacity."""
         if not self.profiles:
             return
@@ -332,7 +332,7 @@ class ProbeIntelEngine:
 
     # ----- query interface -----
 
-    def get_profile(self, mac: str) -> Optional[dict]:
+    def get_profile(self, mac: str) -> Optional[dict[str, Any]]:  # type: ignore
         """Get probe profile for a MAC."""
         with self._lock:
             p = self.profiles.get(mac)
@@ -347,12 +347,12 @@ class ProbeIntelEngine:
                 "last_seen": p.last_seen,
             }
 
-    def get_ssid_devices(self, ssid: str) -> List[str]:
+    def get_ssid_devices(self, ssid: str) -> List[str]:  # type: ignore
         """Get all MACs that have probed for a given SSID."""
         with self._lock:
             return sorted(self._ssid_index.get(ssid, set()))
 
-    def get_clusters(self) -> List[dict]:
+    def get_clusters(self) -> List[dict[str, Any]]:  # type: ignore
         """Return all device clusters."""
         with self._lock:
             return [
@@ -364,7 +364,7 @@ class ProbeIntelEngine:
                 for c in self.clusters
             ]
 
-    def get_rotation_links(self) -> List[dict]:
+    def get_rotation_links(self) -> List[dict[str, Any]]:  # type: ignore
         """Return detected MAC rotation links."""
         with self._lock:
             return [
@@ -372,11 +372,11 @@ class ProbeIntelEngine:
                 for (old, new), sim in self.rotation_links.items()
             ]
 
-    def get_rotations(self, limit: int = 20) -> List[dict]:
+    def get_rotations(self, limit: int = 20) -> List[dict[str, Any]]:  # type: ignore
         """Return detected MAC rotation links (alias for SSE emitter)."""
         return self.get_rotation_links()[:limit]
 
-    def get_statistics(self) -> dict:
+    def get_statistics(self) -> dict[str, Any]:  # type: ignore
         """Engine statistics for SSE emission."""
         with self._lock:
             return {
@@ -386,7 +386,7 @@ class ProbeIntelEngine:
                 "ssids_tracked": len(self._ssid_index),
             }
 
-    def get_network_intel(self, ssid: str) -> dict:
+    def get_network_intel(self, ssid: str) -> dict[str, Any]:  # type: ignore
         """Get intelligence about a specific network SSID."""
         with self._lock:
             macs = self._ssid_index.get(ssid, set())

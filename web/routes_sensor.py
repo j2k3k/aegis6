@@ -84,8 +84,8 @@ def api_pcap_upload():
                     existing_count += 1
                     try:
                         existing_bytes += os.path.getsize(os.path.join(upload_dir, n))
-                    except OSError:
-                        pass
+                    except OSError as e:
+                        logger.debug(f"Failed to get size of PCAP file {n}: {e}")
             if existing_count >= max_files:
                 return json_error(f"Upload limit reached ({max_files} files). Delete old captures first.", 400)
             if existing_bytes >= quota_bytes:
@@ -371,8 +371,8 @@ def _normalize_export_timestamp(value):
 
     try:
         return datetime.fromisoformat(text).isoformat()
-    except ValueError:
-        pass
+    except ValueError as e:
+        logger.debug(f"Failed to parse ISO format datetime: {e}")
 
     try:
         return datetime.fromtimestamp(float(text)).isoformat()

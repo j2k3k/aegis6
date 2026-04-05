@@ -3,12 +3,10 @@ Unit tests for agent_loop.py — sync adapter over agent_core.
 Tests run_agent_loop, run_patrol_hypothesis, hypotheses, and backward-compat aliases.
 """
 
-import sys
-import os
 import unittest
 from unittest.mock import patch, MagicMock
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import sys
 sys.modules.setdefault("openai", MagicMock())
 
 from agent_loop import (

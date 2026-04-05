@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import logging
 import numpy as np
 from collections import defaultdict
@@ -12,7 +14,8 @@ logger = logging.getLogger(__name__)
 def _is_authorized_inline(mac: str) -> bool:
     """Check authorized status + LA-bit sibling WITHOUT acquiring state.lock.
     Safe to call inside `with state.lock:` blocks.
-    Caller MUST already hold state.lock."""
+    Caller MUST already hold state.lock.
+    """
     m = mac.upper()
     if m in state.authorized_devices:
         return True
@@ -24,8 +27,8 @@ def _is_authorized_inline(mac: str) -> bool:
             sibling = f"{first_byte:02X}:{':'.join(parts[1:])}"
             if sibling in state.authorized_devices:
                 return True
-        except ValueError:
-            pass
+        except ValueError as e:
+            logger.debug(f"Failed to parse MAC address parts for sibling lookup: {e}")
     return False
 
 
@@ -55,7 +58,7 @@ _COMMERCIAL_MESH_VENDORS: Dict[str, str] = {
 }
 
 
-def check_mesh_beacon(bssid: str, pkt) -> Optional[str]:
+def check_mesh_beacon(bssid: str, pkt: Any) -> Optional[str]:
     """
     Detect unauthorized mesh networks via beacon IEs:
     - Mesh Configuration (Element ID 113)
@@ -187,7 +190,8 @@ _STANDARD_VENDOR_IE_OUIS = {
 
 
 def _get_oui_prefix(mac: str) -> str:
-    """Extract the OUI prefix (first 3 octets) from a MAC address."""
+    """Extract the OUI prefix (first 3 octets) from a MAC address.
+    """
     return mac.upper().replace("-", ":").rsplit(":", 3)[0] if mac else ""
 
 
@@ -198,7 +202,7 @@ def is_known_mesh_oui(oui: str) -> bool:
 
 # ── Vendor-agnostic OUI cluster tracking ───────────────────────────
 
-def track_vendor_cluster(mac: str, timestamp: float):
+def track_vendor_cluster(mac: str, timestamp: float) -> None:
     """
     Track ALL devices by OUI for cluster detection — not just known vendors.
     Any group of 2+ same-OUI unauthorized devices is suspicious.
@@ -264,7 +268,7 @@ def check_vendor_cluster(mac: str, timestamp: float) -> Optional[str]:
 # ── Broadcast relay detection (pure behavior, no vendor gate) ──────
 
 def track_broadcast_relay(mac: str, timestamp: float,
-                          is_broadcast: bool, frame_size: int):
+                          is_broadcast: bool, frame_size: int) -> None:
     """
     Track broadcast vs unicast frame patterns per device.
     Mesh relay nodes both receive unicast from peers AND transmit
@@ -321,7 +325,7 @@ def check_broadcast_relay_pattern(mac: str, timestamp: float) -> Optional[str]:
 
 # ── Vendor IE detection (broadened beyond Espressif) ───────────────
 
-def check_mesh_vendor_ie(bssid: str, pkt) -> Optional[str]:
+def check_mesh_vendor_ie(bssid: str, pkt: Any) -> Optional[str]:
     """
     Detect vendor-specific IEs (Element ID 221) in beacons that indicate
     proprietary mesh coordination. Catches:
@@ -475,7 +479,7 @@ def check_coordinated_heartbeat(timestamp: float) -> List[str]:
     return alerts
 
 
-def track_periodic_frame(mac: str, timestamp: float, frame_size: int):
+def track_periodic_frame(mac: str, timestamp: float, frame_size: int) -> None:
     """Record a frame for periodic heartbeat analysis."""
     with state.lock:
         state.periodic_frame_tracker[mac].append((timestamp, frame_size))
@@ -483,7 +487,7 @@ def track_periodic_frame(mac: str, timestamp: float, frame_size: int):
 
 # ── Dual-role detection (SoftAP + STA combo) ──────────────────────
 
-def track_dual_role(mac: str, timestamp: float, role: str):
+def track_dual_role(mac: str, timestamp: float, role: str) -> None:
     """
     Track whether a MAC appears in both AP role (sends beacons) AND
     client role (sends data as addr2 to a different BSSID).
@@ -590,7 +594,7 @@ def check_ie_fingerprint_mesh(bssid: str, timestamp: float) -> Optional[str]:
 # ═══════════════════════════════════════════════════════════════════
 
 def track_new_ap(bssid: str, channel: int, timestamp: float,
-                 is_hidden: bool, he_capable: bool):
+                 is_hidden: bool, he_capable: bool) -> None:
     """Track newly appeared APs for multi-channel mesh detection."""
     with state.lock:
         if _is_authorized_inline(bssid):
@@ -656,7 +660,7 @@ def check_multi_channel_mesh(bssid: str, timestamp: float) -> Optional[str]:
 #  Mesh forwarding creates bimodal size distribution (control + data).
 # ═══════════════════════════════════════════════════════════════════
 
-def track_frame_size(mac: str, frame_size: int):
+def track_frame_size(mac: str, frame_size: int) -> None:
     """Record frame sizes for distribution analysis."""
     with state.lock:
         state.frame_size_tracker[mac].append(frame_size)
@@ -715,7 +719,7 @@ def check_frame_size_bimodal(mac: str) -> Optional[str]:
 #  primitives, just aggregation + classification.
 # ═══════════════════════════════════════════════════════════════════
 
-def detect_easymesh_ie(bssid: str, pkt) -> Optional[str]:
+def detect_easymesh_ie(bssid: str, pkt: Any) -> Optional[str]:
     """
     Parse Wi-Fi Alliance EasyMesh / Multi-AP vendor IE (OUI 50:6F:9A,
     subtype 0x1B) from beacons. Stores in esp_vendor_ies for cluster
@@ -767,7 +771,7 @@ def detect_easymesh_ie(bssid: str, pkt) -> Optional[str]:
     )
 
 
-def _get_authorized_ssids() -> Set[str]:
+def _get_authorized_ssids() -> set[str]:
     """Collect SSIDs advertised by authorized devices. Caller holds NO lock."""
     ssids = set()
     with state.lock:
@@ -781,7 +785,7 @@ def _get_authorized_ssids() -> Set[str]:
     return ssids
 
 
-def build_mesh_clusters(timestamp: float) -> Dict[str, dict]:
+def build_mesh_clusters(timestamp: float) -> dict[str, dict]:
     """
     Aggregate BSSIDs into mesh clusters using existing state.
 
@@ -931,7 +935,7 @@ def eval_suspicious_mesh(bssid: str, timestamp: float) -> Optional[str]:
     return _eval_cluster_by_classification(bssid, "suspicious", "Suspicious mesh")
 
 
-def check_rssi_spatial_consistency(cluster_id: str) -> Optional[Dict[str, Any]]:
+def check_rssi_spatial_consistency(cluster_id: str) -> Optional[dict[str, Any]]:
     """
     Check RSSI spatial consistency within a mesh cluster.
 

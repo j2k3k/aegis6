@@ -4,14 +4,10 @@ Tests for engines.credential_leak — K-Anonymity credential leak detection.
 
 import hashlib
 import time
-import threading
 import unittest
-from unittest.mock import patch, MagicMock, PropertyMock
+from unittest.mock import patch, MagicMock
 
-import sys, os
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-
-from engines.credential_leak import CredentialLeakEngine, _compute_hash, _cfg
+from engines.credential_leak import CredentialLeakEngine, _compute_hash
 
 
 # ═══════════════════════════════════════════════════════════════════

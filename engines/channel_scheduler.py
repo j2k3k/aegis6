@@ -8,10 +8,12 @@ btrpa pattern: if state.channel_scheduler is None, wifi_handler falls back
 to the existing 3-phase heuristic.
 """
 
+from __future__ import annotations
+
 import math
 import logging
 import threading
-from typing import Dict, List, Tuple
+from typing import Dict, List, Tuple, Any
 
 from config import CONFIG
 
@@ -22,7 +24,7 @@ logger = logging.getLogger(__name__)
 #  Per-Channel State
 # ═══════════════════════════════════════════════════════════════════
 
-def _make_channel_state() -> dict:
+def _make_channel_state() -> dict[str, Any]:
     return {
         "total_pulls": 0,
         "total_reward": 0.0,
@@ -69,7 +71,7 @@ class ChannelScheduler:
 
     # ── Core API ──────────────────────────────────────────────────
 
-    def select_next_channel(self) -> Tuple[int, int]:
+    def select_next_channel(self) -> Tuple[int, int]:  # type: ignore
         """
         Select the next channel to dwell on and a recommended dwell time.
         Returns (channel, recommended_dwell_ms).
@@ -124,7 +126,7 @@ class ChannelScheduler:
         alerts: int = 0,
         frames_captured: int = 0,
         dwell_ms: int = 100,
-    ):
+    ) -> None:
         """
         Record the reward from a completed dwell on a channel.
         Reward formula: r = new_devices*10 + alerts*5 + min(frames, 100)*0.01
@@ -159,7 +161,7 @@ class ChannelScheduler:
 
     # ── Queries ───────────────────────────────────────────────────
 
-    def get_stats(self) -> Dict[int, dict]:
+    def get_stats(self) -> Dict[int, dict[str, Any]]:
         """Return per-channel statistics for dashboard display."""
         with self._lock:
             result = {}
@@ -193,7 +195,7 @@ class ChannelScheduler:
 
     # ── Reset ─────────────────────────────────────────────────────
 
-    def reset(self):
+    def reset(self) -> None:
         """Reset all statistics (e.g., after baseline capture)."""
         with self._lock:
             for ch in self._channels:
@@ -204,7 +206,7 @@ class ChannelScheduler:
 
     # ── Persistence ───────────────────────────────────────────────
 
-    def save_state(self) -> dict:
+    def save_state(self) -> dict[str, Any]:
         """Serialize scheduler state for persistence."""
         with self._lock:
             return {
@@ -217,7 +219,7 @@ class ChannelScheduler:
                 },
             }
 
-    def load_state(self, data: dict):
+    def load_state(self, data: dict[str, Any]) -> None:
         """Restore scheduler state from persistence."""
         with self._lock:
             self._total_pulls = data.get("total_pulls", 0)
@@ -230,8 +232,8 @@ class ChannelScheduler:
                     ch = int(ch_str)
                     if ch in self._state:
                         self._state[ch].update(s)
-                except (ValueError, TypeError):
-                    pass
+                except (ValueError, TypeError) as e:
+                    logger.debug(f"Failed to restore channel state for channel {ch_str}: {e}")
             logger.info(
                 f"Channel scheduler restored: {self._total_pulls} total pulls "
                 f"across {len(self._channels)} channels"

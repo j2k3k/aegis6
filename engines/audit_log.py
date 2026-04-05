@@ -12,13 +12,15 @@ Design:
   - Categories: ALERT, OPERATOR, CONFIG, SYSTEM, AUTH
 """
 
+from __future__ import annotations
+
 import hashlib
 import json
 import time
 import logging
 import threading
 from datetime import datetime
-from typing import Optional
+from typing import Optional, Any
 
 from config import CONFIG
 
@@ -36,7 +38,7 @@ class AuditLog:
         self._entry_count = 0
         self._initialized = False
 
-    def ensure_table(self):
+    def ensure_table(self) -> None:
         """Create the audit_log table if it doesn't exist."""
         try:
             from database import get_read_connection
@@ -72,13 +74,13 @@ class AuditLog:
         except Exception as e:
             logger.warning(f"Audit log init failed: {e}")
 
-    def _compute_hash(self, prev_hash: str, data: str) -> str:
+    def _compute_hash(self, prev_hash: str, data: str) -> str:  # type: ignore
         """Compute SHA-256 hash for chain integrity."""
         payload = f"{prev_hash}|{data}"
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     def log(self, category: str, action: str, operator: str = "",
-            target: str = "", details: str = ""):
+            target: str = "", details: str = "") -> None:
         """Append an entry to the audit log.
 
         Args:
@@ -135,7 +137,7 @@ class AuditLog:
         except Exception as e:
             logger.error(f"Audit log write failed: {e}")
 
-    def verify_chain(self, limit: int = 0) -> dict:
+    def verify_chain(self, limit: int = 0) -> dict[str, Any]:
         """Verify the integrity of the audit log hash chain.
 
         Returns verification result with any broken links.
@@ -203,7 +205,7 @@ class AuditLog:
     def query(self, category: str = "", action: str = "",
               operator: str = "", target: str = "",
               start_time: float = 0, end_time: float = 0,
-              limit: int = 100) -> list:
+              limit: int = 100) -> list[dict[str, Any]]:
         """Query audit log entries."""
         try:
             from database import get_read_connection

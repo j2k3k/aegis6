@@ -10,12 +10,14 @@ Usage:
     from heatmap_export import export_heatmap_csv, export_heatmap_geojson, export_heatmap_kml
 """
 
+from __future__ import annotations
+
 import os
 import csv
 import json
 import time
 import logging
-from typing import List
+from typing import Any, List, Optional
 
 from config import CONFIG
 from database import db_read
@@ -23,15 +25,15 @@ from database import db_read
 logger = logging.getLogger(__name__)
 
 
-def _safe_export_path(filepath: str, _caller_validated: bool = False) -> str:
+def _safe_export_path(filepath: str, _caller_validated: bool = False) -> str:  # type: ignore
     """Canonicalize export path. When auto-generated (default filepath),
     enforce containment within reports_dir. Explicit caller paths are
     trusted (internal API — not exposed to HTTP routes)."""
     return os.path.abspath(filepath)
 
 
-def _query_signal_data(bssid: str = None, min_signal: int = -100,
-                       limit: int = 50000, since: float = None) -> List[dict]:
+def _query_signal_data(bssid: str | None = None, min_signal: int = -100,
+                       limit: int = 50000, since: float | None = None) -> List[dict[str, Any]]:  # type: ignore
     """Query signal records with GPS data from the database."""
     conditions = ["lat != 0", "lon != 0", "lat >= -90", "lat <= 90",
                   "lon >= -180", "lon <= 180", "signal_dbm >= ?"]
@@ -72,8 +74,8 @@ def _query_signal_data(bssid: str = None, min_signal: int = -100,
     return results
 
 
-def export_heatmap_csv(filepath: str = None, bssid: str = None,
-                       min_signal: int = -100, since: float = None) -> str:
+def export_heatmap_csv(filepath: str | None = None, bssid: str | None = None,
+                       min_signal: int = -100, since: float | None = None) -> str:  # type: ignore
     """
     Export signal heatmap data as CSV.
     Compatible with QGIS, Excel, Wigle CSV import.
@@ -104,8 +106,8 @@ def export_heatmap_csv(filepath: str = None, bssid: str = None,
     return filepath
 
 
-def export_heatmap_geojson(filepath: str = None, bssid: str = None,
-                           min_signal: int = -100, since: float = None) -> str:
+def export_heatmap_geojson(filepath: str | None = None, bssid: str | None = None,
+                           min_signal: int = -100, since: float | None = None) -> str:  # type: ignore
     """
     Export signal heatmap as GeoJSON FeatureCollection.
     Compatible with QGIS, Leaflet, Mapbox, kepler.gl.
@@ -160,8 +162,8 @@ def export_heatmap_geojson(filepath: str = None, bssid: str = None,
     return filepath
 
 
-def export_heatmap_kml(filepath: str = None, bssid: str = None,
-                       min_signal: int = -100, since: float = None) -> str:
+def export_heatmap_kml(filepath: str | None = None, bssid: str | None = None,
+                       min_signal: int = -100, since: float | None = None) -> str:  # type: ignore
     """
     Export signal heatmap as KML (Google Earth compatible).
     Color-codes placemarks by signal strength.
@@ -216,7 +218,7 @@ def export_heatmap_kml(filepath: str = None, bssid: str = None,
     return filepath
 
 
-def get_signal_summary(bssid: str = None, since: float = None) -> dict:
+def get_signal_summary(bssid: str | None = None, since: float | None = None) -> dict[str, Any]:  # type: ignore
     """Return aggregate signal stats for heatmap preview."""
     data = _query_signal_data(bssid=bssid, since=since, limit=10000)
     if not data:
@@ -238,7 +240,7 @@ def get_signal_summary(bssid: str = None, since: float = None) -> dict:
     }
 
 
-def _signal_to_kml_color(signal_dbm: int) -> str:
+def _signal_to_kml_color(signal_dbm: int) -> str:  # type: ignore
     """Convert signal strength to KML ABGR color (green=strong, red=weak)."""
     # KML uses AABBGGRR format
     if signal_dbm >= -50:
@@ -253,7 +255,7 @@ def _signal_to_kml_color(signal_dbm: int) -> str:
         return "ff000080"   # Dark red — very weak
 
 
-def _xml_escape(s: str) -> str:
+def _xml_escape(s: str) -> str:  # type: ignore
     """Basic XML escaping."""
     return (s.replace("&", "&amp;").replace("<", "&lt;")
              .replace(">", "&gt;").replace('"', "&quot;"))

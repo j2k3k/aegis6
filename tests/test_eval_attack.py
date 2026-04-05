@@ -6,13 +6,9 @@ Covers: _eval_deauth_flood, _eval_pmkid_harvest, _eval_gtk_abuse,
         _eval_mac_spoofing, _eval_mesh_beacon
 """
 
-import sys
-import os
 import time
 import unittest
-from collections import deque
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from models import DeviceState, AlertRecord
 from state import state

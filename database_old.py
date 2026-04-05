@@ -38,11 +38,12 @@ def _safe_table(name: str) -> str:
 # ── Schema ────────────────────────────────────────────────────────
 
 # Schema version: increment when adding a new migration batch
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 
 # Schema migrations: (table_name, column_name, column_type)
 # Each batch should increment _SCHEMA_VERSION
 _SCHEMA_MIGRATIONS = [
+    # v1
     ("ble_devices", "distance_m", "FLOAT DEFAULT 0.0"),
     ("mission_notes", "tag", "VARCHAR DEFAULT ''"),
     ("mission_notes", "title", "VARCHAR DEFAULT ''"),
@@ -50,8 +51,15 @@ _SCHEMA_MIGRATIONS = [
     ("signals", "mfp_capable", "BOOLEAN DEFAULT false"),
     ("signals", "is_randomized_mac", "BOOLEAN DEFAULT false"),
     ("alerts", "channel", "INTEGER DEFAULT 0"),
+    # NOTE: audit_log is fully rebuilt in v2 (_TABLE_REBUILDS); this v1 migration
+    # is a harmless no-op on new databases but retained for upgrade path from v0→v1→v2.
     ("audit_log", "ts_us", "BIGINT DEFAULT 0"),
 ]
+
+# v2+: table rebuilds for schema changes that ALTER TABLE can't handle
+_TABLE_REBUILDS = {
+    2: [("audit_log",)],  # Drop and recreate with new schema (hash-chain columns)
+}
 
 
 def _create_core_tables(con):
@@ -103,8 +111,16 @@ def _create_metadata_tables(con):
             speed FLOAT, heading FLOAT
         );
         CREATE TABLE IF NOT EXISTS audit_log (
-            timestamp TIMESTAMP, event VARCHAR, user VARCHAR, details VARCHAR,
-            ts_us BIGINT DEFAULT 0
+            seq_id      BIGINT,
+            timestamp   TIMESTAMP NOT NULL,
+            ts_us       BIGINT NOT NULL DEFAULT 0,
+            category    VARCHAR NOT NULL DEFAULT '',
+            action      VARCHAR NOT NULL DEFAULT '',
+            operator    VARCHAR DEFAULT '',
+            target      VARCHAR DEFAULT '',
+            details     VARCHAR DEFAULT '',
+            prev_hash   VARCHAR NOT NULL DEFAULT '',
+            entry_hash  VARCHAR NOT NULL DEFAULT ''
         );
         CREATE TABLE IF NOT EXISTS schema_version (
             id INTEGER PRIMARY KEY DEFAULT 1,
@@ -324,8 +340,8 @@ def _get_schema_version(con) -> int:
         result = con.execute("SELECT version FROM schema_version WHERE id = 1").fetchone()
         if result:
             return result[0]
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug(f"Database cleanup operation failed: {e}")
     return 0
 
 
@@ -350,6 +366,7 @@ def _apply_schema_migrations(con):
 
     logger.info(f"Applying schema migrations: v{current_version} → v{_SCHEMA_VERSION}")
 
+    # Phase 1: ADD COLUMN migrations
     for table, column, col_type in _SCHEMA_MIGRATIONS:
         try:
             cols = [r[0] for r in con.execute(
@@ -361,6 +378,25 @@ def _apply_schema_migrations(con):
                 logger.debug(f"Migrated {table}: added {column} column")
         except Exception as e:
             logger.warning(f"Schema migration failed for {table}.{column}: {e}")
+
+    # Phase 2: Table rebuilds (DROP + recreate for incompatible schema changes)
+    rebuild_needed = False
+    for ver in range(current_version + 1, _SCHEMA_VERSION + 1):
+        for (table,) in _TABLE_REBUILDS.get(ver, []):
+            try:
+                con.execute(f"DROP TABLE IF EXISTS {_safe_table(table)}")
+                logger.info(f"Dropped table {table} for v{ver} schema rebuild")
+                rebuild_needed = True
+            except Exception as e:
+                logger.warning(f"Table rebuild failed for {table}: {e}")
+    # Recreate dropped tables with current schema
+    if rebuild_needed:
+        _create_core_tables(con)
+        _create_metadata_tables(con)
+        _create_analysis_tables(con)
+        _create_engine_tables(con)
+        _create_investigation_tables(con)
+        _create_pcap_tables(con)
 
     _set_schema_version(con, _SCHEMA_VERSION)
     logger.info(f"Schema migration completed: v{_SCHEMA_VERSION}")
@@ -1023,9 +1059,11 @@ def _handle_audit_log(con, data):
            (seq_id, timestamp, ts_us, category, action, operator, target,
             details, prev_hash, entry_hash)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        [data["seq_id"], data["timestamp"], data["ts_us"], data["category"],
-         data["action"], data.get("operator", ""), data.get("target", ""),
-         data.get("details", ""), data["prev_hash"], data["entry_hash"]]
+        [data.get("seq_id", 0), data.get("timestamp"), data.get("ts_us", 0),
+         data.get("category", ""), data.get("action", ""),
+         data.get("operator", ""), data.get("target", ""),
+         data.get("details", ""), data.get("prev_hash", ""),
+         data.get("entry_hash", "")]
     )
 
 
@@ -1149,15 +1187,15 @@ def _prune_external(now):
     try:
         from wifi_handler import prune_airsnitch_throttle_cache
         prune_airsnitch_throttle_cache(now)
-    except ImportError:
-        pass
+    except ImportError as e:
+        logger.debug(f"DuckDB import failed: {e}")
 
     # Prune clock skew tracking for BSSIDs no longer observed
     try:
         from engines.clock_skew import prune
         prune()
-    except ImportError:
-        pass
+    except ImportError as e:
+        logger.debug(f"DuckDB import failed: {e}")
     except (RuntimeError, ValueError, OSError, KeyError, TypeError) as e:
         logger.error(f"engines.clock_skew.prune() failed: {e}")
 

@@ -4,13 +4,10 @@ Tests for rules/eval_disconnect.py — Enhanced disconnect anomaly detection.
 Covers: _eval_disconnect_anomaly, _eval_unusual_reason_code
 """
 
-import sys
-import os
 import time
 import unittest
 from unittest.mock import MagicMock
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from models import DeviceState
 from state import state

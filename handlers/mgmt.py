@@ -2,12 +2,19 @@
 Management frame handlers: deauth, EAPOL, action frames, association, auth, trigger frames.
 """
 
+from __future__ import annotations
+
 import logging
 import struct
+from typing import Any
 from scapy.layers.dot11 import Dot11, Dot11Deauth, Dot11Disas
 from scapy.layers.eap import EAPOL
 
 from config import CONFIG, typed_config
+from constants import (
+    DEFAULT_RSSI_DBM, FLOOD_DETECTION_WINDOW_SECS,
+    KRACK_DETECTION_WINDOW_SECS, KROOK_TRACKER_MAX_SIZE, KROOK_TRACKER_TRIM_SIZE,
+)
 from state import state
 from models import AlertRecord, TransmitEvent
 from oui import get_vendor
@@ -32,7 +39,7 @@ logger = logging.getLogger(__name__)
 # NOTE: Keeping check_deauth_flood here because it needs real-time
 # countermeasure response (can't wait for periodic rules eval).
 
-def handle_deauth(pkt):
+def handle_deauth(pkt: Any) -> None:
     bssid = pkt.addr3 or pkt.addr2
     if not bssid:
         return
@@ -136,7 +143,7 @@ def handle_deauth(pkt):
     if pkt.haslayer(Dot11Disas):
         with state.lock:
             state.disassoc_flood_tracker[bssid].append(timestamp)
-            cutoff = timestamp - 30
+            cutoff = timestamp - FLOOD_DETECTION_WINDOW_SECS
             state.disassoc_flood_tracker[bssid] = [
                 t for t in state.disassoc_flood_tracker[bssid] if t > cutoff
             ]
@@ -162,14 +169,14 @@ def handle_deauth(pkt):
                 state.kr00k_disassoc_tracker[victim.upper()].append(
                     (timestamp, reason, bssid))
                 # Cap tracker to prevent unbounded growth
-                if len(state.kr00k_disassoc_tracker[victim.upper()]) > 200:
-                    state.kr00k_disassoc_tracker[victim.upper()] = state.kr00k_disassoc_tracker[victim.upper()][-100:]
+                if len(state.kr00k_disassoc_tracker[victim.upper()]) > KROOK_TRACKER_MAX_SIZE:
+                    state.kr00k_disassoc_tracker[victim.upper()] = state.kr00k_disassoc_tracker[victim.upper()][-KROOK_TRACKER_TRIM_SIZE:]
 
     gps = get_gps()
     from models import SignalRecord
     record = SignalRecord(
         timestamp=timestamp, bssid=bssid, ssid="", vendor=get_vendor(bssid),
-        signal_dbm=pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else -100,
+        signal_dbm=pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else DEFAULT_RSSI_DBM,
         dist_ft=0, jitter_ms=0, entropy=0, anomaly_type="DEAUTH",
         lat=gps.get('lat'), lon=gps.get('lon'), channel=state.current_channel,
         frequency=get_frequency_from_channel(state.current_channel),
@@ -229,7 +236,7 @@ def _parse_eapol_key_info(pkt):
     return 0, replay_counter
 
 
-def handle_eapol(pkt):
+def handle_eapol(pkt: Any) -> None:
     if not pkt.haslayer(EAPOL):
         return
 
@@ -278,9 +285,9 @@ def handle_eapol(pkt):
         with state.lock:
             tracker = state.eapol_handshake_tracker[key]
             tracker.append((msg_num, timestamp, replay_counter))
-            # Count msg3 frames with same replay counter in last 30s
+            # Count msg3 frames with same replay counter in detection window
             recent_msg3 = [(t, rc) for mn, t, rc in tracker
-                           if mn == 3 and timestamp - t < 30]
+                           if mn == 3 and timestamp - t < KRACK_DETECTION_WINDOW_SECS]
         # Group by replay counter
         from collections import Counter
         rc_counts = Counter(rc for _, rc in recent_msg3)
@@ -326,7 +333,7 @@ def handle_eapol(pkt):
 
 # ── Action Frame Handler (P2P / WiFi Direct) ─────────────────────
 
-def handle_action_frame(pkt):
+def handle_action_frame(pkt: Any) -> None:
     if not pkt.haslayer(Dot11):
         return
     if pkt.subtype != 13:
@@ -346,8 +353,8 @@ def handle_action_frame(pkt):
         from scapy.layers.dot11 import Dot11Action
         if pkt.haslayer(Dot11Action):
             category = pkt[Dot11Action].category
-    except (ImportError, AttributeError):
-        pass
+    except (ImportError, AttributeError) as e:
+        logger.debug(f"Dot11Action import or attribute not available: {e}")
     if category is None and hasattr(pkt, 'load') and len(pkt.load) >= 1:
         category = pkt.load[0]
 
@@ -377,7 +384,7 @@ def handle_action_frame(pkt):
 
 # ── Association Frame Handler (#4) ────────────────────────────────
 
-def handle_association(pkt):
+def handle_association(pkt: Any) -> None:
     """Track client ↔ AP associations. Handles assoc req/resp and reassoc."""
     if not pkt.haslayer(Dot11):
         return
@@ -431,7 +438,7 @@ def handle_association(pkt):
         with state.lock:
             state.assoc_flood_tracker[ap_bssid].append(timestamp)
             # Prune old entries
-            cutoff = timestamp - 30
+            cutoff = timestamp - FLOOD_DETECTION_WINDOW_SECS
             state.assoc_flood_tracker[ap_bssid] = [
                 t for t in state.assoc_flood_tracker[ap_bssid] if t > cutoff
             ]
@@ -520,7 +527,7 @@ def handle_association(pkt):
             logger.debug(f"Attack chain assoc error: {e}")
 
 
-def handle_auth(pkt):
+def handle_auth(pkt: Any) -> None:
     """Track authentication frames for association awareness."""
     if not pkt.haslayer(Dot11):
         return
@@ -535,7 +542,7 @@ def handle_auth(pkt):
     if state.correlation_engine:
         event = TransmitEvent(
             timestamp=timestamp, bssid=src,
-            signal_dbm=pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else -100,
+            signal_dbm=pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else DEFAULT_RSSI_DBM,
             frame_size=len(pkt), channel=state.current_channel,
         )
         state.correlation_engine.add_event(event)
@@ -543,7 +550,7 @@ def handle_auth(pkt):
 
 # ── Trigger Frame Handler (Phase 3B) ─────────────────────────
 
-def handle_trigger_frame(pkt):
+def handle_trigger_frame(pkt: Any) -> None:
     """Process WiFi 6 Trigger frames — extract per-user RU allocations and AP profiling."""
     if not pkt.haslayer(Dot11):
         return

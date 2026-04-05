@@ -57,5 +57,5 @@ def enqueue_alert_nowait(alert, anomaly_name: str = "UNKNOWN"):
         try:
             state.alert_queue.get_nowait()
             state.alert_queue.put_nowait(alert)
-        except queue.Empty:
-            pass
+        except queue.Empty as e:
+            logger.debug(f"Alert queue remains full after attempting drop-oldest: {e}")

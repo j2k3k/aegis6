@@ -3,10 +3,14 @@ Packet pipeline: main dispatcher and throttling controls.
 Routes packets to handler modules and manages alert throttling.
 """
 
+from __future__ import annotations
+
 import logging
+import threading
 from scapy.layers.dot11 import Dot11, Dot11Beacon, Dot11ProbeReq, Dot11ProbeResp, Dot11Deauth, Dot11Disas
 from scapy.layers.eap import EAPOL
 
+from constants import PCAP_ROTATION_PACKET_THRESHOLD
 from state import state
 from system_control import check_pcap_rotation
 
@@ -24,8 +28,9 @@ _airsnitch_throttled = airsnitch_throttled
 
 logger = logging.getLogger(__name__)
 
-# Module-level counter for throttling rotation checks
+# Module-level counter for throttling rotation checks (thread-safe)
 _pcap_pkt_count = 0
+_pcap_pkt_lock = threading.Lock()
 
 IGNORE_AUTHORIZED = False
 
@@ -43,14 +48,14 @@ _PACKET_DIAGNOSTICS = {
 }
 
 
-def get_packet_diagnostics():
+def get_packet_diagnostics() -> dict[str, int | str]:
     """Return a snapshot of packet dispatcher diagnostics."""
     return dict(_PACKET_DIAGNOSTICS)
 
 
 # ── Main Packet Dispatcher ───────────────────────────────────────
 
-def packet_handler(pkt):
+def packet_handler(pkt: any) -> None:
     global _pcap_pkt_count
     _PACKET_DIAGNOSTICS["total"] += 1
     try:
@@ -59,11 +64,15 @@ def packet_handler(pkt):
             if writer:
                 try:
                     writer.write(pkt)
-                except (ValueError, OSError):
-                    pass  # writer closed between check and write
-                _pcap_pkt_count += 1
-                if _pcap_pkt_count >= 1000:
-                    _pcap_pkt_count = 0
+                except (ValueError, OSError) as e:
+                    # writer closed between check and write — legitimate race condition
+                    logger.debug(f"PCAP writer error (expected if closed): {e}")
+                with _pcap_pkt_lock:
+                    _pcap_pkt_count += 1
+                    should_rotate = _pcap_pkt_count >= PCAP_ROTATION_PACKET_THRESHOLD
+                    if should_rotate:
+                        _pcap_pkt_count = 0
+                if should_rotate:
                     check_pcap_rotation()
 
         # ── Feed alert PCAP ring buffer ───────────────────────

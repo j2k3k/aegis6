@@ -3,6 +3,8 @@ Aegis-6 Correlation Engine — multi-device chain / relay exfil detection.
 All alerts go through state.emit_alert() for rate limiting.
 """
 
+from __future__ import annotations
+
 import time
 import logging
 import threading
@@ -27,7 +29,7 @@ class CorrelationEngine:
     correlating their timing patterns.
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._lock = threading.Lock()  # Guards tx_events iteration/mutation
         self.tx_events: Dict[str, List[TransmitEvent]] = defaultdict(list)
         self.last_analysis: float = 0.0
@@ -38,7 +40,7 @@ class CorrelationEngine:
         self.max_correlation_devices: int = 200  # Limit pairwise comparisons
         self.min_events_for_correlation: int = 5  # Skip low-activity devices
 
-    def add_event(self, evt: TransmitEvent):
+    def add_event(self, evt: TransmitEvent) -> None:
         with self._lock:
             self.tx_events[evt.bssid].append(evt)
 
@@ -53,7 +55,7 @@ class CorrelationEngine:
             self.last_analysis = now
             self._analyze()
 
-    def _prune_events(self, now: float):
+    def _prune_events(self, now: float) -> None:
         """Remove stale events and stale device keys."""
         tc = typed_config()
         cutoff = now - tc.detection.correlation_window
@@ -82,7 +84,7 @@ class CorrelationEngine:
             for k in stale_keys:
                 del self.tx_events[k]
 
-    def _analyze(self):
+    def _analyze(self) -> None:
         """
         Cross-correlate timing patterns across tracked devices to detect coordinated
         multi-hop relay chains and cross-channel exfiltration.
@@ -210,7 +212,7 @@ class CorrelationEngine:
                 ])
                 self._report_chain(chain, float(avg_corr), "MULTI_HOP")
 
-    def _compute_relay_score(self, a_or_events, b_or_events,
+    def _compute_relay_score(self, a_or_events: list | str, b_or_events: list | str,
                               base_corr: float) -> float:
         """
         Multi-factor relay likelihood score (0.0–1.0) for cross-channel device pairs
@@ -278,12 +280,12 @@ class CorrelationEngine:
 
         return min(score, 1.0)
 
-    def get_chains(self) -> list:
+    def get_chains(self) -> list[dict]:
         """Return detected chains for SSE broadcast. Thread-safe snapshot."""
         with state.lock:
             return list(state.detected_chains)
 
-    def _find_chains(self, graph: Dict[str, Set[str]]) -> List[List[str]]:
+    def _find_chains(self, graph: Dict[str, Set[str]]) -> list[list[str]]:
         """Find linear chains + connected components in the correlation graph."""
         chains = []
         visited: Set[str] = set()
@@ -327,7 +329,7 @@ class CorrelationEngine:
 
         return chains
 
-    def _report_chain(self, devices: List[str], score: float, chain_type: str):
+    def _report_chain(self, devices: list[str], score: float, chain_type: str) -> None:
         # FIX #5: Copy the devices list to prevent mutation issues
         devices = list(devices)
 
@@ -381,7 +383,7 @@ class CorrelationEngine:
 class DistributedBurstDetector:
     """Detect data being split across multiple devices in near-simultaneous bursts."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.frame_sizes: Dict[str, List[Tuple[float, int]]] = defaultdict(list)
         self._last_global_prune: float = 0.0
         # FIX #3: Cache running totals instead of recomputing every frame
@@ -389,7 +391,7 @@ class DistributedBurstDetector:
         self._total_bytes: int = 0
         self._active_count: int = 0
 
-    def add_frame(self, bssid: str, timestamp: float, size: int):
+    def add_frame(self, bssid: str, timestamp: float, size: int) -> None:
         self.frame_sizes[bssid].append((timestamp, size))
         self._device_bytes[bssid] += size
         self._total_bytes += size
@@ -439,7 +441,7 @@ class DistributedBurstDetector:
                 cooldown=30.0,
             )
 
-    def _global_prune(self, cutoff: float):
+    def _global_prune(self, cutoff: float) -> None:
         """Prune stale frames from ALL devices and remove empty entries."""
         stale_keys = []
         for bssid in list(self.frame_sizes):
@@ -463,7 +465,7 @@ class DistributedBurstDetector:
         for b in self._device_bytes:
             self._device_bytes[b] = max(0, self._device_bytes[b])
 
-    def check_device(self, bssid: str) -> Optional[Dict]:
+    def check_device(self, bssid: str) -> dict[str, int | bool] | None:
         """
         Check if a specific device is part of a distributed burst.
         Returns dict with burst info or None.
@@ -495,12 +497,12 @@ class P2PChainDetector:
     """Track WiFi Direct / P2P Action Frames and detect relay chains."""
 
     def handle_p2p_action(self, src: str, dst: str, action_type: int,
-                          timestamp: float):
+                          timestamp: float) -> None:
         """Process a P2P action frame."""
         self.track_p2p(src, dst, timestamp)
 
     def track_p2p(self, device_a: str, device_b: str, timestamp: float,
-                  frame_size: int = 0):
+                  frame_size: int = 0) -> None:
         key = tuple(sorted([device_a, device_b]))
         with state.lock:
             if key in state.p2p_sessions:
@@ -519,7 +521,7 @@ class P2PChainDetector:
 
         self._check_chains(timestamp)
 
-    def _check_chains(self, now: float):
+    def _check_chains(self, now: float) -> None:
         tc = typed_config()
         timeout = tc.detection.p2p_session_timeout
         with state.lock:
@@ -554,8 +556,8 @@ class P2PChainDetector:
                 f"{len(chain)}-hop P2P chain", cooldown=120.0,
             )
 
-    def _find_chains(self, graph: Dict[str, Set[str]]) -> List[List[str]]:
-        chains = []
+    def _find_chains(self, graph: Dict[str, Set[str]]) -> list[list[str]]:
+        chains: list[list[str]] = []
         visited: Set[str] = set()
         endpoints = [n for n, nb in graph.items() if len(nb) == 1]
 

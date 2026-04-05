@@ -6,6 +6,8 @@ or false negative (FN, via manual report). This data feeds precision/recall/F1
 metrics per rule, enabling data-driven threshold tuning.
 """
 
+from __future__ import annotations
+
 import time
 import logging
 import threading
@@ -22,7 +24,7 @@ class DetectionMetrics:
     FEEDBACK_RETENTION_SEC = 30 * 24 * 3600
     FEEDBACK_MAX = 10000  # hard cap as safety net
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._lock = threading.Lock()
         # Per-rule counters: rule_id -> {"tp": N, "fp": N, "fn": N}
         self._counters = defaultdict(lambda: {"tp": 0, "fp": 0, "fn": 0})
@@ -30,7 +32,7 @@ class DetectionMetrics:
         self._feedback_log = []  # [{timestamp, rule_id, bssid, verdict, operator}]
 
     def record_feedback(self, rule_id: str, bssid: str, verdict: str,
-                        operator: str = ""):
+                        operator: str = "") -> None:
         """Record operator feedback on an alert.
 
         verdict: "tp" (true positive), "fp" (false positive), "fn" (false negative)
@@ -62,13 +64,14 @@ class DetectionMetrics:
             if len(self._feedback_log) < pre_len:
                 self._rebuild_counters()
 
-    def _rebuild_counters(self):
+    def _rebuild_counters(self) -> None:
         """Rebuild counters from the current feedback log. Must hold self._lock."""
         self._counters = defaultdict(lambda: {"tp": 0, "fp": 0, "fn": 0})
         for entry in self._feedback_log:
             self._counters[entry["rule_id"]][entry["verdict"]] += 1
 
-    def get_rule_metrics(self, rule_id: str) -> dict:
+    def get_rule_metrics(self, rule_id: str) -> dict[str, int | float | None]:
+        """Get precision/recall/F1 metrics for a rule."""
         """Get precision/recall/F1 for a specific rule."""
         with self._lock:
             c = self._counters[rule_id]
@@ -94,7 +97,7 @@ class DetectionMetrics:
             "f1_score": round(f1, 4) if f1 is not None else None,
         }
 
-    def get_all_metrics(self) -> dict:
+    def get_all_metrics(self) -> dict[str, dict | list]:
         """Get metrics for all rules with feedback."""
         with self._lock:
             rule_ids = list(self._counters.keys())
@@ -128,7 +131,8 @@ class DetectionMetrics:
             "recent_feedback": self._feedback_log[-20:],
         }
 
-    def get_worst_rules(self, min_feedback: int = 5) -> list:
+    def get_worst_rules(self, min_feedback: int = 5) -> list[dict[str, int | float | None]]:
+        """Get rules with worst F1 scores."""
         """Get rules with worst F1 scores (for priority tuning)."""
         all_metrics = self.get_all_metrics()
         scored = []

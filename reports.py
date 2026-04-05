@@ -170,8 +170,8 @@ def _prune_reports() -> None:
             try:
                 mtime = os.path.getmtime(path)
                 reports.append((path, f, mtime))
-            except OSError:
-                pass
+            except OSError as e:
+                logger.debug(f"Report file generation failed: {e}")
     reports.sort(key=lambda r: r[2])  # oldest first
 
     removed = 0
@@ -183,8 +183,8 @@ def _prune_reports() -> None:
                 removed += 1
                 logger.info("Pruned old report: %s (age: %dd)", fname,
                             int((now - mtime) / 86400))
-            except OSError:
-                pass
+            except OSError as e:
+                logger.debug(f"Report file generation failed: {e}")
 
     # If still over max_count, remove oldest until under limit
     remaining = [r for r in reports if os.path.exists(r[0])]
@@ -194,8 +194,8 @@ def _prune_reports() -> None:
             os.remove(path)
             removed += 1
             logger.info("Pruned excess report: %s (over %d limit)", fname, max_count)
-        except OSError:
-            pass
+        except OSError as e:
+            logger.debug(f"Report file generation failed: {e}")
 
     if removed:
         logger.info("Report pruning complete: %d removed", removed)

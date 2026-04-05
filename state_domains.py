@@ -20,10 +20,12 @@ import threading
 from collections import defaultdict, deque
 from typing import Any, Dict, Set, Tuple, Optional, List, Callable
 
+from config import CONFIG
 from models import (
     DeviceState, BLEDevice, P2PSession,
     ChainCandidate, MACFingerprint,
 )
+from utils.locks import OrderedLock
 
 
 class _DeviceTracking:
@@ -154,7 +156,13 @@ class _SensorHardware:
             "speed": 0.0, "heading": 0.0,
             "mode": 0, "timestamp": 0,
         }
-        self.gps_cache_lock = threading.Lock()
+        # Use OrderedLock in debug mode for lock ordering validation
+        debug_mode = CONFIG.get("debug", False)
+        self.gps_cache_lock = (
+            OrderedLock("state.gps_cache_lock", order=4)
+            if debug_mode
+            else threading.Lock()
+        )
 
         # OUI database
         self.oui_db: Dict[str, str] = {}
@@ -173,7 +181,13 @@ class _SensorHardware:
         # Hardware status
         self.hw_status: Dict = {}
         self.service_status: Dict[str, Dict] = {}
-        self.service_lock = threading.Lock()
+        # Use OrderedLock in debug mode for lock ordering validation
+        debug_mode = CONFIG.get("debug", False)
+        self.service_lock = (
+            OrderedLock("state.service_lock", order=3)
+            if debug_mode
+            else threading.Lock()
+        )
         self.setup_complete: bool = False
 
         # Multi-adapter sensor positions (Sprint 9)

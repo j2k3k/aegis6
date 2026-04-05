@@ -7,6 +7,9 @@ FIX #14: Added monitor_mode_active guard. scapy.sendp() requires the
 interface to be in monitor mode — without this check, sendp fails silently
 or throws OSError when countermeasures are enabled but monitor mode is off.
 """
+
+from __future__ import annotations
+
 import logging
 import scapy.all as scapy
 from scapy.layers.dot11 import Dot11, Dot11Beacon, Dot11Deauth, Dot11Elt
@@ -26,7 +29,7 @@ def _can_transmit() -> bool:
     return True
 
 
-def execute_countermeasure(target_bssid: str, attack_type: str):
+def execute_countermeasure(target_bssid: str, attack_type: str) -> None:
     """Execute defensive countermeasure against attacker."""
     if not _can_transmit():
         return
@@ -55,7 +58,7 @@ def execute_countermeasure(target_bssid: str, attack_type: str):
         logger.error(f"Countermeasure failed: {e}")
 
 
-def send_csa_announcement(bssid: str, target_channel: int = 1):
+def send_csa_announcement(bssid: str, target_channel: int = 1) -> None:
     """Send Channel Switch Announcement to disrupt rogue AP."""
     if not _can_transmit():
         return

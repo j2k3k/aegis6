@@ -9,14 +9,11 @@ Unlike test_handler_e2e.py which mocks get_ssid/parse_security/etc, this test
 validates that the actual parsers correctly extract data from real IE structures.
 """
 
-import sys
-import os
 import time
 import struct
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 try:
     from scapy.layers.dot11 import (

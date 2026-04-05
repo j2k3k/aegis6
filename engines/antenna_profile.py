@@ -13,6 +13,7 @@ The gain pattern is used to:
 2. Apply antenna correction factors for more accurate bearing
 3. Estimate bearing confidence based on pattern characteristics
 """
+from __future__ import annotations
 
 import math
 import logging
@@ -66,7 +67,7 @@ DEFAULT_PROFILE = "omni"
 def estimate_bearing(
     samples: List[Tuple[float, float]],
     profile: str = "omni",
-) -> dict:
+) -> dict[str, any]:
     """Estimate bearing from a set of (angle_deg, rssi_dbm) samples.
 
     For directional antennas (yagi/panel/cantenna): bearing = angle of peak RSSI.
@@ -134,7 +135,7 @@ def estimate_bearing(
     }
 
 
-def _weighted_peak_bearing(angles: list, rssis: list) -> float:
+def _weighted_peak_bearing(angles: list[float], rssis: list[float]) -> float:
     """Compute bearing as RSSI-weighted centroid of angles near peak."""
     peak = max(rssis)
     threshold = peak - 6  # within 6dB of peak
@@ -148,7 +149,7 @@ def _weighted_peak_bearing(angles: list, rssis: list) -> float:
     return math.degrees(math.atan2(wy, wx)) % 360
 
 
-def _weighted_dip_bearing(angles: list, rssis: list) -> float:
+def _weighted_dip_bearing(angles: list[float], rssis: list[float]) -> float:
     """Compute bearing as inverse-RSSI-weighted centroid (dip direction)."""
     peak = max(rssis)
     wx, wy = 0.0, 0.0
@@ -190,8 +191,8 @@ def rssi_to_distance_m(
 # ── Multi-sample bearing refinement ──────────────────────────────────────
 
 def refine_bearing_multi_scan(
-    scans: List[dict],
-) -> dict:
+    scans: list[dict[str, any]],
+) -> dict[str, any]:
     """Combine multiple bearing scans for improved accuracy.
 
     Takes a list of scan results (from estimate_bearing) and produces
@@ -238,8 +239,8 @@ def refine_bearing_multi_scan(
 # ── Triangulation from multiple bearing lines ────────────────────────────
 
 def triangulate_from_bearings(
-    observations: List[Tuple[float, float, float, float]],
-) -> Optional[dict]:
+    observations: list[tuple[float, float, float, float]],
+) -> dict[str, any] | None:
     """Estimate target position from multiple sensor bearing observations.
 
     Args:
@@ -306,6 +307,6 @@ def triangulate_from_bearings(
     }
 
 
-def get_antenna_profiles() -> dict:
+def get_antenna_profiles() -> dict[str, dict[str, any]]:
     """Return all available antenna profiles for API/UI."""
     return ANTENNA_PROFILES

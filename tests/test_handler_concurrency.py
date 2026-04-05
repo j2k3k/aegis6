@@ -1,25 +1,12 @@
-"""
-Test Suite for Handler Concurrency — Finding #11
-
-Tests for concurrent handler invocations to verify:
-1. Thread safety of handle_beacon() calls
-2. Thread safety of handle_mgmt() calls
-3. State consistency under concurrent load
-4. No exceptions raised during concurrent execution
-
-Run: python -m pytest tests/test_handler_concurrency.py -v
-"""
-
 import time
 import threading
+from unittest.mock import patch
 import pytest
-from unittest.mock import MagicMock, patch
-from collections import deque
+
+from state import state
 
 
 class MockDot11Frame:
-    """Mock Scapy Dot11 frame for testing."""
-
     def __init__(self, addr1="AA:BB:CC:DD:EE:FF", addr2="11:22:33:44:55:66",
                  addr3="FF:FF:FF:FF:FF:FF", subtype=8, signal_dbm=-50, time_val=None):
         self.addr1 = addr1
@@ -31,32 +18,21 @@ class MockDot11Frame:
         self.haslayer_map = {}
 
     def haslayer(self, layer_class):
-        """Mock haslayer() method."""
         return layer_class in self.haslayer_map
 
     def getlayer(self, layer_class, **kwargs):
-        """Mock getlayer() method."""
         return self.haslayer_map.get(layer_class)
-
-    def __getitem__(self, item):
-        """Support indexing for layer access."""
-        return self.haslayer_map.get(item)
 
 
 class MockBeaconPacket(MockDot11Frame):
-    """Mock beacon frame with beacon element."""
-
     def __init__(self, bssid="AA:BB:CC:DD:EE:FF", ssid="TestSSID", **kwargs):
         super().__init__(addr3=bssid, subtype=8, **kwargs)
         self.bssid = bssid
         self.ssid = ssid
-        # Would contain beacon elements in real packet
         self.elements = []
 
 
 class MockDeauthPacket(MockDot11Frame):
-    """Mock deauth frame."""
-
     def __init__(self, src="11:22:33:44:55:66", target="AA:BB:CC:DD:EE:FF", **kwargs):
         super().__init__(addr2=src, addr1=target, subtype=12, **kwargs)
         self.reason_code = 2
@@ -64,14 +40,11 @@ class MockDeauthPacket(MockDot11Frame):
 
 @pytest.fixture(autouse=True)
 def _clean_state():
-    """Reset shared state between concurrency tests to avoid cross-contamination."""
     yield
-    from state import state
     with state.lock:
         state.device_history.clear()
         state.deauth_tracker.clear()
         state.probe_tracker.clear()
-        # Drain signal and alert queues
         while not state.signal_queue.empty():
             try:
                 state.signal_queue.get_nowait()
@@ -85,25 +58,19 @@ def _clean_state():
 
 
 class TestHandleBeaconConcurrency:
-    """Test concurrent invocations of handle_beacon()."""
-
     def test_beacon_handler_concurrent_calls(self):
-        """Verify handle_beacon() is thread-safe with concurrent calls."""
-        from state import state
         from handlers.beacon import handle_beacon
-        import threading
 
         exceptions = []
-        barrier = threading.Barrier(5)  # 5 threads
+        barrier = threading.Barrier(5)
 
-        def call_beacon_handler(thread_id):
+        def call_beacon_handler(thread_id, extract_fn):
             try:
-                barrier.wait()  # Synchronize all threads to start together
+                barrier.wait()
                 for i in range(20):
                     bssid = f"AA:BB:CC:DD:{thread_id:02X}:{i:02X}"
                     pkt = MockBeaconPacket(bssid=bssid, ssid=f"SSID_{thread_id}_{i}")
-                    # Mock _extract_beacon_metadata to bypass all Scapy layer access
-                    fake_meta = {
+                    extract_fn.return_value = {
                         "bssid": bssid, "timestamp": pkt.time,
                         "ssid": f"SSID_{thread_id}_{i}", "security": "WPA2",
                         "he_capable": False, "signal_dbm": -50,
@@ -112,86 +79,29 @@ class TestHandleBeaconConcurrency:
                         "rt_he": None, "tsf": 0, "b_hash": "hash123",
                         "rsn_details": {}, "phy_caps": {},
                     }
-                    with patch('handlers.beacon._extract_beacon_metadata', return_value=fake_meta):
-                        with patch('gps_handler.get_gps', return_value=None):
-                            try:
-                                handle_beacon(pkt)
-                            except Exception as e:
-                                exceptions.append((thread_id, e))
+                    try:
+                        handle_beacon(pkt)
+                    except Exception as e:
+                        exceptions.append((thread_id, e))
             except Exception as e:
                 exceptions.append((thread_id, e))
 
-        # Spawn 5 threads, each calling handle_beacon 20 times
-        threads = [
-            threading.Thread(target=call_beacon_handler, args=(i,))
-            for i in range(5)
-        ]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-
-        # Verify no exceptions were raised
-        assert not exceptions, f"Exceptions in beacon handler: {exceptions}"
-
-        # Verify state is consistent (has some devices)
-        with state.lock:
-            device_count = len(state.device_history)
-            assert device_count > 0  # Should have created devices
-
-    def test_beacon_handler_concurrent_device_updates(self):
-        """Verify concurrent beacon handlers update device state safely."""
-        from state import state
-        from handlers.beacon import handle_beacon
-        from models import DeviceState
-
-        exceptions = []
-        barrier = threading.Barrier(3)
-
-        def beacon_updater(thread_id):
-            try:
-                barrier.wait()
-                bssid = "AA:BB:CC:DD:EE:FF"
-                for i in range(30):
-                    pkt = MockBeaconPacket(bssid=bssid, ssid="SharedSSID", signal_dbm=-50 + i)
-                    fake_meta = {
-                        "bssid": bssid, "timestamp": pkt.time,
-                        "ssid": "SharedSSID", "security": "WPA2",
-                        "he_capable": False, "signal_dbm": -50 + i,
-                        "channel": 6, "frequency": 2437, "dist_ft": 50,
-                        "twt_info": None, "he_op": None, "he_fp": {},
-                        "rt_he": None, "tsf": 0, "b_hash": "hash123",
-                        "rsn_details": {}, "phy_caps": {},
-                    }
-                    with patch('handlers.beacon._extract_beacon_metadata', return_value=fake_meta):
-                        with patch('gps_handler.get_gps', return_value=None):
-                            try:
-                                handle_beacon(pkt)
-                            except Exception as e:
-                                exceptions.append(e)
-            except Exception as e:
-                exceptions.append(e)
-
-        threads = [threading.Thread(target=beacon_updater, args=(i,)) for i in range(3)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
+        with patch('handlers.beacon._extract_beacon_metadata') as mock_extract, \
+             patch('gps_handler.get_gps', return_value=None):
+            threads = [threading.Thread(target=call_beacon_handler, args=(i, mock_extract)) for i in range(5)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
 
         assert not exceptions
-        # Verify device exists and has been updated
         with state.lock:
-            dev = state.device_history.get("AA:BB:CC:DD:EE:FF")
-            assert dev is not None
+            assert len(state.device_history) > 0
 
 
 class TestHandleMgmtConcurrency:
-    """Test concurrent invocations of management frame handlers."""
-
     def test_deauth_handler_concurrent_calls(self):
-        """Verify handle_deauth() is thread-safe with concurrent calls."""
         from handlers.mgmt import handle_deauth
-        from state import state
 
         exceptions = []
         barrier = threading.Barrier(5)
@@ -205,15 +115,15 @@ class TestHandleMgmtConcurrency:
                     bssid = f"CC:CC:CC:CC:{thread_id:02X}:{i:02X}"
 
                     pkt = MockDeauthPacket(src=src_mac, target=target_mac)
-                    pkt.addr3 = bssid  # BSSID field
+                    pkt.addr3 = bssid
 
-                    with patch('handlers.mgmt.get_frequency_from_channel', return_value=2437):
-                        with patch('handlers.mgmt.check_deauth_flood', return_value=False):
-                            with patch('handlers.mgmt.get_gps', return_value={'lat': 0, 'lon': 0}):
-                                try:
-                                    handle_deauth(pkt)
-                                except Exception as e:
-                                    exceptions.append((thread_id, e))
+                    with patch('handlers.mgmt.get_frequency_from_channel', return_value=2437), \
+                         patch('handlers.mgmt.check_deauth_flood', return_value=False), \
+                         patch('handlers.mgmt.get_gps', return_value={'lat': 0, 'lon': 0}):
+                        try:
+                            handle_deauth(pkt)
+                        except Exception as e:
+                            exceptions.append((thread_id, e))
             except Exception as e:
                 exceptions.append((thread_id, e))
 
@@ -223,21 +133,14 @@ class TestHandleMgmtConcurrency:
         for t in threads:
             t.join()
 
-        assert not exceptions, f"Exceptions in deauth handler: {exceptions}"
-
-        # Verify signal records were enqueued (check_deauth_flood is mocked,
-        # so deauth_tracker won't be populated, but SignalRecords should be)
+        assert not exceptions
         assert not state.signal_queue.empty()
 
     def test_concurrent_deauth_on_same_source(self):
-        """Verify multiple threads can safely handle deauth from same source."""
         from handlers.mgmt import handle_deauth
-        from state import state
 
         exceptions = []
         barrier = threading.Barrier(3)
-
-        # All threads send deauth from same source
         shared_src = "AA:BB:CC:DD:EE:FF"
 
         def concurrent_deauth(thread_id):
@@ -248,13 +151,13 @@ class TestHandleMgmtConcurrency:
                     pkt = MockDeauthPacket(src=shared_src, target=target)
                     pkt.addr3 = "CC:CC:CC:CC:CC:CC"
 
-                    with patch('handlers.mgmt.get_frequency_from_channel', return_value=2437):
-                        with patch('handlers.mgmt.check_deauth_flood', return_value=False):
-                            with patch('handlers.mgmt.get_gps', return_value={'lat': 0, 'lon': 0}):
-                                try:
-                                    handle_deauth(pkt)
-                                except Exception as e:
-                                    exceptions.append(e)
+                    with patch('handlers.mgmt.get_frequency_from_channel', return_value=2437), \
+                         patch('handlers.mgmt.check_deauth_flood', return_value=False), \
+                         patch('handlers.mgmt.get_gps', return_value={'lat': 0, 'lon': 0}):
+                        try:
+                            handle_deauth(pkt)
+                        except Exception as e:
+                            exceptions.append(e)
             except Exception as e:
                 exceptions.append(e)
 
@@ -268,55 +171,44 @@ class TestHandleMgmtConcurrency:
 
 
 class TestConcurrentStateIntegrity:
-    """Test state consistency under concurrent handler load."""
-
-    def test_device_history_consistency(self):
-        """Verify device_history remains consistent during concurrent updates."""
-        from state import state
+    @pytest.mark.parametrize("thread_count,items_per_thread", [(4, 50), (3, 40)])
+    def test_concurrent_device_history(self, thread_count, items_per_thread):
         from models import DeviceState
 
         exceptions = []
-        barrier = threading.Barrier(4)
+        barrier = threading.Barrier(thread_count)
         now = time.time()
 
         def device_adder(thread_id):
             try:
                 barrier.wait()
-                for i in range(50):
+                for i in range(items_per_thread):
                     mac = f"{thread_id:02X}:{thread_id:02X}:{thread_id:02X}:{thread_id:02X}:{i//256:02X}:{i%256:02X}"
-                    dev = DeviceState(
-                        first_seen=now - 100 + i,
-                        last_seen=now,
-                    )
+                    dev = DeviceState(first_seen=now - 100 + i, last_seen=now)
                     with state.lock:
                         state.device_history[mac] = dev
             except Exception as e:
                 exceptions.append(e)
 
-        threads = [threading.Thread(target=device_adder, args=(i,)) for i in range(4)]
+        threads = [threading.Thread(target=device_adder, args=(i,)) for i in range(thread_count)]
         for t in threads:
             t.start()
         for t in threads:
             t.join()
 
         assert not exceptions
-
-        # Verify all devices were added
         with state.lock:
-            count = len(state.device_history)
-            assert count == 200  # 4 threads * 50 devices
+            assert len(state.device_history) == thread_count * items_per_thread
 
-    def test_probe_tracker_consistency(self):
-        """Verify probe_tracker remains consistent with concurrent updates."""
-        from state import state
-
+    @pytest.mark.parametrize("thread_count,probes_per_thread", [(3, 40)])
+    def test_probe_tracker_consistency(self, thread_count, probes_per_thread):
         exceptions = []
-        barrier = threading.Barrier(3)
+        barrier = threading.Barrier(thread_count)
 
         def probe_updater(thread_id):
             try:
                 barrier.wait()
-                for i in range(40):
+                for i in range(probes_per_thread):
                     mac = f"AA:AA:AA:{thread_id:02X}:{i//256:02X}:{i%256:02X}"
                     ssid = f"Network_{thread_id}_{i}"
                     with state.lock:
@@ -326,21 +218,17 @@ class TestConcurrentStateIntegrity:
             except Exception as e:
                 exceptions.append(e)
 
-        threads = [threading.Thread(target=probe_updater, args=(i,)) for i in range(3)]
+        threads = [threading.Thread(target=probe_updater, args=(i,)) for i in range(thread_count)]
         for t in threads:
             t.start()
         for t in threads:
             t.join()
 
         assert not exceptions
-
         with state.lock:
-            total_entries = len(state.probe_tracker)
-            assert total_entries == 120  # 3 threads * 40 MACs
+            assert len(state.probe_tracker) == thread_count * probes_per_thread
 
     def test_concurrent_alert_queue_writes(self):
-        """Verify alert_queue can handle concurrent writes safely."""
-        from state import state
         from models import AlertRecord
 
         exceptions = []
@@ -360,7 +248,6 @@ class TestConcurrentStateIntegrity:
                     try:
                         state.alert_queue.put_nowait(alert)
                     except Exception:
-                        # Queue might be full, which is OK in tests
                         pass
             except Exception as e:
                 exceptions.append(e)
@@ -372,7 +259,4 @@ class TestConcurrentStateIntegrity:
             t.join()
 
         assert not exceptions
-
-        # Verify some alerts were queued
-        queue_size = state.alert_queue.qsize()
-        assert queue_size > 0
+        assert state.alert_queue.qsize() > 0

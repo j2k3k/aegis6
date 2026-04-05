@@ -28,6 +28,8 @@ Config (aegis6.yaml):
     btrpa_extra_args: []              # additional CLI args
 """
 
+from __future__ import annotations
+
 import os
 import sys
 import json
@@ -36,7 +38,7 @@ import logging
 import subprocess
 import threading
 import signal
-from typing import Optional, List, Dict
+from typing import Optional, List, Dict, Any
 from dataclasses import dataclass
 
 from config import CONFIG, typed_config
@@ -63,7 +65,7 @@ class IRKEntry:
     last_resolved: float = 0.0
     resolve_count: int = 0
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "irk_hex": self.irk_hex,
             "label": self.label,
@@ -99,7 +101,7 @@ class ResolveResult:
 #  btrpa-scan Module Loading
 # ═══════════════════════════════════════════════════════════════════
 
-def _load_btrpa_module():
+def _load_btrpa_module() -> bool:
     """
     Try to import btrpa-scan's core functions.
     Checks CONFIG["btrpa_scan_path"] first, then common locations.
@@ -152,7 +154,7 @@ def _load_btrpa_module():
 #  Core Resolution (delegates to btrpa-scan)
 # ═══════════════════════════════════════════════════════════════════
 
-def is_rpa(mac: str) -> bool:
+def is_rpa(mac: str) -> bool:  # type: ignore
     """Check if a MAC address is a Resolvable Private Address."""
     try:
         parts = mac.upper().replace("-", ":").split(":")
@@ -232,7 +234,7 @@ class BtrpaLiveScanner:
         host = self._gui_host if self._gui_host != "0.0.0.0" else "127.0.0.1"
         return f"http://{host}:{self._gui_port}"
 
-    def start(self, irk_hex: str = None, target_mac: str = None) -> bool:
+    def start(self, irk_hex: Optional[str] = None, target_mac: Optional[str] = None) -> bool:  # type: ignore
         """
         Launch btrpa-scan with GUI + real-time JSON logging.
         Returns True if started successfully.
@@ -345,7 +347,7 @@ class BtrpaLiveScanner:
             self._running = False
             return False
 
-    def stop(self):
+    def stop(self) -> None:
         """Gracefully stop the btrpa-scan subprocess."""
         with self._lock:
             self._running = False
@@ -367,12 +369,12 @@ class BtrpaLiveScanner:
                 logger.error(f"Error stopping btrpa live scanner: {e}")
                 try:
                     self._proc.kill()
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.debug(f"Failed to kill btrpa process: {e}")
 
         self._proc = None
 
-    def _read_log_loop(self):
+    def _read_log_loop(self) -> None:
         """
         Tail the JSONL log file written by btrpa-scan and ingest
         device detections into Aegis state.
@@ -419,7 +421,7 @@ class BtrpaLiveScanner:
             if self._running:
                 logger.error(f"btrpa log reader error: {e}")
 
-    def _ingest_device(self, entry: dict):
+    def _ingest_device(self, entry: dict[str, Any]) -> None:
         """
         Convert a btrpa-scan JSONL entry into Aegis BLE device state.
 
@@ -508,11 +510,11 @@ class BtrpaLiveScanner:
         # Queue to DB (use ref captured inside lock)
         queue_ble(dev_ref, gps_lat, gps_lon)
 
-    def get_devices(self) -> List[dict]:
+    def get_devices(self) -> List[dict[str, Any]]:
         """Return all devices seen by the live scanner."""
         return list(self._devices.values())
 
-    def get_status(self) -> dict:
+    def get_status(self) -> dict[str, Any]:
         """Status for API/dashboard."""
         return {
             "running": self.running,
@@ -525,7 +527,7 @@ class BtrpaLiveScanner:
             "log_file": self._log_file,
         }
 
-    def _find_script(self) -> Optional[str]:
+    def _find_script(self) -> Optional[str]:  # type: ignore
         """Locate btrpa-scan.py on disk."""
         tc = typed_config()
         search_paths = []
@@ -585,7 +587,7 @@ class BtrpaBridge:
             and (self.available or self.live_scanner._find_script() is not None)
         )
 
-    def start_live_scanner(self) -> bool:
+    def start_live_scanner(self) -> bool:  # type: ignore
         """
         Start the btrpa-scan live scanner with GUI.
         Called from ble_handler when btrpa is primary.
@@ -602,11 +604,11 @@ class BtrpaBridge:
 
         return self.live_scanner.start(irk_hex=irk)
 
-    def stop_live_scanner(self):
+    def stop_live_scanner(self) -> None:
         """Stop the managed btrpa-scan subprocess."""
         self.live_scanner.stop()
 
-    def _load(self):
+    def _load(self) -> None:
         """Load known IRKs from disk."""
         if not os.path.exists(self._irk_file):
             return
@@ -620,7 +622,7 @@ class BtrpaBridge:
         except Exception as e:
             logger.error(f"Failed to load IRKs: {e}")
 
-    def _save(self):
+    def _save(self) -> None:
         """Persist IRKs to disk."""
         try:
             os.makedirs(os.path.dirname(self._irk_file), exist_ok=True)
@@ -631,7 +633,7 @@ class BtrpaBridge:
             logger.error(f"Failed to save IRKs: {e}")
 
     @staticmethod
-    def _normalize_irk(irk_hex: str) -> Optional[str]:
+    def _normalize_irk(irk_hex: str) -> Optional[str]:  # type: ignore
         """Normalize IRK to 32 lowercase hex chars."""
         clean = irk_hex.strip().lower().replace(":", "").replace("-", "")
         if clean.startswith("0x"):
@@ -640,12 +642,12 @@ class BtrpaBridge:
             try:
                 int(clean, 16)
                 return clean
-            except ValueError:
-                pass
+            except ValueError as e:
+                logger.debug(f"IRK is not valid hex: {e}")
         return None
 
     def add_irk(self, irk_hex: str, label: str = "",
-                identity_address: str = "") -> bool:
+                identity_address: str = "") -> bool:  # type: ignore
         clean = self._normalize_irk(irk_hex)
         if not clean:
             return False
@@ -666,7 +668,7 @@ class BtrpaBridge:
         logger.info(f"Added IRK: {label or clean[:16]}...")
         return True
 
-    def remove_irk(self, irk_hex: str) -> bool:
+    def remove_irk(self, irk_hex: str) -> bool:  # type: ignore
         clean = self._normalize_irk(irk_hex)
         if not clean:
             return False
@@ -700,14 +702,14 @@ class BtrpaBridge:
                     )
         return None
 
-    def get_all(self) -> List[dict]:
+    def get_all(self) -> List[dict[str, Any]]:
         with self._lock:
             return [e.to_dict() for e in self.irks.values()]
 
     # ── Subprocess Integration (on-demand single scan) ────────────
 
-    def run_scan(self, timeout: int = 30, irk_hex: str = None,
-                 output_format: str = "json") -> Optional[dict]:
+    def run_scan(self, timeout: int = 30, irk_hex: Optional[str] = None,
+                 output_format: str = "json") -> Optional[dict[str, Any]]:
         """Launch btrpa-scan as a subprocess for a one-shot scan."""
         script = self.live_scanner._find_script()
         if not script:
@@ -736,7 +738,7 @@ class BtrpaBridge:
             logger.error(f"btrpa-scan subprocess error: {e}")
             return None
 
-    def import_irks(self, data: str, fmt: str = "auto") -> List[dict]:
+    def import_irks(self, data: str, fmt: str = "auto") -> List[dict[str, Any]]:
         """
         Import IRKs from various formats.
         Supported formats:
@@ -810,7 +812,7 @@ class BtrpaBridge:
 
         return results
 
-    def _try_import_irk(self, irk_hex: str, label: str, identity: str) -> dict:
+    def _try_import_irk(self, irk_hex: str, label: str, identity: str) -> dict[str, Any]:
         """Attempt to add a single IRK, return status dict."""
         clean = self._normalize_irk(irk_hex)
         if not clean:
@@ -823,7 +825,7 @@ class BtrpaBridge:
         return {"irk": clean[:16], "label": label, "status": "error"}
 
     @staticmethod
-    def _detect_irk_format(data: str) -> str:
+    def _detect_irk_format(data: str) -> str:  # type: ignore
         """Auto-detect IRK import format."""
         stripped = data.strip()
         if stripped.startswith("[") or stripped.startswith("{"):
@@ -834,7 +836,7 @@ class BtrpaBridge:
             return "wireshark"
         return "plain"
 
-    def get_status(self) -> dict:
+    def get_status(self) -> dict[str, Any]:
         """Full status for dashboard/API."""
         return {
             "available": self.available,

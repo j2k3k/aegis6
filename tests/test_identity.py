@@ -163,14 +163,6 @@ class TestSerialization:
         assert d["ie_order_hash"] is not None
 
 
-class TestDegradation:
-    def test_btrpa_degradation(self):
-        """identity_engine=None → no crashes."""
-        # Simulate what handlers do when engine is None
-        engine = None
-        if engine:
-            engine.observe(mac="test", timestamp=time.time())
-        # No crash = pass
 
 
 class TestHelpers:

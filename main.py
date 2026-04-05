@@ -209,8 +209,8 @@ def _get_lan_ip():
             return s.getsockname()[0]
         finally:
             s.close()
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug(f"Main initialization failed: {e}")
     try:
         import subprocess
         result = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=2)
@@ -218,8 +218,8 @@ def _get_lan_ip():
             ips = result.stdout.strip().split()
             if ips:
                 return ips[0]
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug(f"Main loop iteration failed: {e}")
     return "127.0.0.1"
 
 
@@ -405,8 +405,18 @@ def _run_web_server_and_wait():
 
     logger.info("Shutting down...")
     stop_web_server()
-    logger.info("Waiting for threads to flush...")
-    time.sleep(2)
+
+    # Join critical threads to avoid data loss (e.g. DBWriter flushing queue)
+    _CRITICAL_THREAD_NAMES = {"DBWriter", "MemPruner", "RulesEngine", "LifecycleTimeout"}
+    _JOIN_TIMEOUT = 5  # seconds per thread
+    with _tracked_threads_lock:
+        for name, thread, _ in _tracked_threads:
+            if name in _CRITICAL_THREAD_NAMES and thread.is_alive():
+                logger.info(f"Waiting for {name} to finish...")
+                thread.join(timeout=_JOIN_TIMEOUT)
+                if thread.is_alive():
+                    logger.warning(f"{name} did not stop within {_JOIN_TIMEOUT}s")
+
     logger.info("Aegis-6 stopped.")
 
 

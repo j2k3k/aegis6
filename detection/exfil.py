@@ -92,7 +92,7 @@ def check_exfil_pattern(bssid: str, timestamp: float,
 
 
 def track_sustained_flow(src: str, dst: str, timestamp: float,
-                         frame_size: int):
+                         frame_size: int) -> None:
     """
     Track sustained data flows between device pairs.
     Streaming over mesh creates persistent high-throughput flows

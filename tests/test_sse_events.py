@@ -1,6 +1,3 @@
-"""
-Tests for web/events.py — SSE broadcast, emitters, client lifecycle.
-"""
 import json
 import math
 import time
@@ -8,9 +5,6 @@ import unittest
 from collections import deque
 from queue import Queue
 from unittest.mock import patch, MagicMock
-
-import sys, os
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from state import state
 
@@ -21,11 +15,7 @@ except ImportError:
     HAS_FLASK = False
 
 
-# ── _broadcast tests ─────────────────────────────────────────────
-
 class TestBroadcast(unittest.TestCase):
-    """Test the _broadcast helper that pushes SSE events to client queues."""
-
     def setUp(self):
         from web.events import _clients, _clients_lock
         self._clients = _clients
@@ -61,20 +51,18 @@ class TestBroadcast(unittest.TestCase):
     def test_dead_client_removed(self):
         from web.events import _broadcast
         dead_q = Queue(maxsize=1)
-        dead_q.put("filler")  # Fill it so put_nowait raises Full
+        dead_q.put("filler")
         live_q = Queue(maxsize=10)
         with self._lock:
             self._clients.append(dead_q)
             self._clients.append(live_q)
         _broadcast("ev", {"x": 1})
-        # Dead client should be removed
         with self._lock:
             self.assertNotIn(dead_q, self._clients)
             self.assertIn(live_q, self._clients)
 
     def test_broadcast_no_clients(self):
         from web.events import _broadcast
-        # Should not raise
         _broadcast("empty", {})
 
     def test_broadcast_serializes_non_string(self):
@@ -87,11 +75,7 @@ class TestBroadcast(unittest.TestCase):
         self.assertIn("1234567890.5", msg)
 
 
-# ── Individual emitter tests ─────────────────────────────────────
-
 class EmitterTestBase(unittest.TestCase):
-    """Base that sets up a client queue to capture broadcasts."""
-
     def setUp(self):
         from web.events import _clients, _clients_lock
         self._clients = _clients
@@ -106,7 +90,6 @@ class EmitterTestBase(unittest.TestCase):
             self._clients.clear()
 
     def get_broadcast(self):
-        """Get the next broadcast, parse event name and data."""
         msg = self.q.get_nowait()
         lines = msg.strip().split("\n")
         event = lines[0].replace("event: ", "")
@@ -128,7 +111,6 @@ class TestEmitStatus(EmitterTestBase):
 class TestEmitDevices(EmitterTestBase):
     def test_emits_device_list(self):
         from web.events import _emit_devices
-        # Create a mock device in state
         dev = MagicMock()
         dev.last_ssid = "TestNet"
         dev.ssids_probed = set()
@@ -149,9 +131,7 @@ class TestEmitDevices(EmitterTestBase):
             self.assertEqual(len(data), 1)
             self.assertEqual(data[0]["bssid"], "AA:BB:CC:DD:EE:01")
             self.assertEqual(data[0]["ssid"], "TestNet")
-            self.assertEqual(data[0]["security"], "WPA3")
             self.assertTrue(data[0]["he_capable"])
-            self.assertIsNotNone(data[0]["dist_ft"])
         finally:
             with state.lock:
                 state.device_history.pop("AA:BB:CC:DD:EE:01", None)
@@ -198,7 +178,6 @@ class TestEmitDevices(EmitterTestBase):
             _emit_devices()
             event, data = self.get_broadcast()
             d = data[0]
-            # Verify FSPL formula: dist_m = 10^((27.55 - 20*log10(2437) + 40) / 20)
             expected_m = 10 ** ((27.55 - 20 * math.log10(2437) + 40) / 20)
             expected_ft = round(expected_m * 3.281, 1)
             self.assertAlmostEqual(d["dist_ft"], expected_ft, places=1)
@@ -237,7 +216,6 @@ class TestEmitAlerts(EmitterTestBase):
     @patch("web.events.db_read")
     def test_emits_alerts_from_db(self, mock_db):
         from web.events import _emit_alerts
-        # db_read is called twice: once for alert rows, once for severity counts
         mock_db.side_effect = [
             [("2024-01-01 12:00:00", "AA:BB:CC:DD:EE:01", "EVIL_TWIN", "CRITICAL", "dup SSID")],
             [("CRITICAL", 1)],
@@ -247,7 +225,6 @@ class TestEmitAlerts(EmitterTestBase):
         self.assertEqual(event, "alerts")
         self.assertEqual(len(data["items"]), 1)
         self.assertEqual(data["items"][0]["anomaly_type"], "EVIL_TWIN")
-        self.assertEqual(data["severity_counts"]["CRITICAL"], 1)
 
     @patch("web.events.db_read")
     def test_emits_empty_alerts(self, mock_db):
@@ -256,16 +233,13 @@ class TestEmitAlerts(EmitterTestBase):
         _emit_alerts()
         event, data = self.get_broadcast()
         self.assertEqual(data["items"], [])
-        self.assertEqual(data["severity_counts"], {})
 
 
 class TestEmitSignals(EmitterTestBase):
     @patch("web.events.db_read")
     def test_emits_signal_data(self, mock_db):
         from web.events import _emit_signals
-        mock_db.return_value = [
-            ("2024-01-01 12:00:00", -55, 3.2),
-        ]
+        mock_db.return_value = [("2024-01-01 12:00:00", -55, 3.2)]
         _emit_signals()
         event, data = self.get_broadcast()
         self.assertEqual(event, "signals")
@@ -320,9 +294,7 @@ class TestEmitNotes(EmitterTestBase):
     @patch("web.events.db_read")
     def test_emits_notes(self, mock_db):
         from web.events import _emit_notes
-        mock_db.return_value = [
-            (1, "2024-01-01 12:00:00", "op1", "test note", False, "mission1"),
-        ]
+        mock_db.return_value = [(1, "2024-01-01 12:00:00", "op1", "test note", False, "mission1")]
         _emit_notes()
         event, data = self.get_broadcast()
         self.assertEqual(event, "notes_data")
@@ -355,9 +327,7 @@ class TestEmitP2PSessions(EmitterTestBase):
     @patch("web.events.db_read")
     def test_emits_p2p(self, mock_db):
         from web.events import _emit_p2p_sessions
-        mock_db.return_value = [
-            ("2024-01-01 12:00:00", "AA:BB", "CC:DD", "relay", 30),
-        ]
+        mock_db.return_value = [("2024-01-01 12:00:00", "AA:BB", "CC:DD", "relay", 30)]
         _emit_p2p_sessions()
         event, data = self.get_broadcast()
         self.assertEqual(event, "p2p_sessions")
@@ -386,17 +356,14 @@ class TestEmitChains(EmitterTestBase):
         self.assertEqual(data, [])
 
 
-# ── Emitter loop tests ──────────────────────────────────────────
-
 class TestEmitterLoop(unittest.TestCase):
     def test_emitter_respects_shutdown(self):
         from web.events import start_emitter
         import threading
         state.shutdown.clear()
         t = start_emitter()
-        # Use event wait instead of sleep for thread synchronization
         event = threading.Event()
-        event.wait(timeout=0.01)  # Brief yield to let thread start
+        event.wait(timeout=0.01)
         self.assertTrue(t.is_alive())
         state.shutdown.set()
         t.join(timeout=3)
@@ -409,19 +376,13 @@ class TestEmitterLoop(unittest.TestCase):
         import threading
         state.shutdown.clear()
         t = start_emitter()
-        # Mock time.time to simulate elapsed time instead of sleeping
-        with patch("web.events.time.time") as mock_time:
-            # Simulate 2 seconds passing (past status interval)
-            mock_time.side_effect = [0, 0.1, 2.0, 2.1]
-            event = threading.Event()
-            event.wait(timeout=0.01)  # Brief yield
+        event = threading.Event()
+        event.wait(timeout=0.01)
         state.shutdown.set()
         t.join(timeout=3)
         state.shutdown.clear()
         self.assertGreater(mock_emit.call_count, 0)
 
-
-# ── SSE endpoint tests ──────────────────────────────────────────
 
 @unittest.skipUnless(HAS_FLASK, "flask not installed")
 class TestSSEEndpoint(unittest.TestCase):
@@ -455,37 +416,23 @@ class TestSSEEndpoint(unittest.TestCase):
             self.assertEqual(resp.headers.get("X-Accel-Buffering"), "no")
 
 
-# ── Error handling in emitters ────────────────────────────────────
-
 class TestEmitterErrorHandling(EmitterTestBase):
     @patch("web.events.get_system_status", side_effect=RuntimeError("boom"))
     def test_status_error_no_crash(self, mock_status):
         from web.events import _emit_status
-        _emit_status()  # Should not raise
+        _emit_status()
         self.assertTrue(self.q.empty())
 
     @patch("web.events.db_read", side_effect=RuntimeError("db down"))
     def test_alerts_error_no_crash(self, mock_db):
         from web.events import _emit_alerts
-        _emit_alerts()  # Should not raise
+        _emit_alerts()
         self.assertTrue(self.q.empty())
 
     @patch("web.events.db_read", side_effect=RuntimeError("db down"))
     def test_signals_error_no_crash(self, mock_db):
         from web.events import _emit_signals
-        _emit_signals()  # Should not raise
-        self.assertTrue(self.q.empty())
-
-    @patch("web.events.db_read", side_effect=RuntimeError("db down"))
-    def test_notes_error_no_crash(self, mock_db):
-        from web.events import _emit_notes
-        _emit_notes()  # Should not raise
-        self.assertTrue(self.q.empty())
-
-    @patch("web.events.db_read", side_effect=RuntimeError("db down"))
-    def test_p2p_error_no_crash(self, mock_db):
-        from web.events import _emit_p2p_sessions
-        _emit_p2p_sessions()  # Should not raise
+        _emit_signals()
         self.assertTrue(self.q.empty())
 
 

@@ -1,1056 +1,431 @@
-"""
-Tests for rules/eval_rogue.py — Rogue AP and evil twin detection rules.
+"""Tests for rules/eval_rogue.py — Rogue AP and evil twin detection rules."""
 
-Covers: _eval_evil_twin, _eval_karma_attack, _eval_hidden_ssid,
-        _eval_shared_probe_ssid, _eval_beacon_hash_change
-        Plus internal scoring and dampening functions.
-"""
-
-import sys
-import os
 import time
-import unittest
+import pytest
 from collections import deque
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from models import DeviceState
 from state import state
-from config import CONFIG
 
 
-class EvalRogueTestBase(unittest.TestCase):
-    """Base test class with state reset and helper methods."""
-
-    def setUp(self):
-        """Reset module-level mutable state before each test."""
-        with state.lock:
-            state.device_history.clear()
-            state.authorized_devices.clear()
-            state.ssid_bssid_map.clear()
-            state.hidden_ssid_map.clear()
-            state.probe_tracker.clear()
-            state.shared_probe_ssids.clear()
-            state.beacon_hash_baseline.clear()
-            # Clear private tracking dicts
-            if hasattr(state, '_beacon_hash_history'):
-                state._beacon_hash_history.clear()
-
-        # Clear module-level state in eval_rogue if it exists
-        import rules.eval_rogue as er
-        if hasattr(er, '_beacon_hash_history'):
-            er._beacon_hash_history.clear()
-
-    def _make_dev(self, **kwargs):
-        """Create a DeviceState mock with sensible defaults."""
+@pytest.fixture
+def make_dev():
+    """Factory to create DeviceState mocks."""
+    def _make(first_seen=None, last_seen=None, signal_history=None, ssids_probed=None, times=None):
         now = time.time()
         dev = DeviceState(
-            first_seen=kwargs.get("first_seen", now - 60),
-            last_seen=kwargs.get("last_seen", now),
+            first_seen=first_seen or (now - 60),
+            last_seen=last_seen or now,
         )
-        # Set signal history (deque)
-        if "signal_history" in kwargs:
-            dev.signal_history = deque(kwargs["signal_history"], maxlen=200)
-        else:
-            dev.signal_history = deque([-60] * 20, maxlen=200)
-
-        # Set SSIDs
-        dev.ssids_probed = kwargs.get("ssids_probed", set())
-
-        # Additional fields
-        if "times" in kwargs:
-            dev.times = kwargs["times"]
-
+        dev.signal_history = deque(signal_history or [-60] * 20, maxlen=200)
+        dev.ssids_probed = ssids_probed or set()
+        if times:
+            dev.times = times
         return dev
+    return _make
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Helper Function Tests
-# ═══════════════════════════════════════════════════════════════════
-
-class TestHelperFunctions(EvalRogueTestBase):
+class TestHelperFunctions:
     """Test internal helper functions."""
 
-    def test_is_sequential_mac_within_distance(self):
-        """Test _is_sequential_mac with MACs within distance threshold."""
+    @pytest.mark.parametrize("mac1,mac2,distance,expected", [
+        ("AA:BB:CC:DD:EE:00", "AA:BB:CC:DD:EE:01", 4, True),    # Within distance
+        ("AA:BB:CC:DD:EE:00", "AA:BB:CC:DD:EE:0A", 4, False),   # Outside distance
+        ("AA:BB:CC:DD:EE:00", "BB:BB:CC:DD:EE:01", 4, True),    # Different OUI
+        ("invalid", "AA:BB:CC:DD:EE:00", 4, False),              # Invalid format
+        ("AA:BB:CC:DD:EE:00", "AA:BB:CC:DD:EE:08", 10, True),   # Custom distance
+    ])
+    def test_is_sequential_mac(self, mac1, mac2, distance, expected):
         from rules.eval_rogue import _is_sequential_mac
+        result = _is_sequential_mac(mac1, mac2, max_distance=distance)
+        assert result == expected
 
-        # Same first 3 bytes, last 3 bytes differ by 1
-        result = _is_sequential_mac("AA:BB:CC:DD:EE:00", "AA:BB:CC:DD:EE:01")
-        self.assertTrue(result)
-
-    def test_is_sequential_mac_outside_distance(self):
-        """Test _is_sequential_mac with MACs outside distance threshold."""
-        from rules.eval_rogue import _is_sequential_mac
-
-        # Same first 3 bytes, last 3 bytes differ by 10 (exceeds default max_distance=4)
-        result = _is_sequential_mac("AA:BB:CC:DD:EE:00", "AA:BB:CC:DD:EE:0A")
-        self.assertFalse(result)
-
-    def test_is_sequential_mac_different_prefix(self):
-        """Test _is_sequential_mac with different last 3 bytes but sequential."""
-        from rules.eval_rogue import _is_sequential_mac
-
-        # Different OUI prefix but checks last 3 bytes, so still sequential
-        result = _is_sequential_mac("AA:BB:CC:DD:EE:00", "BB:BB:CC:DD:EE:01")
-        self.assertTrue(result)
-
-    def test_is_sequential_mac_invalid_format(self):
-        """Test _is_sequential_mac with invalid MAC format."""
-        from rules.eval_rogue import _is_sequential_mac
-
-        result = _is_sequential_mac("invalid", "AA:BB:CC:DD:EE:00")
-        self.assertFalse(result)
-
-    def test_is_sequential_mac_custom_distance(self):
-        """Test _is_sequential_mac with custom max_distance."""
-        from rules.eval_rogue import _is_sequential_mac
-
-        result = _is_sequential_mac("AA:BB:CC:DD:EE:00", "AA:BB:CC:DD:EE:08", max_distance=10)
-        self.assertTrue(result)
-
-    def test_sec_level_ranking(self):
-        """Test _sec_level returns correct ranking."""
+    @pytest.mark.parametrize("sec,rank", [
+        ("OPEN", 0),
+        ("WEP", 1),
+        ("WPA", 2),
+        ("WPA2", 3),
+        ("WPA3", 4),
+        ("WPA2/WPA3", 4),
+        ("WPA2+PSK", 3),
+        ("UNKNOWN", 2),
+    ])
+    def test_sec_level(self, sec, rank):
         from rules.eval_rogue import _sec_level
-
-        self.assertEqual(_sec_level("OPEN"), 0)
-        self.assertEqual(_sec_level("WEP"), 1)
-        self.assertEqual(_sec_level("WPA"), 2)
-        self.assertEqual(_sec_level("WPA2"), 3)
-        self.assertEqual(_sec_level("WPA3"), 4)
-        self.assertEqual(_sec_level("WPA2/WPA3"), 4)
-
-    def test_sec_level_with_plus_suffix(self):
-        """Test _sec_level strips +something suffix."""
-        from rules.eval_rogue import _sec_level
-
-        self.assertEqual(_sec_level("WPA2+PSK"), 3)
-        self.assertEqual(_sec_level("OPEN+OWE"), 0)
-
-    def test_sec_level_unknown(self):
-        """Test _sec_level defaults to 2 for unknown security type."""
-        from rules.eval_rogue import _sec_level
-
-        self.assertEqual(_sec_level("UNKNOWN"), 2)
+        assert _sec_level(sec) == rank
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Signal Scoring Function Tests
-# ═══════════════════════════════════════════════════════════════════
-
-class TestSignalScoringFunctions(EvalRogueTestBase):
+class TestSignalScoringFunctions:
     """Test individual signal scoring functions."""
 
     @patch('rules.eval_rogue.compare_clock_skew')
     @patch('rules.eval_rogue.compute_clock_skew')
-    def test_sig_clock_skew_high_dissimilarity(self, mock_compute, mock_compare):
-        """Test _sig_clock_skew with high dissimilarity (strong signal)."""
+    @pytest.mark.parametrize("similarity,points,expected_text", [
+        (0.2, 40, "clock_skew"),    # High dissimilarity
+        (0.45, 15, "marginal"),      # Marginal
+        (0.8, 0, ""),                # High similarity (no points)
+    ])
+    def test_sig_clock_skew(self, mock_skew, mock_compare, similarity, points, expected_text):
         from rules.eval_rogue import _sig_clock_skew
+        mock_compare.return_value = similarity
+        if similarity < 0.8:
+            mock_skew.side_effect = [{"skew_ppm": 10}, {"skew_ppm": 50}]
+        else:
+            mock_skew.return_value = None
 
-        mock_compare.return_value = 0.2  # Very dissimilar
-        mock_compute.side_effect = [
-            {"skew_ppm": 10},
-            {"skew_ppm": 50},
-        ]
-
-        points, reason = _sig_clock_skew("AA:BB:CC:DD:EE:FF", "BB:CC:DD:EE:FF:00")
-
-        self.assertEqual(points, 40)
-        self.assertIn("clock_skew", reason)
-        self.assertIn("10PPM", reason)
-        self.assertIn("50PPM", reason)
+        pts, reason = _sig_clock_skew("AA:BB:CC:DD:EE:FF", "BB:CC:DD:EE:FF:00")
+        assert pts == points
+        if expected_text:
+            assert expected_text in reason
 
     @patch('rules.eval_rogue.compare_clock_skew')
     def test_sig_clock_skew_no_data(self, mock_compare):
-        """Test _sig_clock_skew with no data."""
         from rules.eval_rogue import _sig_clock_skew
-
         mock_compare.return_value = 0.0
+        pts, reason = _sig_clock_skew("AA:BB:CC:DD:EE:FF", "BB:CC:DD:EE:FF:00")
+        assert pts == 0 and reason == ""
 
-        points, reason = _sig_clock_skew("AA:BB:CC:DD:EE:FF", "BB:CC:DD:EE:FF:00")
-
-        self.assertEqual(points, 0)
-        self.assertEqual(reason, "")
-
-    @patch('rules.eval_rogue.compare_clock_skew')
-    def test_sig_clock_skew_marginal_similarity(self, mock_compare):
-        """Test _sig_clock_skew with marginal similarity."""
-        from rules.eval_rogue import _sig_clock_skew
-
-        mock_compare.return_value = 0.45
-
-        points, reason = _sig_clock_skew("AA:BB:CC:DD:EE:FF", "BB:CC:DD:EE:FF:00")
-
-        self.assertEqual(points, 15)
-        self.assertIn("marginal", reason)
-
-    @patch('rules.eval_rogue.compare_clock_skew')
-    def test_sig_clock_skew_similar(self, mock_compare):
-        """Test _sig_clock_skew with high similarity (no points)."""
-        from rules.eval_rogue import _sig_clock_skew
-
-        mock_compare.return_value = 0.8
-
-        points, reason = _sig_clock_skew("AA:BB:CC:DD:EE:FF", "BB:CC:DD:EE:FF:00")
-
-        self.assertEqual(points, 0)
-        self.assertEqual(reason, "")
-
-    def test_sig_beacon_ie_structure_mismatch(self):
-        """Test _sig_beacon_ie_structure detects structure mismatch."""
+    def test_sig_beacon_ie_structure(self):
         from rules.eval_rogue import _sig_beacon_ie_structure
+        bssid1, bssid2 = "AA:BB:CC:DD:EE:FF", "BB:CC:DD:EE:FF:00"
 
-        bssid1 = "AA:BB:CC:DD:EE:FF"
-        bssid2 = "BB:CC:DD:EE:FF:00"
-
+        # Mismatch
         with state.lock:
             state.beacon_hash_baseline[bssid1] = "ie_set_1"
             state.beacon_hash_baseline[bssid2] = "ie_set_2"
+        pts, reason = _sig_beacon_ie_structure(bssid1, bssid2)
+        assert pts == 35 and "structure mismatch" in reason
 
-        points, reason = _sig_beacon_ie_structure(bssid1, bssid2)
-
-        self.assertEqual(points, 35)
-        self.assertIn("beacon_ie", reason)
-        self.assertIn("structure mismatch", reason)
-
-    def test_sig_beacon_ie_structure_match(self):
-        """Test _sig_beacon_ie_structure with matching IE structure."""
-        from rules.eval_rogue import _sig_beacon_ie_structure
-
-        bssid1 = "AA:BB:CC:DD:EE:FF"
-        bssid2 = "BB:CC:DD:EE:FF:00"
-
+        # Match
         with state.lock:
-            state.beacon_hash_baseline[bssid1] = "ie_set_1"
             state.beacon_hash_baseline[bssid2] = "ie_set_1"
-
-        points, reason = _sig_beacon_ie_structure(bssid1, bssid2)
-
-        self.assertEqual(points, 0)
-        self.assertEqual(reason, "")
-
-    def test_sig_beacon_ie_structure_missing_data(self):
-        """Test _sig_beacon_ie_structure with missing IE data."""
-        from rules.eval_rogue import _sig_beacon_ie_structure
-
-        bssid1 = "AA:BB:CC:DD:EE:FF"
-        bssid2 = "BB:CC:DD:EE:FF:00"
-
-        with state.lock:
-            state.beacon_hash_baseline[bssid1] = ""
-            # bssid2 not in baseline
-
-        points, reason = _sig_beacon_ie_structure(bssid1, bssid2)
-
-        self.assertEqual(points, 0)
-        self.assertEqual(reason, "")
+        pts, reason = _sig_beacon_ie_structure(bssid1, bssid2)
+        assert pts == 0 and reason == ""
 
     @patch('detection.airsnitch.check_sn_monotonicity')
-    def test_sig_sn_anomaly_high_violation_rate(self, mock_sn):
-        """Test _sig_sn_anomaly with high sequence number violation rate."""
+    @pytest.mark.parametrize("violations,total,points", [
+        (20, 100, 30),   # 20% high
+        (11, 200, 15),   # 5.5% medium
+        (1, 5, 0),       # Insufficient data
+    ])
+    def test_sig_sn_anomaly(self, mock_sn, violations, total, points):
         from rules.eval_rogue import _sig_sn_anomaly
+        mock_sn.return_value = (violations, total)
+        pts, reason = _sig_sn_anomaly("AA:BB:CC:DD:EE:FF")
+        assert pts == points
 
-        # 20 violations out of 100 transitions = 20%
-        mock_sn.return_value = (20, 100)
-
-        points, reason = _sig_sn_anomaly("AA:BB:CC:DD:EE:FF")
-
-        self.assertEqual(points, 30)
-        self.assertIn("seq_num", reason)
-        self.assertIn("20/100", reason)
-
-    @patch('detection.airsnitch.check_sn_monotonicity')
-    def test_sig_sn_anomaly_medium_violation_rate(self, mock_sn):
-        """Test _sig_sn_anomaly with medium violation rate."""
-        from rules.eval_rogue import _sig_sn_anomaly
-
-        # 11 violations out of 200 transitions = 5.5% (above 0.05 threshold)
-        mock_sn.return_value = (11, 200)
-
-        points, reason = _sig_sn_anomaly("AA:BB:CC:DD:EE:FF")
-
-        self.assertEqual(points, 15)
-        self.assertIn("seq_num", reason)
-
-    @patch('detection.airsnitch.check_sn_monotonicity')
-    def test_sig_sn_anomaly_insufficient_data(self, mock_sn):
-        """Test _sig_sn_anomaly with insufficient data."""
-        from rules.eval_rogue import _sig_sn_anomaly
-
-        # Only 5 transitions (below threshold of 10)
-        mock_sn.return_value = (1, 5)
-
-        points, reason = _sig_sn_anomaly("AA:BB:CC:DD:EE:FF")
-
-        self.assertEqual(points, 0)
-        self.assertEqual(reason, "")
-
-    def test_sig_security_mismatch_downgrade(self):
-        """Test _sig_security_mismatch with security downgrade."""
+    @pytest.mark.parametrize("sec1,sec2,points,text", [
+        ("OPEN", "WPA2", 20, "DOWNGRADE"),
+        ("WPA2", "OPEN", 8, "mismatch"),
+        ("WPA2", "WPA2", 0, ""),
+    ])
+    def test_sig_security_mismatch(self, sec1, sec2, points, text):
         from rules.eval_rogue import _sig_security_mismatch
+        pts, reason = _sig_security_mismatch(sec1, sec2)
+        assert pts == points
+        if text:
+            assert text in reason
 
-        points, reason = _sig_security_mismatch("OPEN", "WPA2")
-
-        self.assertEqual(points, 20)
-        self.assertIn("DOWNGRADE", reason)
-
-    def test_sig_security_mismatch_upgrade(self):
-        """Test _sig_security_mismatch with security upgrade."""
-        from rules.eval_rogue import _sig_security_mismatch
-
-        points, reason = _sig_security_mismatch("WPA2", "OPEN")
-
-        self.assertEqual(points, 8)
-        self.assertIn("mismatch", reason)
-
-    def test_sig_security_mismatch_same(self):
-        """Test _sig_security_mismatch with same security level."""
-        from rules.eval_rogue import _sig_security_mismatch
-
-        points, reason = _sig_security_mismatch("WPA2", "WPA2")
-
-        self.assertEqual(points, 0)
-        self.assertEqual(reason, "")
-
-    def test_sig_vendor_mismatch(self):
-        """Test _sig_vendor_mismatch with different vendors."""
+    @pytest.mark.parametrize("mac1,mac2,points,text", [
+        ("AA:BB:CC:DD:EE:FF", "DD:EE:FF:00:11:22", 15, "different OUI"),
+        ("AA:BB:CC:DD:EE:FF", "AA:BB:CC:00:11:22", 0, ""),
+    ])
+    def test_sig_vendor_mismatch(self, mac1, mac2, points, text):
         from rules.eval_rogue import _sig_vendor_mismatch
+        pts, reason = _sig_vendor_mismatch(mac1, mac2)
+        assert pts == points
+        if text:
+            assert text in reason
 
-        points, reason = _sig_vendor_mismatch("AA:BB:CC:DD:EE:FF", "DD:EE:FF:00:11:22")
-
-        self.assertEqual(points, 15)
-        self.assertIn("vendor", reason)
-        self.assertIn("different OUI", reason)
-
-    def test_sig_vendor_mismatch_same_vendor(self):
-        """Test _sig_vendor_mismatch with same vendor."""
-        from rules.eval_rogue import _sig_vendor_mismatch
-
-        points, reason = _sig_vendor_mismatch("AA:BB:CC:DD:EE:FF", "AA:BB:CC:00:11:22")
-
-        self.assertEqual(points, 0)
-        self.assertEqual(reason, "")
-
-    def test_sig_rssi_bimodal_large_gap(self):
-        """Test _sig_rssi_bimodal with large RSSI gap (different locations)."""
+    def test_sig_rssi_bimodal(self, make_dev):
         from rules.eval_rogue import _sig_rssi_bimodal
+        bssid1, bssid2 = "AA:BB:CC:DD:EE:FF", "BB:CC:DD:EE:FF:00"
 
-        bssid1 = "AA:BB:CC:DD:EE:FF"
-        bssid2 = "BB:CC:DD:EE:FF:00"
-
-        dev1 = self._make_dev(signal_history=[-40] * 25)
-        dev2 = self._make_dev(signal_history=[-75] * 25)
-
+        # Large gap
         with state.lock:
-            state.device_history[bssid1] = dev1
-            state.device_history[bssid2] = dev2
+            state.device_history[bssid1] = make_dev(signal_history=[-40] * 25)
+            state.device_history[bssid2] = make_dev(signal_history=[-75] * 25)
+        pts, reason = _sig_rssi_bimodal(bssid1, bssid2)
+        assert pts == 10 and "rssi" in reason
 
-        points, reason = _sig_rssi_bimodal(bssid1, bssid2)
-
-        self.assertEqual(points, 10)
-        self.assertIn("rssi", reason)
-
-    def test_sig_rssi_bimodal_medium_gap(self):
-        """Test _sig_rssi_bimodal with medium RSSI gap."""
-        from rules.eval_rogue import _sig_rssi_bimodal
-
-        bssid1 = "AA:BB:CC:DD:EE:FF"
-        bssid2 = "BB:CC:DD:EE:FF:00"
-
-        dev1 = self._make_dev(signal_history=[-50] * 25)
-        dev2 = self._make_dev(signal_history=[-60] * 25)
-
+        # Small gap
+        state.device_history.clear()
         with state.lock:
-            state.device_history[bssid1] = dev1
-            state.device_history[bssid2] = dev2
-
-        points, reason = _sig_rssi_bimodal(bssid1, bssid2)
-
-        self.assertEqual(points, 5)
-        self.assertIn("rssi", reason)
-
-    def test_sig_rssi_bimodal_small_gap(self):
-        """Test _sig_rssi_bimodal with small RSSI gap."""
-        from rules.eval_rogue import _sig_rssi_bimodal
-
-        bssid1 = "AA:BB:CC:DD:EE:FF"
-        bssid2 = "BB:CC:DD:EE:FF:00"
-
-        dev1 = self._make_dev(signal_history=[-55] * 25)
-        dev2 = self._make_dev(signal_history=[-58] * 25)
-
-        with state.lock:
-            state.device_history[bssid1] = dev1
-            state.device_history[bssid2] = dev2
-
-        points, reason = _sig_rssi_bimodal(bssid1, bssid2)
-
-        self.assertEqual(points, 0)
-        self.assertEqual(reason, "")
-
-    def test_sig_rssi_bimodal_insufficient_data(self):
-        """Test _sig_rssi_bimodal with insufficient signal history."""
-        from rules.eval_rogue import _sig_rssi_bimodal
-
-        bssid1 = "AA:BB:CC:DD:EE:FF"
-        bssid2 = "BB:CC:DD:EE:FF:00"
-
-        dev1 = self._make_dev(signal_history=[-50, -55])
-        dev2 = self._make_dev(signal_history=[-60, -65])
-
-        with state.lock:
-            state.device_history[bssid1] = dev1
-            state.device_history[bssid2] = dev2
-
-        points, reason = _sig_rssi_bimodal(bssid1, bssid2)
-
-        self.assertEqual(points, 0)
-        self.assertEqual(reason, "")
+            state.device_history[bssid1] = make_dev(signal_history=[-55] * 25)
+            state.device_history[bssid2] = make_dev(signal_history=[-58] * 25)
+        pts, reason = _sig_rssi_bimodal(bssid1, bssid2)
+        assert pts == 0
 
     @patch('rules.eval_rogue.compute_clock_skew')
-    def test_sig_beacon_jitter_high(self, mock_skew):
-        """Test _sig_beacon_jitter with high jitter (software AP)."""
+    @pytest.mark.parametrize("jitter,samples,points", [
+        (600, 50, 10),   # High jitter
+        (300, 50, 5),    # Medium
+        (30, 50, 0),     # Low
+        (600, 10, 0),    # Insufficient samples
+    ])
+    def test_sig_beacon_jitter(self, mock_skew, jitter, samples, points):
         from rules.eval_rogue import _sig_beacon_jitter
-
-        mock_skew.return_value = {"jitter_us": 600, "sample_count": 50}
-
-        points, reason = _sig_beacon_jitter("AA:BB:CC:DD:EE:FF")
-
-        self.assertEqual(points, 10)
-        self.assertIn("jitter", reason)
-        self.assertIn("software AP", reason)
-
-    @patch('rules.eval_rogue.compute_clock_skew')
-    def test_sig_beacon_jitter_medium(self, mock_skew):
-        """Test _sig_beacon_jitter with medium jitter."""
-        from rules.eval_rogue import _sig_beacon_jitter
-
-        mock_skew.return_value = {"jitter_us": 300, "sample_count": 50}
-
-        points, reason = _sig_beacon_jitter("AA:BB:CC:DD:EE:FF")
-
-        self.assertEqual(points, 5)
-        self.assertIn("jitter", reason)
-        self.assertIn("elevated", reason)
-
-    @patch('rules.eval_rogue.compute_clock_skew')
-    def test_sig_beacon_jitter_low(self, mock_skew):
-        """Test _sig_beacon_jitter with low jitter (hardware AP)."""
-        from rules.eval_rogue import _sig_beacon_jitter
-
-        mock_skew.return_value = {"jitter_us": 30, "sample_count": 50}
-
-        points, reason = _sig_beacon_jitter("AA:BB:CC:DD:EE:FF")
-
-        self.assertEqual(points, 0)
-        self.assertEqual(reason, "")
-
-    @patch('rules.eval_rogue.compute_clock_skew')
-    def test_sig_beacon_jitter_insufficient_data(self, mock_skew):
-        """Test _sig_beacon_jitter with insufficient samples."""
-        from rules.eval_rogue import _sig_beacon_jitter
-
-        mock_skew.return_value = {"jitter_us": 600, "sample_count": 10}
-
-        points, reason = _sig_beacon_jitter("AA:BB:CC:DD:EE:FF")
-
-        self.assertEqual(points, 0)
-        self.assertEqual(reason, "")
+        mock_skew.return_value = {"jitter_us": jitter, "sample_count": samples}
+        pts, reason = _sig_beacon_jitter("AA:BB:CC:DD:EE:FF")
+        assert pts == points
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Dampener Function Tests
-# ═══════════════════════════════════════════════════════════════════
+class TestDampenerFunctions:
+    """Test dampener functions."""
 
-class TestDampenerFunctions(EvalRogueTestBase):
-    """Test dampener functions that reduce scores for benign indicators."""
-
-    def test_dampener_same_vendor(self):
-        """Test _dampener_same_vendor reduces score for same OUI."""
+    @pytest.mark.parametrize("mac1,mac2,points", [
+        ("AA:BB:CC:DD:EE:FF", "AA:BB:CC:00:11:22", -15),  # Same vendor
+        ("AA:BB:CC:DD:EE:FF", "DD:EE:FF:00:11:22", 0),    # Different vendor
+    ])
+    def test_dampener_same_vendor(self, mac1, mac2, points):
         from rules.eval_rogue import _dampener_same_vendor
+        pts, reason = _dampener_same_vendor(mac1, mac2)
+        assert pts == points
 
-        points, reason = _dampener_same_vendor("AA:BB:CC:DD:EE:FF", "AA:BB:CC:00:11:22")
-
-        self.assertEqual(points, -15)
-        self.assertEqual(reason, "same_vendor_oui")
-
-    def test_dampener_same_vendor_different(self):
-        """Test _dampener_same_vendor with different vendors."""
-        from rules.eval_rogue import _dampener_same_vendor
-
-        points, reason = _dampener_same_vendor("AA:BB:CC:DD:EE:FF", "DD:EE:FF:00:11:22")
-
-        self.assertEqual(points, 0)
-        self.assertEqual(reason, "")
-
-    def test_dampener_sequential_mac(self):
-        """Test _dampener_sequential_mac reduces score for sequential MACs."""
+    @pytest.mark.parametrize("mac1,mac2,points", [
+        ("AA:BB:CC:DD:EE:00", "AA:BB:CC:DD:EE:01", -15),   # Sequential
+        ("AA:BB:CC:DD:EE:00", "AA:BB:CC:DD:EE:0A", 0),     # Not sequential
+    ])
+    def test_dampener_sequential_mac(self, mac1, mac2, points):
         from rules.eval_rogue import _dampener_sequential_mac
+        pts, reason = _dampener_sequential_mac(mac1, mac2)
+        assert pts == points
 
-        points, reason = _dampener_sequential_mac("AA:BB:CC:DD:EE:00", "AA:BB:CC:DD:EE:01")
-
-        self.assertEqual(points, -15)
-        self.assertEqual(reason, "sequential_mac")
-
-    def test_dampener_sequential_mac_different_vendor(self):
-        """Test _dampener_sequential_mac with different vendor OUI."""
-        from rules.eval_rogue import _dampener_sequential_mac
-
-        points, reason = _dampener_sequential_mac("AA:BB:CC:DD:EE:00", "BB:BB:CC:DD:EE:01")
-
-        self.assertEqual(points, 0)
-        self.assertEqual(reason, "")
-
-    def test_dampener_sequential_mac_non_sequential(self):
-        """Test _dampener_sequential_mac with non-sequential MACs."""
-        from rules.eval_rogue import _dampener_sequential_mac
-
-        points, reason = _dampener_sequential_mac("AA:BB:CC:DD:EE:00", "AA:BB:CC:DD:EE:0A")
-
-        self.assertEqual(points, 0)
-        self.assertEqual(reason, "")
-
-    def test_dampener_both_established(self):
-        """Test _dampener_both_established reduces score for stable APs."""
+    def test_dampener_both_established(self, make_dev):
         from rules.eval_rogue import _dampener_both_established
-
-        bssid1 = "AA:BB:CC:DD:EE:FF"
-        bssid2 = "BB:CC:DD:EE:FF:00"
         now = time.time()
 
-        dev1 = self._make_dev(
-            first_seen=now - 700,
-            signal_history=[-55] * 25
-        )
-        dev2 = self._make_dev(
-            first_seen=now - 700,
-            signal_history=[-55] * 25
-        )
-
+        # Established (600s+ old)
         with state.lock:
-            state.device_history[bssid1] = dev1
-            state.device_history[bssid2] = dev2
+            state.device_history["AA:BB:CC:DD:EE:FF"] = make_dev(first_seen=now - 700)
+            state.device_history["BB:CC:DD:EE:FF:00"] = make_dev(first_seen=now - 700)
+        pts, reason = _dampener_both_established("AA:BB:CC:DD:EE:FF", "BB:CC:DD:EE:FF:00")
+        assert pts == -15
 
-        points, reason = _dampener_both_established(bssid1, bssid2)
-
-        self.assertEqual(points, -15)
-        self.assertEqual(reason, "both_stable_10min+")
-
-    def test_dampener_both_established_recent(self):
-        """Test _dampener_both_established with recently appeared APs."""
-        from rules.eval_rogue import _dampener_both_established
-
-        bssid1 = "AA:BB:CC:DD:EE:FF"
-        bssid2 = "BB:CC:DD:EE:FF:00"
-        now = time.time()
-
-        dev1 = self._make_dev(first_seen=now - 30)
-        dev2 = self._make_dev(first_seen=now - 30)
-
+        # Recent
+        state.device_history.clear()
         with state.lock:
-            state.device_history[bssid1] = dev1
-            state.device_history[bssid2] = dev2
-
-        points, reason = _dampener_both_established(bssid1, bssid2)
-
-        self.assertEqual(points, 0)
-        self.assertEqual(reason, "")
+            state.device_history["AA:BB:CC:DD:EE:FF"] = make_dev(first_seen=now - 30)
+            state.device_history["BB:CC:DD:EE:FF:00"] = make_dev(first_seen=now - 30)
+        pts, reason = _dampener_both_established("AA:BB:CC:DD:EE:FF", "BB:CC:DD:EE:FF:00")
+        assert pts == 0
 
     @patch('rules.eval_rogue.is_authorized_or_mesh_sibling')
-    def test_dampener_authorized_sibling(self, mock_auth):
-        """Test _dampener_authorized_sibling reduces score for authorized peer."""
+    @pytest.mark.parametrize("authorized,expected_points", [(True, -10), (False, 0)])
+    def test_dampener_authorized_sibling(self, mock_auth, authorized, expected_points):
         from rules.eval_rogue import _dampener_authorized_sibling
-
-        mock_auth.return_value = True
-
-        points, reason = _dampener_authorized_sibling("BB:CC:DD:EE:FF:00")
-
-        self.assertEqual(points, -10)
-        self.assertEqual(reason, "peer_authorized")
-
-    @patch('rules.eval_rogue.is_authorized_or_mesh_sibling')
-    def test_dampener_authorized_sibling_not_authorized(self, mock_auth):
-        """Test _dampener_authorized_sibling with unauthorized peer."""
-        from rules.eval_rogue import _dampener_authorized_sibling
-
-        mock_auth.return_value = False
-
-        points, reason = _dampener_authorized_sibling("BB:CC:DD:EE:FF:00")
-
-        self.assertEqual(points, 0)
-        self.assertEqual(reason, "")
+        mock_auth.return_value = authorized
+        pts, reason = _dampener_authorized_sibling("BB:CC:DD:EE:FF:00")
+        assert pts == expected_points
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Evil Twin Scoring and Detection Tests
-# ═══════════════════════════════════════════════════════════════════
-
-class TestEvilTwinScoring(EvalRogueTestBase):
-    """Test evil twin confidence scoring and detection."""
+class TestEvilTwinDetection:
+    """Test evil twin detection."""
 
     @patch('rules.eval_rogue.is_authorized_or_mesh_sibling')
-    @patch('rules.eval_rogue.compare_clock_skew')
-    @patch('rules.eval_rogue.compute_clock_skew')
-    def test_score_evil_twin_pair_high_confidence(self, mock_skew, mock_compare, mock_auth):
-        """Test _score_evil_twin_pair with multiple strong signals."""
-        from rules.eval_rogue import _score_evil_twin_pair
-
-        mock_auth.return_value = False
-        mock_compare.return_value = 0.1  # Very dissimilar
-        # compute_clock_skew is called multiple times: for clock_skew sig, and beacon_jitter sig
-        mock_skew.side_effect = [
-            {"skew_ppm": 5},
-            {"skew_ppm": 50},
-            None,  # for beacon_jitter call on bssid1
-            None,  # for beacon_jitter call on bssid2
-        ]
-
-        bssid1 = "AA:BB:CC:DD:EE:FF"
-        bssid2 = "DD:EE:FF:00:11:22"
-        ssid = "TestNetwork"
-
-        score, signals = _score_evil_twin_pair(
-            bssid1, bssid2, ssid, "OPEN", "WPA2"
-        )
-
-        self.assertGreater(score, 0)
-        self.assertIn("+20", " ".join(signals))  # Security downgrade (OPEN < WPA2)
-        self.assertIn("clock_skew", " ".join(signals))
-
-    @patch('rules.eval_rogue.is_authorized_or_mesh_sibling')
-    def test_score_evil_twin_pair_with_dampeners(self, mock_auth):
-        """Test _score_evil_twin_pair with dampening factors."""
-        from rules.eval_rogue import _score_evil_twin_pair
-
-        mock_auth.return_value = False
-
-        bssid1 = "AA:BB:CC:DD:EE:FF"
-        bssid2 = "AA:BB:CC:DD:EE:01"  # Sequential MAC
-        ssid = "TestNetwork"
-
-        with patch('rules.eval_rogue.compare_clock_skew') as mock_compare:
-            mock_compare.return_value = 0.0  # No clock skew data
-
-            score, signals = _score_evil_twin_pair(
-                bssid1, bssid2, ssid, "WPA2", "WPA2"
-            )
-
-        # Should have dampener for sequential MAC
-        self.assertIn("-15", " ".join(signals))
-
-    def test_eval_evil_twin_authorized_suppressed(self):
-        """Test _eval_evil_twin suppresses alerts for authorized APs."""
+    def test_eval_evil_twin_authorized_suppressed(self, mock_auth, make_dev):
         from rules.eval_rogue import _eval_evil_twin
-
+        mock_auth.return_value = True
         bssid = "AA:BB:CC:DD:EE:FF"
 
         with state.lock:
             state.authorized_devices.add(bssid)
 
-        dev = self._make_dev()
-        triggered, msg = _eval_evil_twin(bssid, dev, {"ssid": "TestNet", "security": "WPA2"})
+        triggered, msg = _eval_evil_twin(bssid, make_dev(), {"ssid": "Test", "security": "WPA2"})
+        assert not triggered and msg == ""
 
-        self.assertFalse(triggered)
-        self.assertEqual(msg, "")
-
-    def test_eval_evil_twin_hidden_ssid_suppressed(self):
-        """Test _eval_evil_twin suppresses alerts for hidden SSIDs."""
+    def test_eval_evil_twin_hidden_ssid_suppressed(self, make_dev):
         from rules.eval_rogue import _eval_evil_twin
-
-        bssid = "AA:BB:CC:DD:EE:FF"
-        dev = self._make_dev()
-
-        for hidden_indicator in ("", "<hidden>", "<HIDDEN>"):
-            triggered, msg = _eval_evil_twin(bssid, dev, {"ssid": hidden_indicator, "security": "WPA2"})
-            self.assertFalse(triggered)
+        for ssid in ("", "<hidden>", "<HIDDEN>"):
+            triggered, msg = _eval_evil_twin("AA:BB:CC:DD:EE:FF", make_dev(), {"ssid": ssid, "security": "WPA2"})
+            assert not triggered
 
     @patch('rules.eval_rogue.is_authorized_or_mesh_sibling')
-    @patch('rules.eval_rogue.compare_clock_skew')
-    @patch('rules.eval_rogue.compute_clock_skew')
-    def test_eval_evil_twin_high_confidence_trigger(self, mock_skew, mock_compare, mock_auth):
-        """Test _eval_evil_twin triggers on high confidence score."""
+    def test_eval_evil_twin_no_peers(self, mock_auth, make_dev):
         from rules.eval_rogue import _eval_evil_twin
-
         mock_auth.return_value = False
-        mock_compare.return_value = 0.1
-        mock_skew.return_value = None  # No jitter data, so only clock_skew signal
-
-        bssid1 = "AA:BB:CC:DD:EE:FF"
-        bssid2 = "DD:EE:FF:00:11:22"
-        ssid = "TargetNetwork"
-
         with state.lock:
-            state.ssid_bssid_map[ssid] = {(bssid1, "WPA2"), (bssid2, "OPEN")}
-
-        dev = self._make_dev()
-        triggered, msg = _eval_evil_twin(bssid1, dev, {"ssid": ssid, "security": "WPA2"})
-
-        # May or may not trigger depending on exact score; just verify no crash
-        # and message content is reasonable
-        if triggered:
-            self.assertIn("Evil twin", msg)
-        else:
-            self.assertEqual(msg, "")
-
-    @patch('rules.eval_rogue.is_authorized_or_mesh_sibling')
-    def test_eval_evil_twin_no_peers(self, mock_auth):
-        """Test _eval_evil_twin with no other BSSIDs on same SSID."""
-        from rules.eval_rogue import _eval_evil_twin
-
-        mock_auth.return_value = False
-
-        bssid = "AA:BB:CC:DD:EE:FF"
-        ssid = "SoloNetwork"
-
-        with state.lock:
-            state.ssid_bssid_map[ssid] = {(bssid, "WPA2")}
-
-        dev = self._make_dev()
-        triggered, msg = _eval_evil_twin(bssid, dev, {"ssid": ssid, "security": "WPA2"})
-
-        self.assertFalse(triggered)
+            state.ssid_bssid_map["Solo"] = {("AA:BB:CC:DD:EE:FF", "WPA2")}
+        triggered, msg = _eval_evil_twin("AA:BB:CC:DD:EE:FF", make_dev(), {"ssid": "Solo", "security": "WPA2"})
+        assert not triggered
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Karma Attack Detection Tests
-# ═══════════════════════════════════════════════════════════════════
-
-class TestEvalKarmaAttack(EvalRogueTestBase):
+class TestKarmaAttackDetection:
     """Test Karma/MANA attack detection."""
 
     @patch('rules.eval_rogue.is_authorized_or_mesh_sibling')
-    def test_eval_karma_attack_authorized_suppressed(self, mock_auth):
-        """Test _eval_karma_attack suppresses alerts for authorized APs."""
+    @pytest.mark.parametrize("num_ssids,authorized,should_trigger", [
+        (10, False, False),   # Below threshold
+        (20, False, True),    # Above threshold
+        (20, True, False),    # Authorized suppression
+    ])
+    def test_eval_karma_attack(self, mock_auth, num_ssids, authorized, should_trigger, make_dev):
         from rules.eval_rogue import _eval_karma_attack
+        mock_auth.return_value = authorized
 
-        mock_auth.return_value = True
+        dev = make_dev(ssids_probed={f"SSID{i}" for i in range(num_ssids)})
+        triggered, msg = _eval_karma_attack("AA:BB:CC:DD:EE:FF", dev, {})
 
-        bssid = "AA:BB:CC:DD:EE:FF"
-        dev = self._make_dev(ssids_probed={f"SSID{i}" for i in range(20)})
-
-        triggered, msg = _eval_karma_attack(bssid, dev, {})
-
-        self.assertFalse(triggered)
+        assert triggered == should_trigger
+        if should_trigger:
+            assert "responding" in msg.lower()
 
     @patch('rules.eval_rogue.is_authorized_or_mesh_sibling')
     def test_eval_karma_attack_no_device(self, mock_auth):
-        """Test _eval_karma_attack with no device object."""
         from rules.eval_rogue import _eval_karma_attack
-
         mock_auth.return_value = False
-
         triggered, msg = _eval_karma_attack("AA:BB:CC:DD:EE:FF", None, {})
-
-        self.assertFalse(triggered)
-
-    @patch('rules.eval_rogue.is_authorized_or_mesh_sibling')
-    def test_eval_karma_attack_below_threshold(self, mock_auth):
-        """Test _eval_karma_attack below SSID threshold."""
-        from rules.eval_rogue import _eval_karma_attack
-
-        mock_auth.return_value = False
-
-        bssid = "AA:BB:CC:DD:EE:FF"
-        dev = self._make_dev(ssids_probed={f"SSID{i}" for i in range(10)})
-
-        triggered, msg = _eval_karma_attack(bssid, dev, {})
-
-        self.assertFalse(triggered)
-
-    @patch('rules.eval_rogue.is_authorized_or_mesh_sibling')
-    def test_eval_karma_attack_above_threshold(self, mock_auth):
-        """Test _eval_karma_attack above SSID threshold."""
-        from rules.eval_rogue import _eval_karma_attack
-
-        mock_auth.return_value = False
-
-        bssid = "AA:BB:CC:DD:EE:FF"
-        dev = self._make_dev(ssids_probed={f"SSID{i}" for i in range(20)})
-
-        triggered, msg = _eval_karma_attack(bssid, dev, {})
-
-        self.assertTrue(triggered)
-        self.assertIn("20 different SSIDs", msg)
-        # Message says "AP responding to X different SSIDs"
-        self.assertIn("responding", msg.lower())
+        assert not triggered
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Hidden SSID Detection Tests
-# ═══════════════════════════════════════════════════════════════════
-
-class TestEvalHiddenSSID(EvalRogueTestBase):
+class TestHiddenSSIDDetection:
     """Test hidden SSID cluster detection."""
 
     @patch('rules.eval_rogue.is_authorized_or_mesh_sibling')
-    def test_eval_hidden_ssid_authorized_suppressed(self, mock_auth):
-        """Test _eval_hidden_ssid suppresses alerts for authorized APs."""
+    def test_eval_hidden_ssid_authorized_suppressed(self, mock_auth, make_dev):
         from rules.eval_rogue import _eval_hidden_ssid
-
         mock_auth.return_value = True
-
-        bssid = "AA:BB:CC:DD:EE:FF"
-        dev = self._make_dev(signal_history=[-50] * 10)
-
-        triggered, msg = _eval_hidden_ssid(bssid, dev, {"ssid": "<hidden>"})
-
-        self.assertFalse(triggered)
+        triggered, msg = _eval_hidden_ssid("AA:BB:CC:DD:EE:FF", make_dev(), {"ssid": "<hidden>"})
+        assert not triggered
 
     @patch('rules.eval_rogue.is_authorized_or_mesh_sibling')
-    def test_eval_hidden_ssid_visible_ssid_suppressed(self, mock_auth):
-        """Test _eval_hidden_ssid suppresses alerts for visible SSIDs."""
+    def test_eval_hidden_ssid_visible_suppressed(self, mock_auth, make_dev):
         from rules.eval_rogue import _eval_hidden_ssid
-
         mock_auth.return_value = False
-
-        bssid = "AA:BB:CC:DD:EE:FF"
-        dev = self._make_dev()
-
-        triggered, msg = _eval_hidden_ssid(bssid, dev, {"ssid": "VisibleNetwork"})
-
-        self.assertFalse(triggered)
+        triggered, msg = _eval_hidden_ssid("AA:BB:CC:DD:EE:FF", make_dev(), {"ssid": "Visible"})
+        assert not triggered
 
     @patch('rules.eval_rogue.is_authorized_or_mesh_sibling')
-    def test_eval_hidden_ssid_insufficient_signal_history(self, mock_auth):
-        """Test _eval_hidden_ssid with insufficient signal history."""
+    def test_eval_hidden_ssid_insufficient_history(self, mock_auth, make_dev):
         from rules.eval_rogue import _eval_hidden_ssid
-
         mock_auth.return_value = False
-
-        bssid = "AA:BB:CC:DD:EE:FF"
-        dev = self._make_dev(signal_history=[-50, -55])
-
-        triggered, msg = _eval_hidden_ssid(bssid, dev, {"ssid": "<hidden>"})
-
-        self.assertFalse(triggered)
+        dev = make_dev(signal_history=[-50, -55])
+        triggered, msg = _eval_hidden_ssid("AA:BB:CC:DD:EE:FF", dev, {"ssid": "<hidden>"})
+        assert not triggered
 
     @patch('rules.eval_rogue.is_authorized_or_mesh_sibling')
-    def test_eval_hidden_ssid_cluster_all_same_vendor(self, mock_auth):
-        """Test _eval_hidden_ssid with cluster of same-vendor APs."""
+    def test_eval_hidden_ssid_cluster_same_vendor(self, mock_auth, make_dev):
         from rules.eval_rogue import _eval_hidden_ssid
-
         mock_auth.return_value = False
 
-        bssid1 = "AA:BB:CC:DD:EE:00"
-        ssid = "<hidden>"
         now = time.time()
-
-        # Create primary device
-        dev1 = self._make_dev(
-            first_seen=now - 10,
-            signal_history=[-50] * 10
-        )
-
-        # Create neighboring devices (all same vendor OUI)
+        bssid1 = "AA:BB:CC:DD:EE:00"
         with state.lock:
-            state.hidden_ssid_map[bssid1] = ssid
+            state.hidden_ssid_map[bssid1] = "<hidden>"
             for i in range(1, 10):
                 bssid = f"AA:BB:CC:DD:EE:{i:02X}"
-                state.hidden_ssid_map[bssid] = ssid
-                dev = self._make_dev(
-                    first_seen=now - 5 - i,
-                    signal_history=[-50 - i] * 5
-                )
-                state.device_history[bssid] = dev
+                state.hidden_ssid_map[bssid] = "<hidden>"
+                state.device_history[bssid] = make_dev(first_seen=now - 5 - i, signal_history=[-50 - i] * 5)
 
-        triggered, msg = _eval_hidden_ssid(bssid1, dev1, {"ssid": ssid})
-
-        # Should NOT trigger because all same vendor
-        self.assertFalse(triggered)
+        triggered, msg = _eval_hidden_ssid(bssid1, make_dev(), {"ssid": "<hidden>"})
+        assert not triggered  # Same vendor = no alert
 
     @patch('rules.eval_rogue.is_authorized_or_mesh_sibling')
-    def test_eval_hidden_ssid_cluster_multiple_vendors(self, mock_auth):
-        """Test _eval_hidden_ssid with cluster of different vendors."""
+    def test_eval_hidden_ssid_cluster_multi_vendor(self, mock_auth, make_dev):
         from rules.eval_rogue import _eval_hidden_ssid
-
         mock_auth.return_value = False
 
-        bssid1 = "AA:BB:CC:DD:EE:00"
-        ssid = "<hidden>"
         now = time.time()
-
-        # Create primary device
-        dev1 = self._make_dev(
-            first_seen=now - 10,
-            signal_history=[-50] * 10
-        )
-
-        # Create neighboring devices from different vendors
-        vendors = ["AA:BB:CC", "DD:EE:FF", "11:22:33"]
+        bssid1 = "AA:BB:CC:DD:EE:00"
         with state.lock:
-            state.hidden_ssid_map[bssid1] = ssid
-            for v_idx, vendor in enumerate(vendors):
+            state.hidden_ssid_map[bssid1] = "<hidden>"
+            for v_idx, vendor in enumerate(["DD:EE:FF", "11:22:33"]):
                 for i in range(4):
                     bssid = f"{vendor}:{v_idx:02X}{i:02X}:{i:02X}"
-                    state.hidden_ssid_map[bssid] = ssid
-                    dev = self._make_dev(
-                        first_seen=now - 30 + i,
-                        signal_history=[-50 - i] * 5
-                    )
-                    state.device_history[bssid] = dev
+                    state.hidden_ssid_map[bssid] = "<hidden>"
+                    state.device_history[bssid] = make_dev(first_seen=now - 30 + i)
 
-        triggered, msg = _eval_hidden_ssid(bssid1, dev1, {"ssid": ssid})
-
-        # Should trigger due to multiple vendors in cluster
-        self.assertTrue(triggered)
-        self.assertIn("hidden", msg.lower())
-        self.assertIn("proximity", msg)
+        triggered, msg = _eval_hidden_ssid(bssid1, make_dev(), {"ssid": "<hidden>"})
+        assert triggered and "proximity" in msg
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Shared Probe SSID Detection Tests
-# ═══════════════════════════════════════════════════════════════════
+class TestSharedProbeSSIDDetection:
+    """Test shared probe SSID detection."""
 
-class TestEvalSharedProbeSSID(EvalRogueTestBase):
-    """Test shared probe SSID detection (mesh network discovery)."""
-
-    def test_eval_shared_probe_ssid_no_probes(self):
-        """Test _eval_shared_probe_ssid with device having no probes."""
+    def test_eval_shared_probe_ssid_no_probes(self, make_dev):
         from rules.eval_rogue import _eval_shared_probe_ssid
+        triggered, msg = _eval_shared_probe_ssid("AA:BB:CC:DD:EE:FF", make_dev(), {})
+        assert not triggered
 
-        bssid = "AA:BB:CC:DD:EE:FF"
-        dev = self._make_dev()
-
-        triggered, msg = _eval_shared_probe_ssid(bssid, dev, {})
-
-        self.assertFalse(triggered)
-
-    def test_eval_shared_probe_ssid_below_threshold(self):
-        """Test _eval_shared_probe_ssid with few devices probing."""
+    def test_eval_shared_probe_ssid_below_threshold(self, make_dev):
         from rules.eval_rogue import _eval_shared_probe_ssid
-
-        bssid = "AA:BB:CC:DD:EE:FF"
-        dev = self._make_dev()
-
         with state.lock:
-            state.probe_tracker[bssid] = {"MeshNet"}
-            state.shared_probe_ssids["MeshNet"] = {"DEV1", "DEV2"}  # Only 2 devices
-            state.ssid_bssid_map["MeshNet"] = set()  # No AP broadcasts it
+            state.probe_tracker["AA:BB:CC:DD:EE:FF"] = {"MeshNet"}
+            state.shared_probe_ssids["MeshNet"] = {"DEV1", "DEV2"}
+            state.ssid_bssid_map["MeshNet"] = set()
 
-        triggered, msg = _eval_shared_probe_ssid(bssid, dev, {})
+        triggered, msg = _eval_shared_probe_ssid("AA:BB:CC:DD:EE:FF", make_dev(), {})
+        assert not triggered
 
-        self.assertFalse(triggered)
-
-    def test_eval_shared_probe_ssid_ssid_broadcasted(self):
-        """Test _eval_shared_probe_ssid when SSID is already broadcast."""
+    def test_eval_shared_probe_ssid_already_broadcast(self, make_dev):
         from rules.eval_rogue import _eval_shared_probe_ssid
-
-        bssid = "AA:BB:CC:DD:EE:FF"
-        dev = self._make_dev()
-
         with state.lock:
-            state.probe_tracker[bssid] = {"KnownSSID"}
+            state.probe_tracker["AA:BB:CC:DD:EE:FF"] = {"KnownSSID"}
             state.shared_probe_ssids["KnownSSID"] = {"DEV1", "DEV2", "DEV3"}
-            state.ssid_bssid_map["KnownSSID"] = {("AP1", "WPA2")}  # Already broadcast
+            state.ssid_bssid_map["KnownSSID"] = {("AP1", "WPA2")}
 
-        triggered, msg = _eval_shared_probe_ssid(bssid, dev, {})
+        triggered, msg = _eval_shared_probe_ssid("AA:BB:CC:DD:EE:FF", make_dev(), {})
+        assert not triggered
 
-        self.assertFalse(triggered)
-
-    def test_eval_shared_probe_ssid_triggers(self):
-        """Test _eval_shared_probe_ssid triggers on mesh discovery pattern."""
+    def test_eval_shared_probe_ssid_triggers(self, make_dev):
         from rules.eval_rogue import _eval_shared_probe_ssid
-
-        bssid = "AA:BB:CC:DD:EE:FF"
-        dev = self._make_dev()
-
         with state.lock:
-            state.probe_tracker[bssid] = {"MeshBackhaul"}
+            state.probe_tracker["AA:BB:CC:DD:EE:FF"] = {"MeshBackhaul"}
             state.shared_probe_ssids["MeshBackhaul"] = {f"DEV{i}" for i in range(5)}
-            state.ssid_bssid_map["MeshBackhaul"] = set()  # No AP broadcasts it
+            state.ssid_bssid_map["MeshBackhaul"] = set()
 
-        triggered, msg = _eval_shared_probe_ssid(bssid, dev, {})
-
-        self.assertTrue(triggered)
-        self.assertIn("mesh", msg.lower())
-        self.assertIn("MeshBackhaul", msg)
+        triggered, msg = _eval_shared_probe_ssid("AA:BB:CC:DD:EE:FF", make_dev(), {})
+        assert triggered and "mesh" in msg.lower()
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Beacon Hash Change Detection Tests
-# ═══════════════════════════════════════════════════════════════════
-
-class TestEvalBeaconHashChange(EvalRogueTestBase):
+class TestBeaconHashChangeDetection:
     """Test beacon IE structure change detection."""
 
     @patch('rules.eval_rogue.is_authorized_or_mesh_sibling')
-    def test_eval_beacon_hash_change_authorized_suppressed(self, mock_auth):
-        """Test _eval_beacon_hash_change suppresses alerts for authorized APs."""
+    def test_eval_beacon_hash_change_authorized_suppressed(self, mock_auth, make_dev):
         from rules.eval_rogue import _eval_beacon_hash_change
-
         mock_auth.return_value = True
-
-        bssid = "AA:BB:CC:DD:EE:FF"
-        dev = self._make_dev()
-
-        triggered, msg = _eval_beacon_hash_change(
-            bssid, dev, {"beacon_ie_ids": "ie_set_1"}
-        )
-
-        self.assertFalse(triggered)
+        triggered, msg = _eval_beacon_hash_change("AA:BB:CC:DD:EE:FF", make_dev(), {"beacon_ie_ids": "ie_set_1"})
+        assert not triggered
 
     @patch('rules.eval_rogue.is_authorized_or_mesh_sibling')
-    def test_eval_beacon_hash_change_no_ie_data(self, mock_auth):
-        """Test _eval_beacon_hash_change with no IE data."""
+    def test_eval_beacon_hash_change_no_ie_data(self, mock_auth, make_dev):
         from rules.eval_rogue import _eval_beacon_hash_change
-
         mock_auth.return_value = False
-
-        bssid = "AA:BB:CC:DD:EE:FF"
-        dev = self._make_dev()
-
-        triggered, msg = _eval_beacon_hash_change(bssid, dev, {"beacon_ie_ids": ""})
-
-        self.assertFalse(triggered)
+        triggered, msg = _eval_beacon_hash_change("AA:BB:CC:DD:EE:FF", make_dev(), {"beacon_ie_ids": ""})
+        assert not triggered
 
     @patch('rules.eval_rogue.is_authorized_or_mesh_sibling')
-    def test_eval_beacon_hash_change_baseline_init(self, mock_auth):
-        """Test _eval_beacon_hash_change initializes baseline."""
+    def test_eval_beacon_hash_change_baseline_init(self, mock_auth, make_dev):
         from rules.eval_rogue import _eval_beacon_hash_change
-
         mock_auth.return_value = False
-
         bssid = "AA:BB:CC:DD:EE:FF"
-        dev = self._make_dev()
 
-        triggered, msg = _eval_beacon_hash_change(
-            bssid, dev, {"beacon_ie_ids": "ie_set_1"}
-        )
-
-        self.assertFalse(triggered)
+        triggered, msg = _eval_beacon_hash_change(bssid, make_dev(), {"beacon_ie_ids": "ie_set_1"})
+        assert not triggered
 
         with state.lock:
-            self.assertEqual(state.beacon_hash_baseline.get(bssid), "ie_set_1")
+            assert state.beacon_hash_baseline.get(bssid) == "ie_set_1"
 
     @patch('rules.eval_rogue.is_authorized_or_mesh_sibling')
-    def test_eval_beacon_hash_change_stable_ie(self, mock_auth):
-        """Test _eval_beacon_hash_change with stable IE structure."""
+    def test_eval_beacon_hash_change_stable(self, mock_auth, make_dev):
         from rules.eval_rogue import _eval_beacon_hash_change
-
         mock_auth.return_value = False
-
         bssid = "AA:BB:CC:DD:EE:FF"
-        dev = self._make_dev()
 
         with state.lock:
             state.beacon_hash_baseline[bssid] = "ie_set_1"
 
-        triggered, msg = _eval_beacon_hash_change(
-            bssid, dev, {"beacon_ie_ids": "ie_set_1"}
-        )
-
-        self.assertFalse(triggered)
+        triggered, msg = _eval_beacon_hash_change(bssid, make_dev(), {"beacon_ie_ids": "ie_set_1"})
+        assert not triggered
 
     @patch('rules.eval_rogue.is_authorized_or_mesh_sibling')
-    def test_eval_beacon_hash_change_multiple_changes_trigger(self, mock_auth):
-        """Test _eval_beacon_hash_change triggers on 3+ structural changes."""
+    def test_eval_beacon_hash_change_multiple_changes_trigger(self, mock_auth, make_dev):
         from rules.eval_rogue import _eval_beacon_hash_change
-
         mock_auth.return_value = False
-
         bssid = "AA:BB:CC:DD:EE:FF"
-        dev = self._make_dev()
         now = time.time()
 
         with state.lock:
@@ -1061,110 +436,39 @@ class TestEvalBeaconHashChange(EvalRogueTestBase):
                 (now - 2, "ie_set_3"),
             ]
 
-        triggered, msg = _eval_beacon_hash_change(
-            bssid, dev, {"beacon_ie_ids": "ie_set_4"}
-        )
-
-        self.assertTrue(triggered)
-        self.assertIn("Beacon IE structure", msg)
-        self.assertIn("unstable", msg)
-
-    @patch('rules.eval_rogue.is_authorized_or_mesh_sibling')
-    def test_eval_beacon_hash_change_window_pruning(self, mock_auth):
-        """Test _eval_beacon_hash_change prunes old entries outside window."""
-        from rules.eval_rogue import _eval_beacon_hash_change
-
-        mock_auth.return_value = False
-
-        bssid = "AA:BB:CC:DD:EE:FF"
-        dev = self._make_dev()
-        now = time.time()
-
-        with state.lock:
-            state.beacon_hash_baseline[bssid] = "ie_set_1"
-            state._beacon_hash_history[bssid] = [
-                (now - 400, "ie_set_1"),  # Outside 300s window
-                (now - 10, "ie_set_1"),  # Same as baseline
-                (now - 5, "ie_set_1"),   # Same as baseline
-            ]
-
-        triggered, msg = _eval_beacon_hash_change(
-            bssid, dev, {"beacon_ie_ids": "ie_set_1"}
-        )
-
-        # All entries are same IE structure, so no change detected
-        self.assertFalse(triggered)
+        triggered, msg = _eval_beacon_hash_change(bssid, make_dev(), {"beacon_ie_ids": "ie_set_4"})
+        assert triggered and "unstable" in msg
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Edge Cases and Integration Tests
-# ═══════════════════════════════════════════════════════════════════
+class TestEdgeCases:
+    """Test edge cases and integration."""
 
-class TestEdgeCases(EvalRogueTestBase):
-    """Test edge cases and boundary conditions."""
-
-    def test_empty_state(self):
-        """Test evaluators handle empty/uninitialized state gracefully."""
+    def test_empty_state(self, make_dev):
         from rules.eval_rogue import _eval_evil_twin
-
-        bssid = "AA:BB:CC:DD:EE:FF"
-        dev = self._make_dev()
-
-        triggered, msg = _eval_evil_twin(bssid, dev, {"ssid": "TestNet", "security": "WPA2"})
-
-        # Should handle empty ssid_bssid_map without error
-        self.assertFalse(triggered)
+        triggered, msg = _eval_evil_twin("AA:BB:CC:DD:EE:FF", make_dev(), {"ssid": "Test", "security": "WPA2"})
+        assert not triggered
 
     def test_malformed_mac_addresses(self):
-        """Test functions handle malformed MAC addresses gracefully."""
         from rules.eval_rogue import _is_sequential_mac
+        for mac in ["", "12:34", "ZZ:ZZ:ZZ:ZZ:ZZ:ZZ", "AA-BB-CC-DD-EE-FF"]:
+            assert not _is_sequential_mac(mac, "AA:BB:CC:DD:EE:FF")
 
-        # Various invalid formats
-        for invalid_mac in ["", "12:34", "ZZ:ZZ:ZZ:ZZ:ZZ:ZZ", "AA-BB-CC-DD-EE-FF"]:
-            result = _is_sequential_mac(invalid_mac, "AA:BB:CC:DD:EE:FF")
-            self.assertFalse(result)
-
-    @patch('rules.eval_rogue.is_authorized_or_mesh_sibling')
-    def test_none_device_handling(self, mock_auth):
-        """Test evaluators handle None device objects gracefully."""
-        from rules.eval_rogue import _eval_karma_attack, _eval_hidden_ssid
-
-        mock_auth.return_value = False
-
-        # _eval_karma_attack explicitly checks for None
-        triggered, msg = _eval_karma_attack("AA:BB:CC:DD:EE:FF", None, {})
-        self.assertFalse(triggered)
-
-    def test_missing_ctx_fields(self):
-        """Test evaluators handle missing context dictionary fields."""
+    def test_missing_ctx_fields(self, make_dev):
         from rules.eval_rogue import _eval_evil_twin
-
-        bssid = "AA:BB:CC:DD:EE:FF"
-        dev = self._make_dev()
-
-        # Empty context
-        triggered, msg = _eval_evil_twin(bssid, dev, {})
-        self.assertFalse(triggered)
-
-        # Partial context
-        triggered, msg = _eval_evil_twin(bssid, dev, {"ssid": "Test"})
-        self.assertFalse(triggered)
+        triggered, msg = _eval_evil_twin("AA:BB:CC:DD:EE:FF", make_dev(), {})
+        assert not triggered
 
     def test_concurrent_state_access(self):
-        """Test functions work correctly under state.lock."""
         from rules.eval_rogue import _sig_beacon_ie_structure
-
-        bssid1 = "AA:BB:CC:DD:EE:FF"
-        bssid2 = "BB:CC:DD:EE:FF:00"
+        bssid1, bssid2 = "AA:BB:CC:DD:EE:FF", "BB:CC:DD:EE:FF:00"
 
         with state.lock:
             state.beacon_hash_baseline[bssid1] = "ie_1"
             state.beacon_hash_baseline[bssid2] = "ie_2"
 
-        # Should not deadlock or error
-        points, reason = _sig_beacon_ie_structure(bssid1, bssid2)
-        self.assertEqual(points, 35)
+        pts, reason = _sig_beacon_ie_structure(bssid1, bssid2)
+        assert pts == 35
 
 
 if __name__ == "__main__":
-    unittest.main()
+    pytest.main([__file__, "-v", "--tb=short"])

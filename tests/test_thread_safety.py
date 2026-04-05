@@ -12,9 +12,6 @@ import threading
 import unittest
 from unittest.mock import patch, MagicMock
 
-import sys, os
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-
 from state import state
 from models import DeviceState, BLEDevice
 

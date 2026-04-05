@@ -3,9 +3,11 @@ Aegis-6 Data Frame Handler
 Processes all 802.11 data frames with rules engine integration.
 """
 
+from __future__ import annotations
+
 import logging
 import threading
-from typing import Optional, Tuple
+from typing import Optional, Tuple, Any
 
 from scapy.layers.dot11 import Dot11
 
@@ -20,6 +22,7 @@ try:
 except ImportError:
     Dot11WEP = None
 
+from constants import DEFAULT_RSSI_DBM, MIN_RSSI_DBM, MAX_RSSI_DBM, ROGUE_MESH_ALERT_COOLDOWN_SECS, GATEWAY_CANDIDATES_MAX_SIZE
 from state import state
 from detection.esp_mesh import track_mesh_association
 from models import AlertRecord, DeviceState, TransmitEvent
@@ -50,10 +53,10 @@ logger = logging.getLogger(__name__)
 # is almost certainly the default gateway.
 _gateway_candidates: dict = {}  # sa_mac → set of dest_macs
 _gateway_candidate_lock = threading.Lock()
-_GATEWAY_CANDIDATES_MAX = 500  # cap to prevent unbounded growth
+_GATEWAY_CANDIDATES_MAX = GATEWAY_CANDIDATES_MAX_SIZE
 
 
-def _track_potential_gateway(sa_mac: str, dest_mac: str):
+def _track_potential_gateway(sa_mac: str, dest_mac: str) -> None:
     """
     Called for every FromDS unicast frame with addr3 (SA) and addr1 (DA).
     If a source MAC delivers traffic to 5+ distinct client MACs,
@@ -83,7 +86,7 @@ def _track_potential_gateway(sa_mac: str, dest_mac: str):
             _gateway_candidates.pop(sa, None)
 
 
-def _resolve_data_frame_bssid(dot11, fc: int) -> Tuple[Optional[str], bool, bool, bool, int, str, str, str]:
+def _resolve_data_frame_bssid(dot11: Any, fc: int) -> tuple[str | None, bool, bool, bool, int, str, str, str]:
     """
     Resolve BSSID from ToDS/FromDS bits and extract address info.
 
@@ -127,8 +130,8 @@ def _extract_ccmp_key_id(pkt, dot11, is_protected: bool, to_ds: bool, from_ds: b
     if Dot11CCMP is not None and pkt.haslayer(Dot11CCMP):
         try:
             key_id = pkt[Dot11CCMP].key_id
-        except AttributeError:
-            pass
+        except AttributeError as e:
+            logger.debug(f"Dot11CCMP key_id attribute not found: {e}")
 
     # Method 2: Scapy Dot11WEP layer (older scapy, also matches CCMP)
     if key_id == -1 and Dot11WEP is not None:
@@ -136,8 +139,8 @@ def _extract_ccmp_key_id(pkt, dot11, is_protected: bool, to_ds: bool, from_ds: b
             if pkt.haslayer(Dot11WEP):
                 wep = pkt[Dot11WEP]
                 key_id = (wep.keyid >> 6) & 0x03
-        except AttributeError:
-            pass
+        except AttributeError as e:
+            logger.debug(f"Dot11WEP keyid attribute not found: {e}")
 
     # Method 3: Raw bytes fallback
     if key_id == -1:
@@ -316,7 +319,7 @@ def _run_mesh_data_detection(src: str, dst: str, addr3: str, bssid: str, to_ds: 
         state.emit_alert(
             anomaly_type="ROGUE_MESH", bssid=src,
             severity="HIGH", details=relay_result,
-            cooldown=120,
+            cooldown=ROGUE_MESH_ALERT_COOLDOWN_SECS,
         )
 
     # Check sustained data flow
@@ -326,7 +329,7 @@ def _run_mesh_data_detection(src: str, dst: str, addr3: str, bssid: str, to_ds: 
         state.emit_alert(
             anomaly_type="ROGUE_MESH", bssid=src,
             severity="HIGH", details=flow_result,
-            cooldown=120,
+            cooldown=ROGUE_MESH_ALERT_COOLDOWN_SECS,
         )
 
     # Record detection hits
@@ -343,7 +346,7 @@ def _run_mesh_data_detection(src: str, dst: str, addr3: str, bssid: str, to_ds: 
                     dev.wds_peers.add(wds_src)
 
 
-def handle_data_frame(pkt):
+def handle_data_frame(pkt: Any) -> None:
     """Process data frames — feeds rules engine, correlation, exfil, and AirSnitch detectors."""
     if not pkt.haslayer(Dot11):
         return
@@ -357,8 +360,8 @@ def handle_data_frame(pkt):
 
     timestamp = float(pkt.time)
     frame_size = len(pkt)
-    signal_dbm = pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else -100
-    signal_dbm = max(-120, min(-1, signal_dbm))  # Clamp to valid dBm range
+    signal_dbm = pkt.dBm_AntSignal if hasattr(pkt, 'dBm_AntSignal') else DEFAULT_RSSI_DBM
+    signal_dbm = max(MIN_RSSI_DBM, min(MAX_RSSI_DBM, signal_dbm))  # Clamp to valid dBm range
 
     key_id = _extract_ccmp_key_id(pkt, dot11, is_protected, to_ds, from_ds, src, dst)
 

@@ -22,8 +22,8 @@ def _set_rogue_mesh_severity(level: str):
             rule = state.rules_engine.rules.get("ROGUE_MESH")
             if rule:
                 rule.severity = Severity(level)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug(f"Mesh rule evaluation failed: {e}")
 
 
 def _mesh_standard_indicators(bssid: str, dev: DeviceState,

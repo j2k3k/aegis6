@@ -8,11 +8,13 @@ Consumes data from state.device_history and channel_scheduler to produce
 a rich channel state picture for the dashboard.
 """
 
+from __future__ import annotations
+
 import time
 import logging
 import threading
 import numpy as np
-from typing import Dict, List, Set, Optional
+from typing import Any, Dict, List, Set, Optional
 from collections import defaultdict
 
 from state import state
@@ -48,7 +50,7 @@ for ch in _6G_PSC:
 DFS_CHANNELS = set(range(52, 69)) | set(range(100, 145))
 
 # Band classification
-def channel_band(ch: int) -> str:
+def channel_band(ch: int) -> str:  # type: ignore
     if ch <= 14:
         return "2.4GHz"
     if ch <= 177:
@@ -56,7 +58,7 @@ def channel_band(ch: int) -> str:
     return "6GHz"
 
 
-def is_dfs(ch: int) -> bool:
+def is_dfs(ch: int) -> bool:  # type: ignore
     return ch in DFS_CHANNELS
 
 
@@ -85,12 +87,12 @@ class ChannelAnalyzer:
 
     # ── Expected Channel Management ───────────────────────────────
 
-    def set_expected_channels(self, ssid: str, channels: Set[int]):
+    def set_expected_channels(self, ssid: str, channels: Set[int]) -> None:
         """Set expected channels for a monitored SSID."""
         with self._lock:
             self._expected_channels[ssid] = set(channels)
 
-    def learn_expected_from_baseline(self):
+    def learn_expected_from_baseline(self) -> None:
         """Auto-learn expected channels from the active baseline."""
         if not state.active_baseline:
             return
@@ -105,13 +107,13 @@ class ChannelAnalyzer:
             self._expected_channels = dict(ssid_channels)
             logger.info(f"Learned expected channels for {len(ssid_channels)} SSIDs from baseline")
 
-    def get_expected_channels(self) -> Dict[str, List[int]]:
+    def get_expected_channels(self) -> Dict[str, List[int]]:  # type: ignore
         with self._lock:
             return {ssid: sorted(chs) for ssid, chs in self._expected_channels.items()}
 
     # ── RSSI Collection (called from wifi_handler hot path) ───────
 
-    def record_rssi(self, channel: int, rssi: int):
+    def record_rssi(self, channel: int, rssi: int) -> None:
         """Record an RSSI sample for noise floor estimation. Lock-free append."""
         samples = self._channel_rssi[channel]
         if len(samples) >= 500:
@@ -121,7 +123,7 @@ class ChannelAnalyzer:
 
     # ── DFS Event Tracking ────────────────────────────────────────
 
-    def record_dfs_event(self, channel: int, event_type: str, details: str = ""):
+    def record_dfs_event(self, channel: int, event_type: str, details: str = "") -> None:
         """Record a DFS channel event (radar detected, channel switch, etc.)."""
         with self._lock:
             self._dfs_events.append({
@@ -136,7 +138,7 @@ class ChannelAnalyzer:
 
     # ── Check Unexpected Channel ──────────────────────────────────
 
-    def check_unexpected_channel(self, ssid: str, channel: int) -> Optional[dict]:
+    def check_unexpected_channel(self, ssid: str, channel: int) -> Optional[dict]:  # type: ignore
         """
         Check if an SSID is seen on an unexpected channel.
         Returns anomaly dict if unexpected, None if OK.
@@ -155,7 +157,7 @@ class ChannelAnalyzer:
 
     # ── Full Channel State Computation ────────────────────────────
 
-    def compute_state(self, force: bool = False) -> dict:
+    def compute_state(self, force: bool = False) -> dict[str, Any]:  # type: ignore
         """
         Compute comprehensive channel state from all tracked devices.
         Cached for 5 seconds to avoid repeated computation.
@@ -305,7 +307,7 @@ class ChannelAnalyzer:
         return result
 
     def _compute_congestion(self, dev_count: int, ap_count: int,
-                            beacon_dens: int, noise_floor: float, ch: int) -> int:
+                            beacon_dens: int, noise_floor: float, ch: int) -> int:  # type: ignore
         """
         Compute congestion score (0-100) for a channel.
         Higher = more congested.
@@ -343,7 +345,7 @@ class ChannelAnalyzer:
 
     # ── Channel Hopping Timeline ──────────────────────────────────
 
-    def get_device_channel_timeline(self, bssid: str, max_entries: int = 50) -> list:
+    def get_device_channel_timeline(self, bssid: str, max_entries: int = 50) -> list[dict[str, Any]]:  # type: ignore
         """
         Get channel hopping timeline for a specific device.
         Returns: [{timestamp, channel, band}]

@@ -4,14 +4,11 @@ Memory profiling under sustained load.
 Verifies that ring buffers, deques, and capped dictionaries don't grow
 unboundedly when fed a sustained stream of data.
 """
-import sys
-import os
 import time
 import unittest
 from collections import deque
 from unittest.mock import patch, MagicMock
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from state import state
 

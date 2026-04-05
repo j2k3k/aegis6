@@ -127,8 +127,8 @@ def register_sse(app):
                     except Empty:
                         # Send keepalive comment to prevent timeout
                         yield ": keepalive\n\n"
-            except GeneratorExit:
-                pass
+            except GeneratorExit as e:
+                logger.debug(f"SSE stream generator exit: {e}")
             finally:
                 with _clients_lock:
                     if q in _clients:

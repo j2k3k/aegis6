@@ -117,9 +117,3 @@ class TestPruning:
         assert len(sigs_old) == 0  # pruned, no tracking state
 
 
-class TestDegradation:
-    def test_btrpa_degradation(self):
-        """behavioral_engine=None → no crashes."""
-        engine = None
-        if engine:
-            engine.record_probe("test", time.time(), -50, 6)

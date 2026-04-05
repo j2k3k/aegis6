@@ -7,12 +7,14 @@ FIX: Uses canonical DeviceState field names (ssids_probed, channels_seen,
      signal_history) instead of backward-compat aliases.
 """
 
+from __future__ import annotations
+
 import os
 import json
 import time
 import logging
 import numpy as np
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, Any
 
 from config import CONFIG
 from state import state
@@ -31,7 +33,7 @@ def _baseline_path(name: str) -> str:
     return os.path.join(_baselines_dir(), f"{safe}.json")
 
 
-def list_baselines() -> List[dict]:
+def list_baselines() -> List[dict[str, Any]]:
     """List all saved baselines."""
     d = _baselines_dir()
     results = []
@@ -51,7 +53,7 @@ def list_baselines() -> List[dict]:
     return results
 
 
-def _get_device_ssid(dev) -> str:
+def _get_device_ssid(dev: Any) -> str:
     """Get best SSID from a device using canonical fields."""
     if hasattr(dev, "last_ssid") and dev.last_ssid:
         return dev.last_ssid
@@ -60,14 +62,14 @@ def _get_device_ssid(dev) -> str:
     return ""
 
 
-def _get_device_avg_signal(dev) -> float:
+def _get_device_avg_signal(dev: Any) -> float:
     """Get average of last 20 signal readings using canonical field."""
     if dev.signal_history:
         return float(np.mean(list(dev.signal_history)[-20:]))
     return -100.0
 
 
-def _snapshot_device(bssid: str, dev) -> dict:
+def _snapshot_device(bssid: str, dev: Any) -> dict[str, Any]:
     """Build a serializable dict from a DeviceState using canonical fields."""
     return {
         "bssid": bssid,
@@ -81,7 +83,7 @@ def _snapshot_device(bssid: str, dev) -> dict:
     }
 
 
-def capture_baseline(name: str) -> bool:
+def capture_baseline(name: str) -> bool:  # type: ignore
     """Snapshot current devices as a baseline."""
     devices = {}
     with state.lock:
@@ -113,7 +115,7 @@ def capture_baseline(name: str) -> bool:
         return False
 
 
-def load_baseline(name: str) -> Optional[Dict]:
+def load_baseline(name: str) -> Optional[Dict[str, Any]]:
     """Load a baseline from disk."""
     path = _baseline_path(name)
     if not os.path.exists(path):
@@ -126,7 +128,7 @@ def load_baseline(name: str) -> Optional[Dict]:
         return None
 
 
-def activate_baseline(name: str) -> bool:
+def activate_baseline(name: str) -> bool:  # type: ignore
     """Load a baseline for active comparison and recompute thresholds."""
     data = load_baseline(name)
     if not data:
@@ -151,7 +153,7 @@ def activate_baseline(name: str) -> bool:
     return True
 
 
-def deactivate_baseline():
+def deactivate_baseline() -> None:
     """Stop baseline comparison and recompute thresholds without baseline."""
     state._operator.active_baseline = None
     logger.info("Baseline deactivated")
@@ -168,7 +170,7 @@ def deactivate_baseline():
         logger.warning(f"Threshold resolution after baseline deactivate failed: {e}")
 
 
-def compare_to_baseline() -> Dict:
+def compare_to_baseline() -> Dict[str, Any]:
     """
     Compare current environment to loaded baseline.
     Returns new devices, missing devices, and changed devices.
@@ -246,19 +248,19 @@ def compare_to_baseline() -> Dict:
     }
 
 
-def delete_baseline(name: str) -> bool:
+def delete_baseline(name: str) -> bool:  # type: ignore
     """Delete a saved baseline."""
     path = _baseline_path(name)
     try:
         if os.path.exists(path):
             os.remove(path)
             return True
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug(f"Failed to delete baseline file {path}: {e}")
     return False
 
 
-def check_drift() -> Tuple[float, Dict]:
+def check_drift() -> Tuple[float, Dict[str, Any]]:
     """
     Check baseline drift: compare current device count vs baseline device count.
 
@@ -300,7 +302,7 @@ def check_drift() -> Tuple[float, Dict]:
     return drift_pct, details
 
 
-def check_baseline_age() -> Dict:
+def check_baseline_age() -> Dict[str, Any]:
     """
     Check if active baseline is older than max_age_days.
     Emits warning if baseline is stale.

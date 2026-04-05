@@ -8,15 +8,13 @@ Tests cover:
   - /api/agent/hunt/brief route
 """
 
-import sys
-import os
 import time
 import unittest
 from unittest.mock import patch, MagicMock
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 # Mock heavyweight imports
+import sys
 sys.modules.setdefault("openai", MagicMock())
 
 from agent_tools import execute_tool, TOOL_SCHEMAS, TOOL_EXECUTORS

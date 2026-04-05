@@ -12,9 +12,11 @@ Detection layers:
   5. Topology reconstruction (tree building + role classification)
 """
 
+from __future__ import annotations
+
 import logging
 from collections import defaultdict, deque
-from typing import Any, Optional, List, Dict, Tuple
+from typing import Any, Optional
 from scapy.layers.dot11 import Dot11Elt
 
 from state import state
@@ -59,7 +61,7 @@ _MESH_LITE_IE_SUBTYPES = {0x04, 0x05, 0x06}
 #  Gap 4: ESP32 Hardware Fingerprint
 # ═══════════════════════════════════════════════════════════════════
 
-def parse_phy_capabilities(pkt) -> Dict[str, Any]:
+def parse_phy_capabilities(pkt: Any) -> dict[str, Any]:
     """Parse HT/VHT/HE Information Elements from a beacon packet.
 
     Returns dict with:
@@ -125,7 +127,7 @@ def is_espressif_oui(mac: str) -> bool:
     return oui in _ESPRESSIF_OUIS
 
 
-def score_esp32_fingerprint(bssid: str, phy: Dict[str, Any]) -> Tuple[int, str]:
+def score_esp32_fingerprint(bssid: str, phy: dict[str, Any]) -> tuple[int, str]:
     """Score how likely a device is an ESP32 based on PHY capabilities.
 
     ESP32 characteristics:
@@ -169,7 +171,7 @@ def score_esp32_fingerprint(bssid: str, phy: Dict[str, Any]) -> Tuple[int, str]:
 #  Gap 1: Vendor IE Payload Parsing
 # ═══════════════════════════════════════════════════════════════════
 
-def parse_mesh_lite_vendor_ie(pkt) -> Optional[Dict[str, Any]]:
+def parse_mesh_lite_vendor_ie(pkt: Any) -> Optional[dict[str, Any]]:
     """Parse ESP-Mesh-Lite vendor IEs from beacon.
 
     ESP-Mesh-Lite embeds coordination metadata in vendor-specific IEs
@@ -263,7 +265,7 @@ def parse_mesh_lite_vendor_ie(pkt) -> Optional[Dict[str, Any]]:
 
 def track_mesh_association(src: str, dst: str, bssid: str,
                            to_ds: int, from_ds: int,
-                           timestamp: float):
+                           timestamp: float) -> None:
     """Track parent→child relationships from data frame addressing.
 
     In ESP-Mesh-Lite:
@@ -310,7 +312,7 @@ def track_mesh_association(src: str, dst: str, bssid: str,
                 _record_parent_child(bssid_upper, src_upper, timestamp)
 
 
-def _record_parent_child(parent: str, child: str, timestamp: float):
+def _record_parent_child(parent: str, child: str, timestamp: float) -> None:
     """Record a parent→child mesh link. Caller must hold state.lock."""
     tree = getattr(state, 'mesh_lite_tree', None)
     if tree is None:
@@ -350,7 +352,7 @@ def _record_parent_child(parent: str, child: str, timestamp: float):
 # ═══════════════════════════════════════════════════════════════════
 
 def track_disassoc_event(src: str, dst: str, reason: int,
-                         timestamp: float, frame_subtype: int):
+                         timestamp: float, frame_subtype: int) -> None:
     """Track deauth/disassoc events for re-parenting correlation.
 
     frame_subtype: 10=disassoc, 12=deauth (from Dot11 type/subtype)
@@ -408,8 +410,8 @@ def check_reparenting(bssid: str, timestamp: float) -> Optional[str]:
 #  Gap 1 continued: Record mesh-lite metadata from beacons
 # ═══════════════════════════════════════════════════════════════════
 
-def record_mesh_lite_beacon(bssid: str, pkt, timestamp: float,
-                             phy: Dict[str, Any]) -> Optional[str]:
+def record_mesh_lite_beacon(bssid: str, pkt: Any, timestamp: float,
+                             phy: dict[str, Any]) -> Optional[str]:
     """Process a beacon for ESP-Mesh-Lite indicators.
 
     Combines:
@@ -499,7 +501,7 @@ def record_mesh_lite_beacon(bssid: str, pkt, timestamp: float,
 #  Gap 5: Topology Reconstruction
 # ═══════════════════════════════════════════════════════════════════
 
-def reconstruct_mesh_topology(timestamp: float) -> Optional[Dict[str, Any]]:
+def reconstruct_mesh_topology(timestamp: float) -> Optional[dict[str, Any]]:
     """Reconstruct the full ESP-Mesh-Lite tree topology.
 
     Uses:
@@ -635,13 +637,13 @@ def reconstruct_mesh_topology(timestamp: float) -> Optional[Dict[str, Any]]:
     try:
         with state.lock:
             state.mesh_lite_topology = topology
-    except AttributeError:
-        pass
+    except AttributeError as e:
+        logger.debug(f"Failed to store mesh_lite_topology in state (mock environment?): {e}")
 
     return topology
 
 
-def _infer_layer(bssid: str, child_to_parent: Dict[str, str]) -> int:
+def _infer_layer(bssid: str, child_to_parent: dict[str, str]) -> int:
     """Infer layer depth by walking up the parent chain."""
     depth = 0
     current = bssid
@@ -659,7 +661,7 @@ def _infer_layer(bssid: str, child_to_parent: Dict[str, str]) -> int:
 #  Composite Scoring for Rules Engine
 # ═══════════════════════════════════════════════════════════════════
 
-def score_esp_mesh_lite(bssid: str, timestamp: float) -> Tuple[int, List[str]]:
+def score_esp_mesh_lite(bssid: str, timestamp: float) -> tuple[int, list[str]]:
     """Composite ESP-Mesh-Lite detection score for rules engine integration.
 
     Returns (score, [evidence_strings]).
@@ -734,7 +736,7 @@ def score_esp_mesh_lite(bssid: str, timestamp: float) -> Tuple[int, List[str]]:
     return min(score, 100), evidence
 
 
-def get_mesh_lite_summary() -> Dict[str, Any]:
+def get_mesh_lite_summary() -> dict[str, Any]:
     """Get summary of all detected ESP-Mesh-Lite activity for dashboard."""
     with state.lock:
         nodes = dict(getattr(state, 'mesh_lite_nodes', {}))

@@ -13,6 +13,8 @@ they launch an active attack. Indicators include:
 Reference: Section 8.3 "Adversarial Presence Detection" in RESEARCH.md
 """
 
+from __future__ import annotations
+
 import time
 import logging
 import threading
@@ -52,7 +54,7 @@ class AdversarialDetector:
 
     def record_frame(self, mac: str, channel: int, frame_type: str,
                      rssi: int = 0, has_association: bool = False,
-                     has_probes: bool = False, timestamp: float = None):
+                     has_probes: bool = False, timestamp: float = None) -> None:
         """
         Record an observed frame for adversarial analysis.
 
@@ -93,7 +95,7 @@ class AdversarialDetector:
             if channel not in obs["last_channel_time"]:
                 obs["last_channel_time"][channel] = ts
 
-    def record_ack_leak(self, mac: str, timestamp: float = None):
+    def record_ack_leak(self, mac: str, timestamp: float = None) -> None:
         """
         Record an ACK frame from a device that shouldn't be sending them
         (e.g., responding to frames not addressed to it — monitor-mode leak).
@@ -135,8 +137,8 @@ class AdversarialDetector:
                 try:
                     from database import save_adversarial_detection
                     save_adversarial_detection(detection)
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.debug(f"Failed to persist adversarial detection to database: {e}")
 
                 sev_crit = CONFIG.get("adversarial_severity_critical", 80)
                 sev_high = CONFIG.get("adversarial_severity_high", 60)
@@ -154,7 +156,7 @@ class AdversarialDetector:
 
         return results
 
-    def _score_channel_hopping(self, channels: list) -> Optional[dict]:
+    def _score_channel_hopping(self, channels: list[tuple[float, int]]) -> Optional[dict[str, Any]]:
         """Score channel hopping behavior (0-30 pts)."""
         min_ch = CONFIG.get("adversarial_min_channels", 10)
         ch_window = CONFIG.get("adversarial_channel_window_sec", 10)
@@ -178,7 +180,7 @@ class AdversarialDetector:
             return {"name": "channel_hopping", "points": 20, "detail": f"{max_unique} channels in {ch_window}s"}
         return None
 
-    def _score_association_behavior(self, obs: dict, duration: float) -> Optional[dict]:
+    def _score_association_behavior(self, obs: dict[str, Any], duration: float) -> Optional[dict[str, Any]]:
         """Score lack of association/probes (0-25 pts)."""
         no_assoc_frames = CONFIG.get("adversarial_no_assoc_min_frames", 10)
         no_assoc_dur = CONFIG.get("adversarial_no_assoc_min_duration", 30)
@@ -190,7 +192,7 @@ class AdversarialDetector:
                 }
         return None
 
-    def _score_ack_leakage(self, ack_leaks: list) -> Optional[dict]:
+    def _score_ack_leakage(self, ack_leaks: list[float]) -> Optional[dict[str, Any]]:
         """Score ACK leakage (0-20 pts)."""
         ack_thresh = CONFIG.get("adversarial_ack_leak_threshold", 3)
         if len(ack_leaks) >= ack_thresh:
@@ -199,7 +201,7 @@ class AdversarialDetector:
             return {"name": "ack_leakage_minor", "points": 10, "detail": f"{len(ack_leaks)} ACK leak(s)"}
         return None
 
-    def _score_frame_type_anomaly(self, frame_types: dict) -> Optional[dict]:
+    def _score_frame_type_anomaly(self, frame_types: dict[str, int]) -> Optional[dict[str, Any]]:
         """Score frame type anomalies (0-15 pts)."""
         total_frames = sum(frame_types.values())
         min_total = CONFIG.get("adversarial_min_total_frames", 20)
@@ -216,7 +218,7 @@ class AdversarialDetector:
             return {"name": "high_null_ratio", "points": 10, "detail": f"{null_ratio:.0%} null frames"}
         return None
 
-    def _score_signal_stability(self, obs: dict) -> Optional[dict]:
+    def _score_signal_stability(self, obs: dict[str, Any]) -> Optional[dict[str, Any]]:
         """Score signal strength stability (0-10 pts)."""
         rssi_samples = list(obs.get("rssi_samples", []))
         rssi_min_n = CONFIG.get("adversarial_rssi_min_samples", 10)
@@ -234,7 +236,7 @@ class AdversarialDetector:
             }
         return None
 
-    def _score_timing_regularity(self, channels: list) -> Optional[dict]:
+    def _score_timing_regularity(self, channels: list[tuple[float, int]]) -> Optional[dict[str, Any]]:
         """Score channel hop timing regularity (0-10 pts)."""
         min_hop_n = CONFIG.get("adversarial_min_hop_samples", 20)
         min_hop_iv = CONFIG.get("adversarial_min_hop_intervals", 10)
@@ -299,7 +301,7 @@ class AdversarialDetector:
         indicators.sort(key=lambda x: x["points"], reverse=True)
         return total_score, indicators
 
-    def check_coordinated(self) -> Optional[dict]:
+    def check_coordinated(self) -> Optional[dict[str, Any]]:
         """
         Detect coordinated multi-device monitoring — two or more devices
         hopping channels in sync (typical of professional SIGINT setups where
@@ -379,7 +381,7 @@ class AdversarialDetector:
         with self._lock:
             return list(self._detections)
 
-    def get_statistics(self) -> dict:
+    def get_statistics(self) -> dict[str, Any]:
         """Return engine statistics."""
         with self._lock:
             tracked = len(self._observations)
@@ -391,7 +393,7 @@ class AdversarialDetector:
             "threshold": CONFIG.get("adversarial_threshold", 40),
         }
 
-    def prune(self, max_age: float = 3600) -> None:
+    def prune(self, max_age: float = 3600) -> None:  # type: ignore
         """Remove stale observations older than max_age seconds."""
         now = time.time()
         cutoff = now - max_age

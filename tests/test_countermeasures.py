@@ -9,13 +9,10 @@ Tests cover:
   - Write queue logging
 """
 
-import sys
-import os
 import unittest
 from unittest.mock import patch
 from queue import Queue
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 
 # ═══════════════════════════════════════════════════════════════════

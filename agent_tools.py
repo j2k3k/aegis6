@@ -540,8 +540,8 @@ def _exec_query_mesh_clusters(params: dict) -> dict:
                     "co_located": rssi_data["co_located"],
                     "mean_rssi": rssi_data["mean_rssi"],
                 }
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"Agent tool execution failed: {e}")
         result.append(entry)
 
     return {"clusters": result, "count": len(result)}
@@ -558,8 +558,8 @@ def _exec_query_chains(params: dict) -> dict:
                 score = c.get("score", 0)
                 if score >= min_score:
                     chains.append(c)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"Agent tool parsing failed: {e}")
 
     return {"chains": chains, "count": len(chains)}
 
@@ -672,8 +672,8 @@ def _exec_suggest_whitelist(params: dict) -> dict:
             if alert_count > 0:
                 c["score"] -= alert_count * 20
                 c["reasons"].append(f"{alert_count} high/critical alerts")
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"Agent tool cleanup failed: {e}")
 
     candidates.sort(key=lambda c: c["score"], reverse=True)
     suggestions = candidates[:max_suggestions]

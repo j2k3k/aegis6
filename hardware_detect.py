@@ -482,8 +482,8 @@ def detect_ble_interfaces() -> List[Dict]:
                 seen[name] = iface
         interfaces = list(seen.values())
 
-    except FileNotFoundError:
-        pass
+    except FileNotFoundError as e:
+        logger.debug(f"Hardware detection file not found: {e}")
     # Always fall back to /sys if btmgmt found nothing
     if not interfaces:
         logger.debug("btmgmt returned no interfaces — using /sys fallback")
@@ -540,8 +540,8 @@ def detect_gps_device() -> Dict:
             result["method"] = "gpsd"
             result["name"] = "GPS via gpsd"
             return result
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        pass
+    except (FileNotFoundError, subprocess.TimeoutExpired) as e:
+        logger.debug(f"Hardware subprocess command failed: {e}")
 
     # Method 2: USB ID scan
     try:
@@ -636,8 +636,8 @@ def start_monitor_mode(iface=None, phy=None, is_6g=False) -> tuple:
                 try:
                     subprocess.run(["ip", "link", "set", iface, "up"],
                                    capture_output=True, timeout=5)
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.debug(f"Hardware detection logic failed: {e}")
             with state.lock:
                 if is_6g:
                     state._sensor.monitor_mode_6g_active = True
@@ -746,8 +746,8 @@ def start_ble(iface=None) -> tuple:
         state.ble_active = True
         logger.info(f"BLE: {iface} activated via btmgmt")
         return True, f"BLE active on {iface}"
-    except FileNotFoundError:
-        pass
+    except FileNotFoundError as e:
+        logger.debug(f"Hardware detection file not found: {e}")
     except Exception as e:
         logger.debug(f"btmgmt power on failed: {e}")
 

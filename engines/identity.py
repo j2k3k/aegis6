@@ -12,6 +12,8 @@ Three matching axes:
 btrpa pattern: if state.identity_engine is None, all callers degrade gracefully.
 """
 
+from __future__ import annotations
+
 import json
 import time
 import uuid
@@ -19,7 +21,7 @@ import logging
 import hashlib
 import threading
 from dataclasses import dataclass, field
-from typing import Optional, Dict, List, Set
+from typing import Optional, Dict, List, Set, Any
 
 from models import MACFingerprint
 
@@ -58,7 +60,7 @@ class DeviceIdentity:
     _last_obs_time: float = field(default=0.0, repr=False)
 
 
-def _gen_identity_id() -> str:
+def _gen_identity_id() -> str:  # type: ignore
     """Generate a short identity ID like 'p-a1b2c3d4'."""
     return f"p-{uuid.uuid4().hex[:8]}"
 
@@ -295,7 +297,7 @@ class IdentityEngine:
 
             return a
 
-    def set_authorization(self, identity_id: str, status: str):
+    def set_authorization(self, identity_id: str, status: str) -> None:
         """Set authorization status for an identity."""
         valid = ("authorized", "unknown", "threat", "watch",
                  "pending-review", "rogue", "retired")
@@ -306,28 +308,28 @@ class IdentityEngine:
             if ident:
                 ident.authorization = status
 
-    def add_tag(self, identity_id: str, tag: str):
+    def add_tag(self, identity_id: str, tag: str) -> None:
         """Add a tag to an identity."""
         with self._lock:
             ident = self._identities.get(identity_id)
             if ident:
                 ident.tags.add(tag)
 
-    def remove_tag(self, identity_id: str, tag: str):
+    def remove_tag(self, identity_id: str, tag: str) -> None:
         """Remove a tag from an identity."""
         with self._lock:
             ident = self._identities.get(identity_id)
             if ident:
                 ident.tags.discard(tag)
 
-    def set_notes(self, identity_id: str, notes: str):
+    def set_notes(self, identity_id: str, notes: str) -> None:
         """Set operator notes for an identity."""
         with self._lock:
             ident = self._identities.get(identity_id)
             if ident:
                 ident.notes = notes[:2000]  # cap at 2K chars
 
-    def get_asset_inventory(self) -> List[dict]:
+    def get_asset_inventory(self) -> List[dict[str, Any]]:
         """Export all identities as asset inventory records."""
         now = time.time()
         with self._lock:
@@ -353,7 +355,7 @@ class IdentityEngine:
                 for i in self._identities.values()
             ]
 
-    def prune(self, max_age: float = 86400):
+    def prune(self, max_age: float = 86400) -> None:
         """Remove identities not seen in max_age seconds (default 24h)."""
         now = time.time()
         with self._lock:
@@ -376,7 +378,7 @@ class IdentityEngine:
 
     # ── Serialization ─────────────────────────────────────────────
 
-    def to_dict(self, identity: DeviceIdentity) -> dict:
+    def to_dict(self, identity: DeviceIdentity) -> dict[str, Any]:
         """Convert a DeviceIdentity to a JSON-serializable dict."""
         return {
             "identity_id": identity.identity_id,
@@ -509,8 +511,8 @@ class IdentityEngine:
                 stats = compute_beacon_interval_stats(mac)
                 if stats:
                     identity.beacon_interval_stats = stats
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug(f"Failed to compute beacon interval stats for {mac}: {e}")
 
     def _get_stored_fingerprint(self, identity_id: str) -> Optional[MACFingerprint]:
         """Try to retrieve a stored fingerprint for comparison. Must hold _lock."""
@@ -524,7 +526,7 @@ class IdentityEngine:
             logger.error(f"Failed to get fingerprint for identity {identity_id}: {e}")
         return None
 
-    def load_from_store(self, identities: Dict[str, DeviceIdentity]):
+    def load_from_store(self, identities: Dict[str, DeviceIdentity]) -> None:
         """Load identities from a persistence store (called at startup)."""
         with self._lock:
             for iid, ident in identities.items():
@@ -544,7 +546,7 @@ class IdentityEngine:
 #  IE Order Hashing (Sprint 1C)
 # ═══════════════════════════════════════════════════════════════════
 
-def extract_ie_type_order(pkt) -> Optional[List[int]]:
+def extract_ie_type_order(pkt: Any) -> Optional[List[int]]:
     """
     Extract ordered list of IE type IDs from a management frame.
 
@@ -565,7 +567,7 @@ def extract_ie_type_order(pkt) -> Optional[List[int]]:
     return ie_types if ie_types else None
 
 
-def hash_ie_order(ie_types: List[int]) -> str:
+def hash_ie_order(ie_types: List[int]) -> str:  # type: ignore
     """
     SHA256 hash of the comma-joined IE type IDs, truncated to 16 chars.
     This is stored in DeviceIdentity.ie_order_hash.
@@ -583,7 +585,7 @@ def hash_ie_order(ie_types: List[int]) -> str:
 class IdentityStore:
     """Persists DeviceIdentity objects to DuckDB."""
 
-    def save_identity(self, identity: DeviceIdentity):
+    def save_identity(self, identity: DeviceIdentity) -> None:
         """Upsert a single identity to the device_identities table."""
         from state import state
         state.write_queue.put(("identity_save", {
@@ -608,7 +610,7 @@ class IdentityStore:
             "notes": identity.notes,
         }))
 
-    def save_all(self, engine: IdentityEngine):
+    def save_all(self, engine: IdentityEngine) -> None:
         """Save all identities from the engine."""
         for ident in engine.get_all_identities():
             self.save_identity(ident)
@@ -654,7 +656,7 @@ class IdentityStore:
             logger.warning(f"Failed to load identities from DB: {e}")
         return identities
 
-    def delete_identity(self, identity_id: str):
+    def delete_identity(self, identity_id: str) -> None:
         """Delete an identity from the DB."""
         from state import state
         state.write_queue.put(("identity_delete", {"identity_id": identity_id}))

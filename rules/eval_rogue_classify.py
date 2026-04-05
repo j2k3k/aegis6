@@ -50,8 +50,8 @@ def classify_rogue_ap(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[str, str
     try:
         from monitored_networks import get_monitored_ssids
         monitored_ssids = get_monitored_ssids()
-    except (ImportError, AttributeError):
-        pass
+    except (ImportError, AttributeError) as e:
+        logger.debug(f"Device classifier import failed: {e}")
 
     all_our_ssids = our_ssids | monitored_ssids
     ssid_is_ours = ssid in all_our_ssids if ssid else False
@@ -116,8 +116,8 @@ def _get_expected_security(bssid: str, ssid: str) -> str:
         cfg = get_network_config(ssid)
         if cfg:
             return cfg.get("expected_security", "")
-    except (ImportError, AttributeError):
-        pass
+    except (ImportError, AttributeError) as e:
+        logger.debug(f"Device classifier import failed: {e}")
     return ""
 
 
@@ -128,8 +128,8 @@ def _get_expected_channels(ssid: str) -> set:
         cfg = get_network_config(ssid)
         if cfg:
             return set(cfg.get("expected_channels", []))
-    except (ImportError, AttributeError):
-        pass
+    except (ImportError, AttributeError) as e:
+        logger.debug(f"Device classifier import failed: {e}")
     return set()
 
 

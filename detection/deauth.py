@@ -1,6 +1,8 @@
+from __future__ import annotations
+
 import time
 import logging
-from typing import Dict
+from typing import Any, Dict
 from state import state
 from config import CONFIG, typed_config
 from utils.validation import validate_mac, validate_timestamp
@@ -49,7 +51,7 @@ def check_deauth_flood(bssid: str, timestamp: float) -> bool:
         return len(recent) >= threshold
 
 
-def get_deauth_statistics(bssid: str) -> Dict[str, any]:
+def get_deauth_statistics(bssid: str) -> Dict[str, Any]:
     """
     Enhanced deauth statistics with sliding windows and trend analysis.
 

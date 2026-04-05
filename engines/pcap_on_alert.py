@@ -15,11 +15,14 @@ Usage:
     state._alert_callbacks.append(alert_pcap.on_alert)
 """
 
+from __future__ import annotations
+
 import os
 import time
 import logging
 import threading
 from collections import deque
+from typing import Any, Optional
 
 from config import CONFIG
 
@@ -51,10 +54,10 @@ class AlertPcapCapture:
         self._total_captures = 0
 
     @property
-    def enabled(self) -> bool:
+    def enabled(self) -> bool:  # type: ignore
         return self._enabled and CONFIG.get("alert_pcap_enabled", False)
 
-    def feed(self, pkt):
+    def feed(self, pkt: Any) -> None:
         """Feed a packet into the ring buffer. Called from packet_handler."""
         if not self.enabled:
             return
@@ -68,7 +71,7 @@ class AlertPcapCapture:
             self._total_fed += 1
 
     def on_alert(self, anomaly_type: str, bssid: str, severity: str,
-                 details: str = ""):
+                 details: str = "") -> None:
         """
         Alert callback — triggers a PCAP dump for the given BSSID.
         Registered via state._alert_callbacks.
@@ -102,7 +105,7 @@ class AlertPcapCapture:
                              name=f"pcap-alert-{bssid[:8]}")
         t.start()
 
-    def _dump_packets(self, bssid: str, anomaly_type: str, alert_time: float):
+    def _dump_packets(self, bssid: str, anomaly_type: str, alert_time: float) -> None:
         """Dump matching packets from ring buffer to a pcap file."""
         pre_sec = CONFIG.get("alert_pcap_pre_sec", DEFAULT_PRE_ALERT_SEC)
         post_sec = CONFIG.get("alert_pcap_post_sec", DEFAULT_POST_ALERT_SEC)
@@ -180,7 +183,7 @@ class AlertPcapCapture:
             logger.error(f"Alert PCAP write error: {e}")
 
     @staticmethod
-    def _pkt_matches_bssid(pkt, bssid: str) -> bool:
+    def _pkt_matches_bssid(pkt: Any, bssid: str) -> bool:
         """Check if a packet involves the given BSSID (any address field)."""
         try:
             for attr in ("addr1", "addr2", "addr3"):
@@ -191,7 +194,7 @@ class AlertPcapCapture:
             logger.debug(f"Packet match check failed for {bssid}: {e}")
         return False
 
-    def get_stats(self) -> dict:
+    def get_stats(self) -> dict[str, Any]:
         with self._lock:
             return {
                 "enabled": self.enabled,
@@ -202,7 +205,7 @@ class AlertPcapCapture:
                 "cooldown_entries": len(self._cooldowns),
             }
 
-    def clear_ring(self):
+    def clear_ring(self) -> None:
         """Clear the ring buffer (e.g. on shutdown)."""
         with self._lock:
             self._ring.clear()

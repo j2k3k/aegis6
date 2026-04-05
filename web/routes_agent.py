@@ -175,8 +175,8 @@ def agent_chat_stream(agent):
 
             yield ": keepalive\n\n"
 
-        except GeneratorExit:
-            pass
+        except GeneratorExit as e:
+            logger.debug(f"Agent stream generator exit: {e}")
         except Exception as e:
             logger.error(f"Agent stream error: {e}", exc_info=True)
             yield f"event: error\ndata: {_json.dumps({'error': 'Internal error — check server logs'})}\n\n"

@@ -12,12 +12,14 @@ Rule evaluators have been extracted to focused modules:
   rules/eval_ble.py     — BLE RPA, RSSI anomaly, MAC randomization, behavioral
 """
 
+from __future__ import annotations
+
 import time
 import logging
 import threading
 import queue
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Callable, Any, Tuple
+from typing import Dict, List, Optional, Callable, Any, Tuple, Coroutine
 from enum import Enum
 from collections import defaultdict
 
@@ -78,7 +80,7 @@ class Rule:
             last = self._last_fired.get(bssid, 0)
         return (time.time() - last) >= self.cooldown_sec
 
-    def mark_fired(self, bssid: str):
+    def mark_fired(self, bssid: str) -> None:
         with self._lock:
             self._last_fired[bssid] = time.time()
             # Prevent unbounded growth — prune stale entries every 1000 BSSIDs
@@ -89,7 +91,7 @@ class Rule:
                 for k in stale:
                     del self._last_fired[k]
 
-    def reset_cooldown(self):
+    def reset_cooldown(self) -> None:
         with self._lock:
             self._last_fired.clear()
 
@@ -701,8 +703,8 @@ class RulesEngine:
                     try:
                         state.alert_queue.get_nowait()
                         state.alert_queue.put_nowait(alert)
-                    except queue.Empty:
-                        pass
+                    except queue.Empty as e:
+                        logger.debug(f"Failed to dequeue and requeue alert: {e}")
 
                 logger.debug(f"RULE {rule.id} [{rule.severity.value}] {bssid}: {details}")
 

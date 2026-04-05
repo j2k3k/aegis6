@@ -151,8 +151,8 @@ def _eval_findmy_tracker(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool,
         first_byte = int(bssid.split(":")[0], 16)
         if first_byte & 0xC0 == 0xC0:
             indicators.append("random MAC (key-derived)")
-    except (ValueError, IndexError):
-        pass
+    except (ValueError, IndexError) as e:
+        logger.debug(f"BLE rule evaluation failed: {e}")
 
     # Check 2: No name suggests clone (AirTags announce as "AirTag")
     name = ble_dev.name or ""

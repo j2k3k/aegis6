@@ -315,8 +315,8 @@ def check_pcap_rotation():
             size_mb = os.path.getsize(state.pcap_file) / (1024 * 1024)
             if size_mb >= max_mb:
                 rotated = True
-        except OSError:
-            pass
+        except OSError as e:
+            logger.debug(f"System power control operation failed: {e}")
 
     if rotated:
         old_file = state.pcap_file

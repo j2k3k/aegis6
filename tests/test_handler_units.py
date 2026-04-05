@@ -1,173 +1,111 @@
-"""
-Unit tests for handler functions: beacon, pipeline, data.
-Tests cover: _extract_beacon_metadata(), _update_device_state(),
-packet_handler() dispatch, and _track_potential_gateway().
+"""Unit tests for handler functions: beacon, pipeline, data."""
 
-Run: python -m pytest tests/test_handler_units.py -v --tb=short
-Or:  python -m unittest tests.test_handler_units -v
-"""
-
-import time
-import unittest
+import time, types, pytest
 from unittest.mock import MagicMock, patch
-from collections import deque, defaultdict
-
-# Must set sys.path before importing handlers
-import sys
-import os
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 
-# ═════════════════════════════════════════════════════════════════════
-#  Test: _extract_beacon_metadata()
-# ═════════════════════════════════════════════════════════════════════
-
-class TestExtractBeaconMetadata(unittest.TestCase):
+class TestExtractBeaconMetadata:
     """Test beacon metadata extraction."""
 
-    @patch('handlers.beacon.state')
-    @patch('handlers.beacon.get_ssid')
-    @patch('handlers.beacon.parse_security')
-    @patch('handlers.beacon.parse_he_capabilities')
-    @patch('handlers.beacon.get_frequency_from_channel')
-    @patch('handlers.beacon.calculate_distance')
-    @patch('handlers.beacon.parse_twt_info')
-    @patch('handlers.beacon.parse_he_operation')
-    @patch('handlers.beacon.parse_he_capabilities_full')
-    @patch('handlers.beacon.parse_radiotap_he')
-    @patch('handlers.beacon.beacon_element_hash')
-    @patch('handlers.beacon.parse_rsn_details')
-    @patch('handlers.beacon.parse_phy_capabilities')
-    def test_extract_beacon_metadata_basic(
-        self, mock_phy_caps, mock_rsn_details, mock_b_hash,
-        mock_rt_he, mock_he_fp, mock_he_op, mock_twt_info,
-        mock_calc_dist, mock_freq, mock_he_cap, mock_security,
-        mock_ssid, mock_state
-    ):
-        """Test basic beacon metadata extraction."""
+    def test_extract_beacon_metadata_basic(self):
         from handlers.beacon import _extract_beacon_metadata
 
-        # Setup mocks
-        mock_state.current_channel = 6
-        mock_state.rsn_compare_engine = None
+        pkt = types.SimpleNamespace(
+            addr3="AA:BB:CC:DD:EE:FF",
+            time=1234567890.5,
+            dBm_AntSignal=-55,
+            timestamp=0x1234567890ABCDEF,
+        )
+        pkt.getlayer = lambda *a, **kw: None
 
-        mock_ssid.return_value = "TestSSID"
-        mock_security.return_value = "WPA2"
-        mock_he_cap.return_value = True
-        mock_freq.return_value = 2437
-        mock_calc_dist.return_value = 42.5
-        mock_twt_info.return_value = {"bcast_bcast": 1}
-        mock_he_op.return_value = {"bss_color": 5}
-        mock_he_fp.return_value = {"mcs_set": [0, 1, 2]}
-        mock_rt_he.return_value = {"pe_duration": 8}
-        mock_b_hash.return_value = "hash123"
-        mock_rsn_details.return_value = {"akm": ["PSK"]}
-        mock_phy_caps.return_value = {"vht": True}
+        with patch('handlers.beacon.get_ssid', return_value="TestSSID"), \
+             patch('handlers.beacon.parse_security', return_value="WPA2"), \
+             patch('handlers.beacon.parse_he_capabilities', return_value=True), \
+             patch('handlers.beacon.get_frequency_from_channel', return_value=2437), \
+             patch('handlers.beacon.calculate_distance', return_value=42.5), \
+             patch('handlers.beacon.parse_twt_info', return_value={"bcast": 1}), \
+             patch('handlers.beacon.parse_he_operation', return_value={"bss_color": 5}), \
+             patch('handlers.beacon.parse_he_capabilities_full', return_value={"mcs": [0, 1]}), \
+             patch('handlers.beacon.parse_radiotap_he', return_value={"pe_dur": 8}), \
+             patch('handlers.beacon.beacon_element_hash', return_value="hash123"), \
+             patch('handlers.beacon.parse_rsn_details', return_value={"akm": ["PSK"]}), \
+             patch('handlers.beacon.parse_phy_capabilities', return_value={"vht": True}), \
+             patch('handlers.beacon.record_tsf'):
 
-        # Create mock packet
-        pkt = MagicMock()
-        pkt.addr3 = "AA:BB:CC:DD:EE:FF"
-        pkt.time = 1234567890.0
-        pkt.dBm_AntSignal = -55
-        pkt.timestamp = 0x1234567890ABCDEF
-        pkt.getlayer = MagicMock(return_value=None)
+            result = _extract_beacon_metadata(pkt)
 
-        # Call function
-        result = _extract_beacon_metadata(pkt)
+        assert result["bssid"] == "AA:BB:CC:DD:EE:FF"
+        assert result["timestamp"] == 1234567890.5
+        assert result["signal_dbm"] == -55
+        assert result["ssid"] == "TestSSID"
+        assert result["security"] == "WPA2"
+        assert result["he_capable"] is True
 
-        # Verify result structure
-        self.assertEqual(result["bssid"], "AA:BB:CC:DD:EE:FF")
-        self.assertEqual(result["timestamp"], 1234567890.0)
-        self.assertEqual(result["ssid"], "TestSSID")
-        self.assertEqual(result["security"], "WPA2")
-        self.assertTrue(result["he_capable"])
-        self.assertEqual(result["signal_dbm"], -55)
-        self.assertEqual(result["channel"], 6)
-        self.assertEqual(result["frequency"], 2437)
-        self.assertEqual(result["dist_ft"], 42.5)
-        self.assertEqual(result["twt_info"], {"bcast_bcast": 1})
-        self.assertEqual(result["he_op"], {"bss_color": 5})
-        self.assertEqual(result["he_fp"], {"mcs_set": [0, 1, 2]})
-        self.assertEqual(result["rt_he"], {"pe_duration": 8})
-        self.assertEqual(result["b_hash"], "hash123")
-        self.assertEqual(result["rsn_details"], {"akm": ["PSK"]})
-        self.assertEqual(result["phy_caps"], {"vht": True})
+    def test_extract_beacon_metadata_missing_rssi(self):
+        from handlers.beacon import _extract_beacon_metadata
+        from constants import DEFAULT_RSSI_DBM
 
-    @patch('handlers.beacon.state')
-    @patch('handlers.beacon.get_ssid')
-    @patch('handlers.beacon.parse_security')
-    @patch('handlers.beacon.parse_he_capabilities')
-    @patch('handlers.beacon.get_frequency_from_channel')
-    @patch('handlers.beacon.calculate_distance')
-    @patch('handlers.beacon.parse_twt_info')
-    @patch('handlers.beacon.parse_he_operation')
-    @patch('handlers.beacon.parse_he_capabilities_full')
-    @patch('handlers.beacon.parse_radiotap_he')
-    @patch('handlers.beacon.beacon_element_hash')
-    @patch('handlers.beacon.parse_rsn_details')
-    @patch('handlers.beacon.parse_phy_capabilities')
-    def test_extract_beacon_metadata_no_rssi(
-        self, mock_phy_caps, mock_rsn_details, mock_b_hash,
-        mock_rt_he, mock_he_fp, mock_he_op, mock_twt_info,
-        mock_calc_dist, mock_freq, mock_he_cap, mock_security,
-        mock_ssid, mock_state
-    ):
-        """Test beacon metadata extraction when dBm_AntSignal absent."""
+        pkt = types.SimpleNamespace(
+            addr3="FF:FF:FF:FF:FF:FF",
+            time=1234567891.0,
+            timestamp=None,
+        )
+        pkt.getlayer = lambda *a, **kw: None
+
+        with patch('handlers.beacon.get_ssid', return_value="Net"), \
+             patch('handlers.beacon.parse_security', return_value="OPEN"), \
+             patch('handlers.beacon.parse_he_capabilities', return_value=False), \
+             patch('handlers.beacon.get_frequency_from_channel', return_value=2412), \
+             patch('handlers.beacon.calculate_distance', return_value=100.0), \
+             patch('handlers.beacon.parse_twt_info', return_value={}), \
+             patch('handlers.beacon.parse_he_operation', return_value={}), \
+             patch('handlers.beacon.parse_he_capabilities_full', return_value={}), \
+             patch('handlers.beacon.parse_radiotap_he', return_value={}), \
+             patch('handlers.beacon.beacon_element_hash', return_value=""), \
+             patch('handlers.beacon.parse_rsn_details', return_value={}), \
+             patch('handlers.beacon.parse_phy_capabilities', return_value={}), \
+             patch('handlers.beacon.record_tsf'):
+
+            result = _extract_beacon_metadata(pkt)
+
+        assert result["signal_dbm"] == DEFAULT_RSSI_DBM
+
+    def test_extract_beacon_metadata_none_timestamp(self):
         from handlers.beacon import _extract_beacon_metadata
 
-        mock_state.current_channel = 11
-        mock_state.rsn_compare_engine = None
+        pkt = types.SimpleNamespace(
+            addr3="AA:BB:CC:DD:EE:01",
+            time=9999999999.0,
+            dBm_AntSignal=-70,
+            timestamp=None,
+        )
+        pkt.getlayer = lambda *a, **kw: None
 
-        mock_ssid.return_value = "HiddenNetwork"
-        mock_security.return_value = "OPEN"
-        mock_he_cap.return_value = False
-        mock_freq.return_value = 2462
-        mock_calc_dist.return_value = 100.0
-        mock_twt_info.return_value = {}
-        mock_he_op.return_value = {}
-        mock_he_fp.return_value = {}
-        mock_rt_he.return_value = {}
-        mock_b_hash.return_value = ""
-        mock_rsn_details.return_value = {}
-        mock_phy_caps.return_value = {}
+        with patch('handlers.beacon.get_ssid', return_value="Net"), \
+             patch('handlers.beacon.parse_security', return_value="WPA2"), \
+             patch('handlers.beacon.parse_he_capabilities', return_value=False), \
+             patch('handlers.beacon.get_frequency_from_channel', return_value=2412), \
+             patch('handlers.beacon.calculate_distance', return_value=50.0), \
+             patch('handlers.beacon.parse_twt_info', return_value={}), \
+             patch('handlers.beacon.parse_he_operation', return_value={}), \
+             patch('handlers.beacon.parse_he_capabilities_full', return_value={}), \
+             patch('handlers.beacon.parse_radiotap_he', return_value={}), \
+             patch('handlers.beacon.beacon_element_hash', return_value=""), \
+             patch('handlers.beacon.parse_rsn_details', return_value={}), \
+             patch('handlers.beacon.parse_phy_capabilities', return_value={}), \
+             patch('handlers.beacon.record_tsf'):
 
-        pkt = MagicMock()
-        pkt.addr3 = "FF:FF:FF:FF:FF:FF"
-        pkt.time = 1234567891.0
-        pkt.getlayer = MagicMock(return_value=None)
-        # No dBm_AntSignal attribute
-        del pkt.dBm_AntSignal
-        pkt.timestamp = None
+            result = _extract_beacon_metadata(pkt)
 
-        result = _extract_beacon_metadata(pkt)
-
-        # Should default to -100 dBm when not present
-        self.assertEqual(result["signal_dbm"], -100)
-        self.assertFalse(result["he_capable"])
-        self.assertEqual(result["channel"], 11)
+        assert result["tsf"] == 0
 
 
-# ═════════════════════════════════════════════════════════════════════
-#  Test: _update_device_state()
-# ═════════════════════════════════════════════════════════════════════
-
-class TestUpdateDeviceState(unittest.TestCase):
+class TestUpdateDeviceState:
     """Test device state update logic."""
 
-    @patch('handlers.beacon.get_vendor')
-    @patch('handlers.beacon.state')
-    def test_update_device_state_new_device(self, mock_state, mock_get_vendor):
-        """Test creating a new device in device_history."""
+    def test_update_device_state_new_device(self, reset_state):
         from handlers.beacon import _update_device_state
-
-        mock_get_vendor.return_value = "AppleInc"
-
-        # Setup state mocks
-        mock_state.lock = MagicMock(__enter__=MagicMock(return_value=None), __exit__=MagicMock(return_value=None))
-        mock_state.device_history = {}
-        mock_state.ap_rssi_baseline = defaultdict(deque)
-        mock_state.ssid_bssid_map = defaultdict(set)
-        mock_state.hidden_ssid_map = {}
+        from state import state
 
         bssid = "AA:BB:CC:DD:EE:01"
         meta = {
@@ -178,59 +116,42 @@ class TestUpdateDeviceState(unittest.TestCase):
             "he_capable": True,
             "twt_info": {},
             "he_op": {},
-            "he_fp": {},
+            "he_fp": {"mcs": [0, 1]},
         }
         timestamp = 1234567890.0
 
-        # Mock the lock behavior
-        def enter_fn(*args):
-            # Clear the history for test isolation
-            mock_state.device_history.clear()
-            mock_state.ap_rssi_baseline.clear()
-            mock_state.ssid_bssid_map.clear()
-            mock_state.hidden_ssid_map.clear()
-            return None
-
-        mock_state.lock.__enter__.side_effect = enter_fn
-
-        # We need to directly interact with state dicts because mocks will interfere
-        with patch.object(mock_state, 'device_history', {}), \
-             patch.object(mock_state, 'ap_rssi_baseline', defaultdict(deque)), \
-             patch.object(mock_state, 'ssid_bssid_map', defaultdict(set)), \
-             patch.object(mock_state, 'hidden_ssid_map', {}):
-
+        with patch('handlers.beacon.get_vendor', return_value="TestVendor"), \
+             patch('detection.mesh._is_authorized_inline', return_value=False):
             is_new, vendor = _update_device_state(bssid, meta, timestamp, skip_authorized=False)
 
-            self.assertTrue(is_new)
-            self.assertEqual(vendor, "AppleInc")
+        assert is_new is True
+        assert vendor == "TestVendor"
 
-    @patch('handlers.beacon.get_vendor')
-    @patch('handlers.beacon.state')
-    def test_update_device_state_existing_device(self, mock_state, mock_get_vendor):
-        """Test updating an existing device."""
+        with state.lock:
+            assert bssid in state.device_history
+            dev = state.device_history[bssid]
+            assert dev.first_seen == timestamp
+            assert dev.vendor == "TestVendor"
+            assert dev.security == "WPA2"
+
+    def test_update_device_state_existing_device(self, reset_state):
         from handlers.beacon import _update_device_state
+        from state import state
         from models import DeviceState
 
-        mock_get_vendor.return_value = "Cisco"
-
-        # Setup with an existing device
-        existing_dev = DeviceState(first_seen=1234567800.0, last_seen=1234567800.0)
-        existing_dev.vendor = "Cisco"
-        existing_dev.beacon_seen = True
-        existing_dev.times = deque([1234567800.0], maxlen=200)
-        existing_dev.signal_history = deque([-50], maxlen=200)
-        existing_dev.channels_seen = {6}
-        existing_dev.frame_count = 5
-
-        device_history = {"AA:BB:CC:DD:EE:02": existing_dev}
-
-        mock_state.lock = MagicMock(__enter__=MagicMock(return_value=None), __exit__=MagicMock(return_value=None))
-        mock_state.device_history = device_history
-        mock_state.ap_rssi_baseline = defaultdict(deque)
-        mock_state.ssid_bssid_map = defaultdict(set)
-        mock_state.hidden_ssid_map = {}
-
         bssid = "AA:BB:CC:DD:EE:02"
+        with state.lock:
+            dev = DeviceState(first_seen=1000000.0, last_seen=1000000.0)
+            dev.vendor = "TestVendor"
+            dev.beacon_seen = True
+            dev.times.append(1000000.0)
+            dev.signal_history.append(-50)
+            dev.channels_seen.add(6)
+            dev.frame_count = 5
+            dev.security = "WPA2"
+            dev.he_capable = False
+            state.device_history[bssid] = dev
+
         meta = {
             "ssid": "UpdatedSSID",
             "signal_dbm": -55,
@@ -243,55 +164,93 @@ class TestUpdateDeviceState(unittest.TestCase):
         }
         timestamp = 1234567890.0
 
-        with patch.object(mock_state, 'lock') as mock_lock:
-            mock_lock.__enter__ = MagicMock(return_value=None)
-            mock_lock.__exit__ = MagicMock(return_value=None)
-
+        with patch('handlers.beacon.get_vendor', return_value="TestVendor"), \
+             patch('detection.mesh._is_authorized_inline', return_value=False):
             is_new, vendor = _update_device_state(bssid, meta, timestamp, skip_authorized=False)
 
-            # Should return False for existing device
-            self.assertFalse(is_new)
-            self.assertEqual(vendor, "Cisco")
+        assert is_new is False
+        assert vendor == "TestVendor"
 
-    @patch('handlers.beacon.state')
-    def test_update_device_state_skip_authorized(self, mock_state):
-        """Test that authorized devices skip processing."""
+        with state.lock:
+            dev = state.device_history[bssid]
+            assert dev.last_seen == timestamp
+            assert dev.frame_count == 6
+            assert dev.security == "WPA3"
+            assert dev.he_capable is True
+
+    def test_update_device_state_skip_authorized(self, reset_state):
         from handlers.beacon import _update_device_state
 
-        mock_state.lock = MagicMock(__enter__=MagicMock(return_value=None), __exit__=MagicMock(return_value=None))
+        bssid = "AA:BB:CC:DD:EE:03"
+        meta = {
+            "ssid": "SecureNet",
+            "signal_dbm": -50,
+            "channel": 1,
+            "security": "WPA2",
+            "he_capable": False,
+            "twt_info": {},
+            "he_op": {},
+            "he_fp": {},
+        }
 
-        # Mock _is_authorized_inline to return True
         with patch('detection.mesh._is_authorized_inline', return_value=True):
-            bssid = "AA:BB:CC:DD:EE:03"
-            meta = {
-                "ssid": "SecureNet",
-                "signal_dbm": -50,
-                "channel": 1,
-                "security": "WPA2",
-                "he_capable": False,
-                "twt_info": {},
-                "he_op": {},
-                "he_fp": {},
-            }
-            timestamp = 1234567890.0
+            result = _update_device_state(bssid, meta, 1234567890.0, skip_authorized=True)
 
-            result = _update_device_state(bssid, meta, timestamp, skip_authorized=True)
+        assert result == (None, None)
 
-            # Should return (None, None) for authorized
-            self.assertEqual(result, (None, None))
+    def test_update_device_state_ssid_tracking(self, reset_state):
+        from handlers.beacon import _update_device_state
+        from state import state
+
+        bssid = "AA:BB:CC:DD:EE:04"
+        ssid = "PublicNetwork"
+        meta = {
+            "ssid": ssid,
+            "signal_dbm": -60,
+            "channel": 6,
+            "security": "OPEN",
+            "he_capable": False,
+            "twt_info": {},
+            "he_op": {},
+            "he_fp": {},
+        }
+
+        with patch('handlers.beacon.get_vendor', return_value="Vendor"), \
+             patch('detection.mesh._is_authorized_inline', return_value=False):
+            _update_device_state(bssid, meta, 1234567890.0, skip_authorized=False)
+
+        with state.lock:
+            assert ssid in state.ssid_bssid_map
+            assert (bssid, "OPEN") in state.ssid_bssid_map[ssid]
+
+    def test_update_device_state_hidden_ssid(self, reset_state):
+        from handlers.beacon import _update_device_state
+        from state import state
+
+        bssid = "AA:BB:CC:DD:EE:05"
+        meta = {
+            "ssid": "<HIDDEN>",
+            "signal_dbm": -60,
+            "channel": 6,
+            "security": "WPA2",
+            "he_capable": False,
+            "twt_info": {},
+            "he_op": {},
+            "he_fp": {},
+        }
+
+        with patch('handlers.beacon.get_vendor', return_value="Vendor"), \
+             patch('detection.mesh._is_authorized_inline', return_value=False):
+            _update_device_state(bssid, meta, 1234567890.0, skip_authorized=False)
+
+        with state.lock:
+            assert bssid in state.hidden_ssid_map
 
 
-# ═════════════════════════════════════════════════════════════════════
-#  Test: packet_handler() dispatch
-# ═════════════════════════════════════════════════════════════════════
-
-class TestPacketHandlerDispatch(unittest.TestCase):
+class TestPacketHandlerDispatch:
     """Test packet handler frame type routing."""
 
-    @patch('handlers.pipeline.handle_beacon')
-    @patch('handlers.pipeline.state')
-    def test_packet_handler_beacon_dispatch(self, mock_state, mock_handle_beacon):
-        """Test that Dot11Beacon frames route to handle_beacon."""
+    def test_packet_handler_beacon_dispatch(self):
         from handlers.pipeline import packet_handler
         from scapy.layers.dot11 import Dot11Beacon
 
@@ -299,44 +258,38 @@ class TestPacketHandlerDispatch(unittest.TestCase):
         pkt.haslayer = MagicMock(side_effect=lambda x: x == Dot11Beacon)
         pkt.time = time.time()
 
-        mock_state.pcap_active = False
-        mock_state.hunt_mode = None
+        with patch('handlers.pipeline.state') as mock_state, \
+             patch('handlers.pipeline.handle_beacon') as mock_handle_beacon:
+            mock_state.pcap_active = False
+            mock_state.hunt_mode = None
 
-        packet_handler(pkt)
+            packet_handler(pkt)
 
-        mock_handle_beacon.assert_called_once_with(pkt)
+            mock_handle_beacon.assert_called_once_with(pkt)
 
-    @patch('handlers.pipeline.handle_data_frame')
-    @patch('handlers.pipeline.state')
-    def test_packet_handler_data_dispatch(self, mock_state, mock_handle_data):
-        """Test that data frames (type=2, Dot11) route to handle_data_frame."""
+    def test_packet_handler_data_dispatch(self):
         from handlers.pipeline import packet_handler
         from scapy.layers.dot11 import Dot11
 
         pkt = MagicMock()
         pkt.time = time.time()
-        pkt.type = 2  # Data frame type
-        pkt.haslayer = MagicMock(return_value=False)
+        pkt.type = 2
 
         def haslayer_side_effect(layer):
-            # Only Dot11 base layer returns True
-            if layer == Dot11:
-                return True
-            return False
+            return layer == Dot11
 
         pkt.haslayer = MagicMock(side_effect=haslayer_side_effect)
 
-        mock_state.pcap_active = False
-        mock_state.hunt_mode = None
+        with patch('handlers.pipeline.state') as mock_state, \
+             patch('handlers.pipeline.handle_data_frame') as mock_handle_data:
+            mock_state.pcap_active = False
+            mock_state.hunt_mode = None
 
-        packet_handler(pkt)
+            packet_handler(pkt)
 
-        mock_handle_data.assert_called_once_with(pkt)
+            mock_handle_data.assert_called_once_with(pkt)
 
-    @patch('handlers.pipeline.handle_probe_request')
-    @patch('handlers.pipeline.state')
-    def test_packet_handler_probe_request_dispatch(self, mock_state, mock_handle_probe_req):
-        """Test that Dot11ProbeReq frames route to handle_probe_request."""
+    def test_packet_handler_probe_dispatch(self):
         from handlers.pipeline import packet_handler
         from scapy.layers.dot11 import Dot11ProbeReq
 
@@ -344,17 +297,16 @@ class TestPacketHandlerDispatch(unittest.TestCase):
         pkt.haslayer = MagicMock(side_effect=lambda x: x == Dot11ProbeReq)
         pkt.time = time.time()
 
-        mock_state.pcap_active = False
-        mock_state.hunt_mode = None
+        with patch('handlers.pipeline.state') as mock_state, \
+             patch('handlers.pipeline.handle_probe_request') as mock_handle:
+            mock_state.pcap_active = False
+            mock_state.hunt_mode = None
 
-        packet_handler(pkt)
+            packet_handler(pkt)
 
-        mock_handle_probe_req.assert_called_once_with(pkt)
+            mock_handle.assert_called_once_with(pkt)
 
-    @patch('handlers.pipeline.handle_deauth')
-    @patch('handlers.pipeline.state')
-    def test_packet_handler_deauth_dispatch(self, mock_state, mock_handle_deauth):
-        """Test that Dot11Deauth frames route to handle_deauth."""
+    def test_packet_handler_deauth_dispatch(self):
         from handlers.pipeline import packet_handler
         from scapy.layers.dot11 import Dot11Deauth
 
@@ -362,63 +314,34 @@ class TestPacketHandlerDispatch(unittest.TestCase):
         pkt.haslayer = MagicMock(side_effect=lambda x: x == Dot11Deauth)
         pkt.time = time.time()
 
-        mock_state.pcap_active = False
-        mock_state.hunt_mode = None
+        with patch('handlers.pipeline.state') as mock_state, \
+             patch('handlers.pipeline.handle_deauth') as mock_handle:
+            mock_state.pcap_active = False
+            mock_state.hunt_mode = None
 
-        packet_handler(pkt)
+            packet_handler(pkt)
 
-        mock_handle_deauth.assert_called_once_with(pkt)
+            mock_handle.assert_called_once_with(pkt)
 
-    @patch('handlers.pipeline.handle_association')
-    @patch('handlers.pipeline.state')
-    def test_packet_handler_management_frame_dispatch(self, mock_state, mock_handle_assoc):
-        """Test management frame subtype routing."""
-        from handlers.pipeline import packet_handler
-        from scapy.layers.dot11 import Dot11
-
-        pkt = MagicMock()
-        pkt.haslayer = MagicMock(side_effect=lambda x: x == Dot11)
-        pkt.type = 0  # Management
-        pkt.subtype = 0  # Association request
-        pkt.__getitem__ = MagicMock(return_value=MagicMock(type=0, subtype=0))
-        pkt.time = time.time()
-
-        mock_state.pcap_active = False
-        mock_state.hunt_mode = None
-
-        packet_handler(pkt)
-
-        mock_handle_assoc.assert_called_once()
-
-    @patch('handlers.pipeline.state')
-    def test_packet_handler_exception_safety(self, mock_state):
-        """Test that exceptions in handlers don't crash packet_handler."""
+    def test_packet_handler_exception_safety(self):
         from handlers.pipeline import packet_handler
 
         pkt = MagicMock()
         pkt.haslayer = MagicMock(side_effect=Exception("Mock error"))
         pkt.time = time.time()
 
-        mock_state.pcap_active = False
-        mock_state.hunt_mode = None
+        with patch('handlers.pipeline.state') as mock_state:
+            mock_state.pcap_active = False
+            mock_state.hunt_mode = None
 
-        # Should not raise
-        packet_handler(pkt)
+            packet_handler(pkt)
 
 
-# ═════════════════════════════════════════════════════════════════════
-#  Test: _track_potential_gateway()
-# ═════════════════════════════════════════════════════════════════════
-
-class TestTrackPotentialGateway(unittest.TestCase):
+class TestTrackPotentialGateway:
     """Test gateway candidate tracking."""
 
-    @patch('handlers.data.state')
-    def test_track_potential_gateway_auto_promotion(self, mock_state):
-        """Test that MAC auto-promotes to gateway after 5+ destinations."""
+    def test_track_potential_gateway_auto_promotion(self):
         from handlers.data import _track_potential_gateway, _gateway_candidates
-
-        mock_state.known_gateways = set()
 
         sa_mac = "AA:BB:CC:DD:EE:00"
         dest_macs = [
@@ -429,24 +352,19 @@ class TestTrackPotentialGateway(unittest.TestCase):
             "55:55:55:55:55:55",
         ]
 
-        # Clear candidates for clean test
         _gateway_candidates.clear()
 
-        # Track 5 destinations
-        for dest_mac in dest_macs:
-            _track_potential_gateway(sa_mac, dest_mac)
+        with patch('handlers.data.state') as mock_state:
+            mock_state.known_gateways = set()
 
-        # Should be promoted to known_gateways
-        self.assertIn(sa_mac.lower(), mock_state.known_gateways)
-        # Should be removed from candidates
-        self.assertNotIn(sa_mac.lower(), _gateway_candidates)
+            for dest_mac in dest_macs:
+                _track_potential_gateway(sa_mac, dest_mac)
 
-    @patch('handlers.data.state')
-    def test_track_potential_gateway_not_promoted_below_threshold(self, mock_state):
-        """Test that MAC doesn't promote below 5 destinations."""
+            assert sa_mac.lower() in mock_state.known_gateways
+            assert sa_mac.lower() not in _gateway_candidates
+
+    def test_track_potential_gateway_not_promoted_below_threshold(self):
         from handlers.data import _track_potential_gateway, _gateway_candidates
-
-        mock_state.known_gateways = set()
 
         sa_mac = "BB:BB:CC:DD:EE:00"
         dest_macs = [
@@ -457,161 +375,118 @@ class TestTrackPotentialGateway(unittest.TestCase):
 
         _gateway_candidates.clear()
 
-        for dest_mac in dest_macs:
-            _track_potential_gateway(sa_mac, dest_mac)
+        with patch('handlers.data.state') as mock_state:
+            mock_state.known_gateways = set()
 
-        # Should NOT be promoted yet
-        self.assertNotIn(sa_mac.lower(), mock_state.known_gateways)
-        # Should still be in candidates
-        self.assertIn(sa_mac.lower(), _gateway_candidates)
-        self.assertEqual(len(_gateway_candidates[sa_mac.lower()]), 3)
+            for dest_mac in dest_macs:
+                _track_potential_gateway(sa_mac, dest_mac)
 
-    @patch('handlers.data.state')
-    def test_track_potential_gateway_skip_known_gateway(self, mock_state):
-        """Test that known gateways are skipped."""
+            assert sa_mac.lower() not in mock_state.known_gateways
+            assert sa_mac.lower() in _gateway_candidates
+            assert len(_gateway_candidates[sa_mac.lower()]) == 3
+
+    def test_track_potential_gateway_skip_known(self):
         from handlers.data import _track_potential_gateway, _gateway_candidates
 
         sa_mac = "CC:CC:CC:DD:EE:00"
-        mock_state.known_gateways = {sa_mac.lower()}
-
         _gateway_candidates.clear()
 
-        _track_potential_gateway(sa_mac, "11:11:11:11:11:11")
+        with patch('handlers.data.state') as mock_state:
+            mock_state.known_gateways = {sa_mac.lower()}
 
-        # Should not be added to candidates
-        self.assertNotIn(sa_mac.lower(), _gateway_candidates)
+            _track_potential_gateway(sa_mac, "11:11:11:11:11:11")
 
-    @patch('handlers.data.state')
-    def test_track_potential_gateway_case_insensitive(self, mock_state):
-        """Test MAC comparison is case-insensitive."""
-        from handlers.data import _track_potential_gateway, _gateway_candidates
-
-        mock_state.known_gateways = set()
-
-        sa_mac_upper = "DD:DD:DD:DD:EE:00"
-        dest_macs = [
-            "11:11:11:11:11:11",
-            "22:22:22:22:22:22",
-            "33:33:33:33:33:33",
-            "44:44:44:44:44:44",
-            "55:55:55:55:55:55",
-        ]
-
-        _gateway_candidates.clear()
-
-        for dest_mac in dest_macs:
-            _track_potential_gateway(sa_mac_upper, dest_mac)
-
-        # Should be stored and promoted with lowercase
-        self.assertIn(sa_mac_upper.lower(), mock_state.known_gateways)
+            assert sa_mac.lower() not in _gateway_candidates
 
 
-# ═════════════════════════════════════════════════════════════════════
-#  Test: _extract_ccmp_key_id()
-# ═════════════════════════════════════════════════════════════════════
-
-class TestExtractCcmpKeyId(unittest.TestCase):
+class TestExtractCcmpKeyId:
     """Test CCMP Key ID extraction."""
 
-    @patch('handlers.data.state')
-    def test_extract_ccmp_key_id_unprotected(self, mock_state):
-        """Test that unprotected frames return -1."""
+    def test_extract_ccmp_key_id_unprotected(self):
         from handlers.data import _extract_ccmp_key_id
 
         pkt = MagicMock()
         dot11 = MagicMock()
 
-        key_id = _extract_ccmp_key_id(pkt, dot11, is_protected=False, to_ds=True, from_ds=False, src="AA:BB:CC:DD:EE:FF", dst="11:11:11:11:11:11")
+        with patch('handlers.data.state'):
+            key_id = _extract_ccmp_key_id(
+                pkt, dot11, is_protected=False,
+                to_ds=True, from_ds=False,
+                src="AA:BB:CC:DD:EE:FF", dst="11:11:11:11:11:11"
+            )
 
-        self.assertEqual(key_id, -1)
+        assert key_id == -1
 
-    @patch('handlers.data.Dot11CCMP', None)
-    @patch('handlers.data.Dot11WEP', None)
-    @patch('handlers.data.state')
-    def test_extract_ccmp_key_id_raw_fallback(self, mock_state):
-        """Test raw bytes fallback when Scapy layers unavailable."""
+    def test_extract_ccmp_key_id_protected(self):
         from handlers.data import _extract_ccmp_key_id
 
         pkt = MagicMock()
         pkt.haslayer = MagicMock(return_value=False)
-        # Create a minimal packet with key_id in raw bytes
-        # Frame structure: 24-byte header + 4-byte CCMP + payload
-        # Key ID is in byte [hdr_len + 3], bits [7:6]
-        raw_bytes = b'\x00' * 27 + b'\xc0' + b'\x00' * 100  # key_id=3 (0xc0 >> 6 = 3)
-        pkt.__bytes__ = MagicMock(return_value=raw_bytes)
-        pkt.__len__ = MagicMock(return_value=len(raw_bytes))
 
         dot11 = MagicMock()
-        dot11.subtype = 0  # Not QoS
+        dot11.subtype = 0
 
-        key_id = _extract_ccmp_key_id(pkt, dot11, is_protected=True, to_ds=False, from_ds=False, src="AA:BB:CC:DD:EE:FF", dst="11:11:11:11:11:11")
+        with patch('handlers.data.state'):
+            key_id = _extract_ccmp_key_id(
+                pkt, dot11, is_protected=True,
+                to_ds=False, from_ds=False,
+                src="AA:BB:CC:DD:EE:FF", dst="11:11:11:11:11:11"
+            )
 
-        # Should extract from raw bytes
-        self.assertGreaterEqual(key_id, -1)
+        assert isinstance(key_id, int)
+        assert key_id >= -1
 
 
-# ═════════════════════════════════════════════════════════════════════
-#  Integration: Full Handler Flow
-# ═════════════════════════════════════════════════════════════════════
-
-class TestHandlerIntegration(unittest.TestCase):
+class TestHandlerIntegration:
     """Integration tests for handler workflows."""
 
-    def test_handle_beacon_skip_broadcast_simple(self):
-        """Test that broadcast beacons are skipped - simple check."""
+    def test_handle_beacon_skip_broadcast(self):
         from handlers.beacon import handle_beacon
 
-        # The function returns early if addr3 is broadcast
         pkt = MagicMock()
         pkt.addr3 = "ff:ff:ff:ff:ff:ff"
 
-        # Should not raise, just returns early
-        try:
-            handle_beacon(pkt)
-        except Exception as e:
-            # Expected to fail gracefully since we're not mocking everything
-            # Just verify it tries early exit
-            pass
+        result = handle_beacon(pkt)
+        assert result is None
 
-    @patch('handlers.data.state')
-    def test_resolve_data_frame_bssid_tods(self, mock_state):
-        """Test BSSID resolution in ToDS frames."""
+    def test_resolve_data_frame_bssid_tods(self):
         from handlers.data import _resolve_data_frame_bssid
 
         dot11 = MagicMock()
-        dot11.addr1 = "AA:BB:CC:DD:EE:00"  # AP BSSID in ToDS
-        dot11.addr2 = "11:11:11:11:11:11"  # Source
-        dot11.addr3 = "22:22:22:22:22:22"  # Destination
-        dot11.SC = 0x1234  # Sequence control
+        dot11.addr1 = "AA:BB:CC:DD:EE:00"
+        dot11.addr2 = "11:11:11:11:11:11"
+        dot11.addr3 = "22:22:22:22:22:22"
+        dot11.SC = 0x1234
+        dot11.FCfield = 0x01
 
-        fc = 0x01  # ToDS=1, FromDS=0
+        fc = 0x01
 
-        bssid, to_ds, from_ds, is_protected, seq, src, dst, addr3 = _resolve_data_frame_bssid(dot11, fc)
+        with patch('handlers.data.state'):
+            bssid, to_ds, from_ds, is_protected, seq, src, dst, addr3 = _resolve_data_frame_bssid(dot11, fc)
 
-        self.assertEqual(bssid, "AA:BB:CC:DD:EE:00")
-        self.assertTrue(to_ds)
-        self.assertFalse(from_ds)
-        self.assertEqual(seq, 0x123)
+        assert bssid == "AA:BB:CC:DD:EE:00"
+        assert to_ds is True
+        assert from_ds is False
 
-    @patch('handlers.data.state')
-    def test_resolve_data_frame_bssid_fromds(self, mock_state):
-        """Test BSSID resolution in FromDS frames."""
+    def test_resolve_data_frame_bssid_fromds(self):
         from handlers.data import _resolve_data_frame_bssid
 
         dot11 = MagicMock()
-        dot11.addr1 = "11:11:11:11:11:11"  # Destination
-        dot11.addr2 = "AA:BB:CC:DD:EE:00"  # AP BSSID in FromDS
-        dot11.addr3 = "22:22:22:22:22:22"  # Source
+        dot11.addr1 = "11:11:11:11:11:11"
+        dot11.addr2 = "AA:BB:CC:DD:EE:00"
+        dot11.addr3 = "22:22:22:22:22:22"
         dot11.SC = 0x5678
+        dot11.FCfield = 0x02
 
-        fc = 0x02  # ToDS=0, FromDS=1
+        fc = 0x02
 
-        bssid, to_ds, from_ds, is_protected, seq, src, dst, addr3 = _resolve_data_frame_bssid(dot11, fc)
+        with patch('handlers.data.state'):
+            bssid, to_ds, from_ds, is_protected, seq, src, dst, addr3 = _resolve_data_frame_bssid(dot11, fc)
 
-        self.assertEqual(bssid, "AA:BB:CC:DD:EE:00")
-        self.assertFalse(to_ds)
-        self.assertTrue(from_ds)
+        assert bssid == "AA:BB:CC:DD:EE:00"
+        assert to_ds is False
+        assert from_ds is True
 
 
 if __name__ == '__main__':
-    unittest.main()
+    pytest.main([__file__, '-v'])

@@ -367,8 +367,8 @@ def _fallback_hci_scanner():
                                 try:
                                     state.cross_protocol_engine.record_ble(
                                         mac, now, rssi, vendor or "")
-                                except Exception:
-                                    pass
+                                except Exception as e:
+                                    logger.debug(f"BLE advertisement processing failed: {e}")
 
                             offset += 9 + data_len + 1
                     except Exception:

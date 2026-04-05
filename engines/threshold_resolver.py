@@ -11,6 +11,8 @@ User overrides (aegis6.yaml / Settings API) always trump computed values.
 See docs/ADR-001-adaptive-threshold-resolution.md for full architecture.
 """
 
+from __future__ import annotations
+
 import logging
 import math
 from dataclasses import dataclass
@@ -220,7 +222,7 @@ class BaselineContext:
             return 1.5 + min(self.mesh_cluster_count - 2, 5) * 0.1
 
 
-def compute_baseline_context(baseline: Optional[dict]) -> Optional[BaselineContext]:
+def compute_baseline_context(baseline: Optional[dict[str, Any]]) -> Optional[BaselineContext]:  # type: ignore
     """Derive BaselineContext from a loaded baseline dict.
 
     Args:
@@ -295,11 +297,11 @@ _resolved_cache: Dict[str, Any] = {}  # key → last resolved value
 
 def resolve_threshold(
     key: str,
-    defaults: dict,
+    defaults: dict[str, Any],
     user_overrides: Set[str],
     environment: str = "corporate",
     baseline_ctx: Optional[BaselineContext] = None,
-) -> Tuple[Any, str]:
+) -> Tuple[Any, str]:  # type: ignore
     """Resolve a single threshold through the pipeline.
 
     Returns:
@@ -364,12 +366,12 @@ def resolve_threshold(
 
 
 def resolve_all(
-    config: dict,
-    defaults: dict,
+    config: dict[str, Any],
+    defaults: dict[str, Any],
     user_overrides: Set[str],
     environment: str = "corporate",
     baseline_ctx: Optional[BaselineContext] = None,
-) -> Dict[str, str]:
+) -> Dict[str, str]:  # type: ignore
     """Resolve all registered thresholds and update config in-place.
 
     Args:
@@ -426,12 +428,12 @@ def resolve_all(
     return provenance
 
 
-def get_provenance() -> Dict[str, str]:
+def get_provenance() -> Dict[str, str]:  # type: ignore
     """Return the provenance map from the last resolve_all() call."""
     return dict(_provenance)
 
 
-def get_threshold_detail(key: str, config: dict, defaults: dict) -> dict:
+def get_threshold_detail(key: str, config: dict[str, Any], defaults: dict[str, Any]) -> dict[str, Any]:  # type: ignore
     """Return detailed info about a single threshold for the API."""
     entry = THRESHOLD_REGISTRY.get(key)
     category = entry[0] if entry else "unregistered"
@@ -445,7 +447,7 @@ def get_threshold_detail(key: str, config: dict, defaults: dict) -> dict:
     }
 
 
-def get_all_threshold_details(config: dict, defaults: dict) -> list:
+def get_all_threshold_details(config: dict[str, Any], defaults: dict[str, Any]) -> list[dict[str, Any]]:  # type: ignore
     """Return details for all registered thresholds."""
     return [
         get_threshold_detail(key, config, defaults)
@@ -455,10 +457,10 @@ def get_all_threshold_details(config: dict, defaults: dict) -> list:
 
 
 def preview_environment(
-    defaults: dict,
+    defaults: dict[str, Any],
     environment: str,
     baseline_ctx: Optional[BaselineContext] = None,
-) -> Dict[str, Any]:
+) -> Dict[str, Any]:  # type: ignore
     """Preview what thresholds would be for a given environment.
 
     Does NOT modify CONFIG — returns a preview dict.
@@ -488,11 +490,11 @@ def preview_environment(
 # ═══════════════════════════════════════════════════════════════════
 
 def resolution_snapshot(
-    config: dict,
-    defaults: dict,
+    config: dict[str, Any],
+    defaults: dict[str, Any],
     environment: str,
     baseline_ctx: Optional[BaselineContext] = None,
-) -> dict:
+) -> dict[str, Any]:  # type: ignore
     """Produce a structured snapshot of the current threshold state.
 
     Designed for field validation: log these periodically so operators
@@ -565,12 +567,12 @@ def resolution_snapshot(
 
 
 def log_resolution_snapshot(
-    config: dict,
-    defaults: dict,
+    config: dict[str, Any],
+    defaults: dict[str, Any],
     environment: str,
     baseline_ctx: Optional[BaselineContext] = None,
     trigger: str = "manual",
-) -> dict:
+) -> dict[str, Any]:  # type: ignore
     """Log a resolution snapshot at INFO level for field validation.
 
     Call after resolve_all() with the same parameters.

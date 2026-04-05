@@ -4,9 +4,6 @@ Tests for oui.classify_by_name — Device subtype inference from SSID/BLE names.
 
 import unittest
 
-import sys, os
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-
 from oui import classify_by_name, DEVICE_SUBTYPES, NAME_SUBTYPE_RULES
 
 

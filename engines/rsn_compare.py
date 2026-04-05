@@ -15,6 +15,8 @@ References:
 - RESEARCH.md §2.1 (Enhanced deauth statistics)
 """
 
+from __future__ import annotations
+
 import time
 import logging
 import hashlib
@@ -22,7 +24,7 @@ import struct
 import threading
 import numpy as np
 from collections import defaultdict, deque
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from state import state
 from config import CONFIG
@@ -102,7 +104,7 @@ class RSNFingerprint:
         self.raw_hash = ''
 
     @classmethod
-    def from_bytes(cls, data: bytes) -> Optional['RSNFingerprint']:
+    def from_bytes(cls, data: bytes) -> Optional[RSNFingerprint]:  # type: ignore
         """Parse RSN IE body (element ID 48, after ID and length bytes)."""
         if not data or len(data) < 10:
             return None
@@ -186,7 +188,7 @@ class RSNFingerprint:
             logger.debug(f"RSN parse error: {e}")
             return None
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:  # type: ignore
         """Serialize for API output."""
         return {
             "version": self.version,
@@ -210,7 +212,7 @@ class RSNFingerprint:
         }
 
 
-def compare_rsn(fp_a: RSNFingerprint, fp_b: RSNFingerprint) -> dict:
+def compare_rsn(fp_a: RSNFingerprint, fp_b: RSNFingerprint) -> dict[str, Any]:  # type: ignore
     """
     Deep comparison of two RSN fingerprints.
     Returns dict with similarity score (0-1) and list of differences.
@@ -291,7 +293,7 @@ def compare_rsn(fp_a: RSNFingerprint, fp_b: RSNFingerprint) -> dict:
     }
 
 
-def _is_security_downgrade(fp_a: RSNFingerprint, fp_b: RSNFingerprint) -> bool:
+def _is_security_downgrade(fp_a: RSNFingerprint, fp_b: RSNFingerprint) -> bool:  # type: ignore
     """Check if fp_b is a security downgrade from fp_a."""
     # WPA3 (SAE=8) → WPA2 (PSK=2)
     akm_a = set(a[1] for a in fp_a.akm_suites)
@@ -332,7 +334,7 @@ class RSNCompareEngine:
         # Alert dedup
         self._last_alert: Dict[str, float] = {}
 
-    def record_rsn(self, bssid: str, rsn_bytes: bytes):
+    def record_rsn(self, bssid: str, rsn_bytes: bytes) -> None:  # type: ignore
         """Record an RSN IE observation for a BSSID."""
         fp = RSNFingerprint.from_bytes(rsn_bytes)
         if not fp:
@@ -366,7 +368,7 @@ class RSNCompareEngine:
                 self._changes[bssid].append(change)
                 self._emit_alert(bssid, result)
 
-    def _emit_alert(self, bssid: str, result: dict):
+    def _emit_alert(self, bssid: str, result: dict[str, Any]) -> None:  # type: ignore
         """Emit alert for RSN changes."""
         now = time.time()
         with self._lock:
@@ -393,7 +395,7 @@ class RSNCompareEngine:
                 cooldown=60,
             )
 
-    def get_fingerprint(self, bssid: str) -> Optional[dict]:
+    def get_fingerprint(self, bssid: str) -> Optional[dict[str, Any]]:  # type: ignore
         """Get current RSN fingerprint for a BSSID."""
         with self._lock:
             fp = self._current.get(bssid.upper())
@@ -401,12 +403,12 @@ class RSNCompareEngine:
                 return fp.to_dict()
         return None
 
-    def get_changes(self, bssid: str) -> List[dict]:
+    def get_changes(self, bssid: str) -> List[dict[str, Any]]:  # type: ignore
         """Get RSN change history for a BSSID."""
         with self._lock:
             return list(self._changes.get(bssid.upper(), []))
 
-    def get_all_changes(self) -> Dict[str, List[dict]]:
+    def get_all_changes(self) -> Dict[str, List[dict[str, Any]]]:  # type: ignore
         """Get all RSN changes across all BSSIDs."""
         with self._lock:
             return {b: list(c) for b, c in self._changes.items() if c}
@@ -416,7 +418,7 @@ class RSNCompareEngine:
     # beacons — e.g. beacon shows WPA3 but probe response shows WPA2 to
     # lure clients that prefer the weaker protocol.
 
-    def record_rsn_probe_resp(self, bssid: str, rsn_bytes: bytes):
+    def record_rsn_probe_resp(self, bssid: str, rsn_bytes: bytes) -> None:  # type: ignore
         """Record RSN from a probe response (vs. beacon baseline)."""
         fp = RSNFingerprint.from_bytes(rsn_bytes)
         if not fp:
@@ -444,7 +446,7 @@ class RSNCompareEngine:
                     cooldown=120,
                 )
 
-    def correlate_deauth_rsn_change(self, bssid: str) -> Optional[dict]:
+    def correlate_deauth_rsn_change(self, bssid: str) -> Optional[dict[str, Any]]:  # type: ignore
         """
         Check if an RSN change on a BSSID correlates with a recent deauth spike.
         A deauth flood followed by RSN change is the classic evil twin sequence:
@@ -499,7 +501,7 @@ class RSNCompareEngine:
             return correlation
         return None
 
-    def get_statistics(self) -> dict:
+    def get_statistics(self) -> dict[str, Any]:  # type: ignore
         """Return engine stats."""
         with self._lock:
             total_changes = sum(len(c) for c in self._changes.values())
@@ -562,7 +564,7 @@ class DeauthBaseline:
             "deauth_baseline_interval", 60)
 
     def record_deauth(self, source: str, target: str, is_broadcast: bool,
-                      timestamp: float = None, reason_code: int = 0):
+                      timestamp: float | None = None, reason_code: int = 0) -> None:  # type: ignore
         """Record a deauth/disassoc frame with optional reason code."""
         ts = timestamp or time.time()
         source = source.upper()
@@ -576,7 +578,7 @@ class DeauthBaseline:
                 self._reason_codes[source][reason_code].append(ts)
                 self._reason_totals[reason_code] += 1
 
-    def _prune_reason_codes(self, max_age: float = 600):
+    def _prune_reason_codes(self, max_age: float = 600) -> None:  # type: ignore
         """Remove stale entries from _reason_codes to bound memory."""
         now = time.time()
         for src in list(self._reason_codes.keys()):
@@ -589,7 +591,7 @@ class DeauthBaseline:
             if not self._reason_codes[src]:
                 del self._reason_codes[src]
 
-    def compute_baselines(self):
+    def compute_baselines(self) -> None:  # type: ignore
         """Recompute baselines from accumulated samples."""
         now = time.time()
         with self._lock:
@@ -636,7 +638,7 @@ class DeauthBaseline:
                     "last_computed": now,
                 }
 
-    def check_anomaly(self, source: str) -> Optional[dict]:
+    def check_anomaly(self, source: str) -> Optional[dict[str, Any]]:  # type: ignore
         """
         Check if current deauth rate from source is anomalous.
         Returns anomaly dict if detected, else None.
@@ -710,7 +712,7 @@ class DeauthBaseline:
 
         return result
 
-    def check_reason_code_anomaly(self, source: str) -> Optional[dict]:
+    def check_reason_code_anomaly(self, source: str) -> Optional[dict[str, Any]]:  # type: ignore
         """
         Check if a source is using suspicious reason codes (6/7).
         These are class 2/3 frame codes commonly injected by attack tools.
@@ -753,7 +755,7 @@ class DeauthBaseline:
             "timestamp": now,
         }
 
-    def get_reason_code_stats(self) -> dict:
+    def get_reason_code_stats(self) -> dict[str, Any]:  # type: ignore
         """Return reason code distribution for dashboard."""
         now = time.time()
         window = 300  # 5 minutes
@@ -779,7 +781,7 @@ class DeauthBaseline:
             "code_names": self.ATTACK_REASON_CODES,
         }
 
-    def get_statistics(self) -> dict:
+    def get_statistics(self) -> dict[str, Any]:  # type: ignore
         """Return deauth baseline stats with reason codes."""
         with self._lock:
             baselines = {

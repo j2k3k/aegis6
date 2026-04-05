@@ -15,13 +15,14 @@ Threshold: 99th percentile reconstruction error from training set.
 Reference: "Efficient Real-Time Anomaly Detection in IoT Using
 One-Class Autoencoder" (MDPI Electronics, 2025)
 """
+from __future__ import annotations
 
 import time
 import logging
 import threading
 import numpy as np
 from collections import deque
-from typing import List, Optional, Tuple
+from typing import List, Optional, Tuple, Any
 
 from state import state
 from config import CONFIG
@@ -150,16 +151,16 @@ def extract_features() -> np.ndarray:
 
 # ── NumPy-only autoencoder ──────────────────────────────────────────
 
-def _relu(x):
+def _relu(x: np.ndarray) -> np.ndarray:
     return np.maximum(0, x)
 
-def _relu_deriv(x):
+def _relu_deriv(x: np.ndarray) -> np.ndarray:
     return (x > 0).astype(np.float64)
 
-def _sigmoid(x):
+def _sigmoid(x: np.ndarray) -> np.ndarray:
     return 1.0 / (1.0 + np.exp(-np.clip(x, -500, 500)))
 
-def _sigmoid_deriv(x):
+def _sigmoid_deriv(x: np.ndarray) -> np.ndarray:
     s = _sigmoid(x)
     return s * (1.0 - s)
 
@@ -200,7 +201,7 @@ class Autoencoder:
     def _normalize(self, X: np.ndarray) -> np.ndarray:
         return (X - self.mean) / (self.std + 1e-8)
 
-    def forward(self, X: np.ndarray) -> Tuple[np.ndarray, dict]:
+    def forward(self, X: np.ndarray) -> tuple[np.ndarray, dict[str, Any]]:
         """Forward pass, returns (output, cache for backprop)."""
         X_norm = self._normalize(X)
         # Encoder
@@ -225,7 +226,7 @@ class Autoencoder:
         }
         return output, cache
 
-    def _backward(self, output: np.ndarray, cache: dict, lr: float = 0.001):
+    def _backward(self, output: np.ndarray, cache: dict[str, Any], lr: float = 0.001) -> None:
         """Backpropagation with Adam optimizer."""
         n = output.shape[0]
         X_norm = cache['X_norm']
@@ -272,7 +273,7 @@ class Autoencoder:
             current = getattr(self, name)
             setattr(self, name, current - update)
 
-    def train(self, data: np.ndarray, epochs: int = 100, lr: float = 0.001) -> dict:
+    def train(self, data: np.ndarray, epochs: int = 100, lr: float = 0.001) -> dict[str, Any]:
         """
         Train on an array of feature vectors (N × input_dim).
         Returns training stats. Stops early on NaN/Inf loss.
@@ -355,7 +356,7 @@ class Autoencoder:
         target = _sigmoid(self._normalize(X))
         return np.mean((output - target) ** 2, axis=1)
 
-    def is_anomalous(self, features: np.ndarray) -> Tuple[bool, float]:
+    def is_anomalous(self, features: np.ndarray) -> tuple[bool, float]:
         """Check if a feature vector is anomalous. Returns (is_anomaly, error)."""
         if not self.trained:
             return False, 0.0
@@ -364,7 +365,7 @@ class Autoencoder:
         error = float(self.reconstruction_error(features)[0])
         return error > self.threshold, error
 
-    def get_weights_dict(self) -> dict:
+    def get_weights_dict(self) -> dict[str, Any]:
         """Serialize weights for persistence."""
         return {
             'W1': self.W1.tolist(), 'b1': self.b1.tolist(),
@@ -377,7 +378,7 @@ class Autoencoder:
             'threshold': self.threshold, 'trained': self.trained,
         }
 
-    def load_weights_dict(self, d: dict):
+    def load_weights_dict(self, d: dict[str, Any]) -> None:
         """Restore weights from dict."""
         for key in ['W1','b1','W2','b2','W3','b3','W4','b4','W5','b5','W6','b6']:
             setattr(self, key, np.array(d[key]))
@@ -411,14 +412,14 @@ class AutoencoderEngine:
         self._ewma_alpha: float = CONFIG.get("autoencoder_ewma_alpha", 0.05)
         self._adaptive_threshold: bool = CONFIG.get("autoencoder_adaptive_threshold", True)
 
-    def start_collection(self):
+    def start_collection(self) -> None:
         """Start collecting training samples (call during baseline phase)."""
         with self._lock:
             self._collecting = True
             self._training_data = []
             logger.info("[autoencoder] Started baseline data collection")
 
-    def collect_sample(self):
+    def collect_sample(self) -> None:
         """Collect a single feature snapshot for training."""
         with self._lock:
             if not self._collecting:
@@ -427,7 +428,7 @@ class AutoencoderEngine:
         with self._lock:
             self._training_data.append(features)
 
-    def train(self) -> dict:
+    def train(self) -> dict[str, Any]:
         """Train on collected samples. Call when baseline period ends."""
         with self._lock:
             self._collecting = False
@@ -442,7 +443,7 @@ class AutoencoderEngine:
         logger.info(f"[autoencoder] Training complete: {result}")
         return result
 
-    def check(self) -> Optional[dict]:
+    def check(self) -> dict[str, Any] | None:
         """
         Check current environment snapshot against trained model.
         Returns anomaly info dict if anomalous, else None.
@@ -505,7 +506,7 @@ class AutoencoderEngine:
             return result
         return None
 
-    def _explain_anomaly(self, features: np.ndarray) -> List[dict]:
+    def _explain_anomaly(self, features: np.ndarray) -> list[dict[str, Any]]:
         """Identify which features deviate most from trained baseline."""
         normalized = (features - self._model.mean) / (self._model.std + 1e-8)
         deviations = []
@@ -520,7 +521,7 @@ class AutoencoderEngine:
         deviations.sort(key=lambda d: d["deviation_sigma"], reverse=True)
         return deviations[:5]
 
-    def get_statistics(self) -> dict:
+    def get_statistics(self) -> dict[str, Any]:
         """Return engine stats for API."""
         with self._lock:
             recent = list(self._recent_scores)
@@ -535,7 +536,7 @@ class AutoencoderEngine:
             "recent_scores": recent[-10:],
         }
 
-    def get_model_info(self) -> dict:
+    def get_model_info(self) -> dict[str, Any]:
         """Return model architecture info."""
         return {
             "architecture": "Encoder: 16→32→16→8 | Decoder: 8→16→32→16",

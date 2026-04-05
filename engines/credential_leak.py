@@ -25,6 +25,8 @@ Config (aegis6.yaml):
         api_timeout: 10        # HTTP timeout in seconds
 """
 
+from __future__ import annotations
+
 import hashlib
 import json
 import logging
@@ -53,7 +55,7 @@ _MIN_BACKOFF = 60       # 1 minute
 _MAX_BACKOFF = 1800     # 30 minutes
 
 
-def _cfg(key: str):
+def _cfg(key: str) -> int | float | bool | str:
     """Read from config with fallback to module defaults."""
     section = CONFIG.get("credential_leak", {})
     return section.get(key, _DEFAULTS[key])
@@ -108,7 +110,7 @@ class CredentialLeakEngine:
 
     # ── Public API (called from beacon handler) ──────────────
 
-    def record_network(self, bssid: str, ssid: str):
+    def record_network(self, bssid: str, ssid: str) -> None:
         """Register an observed AP.  Non-blocking; queues for batch check."""
         if not ssid or not bssid or not _cfg("enabled"):
             return
@@ -127,7 +129,7 @@ class CredentialLeakEngine:
         with self._lock:
             return (bssid.upper(), ssid) in self._leaked
 
-    def get_leaked_networks(self) -> list:
+    def get_leaked_networks(self) -> list[dict]:
         """Return list of all leaked (bssid, ssid, detected_at) tuples."""
         with self._lock:
             return [
@@ -135,7 +137,8 @@ class CredentialLeakEngine:
                 for k, v in self._leaked.items()
             ]
 
-    def get_statistics(self) -> dict:
+    def get_statistics(self) -> dict[str, int | float | bool]:
+        """Return statistics about the credential leak engine."""
         with self._lock:
             return {
                 "networks_tracked": len(self._known_hashes),
@@ -150,7 +153,7 @@ class CredentialLeakEngine:
 
     # ── Background thread ────────────────────────────────────
 
-    def start(self):
+    def start(self) -> None:
         """Launch the background check loop (called once at startup)."""
         if self._started:
             return
@@ -167,7 +170,7 @@ class CredentialLeakEngine:
             return 0
         return min(_MIN_BACKOFF * (2 ** (self._consecutive_failures - 1)), _MAX_BACKOFF)
 
-    def _loop(self):
+    def _loop(self) -> None:
         """Periodically batch-check pending networks against wpa-sec."""
         while not state.shutdown.is_set():
             interval = _cfg("check_interval")
@@ -193,7 +196,7 @@ class CredentialLeakEngine:
             except Exception as e:
                 logger.debug("Credential leak check error: %s", e)
 
-    def _batch_check(self):
+    def _batch_check(self) -> None:
         """Take a snapshot of pending networks, group by prefix, query API."""
         with self._lock:
             if not self._pending:
@@ -264,7 +267,7 @@ class CredentialLeakEngine:
         with self._lock:
             self._pending -= batch
 
-    def _flag_leaked(self, key: Tuple[str, str], now: float):
+    def _flag_leaked(self, key: Tuple[str, str], now: float) -> None:
         """Mark a network as credential-leaked and fire an alert."""
         bssid, ssid = key
         with self._lock:

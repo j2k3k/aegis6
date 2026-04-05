@@ -1,12 +1,10 @@
 """Tests for agent_stream.py — SSE adapter over agent_core.reason()."""
 
-import sys
-import os
 import json
 import unittest
 from unittest.mock import MagicMock, patch
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import sys
 sys.modules.setdefault("openai", MagicMock())
 
 

@@ -6,6 +6,7 @@ patterns, loitering, erratic RSSI, and shadow network operation.
 
 btrpa pattern: if state.behavioral_engine is None, all callers degrade gracefully.
 """
+from __future__ import annotations
 
 import time
 import math
@@ -24,7 +25,7 @@ logger = logging.getLogger(__name__)
 #  Per-Identity Tracking State
 # ═══════════════════════════════════════════════════════════════════
 
-def _make_tracking_state() -> dict:
+def _make_tracking_state() -> dict[str, any]:
     return {
         "probe_times": deque(maxlen=500),
         "rssi_history": deque(maxlen=200),        # (timestamp, rssi)
@@ -57,7 +58,7 @@ class BehavioralEngine:
     # ── Recording methods (called from handlers) ──────────────────
 
     def record_probe(self, identity_id: str, timestamp: float,
-                     rssi: int, channel: int):
+                     rssi: int, channel: int) -> None:
         """Record a probe request observation for an identity."""
         with self._lock:
             ts = self._get_or_create(identity_id)
@@ -69,7 +70,7 @@ class BehavioralEngine:
             self._update_cadence(ts)
 
     def record_appearance(self, identity_id: str, timestamp: float,
-                          rssi: int, frame_type: str = "BEACON"):
+                          rssi: int, frame_type: str = "BEACON") -> None:
         """Record a general appearance (beacon, data frame, etc.)."""
         with self._lock:
             ts = self._get_or_create(identity_id)
@@ -81,7 +82,7 @@ class BehavioralEngine:
 
     # ── Evaluation (called from rules engine) ─────────────────────
 
-    def evaluate(self, identity_id: str) -> List[dict]:
+    def evaluate(self, identity_id: str) -> list[dict[str, any]]:
         """
         Evaluate all behavioral signatures for an identity.
         Returns list of triggered signatures:
@@ -137,7 +138,7 @@ class BehavioralEngine:
 
     # ── Pruning ───────────────────────────────────────────────────
 
-    def prune(self, max_age: float = 86400):
+    def prune(self, max_age: float = 86400) -> None:
         """Remove tracking state for identities not seen in max_age seconds."""
         now = time.time()
         with self._lock:
@@ -164,8 +165,8 @@ class BehavioralEngine:
 
     @staticmethod
     def _check_casing(
-        windows: list, daily: dict, min_windows: int
-    ) -> Optional[dict]:
+        windows: list[tuple[float, float]], daily: dict[int, int], min_windows: int
+    ) -> dict[str, any] | None:
         """
         CASING: Detects repeated temporal patterns — device appearing at predictable hours
         across multiple sessions, indicating scheduled/automated behavior rather than random scanning.
@@ -216,8 +217,8 @@ class BehavioralEngine:
 
     @staticmethod
     def _check_loitering(
-        probe_times: list, associated: bool, min_minutes: int
-    ) -> Optional[dict]:
+        probe_times: list[float], associated: bool, min_minutes: int
+    ) -> dict[str, any] | None:
         """
         LOITERING: Detects sustained, unassociated scanning behavior — a device probing
         networks continuously without ever associating or exchanging data (reconnaissance pattern).
@@ -263,11 +264,11 @@ class BehavioralEngine:
 
     @staticmethod
     def _check_cadence_anomaly(
-        probe_times: list,
-        established_cadence: Optional[float],
+        probe_times: list[float],
+        established_cadence: float | None,
         cadence_count: int,
         change_factor: float,
-    ) -> Optional[dict]:
+    ) -> dict[str, any] | None:
         """
         PROBE_CADENCE_ANOMALY: Detects sudden shifts in device probe request intervals,
         indicating state changes (e.g., mode switching, attempted network re-entry after blocking).
@@ -318,8 +319,8 @@ class BehavioralEngine:
 
     @staticmethod
     def _check_erratic_rssi(
-        rssi_history: list, threshold: float
-    ) -> Optional[dict]:
+        rssi_history: list[tuple[float, int]], threshold: float
+    ) -> dict[str, any] | None:
         """
         ERRATIC_RSSI: Detects rapid, erratic signal strength changes indicating abnormal
         movement patterns or physical manipulation (e.g., device repositioning, antenna switching).
@@ -358,8 +359,8 @@ class BehavioralEngine:
 
     @staticmethod
     def _check_shadow_network(
-        identity_id: str, frame_types: set
-    ) -> Optional[dict]:
+        identity_id: str, frame_types: set[str]
+    ) -> dict[str, any] | None:
         """
         SHADOW_NETWORK: Detects dual-role devices operating simultaneously as both WiFi client
         and access point, a strong indicator of rogue AP/bridge/repeater deployment for network extension or relay.
@@ -419,13 +420,13 @@ class BehavioralEngine:
     #  Internal Helpers
     # ═══════════════════════════════════════════════════════════════
 
-    def _get_or_create(self, identity_id: str) -> dict:
+    def _get_or_create(self, identity_id: str) -> dict[str, any]:
         """Get or create tracking state. Must hold _lock."""
         if identity_id not in self._tracking:
             self._tracking[identity_id] = _make_tracking_state()
         return self._tracking[identity_id]
 
-    def _update_appearance(self, ts: dict, timestamp: float):
+    def _update_appearance(self, ts: dict[str, any], timestamp: float) -> None:
         """Update appearance windows and daily pattern. Must hold _lock."""
         import datetime
         try:
@@ -450,7 +451,7 @@ class BehavioralEngine:
         if len(windows) > 100:
             ts["appearance_windows"] = windows[-100:]
 
-    def _update_cadence(self, ts: dict):
+    def _update_cadence(self, ts: dict[str, any]) -> None:
         """Update established probe cadence from observations. Must hold _lock."""
         probes = ts["probe_times"]
         if len(probes) < 5:

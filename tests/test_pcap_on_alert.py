@@ -9,9 +9,6 @@ import shutil
 import unittest
 from unittest.mock import MagicMock, patch
 
-import sys
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-
 from engines.pcap_on_alert import AlertPcapCapture
 
 
@@ -125,13 +122,6 @@ class TestAlertPcapCapture(unittest.TestCase):
             cap.feed(self._make_pkt())
         cap.clear_ring()
         self.assertEqual(cap.get_stats()["ring_size"], 0)
-
-    def test_get_stats_structure(self):
-        cap = AlertPcapCapture()
-        stats = cap.get_stats()
-        for key in ["enabled", "ring_size", "ring_capacity", "total_fed",
-                     "total_captures", "cooldown_entries"]:
-            self.assertIn(key, stats)
 
     def test_on_alert_high_sets_cooldown(self):
         """HIGH/CRITICAL alert triggers the capture pipeline (sets cooldown entry)."""

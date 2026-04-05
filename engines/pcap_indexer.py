@@ -7,6 +7,8 @@ Indexes:
   - Uploaded PCAPs (indexed on upload)
 """
 
+from __future__ import annotations
+
 import os
 import time
 import uuid
@@ -22,14 +24,14 @@ logger = logging.getLogger(__name__)
 class PcapIndexer:
     """Indexes PCAP files with searchable metadata."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._lock = threading.Lock()
 
     def index_capture(self, filepath: str, capture_type: str = "manual",
                       alert_type: str = "", bssid: str = "", severity: str = "",
-                      packet_count: int = 0, bssids: set = None,
-                      ssids: set = None, channels: set = None,
-                      frame_types: set = None,
+                      packet_count: int = 0, bssids: set | None = None,
+                      ssids: set | None = None, channels: set | None = None,
+                      frame_types: set | None = None,
                       start_time: float = 0, end_time: float = 0) -> str:
         """Index a PCAP capture file.
 
@@ -74,7 +76,7 @@ class PcapIndexer:
     def search(self, bssid: str = "", ssid: str = "", alert_type: str = "",
                channel: int = 0, capture_type: str = "",
                start_after: float = 0, end_before: float = 0,
-               limit: int = 50) -> list:
+               limit: int = 50) -> list[dict]:
         """Search indexed PCAPs by metadata criteria."""
         try:
             from database import get_read_connection
@@ -121,7 +123,7 @@ class PcapIndexer:
             logger.warning(f"PCAP search error: {e}")
             return []
 
-    def get_stats(self) -> dict:
+    def get_stats(self) -> dict[str, int | float | dict]:
         """Get PCAP index statistics."""
         try:
             from database import get_read_connection

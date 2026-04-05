@@ -8,6 +8,8 @@ Tracks:
   - Coverage score: 0-100 aggregate metric
 """
 
+from __future__ import annotations
+
 import bisect
 import time
 import logging
@@ -24,7 +26,7 @@ logger = logging.getLogger(__name__)
 class CoverageAnalyzer:
     """Analyze WiFi monitoring coverage."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._lock = threading.Lock()
         # channel -> [timestamps of observations]
         self._channel_visits = defaultdict(list)
@@ -38,7 +40,7 @@ class CoverageAnalyzer:
         self._configured_5g = set(CONFIG.get("channels_5g", CHANNELS_5GHZ))
         self._configured_6g = set(CONFIG.get("channels_6g", CHANNELS_6GHZ)) if CONFIG.get("enable_6g") else set()
 
-    def record_channel_visit(self, channel: int, packet_count: int = 1):
+    def record_channel_visit(self, channel: int, packet_count: int = 1) -> None:
         """Record that we observed traffic on a channel."""
         now = time.time()
         with self._lock:
@@ -53,7 +55,7 @@ class CoverageAnalyzer:
                     t for t in self._channel_visits[channel] if t > cutoff
                 ]
 
-    def get_coverage_report(self) -> dict:
+    def get_coverage_report(self) -> dict[str, int | float | dict]:
         """Generate comprehensive coverage report."""
         now = time.time()
         uptime = now - self._start_time

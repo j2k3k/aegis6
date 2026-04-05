@@ -11,10 +11,12 @@ Extracts specific L2 attack patterns:
 - SN gap patterns (covert data encoding)
 """
 
+from __future__ import annotations
+
 import time
 import logging
 import numpy as np
-from typing import Optional, Dict, Tuple
+from typing import Optional, Any
 from collections import deque
 
 from state import state
@@ -28,7 +30,7 @@ _SEQ_ANOMALY_WINDOW = 120  # default; overridden by CONFIG["airsnitch_seq_anomal
 
 
 def update_seq_tracker(src_mac: str, seq: int, rssi: int,
-                       timestamp: float) -> Dict[str, any]:
+                       timestamp: float) -> dict[str, Any]:
     """
     Centralized SN/RSSI tracker update. Called ONCE per frame before
     any detector that reads the tracker. Returns the tracker dict
@@ -429,7 +431,7 @@ def check_sn_gap_pattern(bssid: str) -> Optional[str]:
     return None
 
 
-def check_sn_monotonicity(bssid: str, window_sec: float = 60.0) -> Tuple[int, int]:
+def check_sn_monotonicity(bssid: str, window_sec: float = 60.0) -> tuple[int, int]:
     """
     Check SN monotonicity for an AP's broadcast stream.
 

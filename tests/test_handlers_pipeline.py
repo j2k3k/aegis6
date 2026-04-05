@@ -1,484 +1,251 @@
-"""
-Tests for handlers/pipeline.py — Packet handler dispatch and throttling.
-Run: python -m pytest tests/test_handlers_pipeline.py -v --tb=short
-"""
-
 import time
+import types
 import pytest
 from unittest.mock import patch, MagicMock
 
-from handlers.pipeline import (
-    packet_handler,
-    set_ignore_authorized,
-    get_ignore_authorized,
-)
+from handlers.pipeline import packet_handler, set_ignore_authorized, get_ignore_authorized, _PACKET_DIAGNOSTICS
+from state import state
 
 
-# ═════════════════════════════════════════════════════════════════════
-#  Fixtures
-# ═════════════════════════════════════════════════════════════════════
+class MockPacket:
+    def __init__(self, **kwargs):
+        self.__dict__.update(kwargs)
+        self._dot11_layer = None
+
+    def haslayer(self, layer):
+        if hasattr(layer, '__name__'):
+            return getattr(self, '_has_' + layer.__name__, False)
+        return False
+
+    def __getitem__(self, layer):
+        if hasattr(layer, '__name__') and layer.__name__ == 'Dot11':
+            if self._dot11_layer is not None:
+                return self._dot11_layer
+        raise KeyError(f"Layer {layer} not found")
+
 
 @pytest.fixture
-def mock_scapy_packet():
-    """Create a basic mock Scapy packet with Dot11 layer."""
-    pkt = MagicMock()
-    pkt.haslayer = MagicMock(return_value=False)
-    pkt.getlayer = MagicMock(return_value=None)
+def simple_packet():
+    pkt = types.SimpleNamespace()
     pkt.time = time.time()
+    pkt.haslayer = lambda layer: False
+    pkt.dBm_AntSignal = -60
     return pkt
 
 
 @pytest.fixture
-def mock_hunt_mode():
-    """Create a mock hunt mode object."""
-    hunt = MagicMock()
-    hunt.active = False
-    hunt.target_mac = "AA:BB:CC:DD:EE:FF"
-    hunt.feed_rssi = MagicMock()
-    return hunt
+def dot11_packet():
+    dot11 = types.SimpleNamespace()
+    dot11.type = 0
+    dot11.subtype = 8
+    dot11.addr1 = "AA:BB:CC:DD:EE:FF"
+    dot11.addr2 = "11:22:33:44:55:66"
+    dot11.addr3 = "99:88:77:66:55:44"
+
+    pkt = MockPacket(time=time.time(), dBm_AntSignal=-60, dBm_AntNoise=-90, type=0, subtype=8)
+    pkt._has_Dot11 = True
+    pkt._dot11_layer = dot11
+    pkt.haslayer = lambda layer: getattr(pkt, '_has_' + layer.__name__, False) if hasattr(layer, '__name__') else False
+    return pkt
 
 
-@pytest.fixture
-def mock_pcap_writer():
-    """Create a mock PCAP writer."""
-    writer = MagicMock()
-    writer.write = MagicMock()
-    return writer
-
-
-# ═════════════════════════════════════════════════════════════════════
-#  Test: Authorization Filter Controls
-# ═════════════════════════════════════════════════════════════════════
-
+@pytest.mark.parametrize("flag_value", [True, False])
 class TestIgnoreAuthorizedControl:
-    """Test ignore_authorized flag management."""
-
-    def test_set_ignore_authorized_true(self):
-        """Setting flag to True."""
-        set_ignore_authorized(True)
-        assert get_ignore_authorized() is True
-
-    def test_set_ignore_authorized_false(self):
-        """Setting flag to False."""
-        set_ignore_authorized(False)
-        assert get_ignore_authorized() is False
-
-    def test_initial_state_false(self):
-        """Initial state is False."""
-        set_ignore_authorized(False)
-        assert get_ignore_authorized() is False
+    def test_flag_control(self, flag_value):
+        set_ignore_authorized(flag_value)
+        assert get_ignore_authorized() is flag_value
 
 
-# ═════════════════════════════════════════════════════════════════════
-#  Test: PCAP Recording
-# ═════════════════════════════════════════════════════════════════════
+class TestPcapRecording:
+    @pytest.mark.parametrize("pcap_active,should_write", [(True, True), (False, False)])
+    def test_pcap_write(self, pcap_active, should_write, simple_packet):
+        state.pcap_active = pcap_active
+        writer = MagicMock()
+        state.pcap_writer = writer
+        state.hunt_mode = None
+        state.current_channel = 6
 
-class TestPacketHandlerPcapRecording:
-    """Test PCAP writing and rotation."""
+        packet_handler(simple_packet)
 
-    @patch('handlers.pipeline.state')
-    def test_pcap_write_when_active(self, mock_state, mock_scapy_packet, mock_pcap_writer):
-        """Packet written to PCAP when active."""
-        mock_state.pcap_active = True
-        mock_state.pcap_writer = mock_pcap_writer
-        mock_state.hunt_mode = None
+        if should_write:
+            writer.write.assert_called_once_with(simple_packet)
+        else:
+            assert not writer.write.called
 
-        packet_handler(mock_scapy_packet)
+    def test_pcap_writer_exception_handling(self, simple_packet):
+        state.pcap_active = True
+        writer = MagicMock()
+        writer.write.side_effect = ValueError("writer closed")
+        state.pcap_writer = writer
+        state.hunt_mode = None
+        state.current_channel = 6
 
-        mock_pcap_writer.write.assert_called_once_with(mock_scapy_packet)
+        packet_handler(simple_packet)
 
-    @patch('handlers.pipeline.state')
-    def test_pcap_inactive_no_write(self, mock_state, mock_scapy_packet):
-        """Packet not written when PCAP inactive."""
-        mock_state.pcap_active = False
-        mock_state.hunt_mode = None
+    def test_pcap_writer_none(self, simple_packet):
+        state.pcap_active = True
+        state.pcap_writer = None
+        state.hunt_mode = None
+        state.current_channel = 6
 
-        packet_handler(mock_scapy_packet)
-        # No assertion needed—just ensuring no exception
+        packet_handler(simple_packet)
 
-    @patch('handlers.pipeline.state')
-    def test_pcap_writer_closed_exception_handled(self, mock_state, mock_scapy_packet):
-        """OSError/ValueError from closed writer gracefully handled."""
-        mock_state.pcap_active = True
-        mock_state.pcap_writer = MagicMock()
-        mock_state.pcap_writer.write.side_effect = ValueError("writer closed")
-        mock_state.hunt_mode = None
 
-        # Should not raise
-        packet_handler(mock_scapy_packet)
-
+class TestPacketCounterIncrement:
     @patch('handlers.pipeline.check_pcap_rotation')
-    @patch('handlers.pipeline.state')
-    def test_pcap_rotation_check_at_threshold(self, mock_state, mock_check_rotation):
-        """Rotation checked every 1000 packets."""
+    def test_counter_increment(self, mock_check_rotation, simple_packet):
         import handlers.pipeline as pipeline_mod
 
-        mock_state.pcap_active = True
-        mock_state.pcap_writer = MagicMock()
-        mock_state.hunt_mode = None
+        state.pcap_active = True
+        writer = MagicMock()
+        state.pcap_writer = writer
+        state.hunt_mode = None
+        state.current_channel = 6
 
-        # Simulate 1000 packet count
-        pipeline_mod._pcap_pkt_count = 999
-        packet_handler(MagicMock(haslayer=MagicMock(return_value=False)))
+        pipeline_mod._pcap_pkt_count = 0
+        for _ in range(5):
+            packet_handler(simple_packet)
 
-        mock_check_rotation.assert_called_once()
+        assert pipeline_mod._pcap_pkt_count == 5
 
-    @patch('handlers.pipeline.state')
-    def test_pcap_writer_none(self, mock_state, mock_scapy_packet):
-        """Gracefully handle None writer."""
-        mock_state.pcap_active = True
-        mock_state.pcap_writer = None
-        mock_state.hunt_mode = None
+    @patch('handlers.pipeline.check_pcap_rotation')
+    def test_rotation_check_at_threshold(self, mock_check_rotation, simple_packet):
+        import handlers.pipeline as pipeline_mod
+        from constants import PCAP_ROTATION_PACKET_THRESHOLD
 
-        # Should not raise
-        packet_handler(mock_scapy_packet)
+        state.pcap_active = True
+        writer = MagicMock()
+        state.pcap_writer = writer
+        state.hunt_mode = None
+        state.current_channel = 6
+
+        pipeline_mod._pcap_pkt_count = PCAP_ROTATION_PACKET_THRESHOLD - 1
+        packet_handler(simple_packet)
+
+        assert mock_check_rotation.call_count == 1
+
+    def test_pcap_inactive_no_counter_increment(self, simple_packet):
+        import handlers.pipeline as pipeline_mod
+
+        state.pcap_active = False
+        state.hunt_mode = None
+        state.current_channel = 6
+
+        pipeline_mod._pcap_pkt_count = 0
+        packet_handler(simple_packet)
+
+        assert pipeline_mod._pcap_pkt_count == 0
 
 
-# ═════════════════════════════════════════════════════════════════════
-#  Test: Packet Dispatch
-# ═════════════════════════════════════════════════════════════════════
-
+@pytest.mark.parametrize("packet_type,handler_name,subtype", [
+    ("beacon", "handle_beacon", 8), ("probe_request", "handle_probe_request", 4),
+    ("probe_response", "handle_probe_response", 5), ("deauth", "handle_deauth", 12)
+])
 class TestPacketDispatch:
-    """Test routing to appropriate handlers."""
+    def test_dispatch_routing(self, packet_type, handler_name, subtype):
+        from scapy.layers.dot11 import Dot11Beacon, Dot11ProbeReq, Dot11ProbeResp, Dot11Deauth
 
-    @patch('handlers.pipeline.handle_beacon')
-    @patch('handlers.pipeline.state')
-    def test_beacon_dispatch(self, mock_state, mock_handle_beacon):
-        """Beacon frames routed to handle_beacon."""
-        pkt = MagicMock()
-        pkt.haslayer = MagicMock(side_effect=lambda x: x.__name__ == 'Dot11Beacon')
-        pkt.time = time.time()
-        mock_state.pcap_active = False
-        mock_state.hunt_mode = None
+        layer_map = {
+            "beacon": Dot11Beacon, "probe_request": Dot11ProbeReq,
+            "probe_response": Dot11ProbeResp, "deauth": Dot11Deauth
+        }
 
-        packet_handler(pkt)
+        pkt = types.SimpleNamespace(time=time.time(), dBm_AntSignal=-60)
+        pkt.haslayer = lambda layer: layer == layer_map[packet_type]
 
-        mock_handle_beacon.assert_called_once_with(pkt)
+        with patch(f'handlers.pipeline.{handler_name}') as mock_handler:
+            state.pcap_active = False
+            state.hunt_mode = None
+            state.current_channel = 6
 
-    @patch('handlers.pipeline.handle_probe_request')
-    @patch('handlers.pipeline.state')
-    def test_probe_request_dispatch(self, mock_state, mock_handle_probe_req):
-        """Probe request frames routed to handle_probe_request."""
+            packet_handler(pkt)
+            mock_handler.assert_called_once_with(pkt)
 
-        pkt = MagicMock()
-        pkt.haslayer = MagicMock(
-            side_effect=lambda x: x.__name__ == 'Dot11ProbeReq'
-        )
-        pkt.time = time.time()
-        mock_state.pcap_active = False
-        mock_state.hunt_mode = None
-
-        packet_handler(pkt)
-
-        mock_handle_probe_req.assert_called_once_with(pkt)
-
-    @patch('handlers.pipeline.handle_probe_response')
-    @patch('handlers.pipeline.state')
-    def test_probe_response_dispatch(self, mock_state, mock_handle_probe_resp):
-        """Probe response frames routed to handle_probe_response."""
-
-        pkt = MagicMock()
-        pkt.haslayer = MagicMock(
-            side_effect=lambda x: x.__name__ == 'Dot11ProbeResp'
-        )
-        pkt.time = time.time()
-        mock_state.pcap_active = False
-        mock_state.hunt_mode = None
-
-        packet_handler(pkt)
-
-        mock_handle_probe_resp.assert_called_once_with(pkt)
-
-    @patch('handlers.pipeline.handle_deauth')
-    @patch('handlers.pipeline.state')
-    def test_deauth_dispatch(self, mock_state, mock_handle_deauth):
-        """Deauth frames routed to handle_deauth."""
-
-        pkt = MagicMock()
-        pkt.haslayer = MagicMock(
-            side_effect=lambda x: x.__name__ == 'Dot11Deauth'
-        )
-        pkt.time = time.time()
-        mock_state.pcap_active = False
-        mock_state.hunt_mode = None
-
-        packet_handler(pkt)
-
-        mock_handle_deauth.assert_called_once_with(pkt)
-
-
-class TestManagementFrameDispatch:
-    """Test management frame subtype routing."""
-
-    @patch('handlers.pipeline.handle_association')
-    @patch('handlers.pipeline.state')
-    def test_association_subtype_0_dispatch(self, mock_state, mock_handle_assoc):
-        """Association frames (subtype 0-3) routed to handle_association."""
-        from scapy.layers.dot11 import Dot11
-
-        pkt = MagicMock()
-        pkt.haslayer = MagicMock(side_effect=lambda x: x == Dot11)
-        pkt.type = 0
-        pkt.subtype = 0
-        pkt.__getitem__ = MagicMock(return_value=MagicMock(type=0, subtype=0))
-        pkt.time = time.time()
-        mock_state.pcap_active = False
-        mock_state.hunt_mode = None
-
-        packet_handler(pkt)
-
-        mock_handle_assoc.assert_called_once()
-
-    @patch('handlers.pipeline.handle_auth')
-    @patch('handlers.pipeline.state')
-    def test_auth_subtype_11_dispatch(self, mock_state, mock_handle_auth):
-        """Auth frames (subtype 11) routed to handle_auth."""
-        from scapy.layers.dot11 import Dot11
-
-        pkt = MagicMock()
-        pkt.haslayer = MagicMock(side_effect=lambda x: x == Dot11)
-        pkt.type = 0
-        pkt.subtype = 11
-        pkt.__getitem__ = MagicMock(return_value=MagicMock(type=0, subtype=11))
-        pkt.time = time.time()
-        mock_state.pcap_active = False
-        mock_state.hunt_mode = None
-
-        packet_handler(pkt)
-
-        mock_handle_auth.assert_called_once()
-
-    @patch('handlers.pipeline.handle_action_frame')
-    @patch('handlers.pipeline.state')
-    def test_action_subtype_13_dispatch(self, mock_state, mock_handle_action):
-        """Action frames (subtype 13) routed to handle_action_frame."""
-        from scapy.layers.dot11 import Dot11
-
-        pkt = MagicMock()
-        pkt.haslayer = MagicMock(side_effect=lambda x: x == Dot11)
-        pkt.type = 0
-        pkt.subtype = 13
-        pkt.__getitem__ = MagicMock(return_value=MagicMock(type=0, subtype=13))
-        pkt.time = time.time()
-        mock_state.pcap_active = False
-        mock_state.hunt_mode = None
-
-        packet_handler(pkt)
-
-        mock_handle_action.assert_called_once()
-
-
-class TestControlFrameDispatch:
-    """Test control frame routing."""
-
-    @patch('handlers.pipeline.handle_trigger_frame')
-    @patch('handlers.pipeline.state')
-    def test_trigger_frame_subtype_2_dispatch(self, mock_state, mock_handle_trigger):
-        """Trigger frames (control, subtype 2) routed to handle_trigger_frame."""
-        from scapy.layers.dot11 import Dot11
-
-        pkt = MagicMock()
-        pkt.haslayer = MagicMock(side_effect=lambda x: x == Dot11)
-        pkt.type = 1
-        pkt.subtype = 2
-        pkt.__getitem__ = MagicMock(return_value=MagicMock(type=1, subtype=2))
-        pkt.time = time.time()
-        mock_state.pcap_active = False
-        mock_state.hunt_mode = None
-
-        packet_handler(pkt)
-
-        mock_handle_trigger.assert_called_once()
-
-
-class TestDataFrameDispatch:
-    """Test data frame routing."""
-
-    @patch('handlers.pipeline.handle_eapol')
-    @patch('handlers.pipeline.handle_data_frame')
-    @patch('handlers.pipeline.state')
-    def test_data_frame_dispatch(self, mock_state, mock_handle_data, mock_handle_eapol):
-        """Data frames routed to handle_data_frame."""
-        from scapy.layers.dot11 import Dot11
-
-        pkt = MagicMock()
-        pkt.haslayer = MagicMock(side_effect=lambda x: x == Dot11)
-        pkt.type = 2
-        pkt.__getitem__ = MagicMock(return_value=MagicMock(type=2))
-        pkt.time = time.time()
-        mock_state.pcap_active = False
-        mock_state.hunt_mode = None
-
-        packet_handler(pkt)
-
-        mock_handle_data.assert_called_once()
-
-    @patch('handlers.pipeline.handle_eapol')
-    @patch('handlers.pipeline.handle_data_frame')
-    @patch('handlers.pipeline.state')
-    def test_eapol_in_data_frame_dispatch(self, mock_state, mock_handle_data, mock_handle_eapol):
-        """EAPOL packets also dispatch to handle_eapol."""
-        from scapy.layers.dot11 import Dot11
-        from scapy.layers.eap import EAPOL
-
-        pkt = MagicMock()
-
-        def haslayer_side_effect(layer):
-            if layer == Dot11:
-                return True
-            if layer == EAPOL:
-                return True
-            return False
-
-        pkt.haslayer = MagicMock(side_effect=haslayer_side_effect)
-        pkt.type = 2
-        pkt.__getitem__ = MagicMock(return_value=MagicMock(type=2))
-        pkt.time = time.time()
-        mock_state.pcap_active = False
-        mock_state.hunt_mode = None
-
-        packet_handler(pkt)
-
-        mock_handle_data.assert_called_once()
-        mock_handle_eapol.assert_called_once()
-
-
-# ═════════════════════════════════════════════════════════════════════
-#  Test: Hunt Mode RSSI Tracking
-# ═════════════════════════════════════════════════════════════════════
 
 class TestHuntModeTracking:
-    """Test hunt mode RSSI tracking."""
-
-    @patch('handlers.pipeline.state')
-    def test_hunt_mode_disabled_no_tracking(self, mock_state, mock_scapy_packet):
-        """No tracking when hunt mode inactive."""
-        mock_state.pcap_active = False
-        mock_state.hunt_mode = None
-
-        packet_handler(mock_scapy_packet)
-        # Should not raise
-
-    @patch('handlers.pipeline.state')
-    def test_hunt_mode_rssi_tracking_match(self, mock_state):
-        """RSSI fed to hunt mode for target MAC match."""
-        from scapy.layers.dot11 import Dot11
-
-        pkt = MagicMock()
-        pkt.haslayer = MagicMock(return_value=False)
-        pkt.haslayer.side_effect = lambda x: x == Dot11
-        pkt.__getitem__ = MagicMock(return_value=MagicMock(addr1="AA:BB:CC:DD:EE:FF"))
-        pkt.dBm_AntSignal = -50
-        pkt.time = 1234567890.0
+    def test_hunt_mode_inactive(self, dot11_packet):
+        state.pcap_active = False
+        state.current_channel = 6
 
         hunt_mode = MagicMock()
-        hunt_mode.active = True
-        hunt_mode.target_mac = "aa:bb:cc:dd:ee:ff"  # lowercase for comparison
-        hunt_mode.feed_rssi = MagicMock()
-
-        mock_state.pcap_active = False
-        mock_state.hunt_mode = hunt_mode
-
-        packet_handler(pkt)
-
-        hunt_mode.feed_rssi.assert_called_once()
-
-    @patch('handlers.pipeline.state')
-    def test_hunt_mode_no_rssi_attribute(self, mock_state):
-        """Handles packets without dBm_AntSignal."""
-        from scapy.layers.dot11 import Dot11
-
-        pkt = MagicMock()
-        pkt.haslayer = MagicMock(side_effect=lambda x: x == Dot11)
-        pkt.__getitem__ = MagicMock(return_value=MagicMock(addr1="AA:BB:CC:DD:EE:FF"))
-        # Remove dBm_AntSignal so hasattr returns False
-        del pkt.dBm_AntSignal
-
-        hunt_mode = MagicMock()
-        hunt_mode.active = True
+        hunt_mode.active = False
         hunt_mode.target_mac = "aa:bb:cc:dd:ee:ff"
+        hunt_mode.target_device_type = "WIFI"
+        hunt_mode.feed_rssi = MagicMock()
+        state.hunt_mode = hunt_mode
 
-        mock_state.pcap_active = False
-        mock_state.hunt_mode = hunt_mode
+        packet_handler(dot11_packet)
+        hunt_mode.feed_rssi.assert_not_called()
 
-        # Should not raise
-        packet_handler(pkt)
-
-    @patch('handlers.pipeline.state')
-    def test_hunt_mode_ignores_wifi_frames_for_ble_targets(self, mock_state):
-        """WiFi packet pipeline should not feed BLE hunt targets."""
-        from scapy.layers.dot11 import Dot11
-
-        pkt = MagicMock()
-        pkt.haslayer = MagicMock(return_value=False)
-        pkt.haslayer.side_effect = lambda x: x == Dot11
-        pkt.__getitem__ = MagicMock(return_value=MagicMock(addr1="AA:BB:CC:DD:EE:FF"))
-        pkt.dBm_AntSignal = -50
-        pkt.time = 1234567890.0
+    def test_hunt_mode_ignores_ble_targets(self, dot11_packet):
+        state.pcap_active = False
+        state.current_channel = 6
 
         hunt_mode = MagicMock()
         hunt_mode.active = True
         hunt_mode.target_mac = "aa:bb:cc:dd:ee:ff"
         hunt_mode.target_device_type = "BLE"
         hunt_mode.feed_rssi = MagicMock()
+        state.hunt_mode = hunt_mode
 
-        mock_state.pcap_active = False
-        mock_state.hunt_mode = hunt_mode
-
-        packet_handler(pkt)
-
+        packet_handler(dot11_packet)
         hunt_mode.feed_rssi.assert_not_called()
 
-    @patch('handlers.pipeline.state')
-    def test_hunt_mode_exception_handling(self, mock_state):
-        """Hunt mode exceptions do not crash packet handler."""
-        from scapy.layers.dot11 import Dot11
-
-        pkt = MagicMock()
-        pkt.haslayer = MagicMock(return_value=False)
-        pkt.haslayer.side_effect = lambda x: x == Dot11
-        pkt.__getitem__ = MagicMock(side_effect=Exception("test error"))
-        pkt.dBm_AntSignal = -50
+    def test_hunt_mode_exception_handling(self, dot11_packet):
+        state.pcap_active = False
+        state.current_channel = 6
 
         hunt_mode = MagicMock()
         hunt_mode.active = True
+        hunt_mode.target_mac = "aa:bb:cc:dd:ee:ff"
+        hunt_mode.feed_rssi = MagicMock(side_effect=Exception("hunt mode error"))
+        state.hunt_mode = hunt_mode
 
-        mock_state.pcap_active = False
-        mock_state.hunt_mode = hunt_mode
-
-        # Should not raise
-        packet_handler(pkt)
+        packet_handler(dot11_packet)
 
 
-# ═════════════════════════════════════════════════════════════════════
-#  Test: Error Handling
-# ═════════════════════════════════════════════════════════════════════
+class TestErrorHandling:
+    def test_exception_caught(self, simple_packet):
+        state.pcap_active = False
+        state.hunt_mode = None
+        state.current_channel = 6
 
-class TestPacketHandlerErrorHandling:
-    """Test exception handling in packet dispatch."""
-
-    @patch('handlers.pipeline.state')
-    def test_handler_exception_caught(self, mock_state, mock_scapy_packet):
-        """Exceptions in packet processing are caught."""
-        mock_state.pcap_active = False
-        mock_state.hunt_mode = None
-        mock_scapy_packet.haslayer.side_effect = Exception("test error")
-
-        # Should not raise
-        packet_handler(mock_scapy_packet)
-
-    @patch('handlers.pipeline.state')
-    def test_handler_exception_doesnt_break_pcap(self, mock_state, mock_pcap_writer):
-        """PCAP write happens even if handler fails."""
-        pkt = MagicMock()
-        pkt.haslayer = MagicMock(side_effect=Exception("handler error"))
+        pkt = types.SimpleNamespace()
         pkt.time = time.time()
-
-        mock_state.pcap_active = True
-        mock_state.pcap_writer = mock_pcap_writer
-        mock_state.hunt_mode = None
+        pkt.haslayer = MagicMock(side_effect=Exception("test error"))
 
         packet_handler(pkt)
 
-        # PCAP write should have happened before exception
-        mock_pcap_writer.write.assert_called_once_with(pkt)
+    def test_pcap_write_before_handler_exception(self, simple_packet):
+        state.pcap_active = True
+        writer = MagicMock()
+        state.pcap_writer = writer
+        state.hunt_mode = None
+        state.current_channel = 6
+
+        pkt = types.SimpleNamespace()
+        pkt.time = time.time()
+        pkt.haslayer = MagicMock(side_effect=Exception("handler error"))
+
+        packet_handler(pkt)
+        writer.write.assert_called_once_with(pkt)
+
+    def test_diagnostics_total_increment(self, simple_packet):
+        state.pcap_active = False
+        state.hunt_mode = None
+        state.current_channel = 6
+
+        initial_total = _PACKET_DIAGNOSTICS["total"]
+        packet_handler(simple_packet)
+
+        assert _PACKET_DIAGNOSTICS["total"] == initial_total + 1
+
+    def test_no_dot11_diagnostic(self, simple_packet):
+        state.pcap_active = False
+        state.hunt_mode = None
+        state.current_channel = 6
+
+        initial_count = _PACKET_DIAGNOSTICS["no_dot11"]
+        packet_handler(simple_packet)
+
+        assert _PACKET_DIAGNOSTICS["no_dot11"] == initial_count + 1

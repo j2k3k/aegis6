@@ -1,7 +1,9 @@
 """MAC randomization detection and authorized/mesh sibling helpers."""
 from __future__ import annotations
-
+import logging
 from state import state
+
+logger = logging.getLogger(__name__)
 
 
 def is_mac_randomized(mac: str) -> bool:
@@ -66,7 +68,7 @@ def is_authorized_or_mesh_sibling(bssid: str) -> bool:
                 auth_suffix = int.from_bytes(ab[3:], "big")
                 if abs(suffix - auth_suffix) <= 16:
                     return True
-    except (ValueError, IndexError):
-        pass
+    except (ValueError, IndexError) as e:
+        logger.debug(f"MAC address parsing failed: {e}")
 
     return False

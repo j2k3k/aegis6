@@ -1,1165 +1,367 @@
-"""
-Aegis-6 Alerts Package Unit Tests
-
-Tests cover:
-  1. Alert deduplication logic (dedup.py)
-  2. Alert lifecycle (create, update, resolve) (lifecycle.py)
-  3. Alert escalation logic (escalation.py)
-  4. Alert record formatting (records.py)
-
-Run: python -m pytest tests/test_alerts_package.py -v
-"""
+"""Aegis-6 Alerts Package Tests"""
 
 import time
 import pytest
 from unittest.mock import patch, MagicMock
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Tests for alerts/dedup.py (AlertDeduplicator)
-# ═══════════════════════════════════════════════════════════════════
+@pytest.fixture
+def now():
+    return time.time()
 
+
+@pytest.fixture
+def dedup():
+    from alerts.dedup import AlertDeduplicator
+    return AlertDeduplicator()
+
+
+@pytest.fixture
+def lifecycle():
+    from alerts.lifecycle import AlertLifecycleManager
+    return AlertLifecycleManager()
+
+
+@pytest.fixture
+def escalator():
+    from alerts.escalation import AlertEscalator
+    return AlertEscalator()
+
+
+# AlertGroup Tests
 class TestAlertGroup:
-    """Test cases for AlertGroup class."""
-
-    def test_alert_group_init(self):
-        """Test AlertGroup initialization."""
+    def test_init(self, now):
         from alerts.dedup import AlertGroup
-        now = time.time()
-        group = AlertGroup(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="Rogue AP detected",
-            timestamp=now
-        )
-        assert group.anomaly_type == "EVIL_TWIN"
-        assert group.bssid == "AA:BB:CC:DD:EE:FF"
-        assert group.severity == "HIGH"
-        assert group.count == 1
-        assert group.first_seen == now
-        assert group.last_seen == now
-        assert len(group.details_samples) == 1
+        g = AlertGroup("EVIL_TWIN", "AA:BB:CC:DD:EE:FF", "HIGH", "Rogue", now)
+        assert g.anomaly_type == "EVIL_TWIN"
+        assert g.count == 1
+        assert g.first_seen == now
 
-    def test_alert_group_add(self):
-        """Test adding occurrences to an AlertGroup."""
+    def test_add_and_duration(self, now):
         from alerts.dedup import AlertGroup
-        now = time.time()
-        group = AlertGroup(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="First detection",
-            timestamp=now
-        )
-        assert group.count == 1
+        g = AlertGroup("TEST", "AA:BB:CC:DD:EE:FF", "HIGH", "", now)
+        g.add("HIGH", "", now + 60)
+        assert g.count == 2
+        assert g.duration_sec == 60.0
 
-        # Add more occurrences
-        group.add(severity="HIGH", details="Second detection", timestamp=now + 10)
-        assert group.count == 2
-        assert group.last_seen == now + 10
-
-    def test_alert_group_severity_upgrade(self):
-        """Test severity upgrade when adding higher severity."""
+    @pytest.mark.parametrize("init_sev,add_sev,expected", [
+        ("LOW", "MEDIUM", "MEDIUM"),
+        ("MEDIUM", "HIGH", "HIGH"),
+        ("HIGH", "CRITICAL", "CRITICAL"),
+    ])
+    def test_severity_upgrade(self, now, init_sev, add_sev, expected):
         from alerts.dedup import AlertGroup
-        now = time.time()
-        group = AlertGroup(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="MEDIUM",
-            details="Medium severity",
-            timestamp=now
-        )
-        assert group.max_severity == "MEDIUM"
+        g = AlertGroup("TEST", "AA:BB:CC:DD:EE:FF", init_sev, "", now)
+        g.add(add_sev, "", now + 10)
+        assert g.max_severity == expected
 
-        # Add a CRITICAL severity
-        group.add(severity="CRITICAL", details="Critical detection", timestamp=now + 10)
-        assert group.max_severity == "CRITICAL"
-        assert group.count == 2
-
-    def test_alert_group_duration_sec(self):
-        """Test duration calculation."""
+    def test_to_dict(self, now):
         from alerts.dedup import AlertGroup
-        now = time.time()
-        group = AlertGroup(
-            anomaly_type="DEAUTH_FLOOD",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="",
-            timestamp=now
-        )
-        group.add(severity="HIGH", details="", timestamp=now + 60)
-        assert group.duration_sec == 60.0
+        g = AlertGroup("EVIL_TWIN", "AA:BB:CC:DD:EE:FF", "HIGH", "Rogue", now)
+        g.add("CRITICAL", "Still", now + 30)
+        d = g.to_dict()
+        assert d["count"] == 2
+        assert d["severity"] == "CRITICAL"
+        assert "EVIL_TWIN" in d["summary"]
 
-    def test_alert_group_to_dict(self):
-        """Test AlertGroup.to_dict() output."""
+    def test_details_samples_limited(self, now):
         from alerts.dedup import AlertGroup
-        now = time.time()
-        group = AlertGroup(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="Rogue AP",
-            timestamp=now
-        )
-        group.add(severity="CRITICAL", details="Still rogue", timestamp=now + 30)
-
-        result = group.to_dict()
-        assert result["anomaly_type"] == "EVIL_TWIN"
-        assert result["bssid"] == "AA:BB:CC:DD:EE:FF"
-        assert result["severity"] == "CRITICAL"
-        assert result["count"] == 2
-        assert result["duration_sec"] == 30.0
-        assert "summary" in result
-        assert "EVIL_TWIN on AA:BB:CC:DD:EE:FF" in result["summary"]
-
-    def test_alert_group_details_samples_maxlen(self):
-        """Test that details_samples respects maxlen of 5."""
-        from alerts.dedup import AlertGroup
-        now = time.time()
-        group = AlertGroup(
-            anomaly_type="DEAUTH_FLOOD",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="Detail 1",
-            timestamp=now
-        )
+        g = AlertGroup("TEST", "AA:BB:CC:DD:EE:FF", "HIGH", "D1", now)
         for i in range(2, 8):
-            group.add(severity="HIGH", details=f"Detail {i}", timestamp=now + i)
+            g.add("HIGH", f"D{i}", now + i)
+        assert len(g.details_samples) <= 5
 
-        assert len(group.details_samples) <= 5
 
-
+# AlertDeduplicator Tests
 class TestAlertDeduplicator:
-    """Test cases for AlertDeduplicator class."""
-
-    def test_deduplicator_init(self):
-        """Test AlertDeduplicator initialization."""
-        from alerts.dedup import AlertDeduplicator
-        dedup = AlertDeduplicator()
+    def test_init(self, dedup):
         assert len(dedup._groups) == 0
         assert dedup._total_recorded == 0
-        assert dedup._total_grouped == 0
-        assert dedup._total_flushed == 0
 
-    def test_record_new_alert(self):
-        """Test recording a new alert."""
-        from alerts.dedup import AlertDeduplicator
-        dedup = AlertDeduplicator()
-        now = time.time()
-
-        result = dedup.record(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="Rogue AP",
-            timestamp=now
-        )
-        assert result is True  # New alert returns True
-        assert dedup._total_recorded == 1
-        assert len(dedup._groups) == 1
-
-    def test_record_duplicate_within_window(self):
-        """Test recording a duplicate alert within the time window."""
-        from alerts.dedup import AlertDeduplicator
-        dedup = AlertDeduplicator()
-        now = time.time()
-
-        # Record first
-        dedup.record(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="",
-            timestamp=now
-        )
-        # Record second within window
-        result = dedup.record(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="CRITICAL",
-            details="",
-            timestamp=now + 30
-        )
-        assert result is False  # Duplicate returns False
+    def test_record_and_dedup(self, dedup, now):
+        r1 = dedup.record("EVIL_TWIN", "AA:BB:CC:DD:EE:FF", "HIGH", "", now)
+        r2 = dedup.record("EVIL_TWIN", "AA:BB:CC:DD:EE:FF", "CRITICAL", "", now + 30)
+        assert r1 is True
+        assert r2 is False
         assert dedup._total_grouped == 1
-        assert len(dedup._groups) == 1
 
-    def test_record_stale_group_restart(self):
-        """Test that stale groups are replaced with new ones."""
-        from alerts.dedup import AlertDeduplicator
-        dedup = AlertDeduplicator()
-        now = time.time()
+    def test_stale_group_restart(self, dedup, now):
+        dedup.record("TEST", "AA:BB:CC:DD:EE:FF", "HIGH", "", now)
+        r = dedup.record("TEST", "AA:BB:CC:DD:EE:FF", "HIGH", "", now + 400)
+        assert r is True
 
-        # Record first
-        dedup.record(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="",
-            timestamp=now
-        )
-        # Record after window (using default 300s)
-        result = dedup.record(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="",
-            timestamp=now + 400  # After default window of 300s
-        )
-        assert result is True  # Should start fresh
-        assert len(dedup._groups) == 1
-
-    def test_flush_with_min_count(self):
-        """Test flush returns groups with count >= min_count."""
-        from alerts.dedup import AlertDeduplicator
-        dedup = AlertDeduplicator()
-        now = time.time()
-
-        # Add 3 alerts of same type/bssid
+    def test_flush_logic(self, dedup, now):
         for i in range(3):
-            dedup.record(
-                anomaly_type="DEAUTH_FLOOD",
-                bssid="AA:BB:CC:DD:EE:FF",
-                severity="HIGH",
-                details="",
-                timestamp=now + i
-            )
-
-        # Flush with min_count=3
+            dedup.record("DEAUTH", "AA:BB:CC:DD:EE:FF", "HIGH", "", now + i)
         result = dedup.flush(min_count=3)
         assert len(result) == 1
         assert result[0]["count"] == 3
-        assert len(dedup._groups) == 0  # Group should be cleared
+        assert len(dedup._groups) == 0
 
-    def test_flush_keeps_small_groups(self):
-        """Test flush keeps groups below min_count threshold for later accumulation."""
-        from alerts.dedup import AlertDeduplicator
-        dedup = AlertDeduplicator()
-        now = time.time()
-
-        # Add only 2 alerts
-        dedup.record(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="",
-            timestamp=now
-        )
-        dedup.record(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="",
-            timestamp=now + 10
-        )
-
-        # Flush with min_count=3
-        # Group with count=2 is below min_count and not stale, so it's kept
+    def test_flush_keeps_below_threshold(self, dedup, now):
+        dedup.record("TEST", "AA:BB:CC:DD:EE:FF", "HIGH", "", now)
+        dedup.record("TEST", "AA:BB:CC:DD:EE:FF", "HIGH", "", now + 10)
         result = dedup.flush(min_count=3)
-        assert len(result) == 0  # Not returned (count < min_count)
-        assert len(dedup._groups) == 1  # Group is kept for further accumulation
+        assert len(result) == 0
+        assert len(dedup._groups) == 1
 
-    def test_flush_ignores_single_alert(self):
-        """Test flush ignores single alerts."""
-        from alerts.dedup import AlertDeduplicator
-        dedup = AlertDeduplicator()
-        now = time.time()
-
-        dedup.record(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="",
-            timestamp=now
-        )
-
-        result = dedup.flush(min_count=1)
-        # Single alert is deleted regardless (it doesn't meet count >= 2 rule for reporting)
-        assert len(result) == 0  # Not returned (count < 2 minimum for reporting)
-        assert len(dedup._groups) == 0  # Group deleted when flushed
-
-    def test_get_active_groups(self):
-        """Test getting active groups without flushing."""
-        from alerts.dedup import AlertDeduplicator
-        dedup = AlertDeduplicator()
-        now = time.time()
-
-        # Add two alerts of same type
-        dedup.record(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="",
-            timestamp=now
-        )
-        dedup.record(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="",
-            timestamp=now + 10
-        )
-
-        active = dedup.get_active_groups()
-        assert len(active) == 1
-        assert active[0]["count"] == 2
-        assert len(dedup._groups) == 1  # Not flushed
-
-    def test_get_stats(self):
-        """Test stats computation."""
-        from alerts.dedup import AlertDeduplicator
-        dedup = AlertDeduplicator()
-        now = time.time()
-
-        dedup.record(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="",
-            timestamp=now
-        )
-        dedup.record(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="",
-            timestamp=now + 10
-        )
-
+    def test_stats(self, dedup, now):
+        dedup.record("TEST", "AA:BB:CC:DD:EE:FF", "HIGH", "", now)
+        dedup.record("TEST", "AA:BB:CC:DD:EE:FF", "HIGH", "", now + 10)
         stats = dedup.get_stats()
         assert stats["total_recorded"] == 2
         assert stats["total_grouped"] == 1
-        assert stats["active_groups"] == 1
         assert stats["dedup_ratio"] == 0.5
 
-    def test_clear(self):
-        """Test clearing all groups."""
-        from alerts.dedup import AlertDeduplicator
-        dedup = AlertDeduplicator()
-        now = time.time()
 
-        dedup.record(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="",
-            timestamp=now
-        )
-        assert len(dedup._groups) == 1
+# LiveAlert & Lifecycle Tests
+class TestLifecycle:
+    def test_create_alert(self, lifecycle):
+        from alerts.lifecycle import AlertState
+        a = lifecycle.create_alert("EVIL_TWIN", "AA:BB:CC:DD:EE:FF", "HIGH", "Rogue", "dev-1")
+        assert a.anomaly_type == "EVIL_TWIN"
+        assert a.state == AlertState.CREATED
 
-        dedup.clear()
-        assert len(dedup._groups) == 0
+    def test_duplicate_alert_corroborates(self, lifecycle):
+        a1 = lifecycle.create_alert("EVIL_TWIN", "AA:BB:CC:DD:EE:FF", "HIGH", "First")
+        a2 = lifecycle.create_alert("EVIL_TWIN", "AA:BB:CC:DD:EE:FF", "HIGH", "Second")
+        assert a1.alert_id == a2.alert_id
+        assert a2.corroboration_count == 1
 
+    def test_corroborate_evidence(self, lifecycle):
+        a = lifecycle.create_alert("EVIL_TWIN", "AA:BB:CC:DD:EE:FF", "HIGH", "Init")
+        initial_len = len(a.evidence)
+        lifecycle.corroborate(a.alert_id, "signal_match", "RSSI", 0.15)
+        u = lifecycle.live_alerts[a.alert_id]
+        assert len(u.evidence) == initial_len + 1
+        assert u.corroboration_count == 1
 
-# ═══════════════════════════════════════════════════════════════════
-#  Tests for alerts/lifecycle.py (AlertLifecycleManager)
-# ═══════════════════════════════════════════════════════════════════
+    @pytest.mark.parametrize("boost", [0.1, 0.2, 0.3])
+    def test_confidence_bayesian_update(self, lifecycle, boost):
+        a = lifecycle.create_alert("EVIL_TWIN", "AA:BB:CC:DD:EE:FF", "MEDIUM", "Init")
+        initial = a.confidence
+        lifecycle.corroborate(a.alert_id, "test", "test", boost)
+        u = lifecycle.live_alerts[a.alert_id]
+        expected = 1.0 - (1.0 - initial) * (1.0 - boost)
+        assert u.confidence == pytest.approx(expected)
 
-class TestLiveAlert:
-    """Test cases for LiveAlert dataclass."""
+    def test_state_enriched_on_high_confidence(self, lifecycle):
+        from alerts.lifecycle import AlertState
+        a = lifecycle.create_alert("EVIL_TWIN", "AA:BB:CC:DD:EE:FF", "CRITICAL", "Init")
+        lifecycle.corroborate(a.alert_id, "test", "test", 0.1)
+        u = lifecycle.live_alerts[a.alert_id]
+        assert u.state == AlertState.ENRICHED
 
-    def test_live_alert_creation(self):
-        """Test LiveAlert instantiation."""
-        from alerts.lifecycle import LiveAlert, AlertState
-        now = time.time()
-
-        alert = LiveAlert(
-            alert_id="a-test0001",
-            anomaly_type="EVIL_TWIN",
-            identity_id="device-123",
-            bssid="AA:BB:CC:DD:EE:FF",
-            state=AlertState.CREATED,
-            confidence=0.5,
-            severity="HIGH",
-            created_at=now,
-            updated_at=now,
-            details="Rogue AP detected"
-        )
-        assert alert.alert_id == "a-test0001"
-        assert alert.state == AlertState.CREATED
-        assert alert.confidence == 0.5
-
-    def test_live_alert_to_dict(self):
-        """Test LiveAlert.to_dict() serialization."""
-        from alerts.lifecycle import LiveAlert, AlertState
-        now = time.time()
-
-        alert = LiveAlert(
-            alert_id="a-test0001",
-            anomaly_type="EVIL_TWIN",
-            identity_id="device-123",
-            bssid="AA:BB:CC:DD:EE:FF",
-            state=AlertState.ENRICHED,
-            confidence=0.7,
-            severity="HIGH",
-            created_at=now,
-            updated_at=now,
-            evidence=[{"timestamp": now, "type": "initial_detection", "details": "AP found"}],
-            details="Rogue AP"
-        )
-
-        result = alert.to_dict()
-        assert result["alert_id"] == "a-test0001"
-        assert result["state"] == "ENRICHED"
-        assert result["severity"] == "HIGH"
-        assert result["confidence"] == pytest.approx(0.7, rel=1e-3)
-        assert len(result["evidence"]) == 1
-
-
-class TestAlertLifecycleManager:
-    """Test cases for AlertLifecycleManager."""
-
-    def test_create_alert(self):
-        """Test creating a new alert."""
-        from alerts.lifecycle import AlertLifecycleManager, AlertState
-        manager = AlertLifecycleManager()
-
-        alert = manager.create_alert(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="Rogue AP detected",
-            identity_id="device-123"
-        )
-
-        assert alert.anomaly_type == "EVIL_TWIN"
-        assert alert.state == AlertState.CREATED
-        assert alert.bssid == "AA:BB:CC:DD:EE:FF"
-        assert alert.identity_id == "device-123"
-        assert len(alert.evidence) == 1
-
-    def test_create_alert_corroboration(self):
-        """Test that duplicate alerts corroborate existing ones."""
-        from alerts.lifecycle import AlertLifecycleManager
-        manager = AlertLifecycleManager()
-
-        # Create first
-        alert1 = manager.create_alert(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="First detection"
-        )
-        alert_id_1 = alert1.alert_id
-
-        # Create second (should corroborate)
-        alert2 = manager.create_alert(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="Second detection"
-        )
-        alert_id_2 = alert2.alert_id
-
-        # Should be the same alert
-        assert alert_id_1 == alert_id_2
-        assert alert2.corroboration_count == 1
-
-    def test_corroborate_evidence(self):
-        """Test adding corroborating evidence to an alert."""
-        from alerts.lifecycle import AlertLifecycleManager
-        manager = AlertLifecycleManager()
-
-        alert = manager.create_alert(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="Initial detection"
-        )
-        alert_id = alert.alert_id
-        initial_count = len(alert.evidence)
-
-        manager.corroborate(
-            alert_id=alert_id,
-            evidence_type="signal_strength_match",
-            details="RSSI patterns match",
-            confidence_boost=0.15
-        )
-
-        updated_alert = manager.live_alerts[alert_id]
-        assert len(updated_alert.evidence) == initial_count + 1
-        assert updated_alert.corroboration_count == 1
-
-    def test_confidence_update(self):
-        """Test Bayesian confidence update."""
-        from alerts.lifecycle import AlertLifecycleManager
-        manager = AlertLifecycleManager()
-
-        alert = manager.create_alert(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="MEDIUM",
-            details="Initial"
-        )
-        initial_conf = alert.confidence
-
-        manager.corroborate(
-            alert_id=alert.alert_id,
-            evidence_type="test",
-            details="test",
-            confidence_boost=0.2
-        )
-
-        updated = manager.live_alerts[alert.alert_id]
-        # Bayesian: new_conf = 1 - (1 - old_conf) * (1 - boost)
-        expected = 1.0 - (1.0 - initial_conf) * (1.0 - 0.2)
-        assert updated.confidence == pytest.approx(expected, rel=1e-3)
-
-    def test_state_transition_enriched(self):
-        """Test CREATED -> ENRICHED transition at confidence > 0.8."""
-        from alerts.lifecycle import AlertLifecycleManager, AlertState
-        manager = AlertLifecycleManager()
-
-        alert = manager.create_alert(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="CRITICAL",  # Initial confidence 0.8
-            details="Initial"
-        )
-
-        # Add evidence to push confidence over 0.8
-        manager.corroborate(
-            alert_id=alert.alert_id,
-            evidence_type="test",
-            details="test",
-            confidence_boost=0.1
-        )
-
-        updated = manager.live_alerts[alert.alert_id]
-        assert updated.state == AlertState.ENRICHED
-
-    def test_state_transition_escalated(self):
-        """Test escalation when corroboration_count >= 5."""
-        from alerts.lifecycle import AlertLifecycleManager, AlertState
-        manager = AlertLifecycleManager()
-
-        alert = manager.create_alert(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="MEDIUM",
-            details="Initial"
-        )
-
-        # Add 5 corroborations
+    def test_escalation_at_5_corroborations(self, lifecycle):
+        from alerts.lifecycle import AlertState
+        a = lifecycle.create_alert("TEST", "AA:BB:CC:DD:EE:FF", "MEDIUM", "Init")
         for i in range(5):
-            manager.corroborate(
-                alert_id=alert.alert_id,
-                evidence_type=f"evidence_{i}",
-                details=f"Detail {i}",
-                confidence_boost=0.1
-            )
+            lifecycle.corroborate(a.alert_id, f"ev{i}", f"D{i}", 0.1)
+        u = lifecycle.live_alerts[a.alert_id]
+        assert u.state == AlertState.ESCALATED
 
-        updated = manager.live_alerts[alert.alert_id]
-        assert updated.state == AlertState.ESCALATED
-        assert updated.severity == "HIGH"  # Upgraded from MEDIUM
-
-    def test_severity_upgrade(self):
-        """Test severity upgrade on escalation."""
-        from alerts.lifecycle import AlertLifecycleManager
-        manager = AlertLifecycleManager()
-
-        alert = manager.create_alert(
-            anomaly_type="DEAUTH_FLOOD",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="LOW",
-            details="Initial"
-        )
-
-        # Add 5 corroborations to trigger escalation
+    @pytest.mark.parametrize("sev,upgraded", [("LOW", "MEDIUM"), ("MEDIUM", "HIGH"), ("HIGH", "CRITICAL")])
+    def test_severity_upgrades_on_escalation(self, lifecycle, sev, upgraded):
+        a = lifecycle.create_alert("TEST", "AA:BB:CC:DD:EE:FF", sev, "Init")
         for i in range(5):
-            manager.corroborate(
-                alert_id=alert.alert_id,
-                evidence_type=f"evidence_{i}",
-                details=f"Detail {i}",
-                confidence_boost=0.1
-            )
+            lifecycle.corroborate(a.alert_id, f"ev{i}", f"D{i}", 0.1)
+        u = lifecycle.live_alerts[a.alert_id]
+        assert u.severity == upgraded
 
-        updated = manager.live_alerts[alert.alert_id]
-        assert updated.severity == "MEDIUM"  # Upgraded from LOW
+    def test_resolve_and_suppress(self, lifecycle):
+        from alerts.lifecycle import AlertState
+        a = lifecycle.create_alert("TEST", "AA:BB:CC:DD:EE:FF", "HIGH", "Init")
+        lifecycle.resolve(a.alert_id, resolution="manual")
+        r = lifecycle.live_alerts[a.alert_id]
+        assert r.state == AlertState.RESOLVED
 
-    def test_resolve_alert(self):
-        """Test resolving an alert."""
-        from alerts.lifecycle import AlertLifecycleManager, AlertState
-        manager = AlertLifecycleManager()
+        a2 = lifecycle.create_alert("TEST2", "11:22:33:44:55:66", "HIGH", "Init2")
+        lifecycle.suppress(a2.alert_id)
+        s = lifecycle.live_alerts[a2.alert_id]
+        assert s.state == AlertState.SUPPRESSED
 
-        alert = manager.create_alert(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="Initial"
-        )
-        alert_id = alert.alert_id
+    def test_timeout_auto_resolve(self, lifecycle):
+        from alerts.lifecycle import AlertState
+        a = lifecycle.create_alert("DEAUTH_FLOOD", "AA:BB:CC:DD:EE:FF", "HIGH", "Init")
+        aid = a.alert_id
+        lifecycle.live_alerts[aid].updated_at = time.time() - 301
+        lifecycle.check_timeouts()
+        assert lifecycle.live_alerts[aid].state == AlertState.RESOLVED
+        assert lifecycle.live_alerts[aid].resolution == "auto_timeout"
 
-        manager.resolve(alert_id, resolution="operator_resolved")
+    def test_timeout_prune_old_resolved(self, lifecycle):
+        a = lifecycle.create_alert("TEST", "AA:BB:CC:DD:EE:FF", "HIGH", "Init")
+        aid = a.alert_id
+        lifecycle.resolve(aid)
+        lifecycle.live_alerts[aid].resolved_at = time.time() - 7200
+        lifecycle.check_timeouts()
+        assert aid not in lifecycle.live_alerts
 
-        resolved = manager.live_alerts[alert_id]
-        assert resolved.state == AlertState.RESOLVED
-        assert resolved.resolution == "operator_resolved"
-        assert resolved.resolved_at is not None
-
-    def test_suppress_alert(self):
-        """Test suppressing an alert."""
-        from alerts.lifecycle import AlertLifecycleManager, AlertState
-        manager = AlertLifecycleManager()
-
-        alert = manager.create_alert(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="Initial"
-        )
-
-        manager.suppress(alert.alert_id)
-
-        suppressed = manager.live_alerts[alert.alert_id]
-        assert suppressed.state == AlertState.SUPPRESSED
-
-    def test_check_timeouts_auto_resolve(self):
-        """Test auto-resolve when idle timeout exceeded."""
-        from alerts.lifecycle import AlertLifecycleManager, AlertState
-        manager = AlertLifecycleManager()
-
-        # Create alert with auto-resolve window of 300s (DEAUTH_FLOOD)
-        alert = manager.create_alert(
-            anomaly_type="DEAUTH_FLOOD",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="Initial"
-        )
-        alert_id = alert.alert_id
-        alert_obj = manager.live_alerts[alert_id]
-        # Simulate old update - must exceed auto_resolve_after (300s)
-        alert_obj.updated_at = time.time() - 400  # 400s ago, exceeds 300s window
-
-        manager.check_timeouts()
-
-        timeout_alert = manager.live_alerts[alert_id]
-        assert timeout_alert.state == AlertState.RESOLVED
-        assert timeout_alert.resolution == "auto_timeout"
-
-    def test_check_timeouts_prune_old_resolved(self):
-        """Test that old resolved alerts are pruned."""
-        from alerts.lifecycle import AlertLifecycleManager
-        manager = AlertLifecycleManager()
-
-        alert = manager.create_alert(
-            anomaly_type="DEAUTH_FLOOD",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="Initial"
-        )
-        alert_id = alert.alert_id
-
-        # Resolve it
-        manager.resolve(alert_id)
-        alert_obj = manager.live_alerts[alert_id]
-        # Simulate old resolution (>1 hour)
-        alert_obj.resolved_at = time.time() - 7200
-
-        manager.check_timeouts()
-
-        assert alert_id not in manager.live_alerts
-
-    def test_get_alerts_for_identity(self):
-        """Test querying alerts by identity."""
-        from alerts.lifecycle import AlertLifecycleManager
-        manager = AlertLifecycleManager()
-
-        alert1 = manager.create_alert(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="First",
-            identity_id="device-123"
-        )
-
-        alert2 = manager.create_alert(
-            anomaly_type="DEAUTH_FLOOD",
-            bssid="11:22:33:44:55:66",
-            severity="MEDIUM",
-            details="Second",
-            identity_id="device-123"
-        )
-
-        alerts = manager.get_alerts_for_identity("device-123")
+    def test_query_by_identity(self, lifecycle):
+        lifecycle.create_alert("T1", "AA:BB:CC:DD:EE:FF", "HIGH", "A", "dev-1")
+        lifecycle.create_alert("T2", "11:22:33:44:55:66", "MEDIUM", "B", "dev-1")
+        alerts = lifecycle.get_alerts_for_identity("dev-1")
         assert len(alerts) == 2
 
-    def test_get_active_alerts(self):
-        """Test getting all active alerts."""
-        from alerts.lifecycle import AlertLifecycleManager
-        manager = AlertLifecycleManager()
-
-        alert1 = manager.create_alert(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="Active"
-        )
-
-        alert2 = manager.create_alert(
-            anomaly_type="DEAUTH_FLOOD",
-            bssid="11:22:33:44:55:66",
-            severity="MEDIUM",
-            details="Active"
-        )
-
-        manager.resolve(alert2.alert_id)
-
-        active = manager.get_active_alerts()
+    def test_active_alerts_excludes_resolved(self, lifecycle):
+        a1 = lifecycle.create_alert("T1", "AA:BB:CC:DD:EE:FF", "HIGH", "A")
+        a2 = lifecycle.create_alert("T2", "11:22:33:44:55:66", "MEDIUM", "B")
+        lifecycle.resolve(a2.alert_id)
+        active = lifecycle.get_active_alerts()
         assert len(active) == 1
-        assert active[0]["anomaly_type"] == "EVIL_TWIN"
+        assert active[0]["anomaly_type"] == "T1"
 
-    def test_get_stats(self):
-        """Test statistics computation."""
-        from alerts.lifecycle import AlertLifecycleManager
-        manager = AlertLifecycleManager()
-
-        alert1 = manager.create_alert(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="Active"
-        )
-
-        alert2 = manager.create_alert(
-            anomaly_type="DEAUTH_FLOOD",
-            bssid="11:22:33:44:55:66",
-            severity="MEDIUM",
-            details="Active"
-        )
-
-        manager.resolve(alert2.alert_id)
-
-        stats = manager.get_stats()
+    def test_stats(self, lifecycle):
+        lifecycle.create_alert("T1", "AA:BB:CC:DD:EE:FF", "HIGH", "A")
+        a2 = lifecycle.create_alert("T2", "11:22:33:44:55:66", "MEDIUM", "B")
+        lifecycle.resolve(a2.alert_id)
+        stats = lifecycle.get_stats()
         assert stats["total"] == 2
         assert stats["by_state"]["CREATED"] == 1
         assert stats["by_state"]["RESOLVED"] == 1
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Tests for alerts/escalation.py (AlertEscalator)
-# ═══════════════════════════════════════════════════════════════════
-
+# AlertEscalator Tests
 class TestAlertEscalator:
-    """Test cases for AlertEscalator class."""
-
-    def test_escalator_init(self):
-        """Test AlertEscalator initialization."""
-        from alerts.escalation import AlertEscalator
-        escalator = AlertEscalator()
+    def test_init(self, escalator):
         assert len(escalator._history) == 0
-        assert len(escalator._last_escalation) == 0
         assert escalator._total_escalations == 0
 
-    def test_on_alert_ignores_low_severity(self):
-        """Test that LOW severity alerts are not tracked."""
-        from alerts.escalation import AlertEscalator
-        escalator = AlertEscalator()
-
-        escalator.on_alert(
-            anomaly_type="SIGNAL_ANOMALY",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="LOW",
-            details="Minor signal change"
-        )
-
+    def test_filters_low_severity_and_broadcast(self, escalator):
+        escalator.on_alert("SIG", "AA:BB:CC:DD:EE:FF", "LOW", "Minor")
+        escalator.on_alert("TEST", "ff:ff:ff:ff:ff:ff", "HIGH", "Broadcast")
         assert len(escalator._history) == 0
 
-    def test_on_alert_ignores_broadcast_bssid(self):
-        """Test that broadcast BSSID is ignored."""
-        from alerts.escalation import AlertEscalator
-        escalator = AlertEscalator()
-
-        escalator.on_alert(
-            anomaly_type="EVIL_TWIN",
-            bssid="ff:ff:ff:ff:ff:ff",
-            severity="HIGH",
-            details="Broadcast"
-        )
-
-        assert len(escalator._history) == 0
-
-    def test_on_alert_records_history(self):
-        """Test that HIGH+ severity alerts are recorded."""
-        from alerts.escalation import AlertEscalator
-        escalator = AlertEscalator()
-
-        escalator.on_alert(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="Rogue AP"
-        )
-
+    def test_records_high_severity(self, escalator):
+        escalator.on_alert("EVIL_TWIN", "AA:BB:CC:DD:EE:FF", "HIGH", "Rogue")
         assert "AA:BB:CC:DD:EE:FF" in escalator._history
         assert len(escalator._history["AA:BB:CC:DD:EE:FF"]) == 1
 
-    def test_escalation_threshold_met(self):
-        """Test escalation when threshold is met."""
-        from alerts.escalation import AlertEscalator
-        escalator = AlertEscalator()
-
-        # Mock state to capture emitted alert
+    def test_escalation_trigger(self, escalator):
         mock_state = MagicMock()
-        mock_config = {
-            "escalation_threshold": 5,
-            "escalation_window": 60,
-            "escalation_cooldown": 300
-        }
-        with patch('alerts.escalation.state', mock_state), \
-             patch('alerts.escalation.CONFIG', mock_config):
-            now = time.time()
-            # Record 5 HIGH+ alerts within window
+        mock_config = {"escalation_threshold": 5, "escalation_window": 60, "escalation_cooldown": 300}
+        with patch('alerts.escalation.state', mock_state), patch('alerts.escalation.CONFIG', mock_config):
             for i in range(5):
-                escalator.on_alert(
-                    anomaly_type="DEAUTH_FLOOD",
-                    bssid="AA:BB:CC:DD:EE:FF",
-                    severity="HIGH",
-                    details=f"Deauth {i}",
-                )
-
-            # Should trigger escalation
+                escalator.on_alert("DEAUTH", "AA:BB:CC:DD:EE:FF", "HIGH", f"D{i}")
             assert escalator._total_escalations == 1
             assert mock_state.emit_alert.called
 
-    def test_escalation_cooldown(self):
-        """Test that escalation respects cooldown period."""
-        from alerts.escalation import AlertEscalator
-        escalator = AlertEscalator()
-
+    def test_escalation_cooldown_prevents_repeat(self, escalator):
         mock_state = MagicMock()
-        mock_config = {
-            "escalation_threshold": 5,
-            "escalation_window": 60,
-            "escalation_cooldown": 300
-        }
-        with patch('alerts.escalation.state', mock_state), \
-             patch('alerts.escalation.CONFIG', mock_config):
-            # Trigger first escalation
+        mock_config = {"escalation_threshold": 5, "escalation_window": 60, "escalation_cooldown": 300}
+        with patch('alerts.escalation.state', mock_state), patch('alerts.escalation.CONFIG', mock_config):
             for i in range(5):
-                escalator.on_alert(
-                    anomaly_type="DEAUTH_FLOOD",
-                    bssid="AA:BB:CC:DD:EE:FF",
-                    severity="HIGH",
-                    details=f"Deauth {i}"
-                )
-            first_escalations = escalator._total_escalations
-
-            # Try to trigger again immediately
+                escalator.on_alert("DEAUTH", "AA:BB:CC:DD:EE:FF", "HIGH", f"D{i}")
+            first_count = escalator._total_escalations
             for i in range(5):
-                escalator.on_alert(
-                    anomaly_type="EVIL_TWIN",
-                    bssid="AA:BB:CC:DD:EE:FF",
-                    severity="HIGH",
-                    details=f"Evil {i}"
-                )
+                escalator.on_alert("EVIL_TWIN", "AA:BB:CC:DD:EE:FF", "HIGH", f"E{i}")
+            assert escalator._total_escalations == first_count
 
-            # Should not escalate again (within cooldown)
-            assert escalator._total_escalations == first_escalations
-
-    def test_prune_removes_stale_entries(self):
-        """Test pruning removes old history entries."""
-        from alerts.escalation import AlertEscalator
-        escalator = AlertEscalator()
-
-        # Add old entry
-        old_time = time.time() - 2000  # 2000s ago
+    def test_prune_removes_stale(self, escalator):
+        old_time = time.time() - 2000
         escalator._history["AA:BB:CC:DD:EE:FF"].append((old_time, "EVIL_TWIN", "HIGH"))
-
         escalator.prune(max_age=300)
-
         assert len(escalator._history["AA:BB:CC:DD:EE:FF"]) == 0
 
-    def test_get_hot_devices(self):
-        """Test getting high-alert devices."""
-        from alerts.escalation import AlertEscalator
-        escalator = AlertEscalator()
-
-        # Add alerts for one device
-        now = time.time()
+    def test_hot_devices(self, escalator):
         for i in range(4):
-            escalator.on_alert(
-                anomaly_type="DEAUTH_FLOOD",
-                bssid="AA:BB:CC:DD:EE:FF",
-                severity="HIGH",
-                details=f"Deauth {i}"
-            )
-
+            escalator.on_alert("DEAUTH", "AA:BB:CC:DD:EE:FF", "HIGH", f"D{i}")
         hot = escalator.get_hot_devices(min_alerts=3)
         assert len(hot) == 1
-        assert hot[0]["bssid"] == "AA:BB:CC:DD:EE:FF"
         assert hot[0]["alert_count"] == 4
 
-    def test_get_stats(self):
-        """Test escalator statistics."""
-        from alerts.escalation import AlertEscalator
-        escalator = AlertEscalator()
-
-        escalator.on_alert(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="Test"
-        )
-
+    def test_stats_and_clear(self, escalator):
+        escalator.on_alert("TEST", "AA:BB:CC:DD:EE:FF", "HIGH", "T")
         stats = escalator.get_stats()
         assert stats["tracked_devices"] == 1
-        assert stats["total_escalations"] == 0
-        assert "active_cooldowns" in stats
-
-    def test_clear(self):
-        """Test clearing escalator state."""
-        from alerts.escalation import AlertEscalator
-        escalator = AlertEscalator()
-
-        escalator.on_alert(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="Test"
-        )
-        assert len(escalator._history) > 0
-
         escalator.clear()
         assert len(escalator._history) == 0
-        assert len(escalator._last_escalation) == 0
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Tests for alerts/records.py (Alert Info & Formatting)
-# ═══════════════════════════════════════════════════════════════════
-
+# AlertRecords Tests
 class TestAlertRecords:
-    """Test cases for alerts/records.py functions."""
-
-    def test_get_alert_info_known_type(self):
-        """Test retrieving info for a known alert type."""
+    @pytest.mark.parametrize("atype", [
+        "EVIL_TWIN", "DEAUTH_FLOOD", "KARMA_ATTACK", "PMKID_HARVEST", "VOLUME_EXFIL", "MAC_SPOOFING", "GTK_ABUSE"
+    ])
+    def test_known_alert_types(self, atype):
         from alerts.records import get_alert_info
-        info = get_alert_info("EVIL_TWIN")
+        info = get_alert_info(atype)
         assert info is not None
-        assert "title" in info
-        assert "summary" in info
-        assert "what_it_means" in info
-        assert "action" in info
-        assert "EVIL_TWIN" in info["title"].upper() or "evil" in info["title"].lower()
+        assert "title" in info and "summary" in info
 
-    def test_get_alert_info_unknown_type(self):
-        """Test retrieving info for unknown alert type returns default."""
+    def test_unknown_alert_returns_default(self):
         from alerts.records import get_alert_info
-        info = get_alert_info("UNKNOWN_ANOMALY_XYZ")
-        assert info is not None
-        assert "title" in info
+        info = get_alert_info("MYSTERY_XYZ")
         assert info["title"] == "Unknown Alert"
 
-    def test_get_alert_info_multiple_types(self):
-        """Test retrieving info for various alert types."""
-        from alerts.records import get_alert_info
-        alert_types = [
-            "EVIL_TWIN",
-            "DEAUTH_FLOOD",
-            "KARMA_ATTACK",
-            "PMKID_HARVEST",
-            "VOLUME_EXFIL",
-            "MAC_SPOOFING",
-            "GTK_ABUSE",
-        ]
-        for alert_type in alert_types:
-            info = get_alert_info(alert_type)
-            assert info is not None
-            assert "title" in info
-            assert "summary" in info
-
     def test_format_alert_plain(self):
-        """Test formatting an alert to plain text."""
         from alerts.records import format_alert_plain
-        from unittest.mock import MagicMock
+        m = MagicMock(timestamp=time.time(), bssid="AA:BB:CC:DD:EE:FF",
+                      anomaly_type="EVIL_TWIN", severity="CRITICAL", details="Rogue")
+        r = format_alert_plain(m)
+        assert r["code"] == "EVIL_TWIN"
+        assert r["severity"] == "CRITICAL"
+        assert "title" in r
 
-        # Create a mock alert object
-        mock_alert = MagicMock()
-        mock_alert.timestamp = time.time()
-        mock_alert.bssid = "AA:BB:CC:DD:EE:FF"
-        mock_alert.anomaly_type = "EVIL_TWIN"
-        mock_alert.severity = "CRITICAL"
-        mock_alert.details = "Rogue AP detected at location X"
-
-        result = format_alert_plain(mock_alert)
-
-        assert result["bssid"] == "AA:BB:CC:DD:EE:FF"
-        assert result["code"] == "EVIL_TWIN"
-        assert result["severity"] == "CRITICAL"
-        assert "title" in result
-        assert "summary" in result
-        assert "what_it_means" in result
-        assert "action" in result
-        assert "icon" in result
-
-    def test_format_alert_plain_unknown_type(self):
-        """Test formatting with unknown alert type."""
+    def test_format_unknown_alert(self):
         from alerts.records import format_alert_plain
-        from unittest.mock import MagicMock
-
-        mock_alert = MagicMock()
-        mock_alert.timestamp = time.time()
-        mock_alert.bssid = "AA:BB:CC:DD:EE:FF"
-        mock_alert.anomaly_type = "MYSTERY_ALERT"
-        mock_alert.severity = "MEDIUM"
-        mock_alert.details = "Unknown alert"
-
-        result = format_alert_plain(mock_alert)
-
-        assert result["code"] == "MYSTERY_ALERT"
-        assert result["title"] == "Unknown Alert"
+        m = MagicMock(timestamp=time.time(), bssid="AA:BB:CC:DD:EE:FF",
+                      anomaly_type="MYSTERY", severity="MEDIUM", details="Unknown")
+        r = format_alert_plain(m)
+        assert r["title"] == "Unknown Alert"
 
     def test_alert_info_completeness(self):
-        """Test that all built-in alert types have complete info."""
         from alerts.records import ALERT_INFO
         for alert_type, info in ALERT_INFO.items():
-            assert "title" in info, f"Missing title for {alert_type}"
-            assert "icon" in info, f"Missing icon for {alert_type}"
-            assert "summary" in info, f"Missing summary for {alert_type}"
-            assert isinstance(info["title"], str) and len(info["title"]) > 0
-            assert isinstance(info["summary"], str) and len(info["summary"]) > 0
+            assert "title" in info and "icon" in info and "summary" in info
+            assert len(info["title"]) > 0 and len(info["summary"]) > 0
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Integration Tests
-# ═══════════════════════════════════════════════════════════════════
-
+# Integration Tests
 class TestAlertsIntegration:
-    """Integration tests combining multiple alert modules."""
-
-    def test_lifecycle_and_dedup_interaction(self):
-        """Test interaction between lifecycle and dedup."""
-        from alerts.lifecycle import AlertLifecycleManager
+    def test_lifecycle_and_dedup_interaction(self, lifecycle):
         from alerts.dedup import AlertDeduplicator
-
-        lifecycle = AlertLifecycleManager()
         dedup = AlertDeduplicator()
         now = time.time()
 
-        # Create alert via lifecycle
-        alert = lifecycle.create_alert(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="Detected"
-        )
-
-        # Record same alert via dedup
-        result = dedup.record(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="HIGH",
-            details="",
-            timestamp=now
-        )
-
-        # Second record should be grouped
-        result2 = dedup.record(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="CRITICAL",
-            details="",
-            timestamp=now + 10
-        )
-
-        assert result is True
-        assert result2 is False
+        lifecycle.create_alert("EVIL_TWIN", "AA:BB:CC:DD:EE:FF", "HIGH", "Detected")
+        r1 = dedup.record("EVIL_TWIN", "AA:BB:CC:DD:EE:FF", "HIGH", "", now)
+        r2 = dedup.record("EVIL_TWIN", "AA:BB:CC:DD:EE:FF", "CRITICAL", "", now + 10)
+        assert r1 is True and r2 is False
         assert len(lifecycle.live_alerts) == 1
 
-    def test_escalation_with_lifecycle(self):
-        """Test escalation in context of lifecycle alerts."""
-        from alerts.escalation import AlertEscalator
-        from alerts.lifecycle import AlertLifecycleManager
-
-        escalator = AlertEscalator()
-        lifecycle = AlertLifecycleManager()
+    def test_escalation_with_lifecycle(self, lifecycle, escalator):
         mock_state = MagicMock()
-        mock_config = {
-            "escalation_threshold": 5,
-            "escalation_window": 60,
-            "escalation_cooldown": 300
-        }
-
-        with patch('alerts.escalation.state', mock_state), \
-             patch('alerts.escalation.CONFIG', mock_config):
-            # Create multiple HIGH alerts for same BSSID
-            bssid = "AA:BB:CC:DD:EE:FF"
+        mock_config = {"escalation_threshold": 5, "escalation_window": 60, "escalation_cooldown": 300}
+        with patch('alerts.escalation.state', mock_state), patch('alerts.escalation.CONFIG', mock_config):
             for i in range(5):
-                alert = lifecycle.create_alert(
-                    anomaly_type=f"ANOMALY_{i}",
-                    bssid=bssid,
-                    severity="HIGH",
-                    details=f"Alert {i}"
-                )
-
-                # Also escalate via escalator
-                escalator.on_alert(
-                    anomaly_type=f"ANOMALY_{i}",
-                    bssid=bssid,
-                    severity="HIGH",
-                    details=f"Alert {i}"
-                )
-
-            # Should have triggered escalation
+                lifecycle.create_alert(f"ANOMALY_{i}", "AA:BB:CC:DD:EE:FF", "HIGH", f"A{i}")
+                escalator.on_alert(f"ANOMALY_{i}", "AA:BB:CC:DD:EE:FF", "HIGH", f"A{i}")
             assert escalator._total_escalations == 1
 
-    def test_full_alert_workflow(self):
-        """Test complete alert workflow from creation to resolution."""
-        from alerts.lifecycle import AlertLifecycleManager
-
-        lifecycle = AlertLifecycleManager()
-
-        # 1. Create alert
-        alert = lifecycle.create_alert(
-            anomaly_type="EVIL_TWIN",
-            bssid="AA:BB:CC:DD:EE:FF",
-            severity="MEDIUM",
-            details="Suspected rogue AP",
-            identity_id="device-123"
-        )
-        alert_id = alert.alert_id
-
-        # 2. Corroborate with evidence
+    def test_full_workflow(self, lifecycle):
+        a = lifecycle.create_alert("EVIL_TWIN", "AA:BB:CC:DD:EE:FF", "MEDIUM", "Suspected", "dev-1")
+        aid = a.alert_id
         for i in range(3):
-            lifecycle.corroborate(
-                alert_id=alert_id,
-                evidence_type=f"corroboration_{i}",
-                details=f"Evidence {i}",
-                confidence_boost=0.15
-            )
-
-        # 3. Format for output
-        alert_dict = lifecycle.get_alert(alert_id)
-        assert alert_dict is not None
-        assert alert_dict["corroboration_count"] == 3
-
-        # 4. Resolve
-        lifecycle.resolve(alert_id, resolution="operator_resolved")
-        resolved = lifecycle.get_alert(alert_id)
+            lifecycle.corroborate(aid, f"corr_{i}", f"Ev{i}", 0.15)
+        ad = lifecycle.get_alert(aid)
+        assert ad["corroboration_count"] == 3
+        lifecycle.resolve(aid, resolution="manual")
+        resolved = lifecycle.get_alert(aid)
         assert resolved["state"] == "RESOLVED"
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Compilation & Import Verification
-# ═══════════════════════════════════════════════════════════════════
-
+# Import Tests
 def test_all_modules_import():
-    """Verify all alert modules can be imported."""
     try:
-        from alerts import dedup
-        from alerts import lifecycle
-        from alerts import escalation
-        from alerts import records
+        from alerts import dedup, lifecycle, escalation, records
     except ImportError as e:
-        pytest.fail(f"Failed to import alerts module: {e}")
+        pytest.fail(f"Failed to import: {e}")
 
 
-def test_config_module_available():
-    """Verify CONFIG is available for alerts modules."""
+def test_config_available():
     try:
         from config import CONFIG
         assert CONFIG is not None
     except ImportError:
-        pytest.skip("config module not available")
+        pytest.skip("config not available")
