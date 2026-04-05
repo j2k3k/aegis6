@@ -188,6 +188,22 @@ def api_alerts():
         "anomaly_type": r[2], "severity": r[3], "details": r[4]
     } for r in rows]
 
+    # Fallback: if DuckDB has no alerts yet, serve from in-memory recent_alerts
+    if not data and hasattr(state, 'recent_alerts') and state.recent_alerts:
+        from datetime import datetime
+        mem_alerts = list(state.recent_alerts)
+        total = len(mem_alerts)
+        mem_alerts.reverse()  # newest first
+        page = mem_alerts[offset:offset + limit]
+        data = [{
+            "timestamp": str(datetime.fromtimestamp(a.timestamp)),
+            "bssid": a.bssid,
+            "vendor": get_vendor(a.bssid) if a.bssid else "Unknown",
+            "anomaly_type": a.anomaly_type,
+            "severity": a.severity,
+            "details": a.details,
+        } for a in page]
+
     return json_page(data, limit, offset, total)
 
 

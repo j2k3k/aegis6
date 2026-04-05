@@ -600,7 +600,7 @@ def db_batch_writer():
             # ── Flush alert batch ─────────────────────────────────
             if alerts_batch:
                 con.executemany(
-                    "INSERT INTO alerts VALUES (?,?,?,?,?)",
+                    "INSERT INTO alerts (timestamp, bssid, anomaly_type, severity, details) VALUES (?,?,?,?,?)",
                     [(
                         datetime.fromtimestamp(a.timestamp), a.bssid,
                         a.anomaly_type, a.severity, a.details
@@ -631,7 +631,7 @@ def db_batch_writer():
             )
         if alerts_batch:
             con.executemany(
-                "INSERT INTO alerts VALUES (?,?,?,?,?)",
+                "INSERT INTO alerts (timestamp, bssid, anomaly_type, severity, details) VALUES (?,?,?,?,?)",
                 [(
                     datetime.fromtimestamp(a.timestamp), a.bssid,
                     a.anomaly_type, a.severity, a.details

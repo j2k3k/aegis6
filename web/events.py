@@ -325,6 +325,20 @@ def _emit_alerts():
             "details": r[4],
         } for r in rows]
 
+        # Fallback: if DuckDB has no alerts yet, use in-memory recent_alerts
+        if not alerts and hasattr(state, 'recent_alerts') and state.recent_alerts:
+            from datetime import datetime
+            mem_alerts = list(state.recent_alerts)[-30:]
+            mem_alerts.reverse()
+            alerts = [{
+                "timestamp": str(datetime.fromtimestamp(a.timestamp)),
+                "bssid": a.bssid,
+                "vendor": get_vendor(a.bssid) if a.bssid else "Unknown",
+                "anomaly_type": a.anomaly_type,
+                "severity": a.severity,
+                "details": a.details,
+            } for a in mem_alerts]
+
         # Append server-side dedup group summaries so frontend knows about suppressed duplicates
         try:
             from alerts.dedup import alert_dedup
@@ -348,6 +362,11 @@ def _emit_alerts():
             "SELECT severity, COUNT(*) FROM alerts GROUP BY severity"
         )
         sev_counts = {r[0]: r[1] for r in (sev_rows or [])}
+
+        # Fallback severity counts from memory if DuckDB empty
+        if not sev_counts and hasattr(state, 'recent_alerts') and state.recent_alerts:
+            from collections import Counter
+            sev_counts = dict(Counter(a.severity for a in state.recent_alerts))
 
         _broadcast("alerts", {
             "items": alerts,
