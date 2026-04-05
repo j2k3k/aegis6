@@ -102,6 +102,35 @@ def toggle_auth_filter():
         return json_error("WiFi handler not available", 503, exc=e)
 
 
+# ── GPS Source Configuration ───────────────────────────────────
+
+def api_gps_source():
+    """GET: return current GPS source config. PUT: change GPS source."""
+    from gps_handler import get_gps
+    if request.method == 'GET':
+        gps = get_gps()
+        return json_ok({
+            "source": CONFIG.get("gps_source", "both"),
+            "mode": gps.get("mode", 0),
+            "lat": gps.get("lat", 0),
+            "lon": gps.get("lon", 0),
+            "accuracy": gps.get("accuracy", 0),
+            "gps_source_label": gps.get("source", "unknown"),
+            "timestamp": gps.get("timestamp", 0),
+            "satellites_seen": gps.get("satellites_seen", 0),
+            "satellites_used": gps.get("satellites_used", 0),
+        })
+    # PUT — change source
+    data = request.get_json(silent=True) or {}
+    new_source = data.get("source", "").lower()
+    if new_source not in ("both", "gps", "wifi"):
+        return json_error("source must be 'both', 'gps', or 'wifi'", 400)
+    from config import config_update
+    config_update("gps_source", new_source)
+    logger.info("GPS source changed to: %s (restart required to take full effect)", new_source)
+    return json_ok({"source": new_source, "note": "Restart Aegis-6 for GPS source change to take effect"})
+
+
 # ── Hardware Detection ─────────────────────────────────────────
 
 def api_hardware_status():
@@ -251,6 +280,15 @@ def api_system_install():
         if not any(part.startswith(prefix) for prefix in _ALLOWED_INSTALL_PREFIXES):
             logger.warning("Install rejected — sub-command not allowlisted: %s", part[:100])
             return json_error("Command not permitted", 403)
+
+    # For git clone: if destination already exists, do a pull instead
+    if command.startswith("git clone "):
+        import os
+        repo_dir = command.rstrip("/").split("/")[-1].replace(".git", "")
+        clone_path = f"/tmp/{repo_dir}"
+        if os.path.isdir(clone_path):
+            logger.info("Install: %s already exists — pulling latest", clone_path)
+            command = f"git -C {clone_path} pull"
 
     logger.info("Installing %s: %s", service, command)
     try:
@@ -522,6 +560,7 @@ def register_hardware_routes(app):
     app.add_url_rule('/api/hardware/wifi', 'api_hardware_wifi', api_hardware_wifi)
     app.add_url_rule('/api/hardware/ble', 'api_hardware_ble', api_hardware_ble)
     app.add_url_rule('/api/hardware/gps', 'api_hardware_gps', api_hardware_gps)
+    app.add_url_rule('/api/gps/source', 'api_gps_source', api_gps_source, methods=['GET', 'PUT'])
     app.add_url_rule('/api/hardware/auto_setup', 'api_auto_setup', api_auto_setup, methods=['POST'])
     app.add_url_rule('/api/setup/detect', 'api_setup_detect', api_setup_detect)
     app.add_url_rule('/api/setup/complete', 'api_setup_complete', api_setup_complete, methods=['POST'])

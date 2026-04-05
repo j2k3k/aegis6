@@ -292,8 +292,29 @@ export function MapView() {
       }
       const points = track.filter(p => p.lat && p.lon).map(p => [p.lat, p.lon])
       if (points.length > 0) {
-        const line = leafletRef.current.polyline(points, { color: '#007aff', weight: 3, opacity: 0.7 }).addTo(mapRef.current)
-        trackLayerRef.current = line
+        // Break track into segments when position jumps > 500m (source change, e.g. WiFi→GPS)
+        const MAX_GAP_DEG = 0.005 // ~500m
+        const segments = [[points[0]]]
+        for (let i = 1; i < points.length; i++) {
+          const dLat = Math.abs(points[i][0] - points[i - 1][0])
+          const dLon = Math.abs(points[i][1] - points[i - 1][1])
+          if (dLat > MAX_GAP_DEG || dLon > MAX_GAP_DEG) {
+            segments.push([points[i]]) // start new segment
+          } else {
+            segments[segments.length - 1].push(points[i])
+          }
+        }
+        const group = leafletRef.current.layerGroup()
+        segments.forEach(seg => {
+          if (seg.length >= 2) {
+            leafletRef.current.polyline(seg, { color: '#007aff', weight: 3, opacity: 0.7 }).addTo(group)
+          } else if (seg.length === 1) {
+            // Single isolated point — draw as dot so it's visible
+            leafletRef.current.circleMarker(seg[0], { radius: 4, color: '#007aff', fillOpacity: 0.7, weight: 1 }).addTo(group)
+          }
+        })
+        group.addTo(mapRef.current)
+        trackLayerRef.current = group
         if (!hasFittedRef.current) {
           const bounds = leafletRef.current.latLngBounds(points)
           // If all track points are the same location (stationary), center + zoom tight

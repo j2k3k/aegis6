@@ -229,7 +229,10 @@ def api_ble_devices():
 
 def api_gps_status():
     with state.lock:
-        return jsonify(state.gps_cache.copy())
+        data = state.gps_cache.copy()
+    # Include configured source mode so UI can display it
+    data["configured_source"] = CONFIG.get("gps_source", "both")
+    return jsonify(data)
 
 
 def api_gps_track():

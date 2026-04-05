@@ -812,9 +812,15 @@ def _wifi_geo_loop():
         if state.shutdown.is_set():
             break
 
-        # Only run if GPS doesn't have a satellite fix
+        # Check gps_source config: "both" (default), "gps", "wifi"
+        gps_source = CONFIG.get("gps_source", "both")
+        if gps_source == "gps":
+            # WiFi geolocation disabled by config
+            continue
+
+        # Only run if GPS doesn't have a satellite fix (unless wifi-only mode)
         mode = state.gps_cache.get("mode", 0)
-        if mode >= 2:
+        if mode >= 2 and gps_source != "wifi":
             # Satellite fix is active — WiFi geolocation not needed
             continue
 
@@ -861,13 +867,29 @@ def gps_poller():
     Background GPS thread. Tries gpsd first, then falls back to
     direct serial NMEA parsing. Also starts WiFi geolocation as a
     parallel fallback for indoor/no-fix scenarios.
+
+    Config: gps_source = "both" (default) | "gps" | "wifi"
+      - "both": GPS hardware + WiFi fallback when no satellite fix
+      - "gps":  GPS hardware only, no WiFi geolocation
+      - "wifi": WiFi geolocation only, skip GPS hardware entirely
     """
     import threading
 
-    # Start WiFi geolocation fallback thread (runs alongside GPS)
-    if CONFIG.get("wifi_geo_enabled", True):
+    gps_source = CONFIG.get("gps_source", "both")
+    logger.info(f"GPS: source mode = {gps_source}")
+
+    # Start WiFi geolocation fallback thread (runs alongside GPS in "both" and "wifi" modes)
+    if CONFIG.get("wifi_geo_enabled", True) and gps_source in ("both", "wifi"):
         wifi_t = threading.Thread(target=_wifi_geo_loop, daemon=True, name="WiFiGeo")
         wifi_t.start()
+
+    # In wifi-only mode, skip hardware GPS entirely
+    if gps_source == "wifi":
+        logger.info("GPS: wifi-only mode — skipping hardware GPS")
+        state.service_status["GPS"] = {"status": "running", "detail": "WiFi geolocation only (by config)"}
+        # Just keep thread alive until shutdown
+        state.shutdown.wait()
+        return
 
     while not state.shutdown.is_set():
         # Try gpsd first

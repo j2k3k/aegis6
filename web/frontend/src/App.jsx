@@ -60,7 +60,7 @@ function AuthenticatedApp() {
   useEffect(() => {
     const checkSetup = async () => {
       try {
-        if (sessionStorage.getItem('aegis-setup-dismissed')) return
+        if (localStorage.getItem('aegis-setup-dismissed')) return
       } catch { /* private browsing */ }
       try {
         const data = await apiFetch('/api/infrastructure/needs-setup', {}, { retries: 1 })
@@ -160,13 +160,12 @@ function AuthenticatedApp() {
           <Suspense fallback={null}>
             <SetupWizard
               onClose={() => {
-                // Don't set dismiss flag on close — wizard should re-prompt
-                // on next page load if setup wasn't actually completed
                 useUIStore.getState().setSetupWizardOpen(false)
+                try { localStorage.setItem('aegis-setup-dismissed', '1') } catch {}
               }}
               onComplete={() => {
                 useUIStore.getState().setSetupWizardOpen(false)
-                try { sessionStorage.setItem('aegis-setup-dismissed', '1') } catch {}
+                try { localStorage.setItem('aegis-setup-dismissed', '1') } catch {}
               }}
             />
           </Suspense>
