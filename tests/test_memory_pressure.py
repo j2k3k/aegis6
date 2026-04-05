@@ -90,7 +90,7 @@ class TestAlertDedupMemory(unittest.TestCase):
 
     def test_groups_flush_after_window(self):
         try:
-            from engines.alert_dedup import AlertDeduplicator
+            from alerts.dedup import AlertDeduplicator
         except ImportError:
             self.skipTest("alert_dedup not available")
 
@@ -106,7 +106,7 @@ class TestAlertDedupMemory(unittest.TestCase):
 
     def test_many_unique_keys_bounded_after_flush(self):
         try:
-            from engines.alert_dedup import AlertDeduplicator
+            from alerts.dedup import AlertDeduplicator
         except ImportError:
             self.skipTest("alert_dedup not available")
 
@@ -126,7 +126,7 @@ class TestEscalatorMemory(unittest.TestCase):
 
     def test_prune_clears_old_history(self):
         try:
-            from engines.alert_escalation import AlertEscalator
+            from alerts.escalation import AlertEscalator
         except ImportError:
             self.skipTest("alert_escalation not available")
 

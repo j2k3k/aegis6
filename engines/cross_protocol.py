@@ -1,20 +1,4 @@
-"""
-Cross-Protocol WiFi × BLE Correlation Engine
-=============================================
-
-Links randomized WiFi and BLE MACs to the same physical device via:
-
-1. **Temporal co-occurrence** — WiFi and BLE signals appear/disappear together
-2. **RSSI correlation** — signal strengths track together as device moves
-3. **Manufacturer correlation** — OUI/vendor hints (Apple WiFi + Apple BLE adv)
-
-Also detects:
-- **Spoofing** — WiFi device claiming to be a vendor with no matching BLE signature
-- **Relay attacks** — WiFi and BLE from "same device" at different physical locations
-
-This module is unique to Aegis-6: no open-source WIDS monitors both WiFi and
-BLE simultaneously with cross-protocol correlation.
-"""
+"""Cross-Protocol WiFi × BLE Correlation Engine."""
 
 from __future__ import annotations
 
@@ -30,12 +14,6 @@ from utils.validation import validate_mac, validate_rssi, validate_timestamp
 
 logger = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
-# Vendor mapping: OUI prefixes / BLE manufacturer IDs that indicate the same
-# physical vendor.  Used to boost correlation confidence.
-# ---------------------------------------------------------------------------
-
-# Apple WiFi OUI prefixes (first 3 bytes) — non-exhaustive, covers ~80%
 _APPLE_OUIS = frozenset([
     "00:03:93", "00:0a:27", "00:0a:95", "00:0d:93", "00:10:fa",
     "00:11:24", "00:14:51", "00:16:cb", "00:17:f2", "00:19:e3",
@@ -60,7 +38,6 @@ _APPLE_OUIS = frozenset([
     "28:ed:6a",
 ])
 
-# Samsung WiFi OUI prefixes
 _SAMSUNG_OUIS = frozenset([
     "00:00:f0", "00:07:ab", "00:0d:ae", "00:12:47", "00:12:fb",
     "00:13:77", "00:15:99", "00:16:32", "00:16:db", "00:17:c9",
@@ -115,34 +92,24 @@ _SAMSUNG_OUIS = frozenset([
     "fc:a1:3e",
 ])
 
-# BLE company identifiers (from Bluetooth SIG)
 _APPLE_BLE_COMPANY_ID = 0x004C
 _SAMSUNG_BLE_COMPANY_ID = 0x0075
 _MICROSOFT_BLE_COMPANY_ID = 0x0006
 
-# Maps vendor name substrings (from OUI lookup) to canonical vendor tags
 _VENDOR_TAGS = {
-    "apple": "apple",
-    "samsung": "samsung",
-    "google": "google",
-    "microsoft": "microsoft",
-    "huawei": "huawei",
-    "xiaomi": "xiaomi",
-    "intel": "intel",
-    "broadcom": "broadcom",
-    "qualcomm": "qualcomm",
-    "realtek": "realtek",
-    "mediatek": "mediatek",
+    "apple": "apple", "samsung": "samsung", "google": "google", "microsoft": "microsoft",
+    "huawei": "huawei", "xiaomi": "xiaomi", "intel": "intel", "broadcom": "broadcom",
+    "qualcomm": "qualcomm", "realtek": "realtek", "mediatek": "mediatek",
 }
 
 
-def _oui(mac: str) -> str:  # type: ignore
-    """Extract OUI prefix (first 3 octets, colon-separated, lowercase)."""
+def _oui(mac: str) -> str:
+    """Extract OUI prefix (first 3 octets)."""
     return mac.lower().replace("-", ":")[0:8]
 
 
-def _vendor_tag(vendor_str: str) -> Optional[str]:  # type: ignore
-    """Map a vendor string to a canonical tag."""
+def _vendor_tag(vendor_str: str) -> Optional[str]:
+    """Map vendor string to canonical tag."""
     if not vendor_str:
         return None
     v = vendor_str.lower()
@@ -152,17 +119,13 @@ def _vendor_tag(vendor_str: str) -> Optional[str]:  # type: ignore
     return None
 
 
-def _is_apple_oui(mac: str) -> bool:  # type: ignore
+def _is_apple_oui(mac: str) -> bool:
     return _oui(mac) in _APPLE_OUIS
 
 
-def _is_samsung_oui(mac: str) -> bool:  # type: ignore
+def _is_samsung_oui(mac: str) -> bool:
     return _oui(mac) in _SAMSUNG_OUIS
 
-
-# ---------------------------------------------------------------------------
-# Observation window for temporal co-occurrence
-# ---------------------------------------------------------------------------
 
 @dataclass
 class _DeviceWindow:
@@ -170,7 +133,6 @@ class _DeviceWindow:
     first_seen: float = 0.0
     last_seen: float = 0.0
     rssi_history: deque = field(default_factory=lambda: deque(maxlen=120))
-    # (timestamp, rssi) pairs at ~1Hz granularity
 
 
 @dataclass
@@ -178,8 +140,8 @@ class CrossLink:
     """A confirmed or candidate cross-protocol link."""
     wifi_mac: str
     ble_mac: str
-    confidence: float           # 0.0 – 1.0
-    factors: List[str]          # human-readable reasons
+    confidence: float
+    factors: List[str]
     first_linked: float
     last_updated: float
     temporal_score: float = 0.0
@@ -188,13 +150,8 @@ class CrossLink:
 
 
 class CrossProtocolEngine:
-    """
-    Correlates WiFi and BLE observations to identify same-device links.
+    """Correlates WiFi and BLE to identify same-device links. Thread-safe."""
 
-    Thread-safe: all public methods acquire ``_lock``.
-    """
-
-    # Defaults (overridden by CONFIG at init)
     MIN_RSSI_SAMPLES = 8
     COOCCURRENCE_WINDOW = 10.0
     LINK_THRESHOLD = 0.55
@@ -203,121 +160,61 @@ class CrossProtocolEngine:
     ANALYSIS_INTERVAL = 15.0
 
     def __init__(self):
-        # Override class defaults from CONFIG
         self.LINK_THRESHOLD = CONFIG.get("cross_proto_link_threshold", self.LINK_THRESHOLD)
         self.RSSI_CORR_THRESHOLD = CONFIG.get("cross_proto_rssi_corr_threshold", self.RSSI_CORR_THRESHOLD)
         self.COOCCURRENCE_WINDOW = CONFIG.get("cross_proto_cooccurrence_window_sec", self.COOCCURRENCE_WINDOW)
         self._lock = threading.Lock()
-        # Tracking windows
         self._wifi: Dict[str, _DeviceWindow] = {}
         self._ble: Dict[str, _DeviceWindow] = {}
-        # Confirmed/candidate links
         self.links: Dict[Tuple[str, str], CrossLink] = {}
-        # Vendor tags extracted per MAC
         self._wifi_vendor: Dict[str, Optional[str]] = {}
         self._ble_vendor: Dict[str, Optional[str]] = {}
-        # BLE service UUIDs per MAC (for richer fingerprinting)
         self._ble_services: Dict[str, Set[str]] = {}
-        # BLE advertisement manufacturer data
         self._ble_mfr_data: Dict[str, bytes] = {}
         self._last_analysis: float = 0.0
 
-    # ----- observation recording -----
-
-    def record_wifi(self, mac: str, timestamp: float, rssi: int,
-                    vendor: str = "") -> None:  # type: ignore
-        """
-        Record a WiFi observation (call from wifi_handler on each frame).
-
-        Args:
-            mac: WiFi MAC address
-            timestamp: Observation timestamp (epoch seconds)
-            rssi: Signal strength (dBm)
-            vendor: Optional vendor string
-        """
+    def _record_observation(self, mac: str, timestamp: float, rssi: int,
+                            vendor: str, is_wifi: bool, services: Optional[List[str]] = None,
+                            mfr_data: Optional[bytes] = None) -> None:
+        """Record WiFi or BLE observation with validation."""
         try:
             mac = validate_mac(mac)
-        except ValueError as e:
-            logger.warning(f"Invalid MAC in record_wifi: {e}")
-            return
-
-        try:
-            timestamp = validate_timestamp(timestamp, caller="record_wifi")
-        except ValueError as e:
-            logger.debug(f"Invalid timestamp in record_wifi: {e}")
-            return
-
-        try:
+            timestamp = validate_timestamp(timestamp, caller="record_" + ("wifi" if is_wifi else "ble"))
             rssi = validate_rssi(rssi)
         except ValueError as e:
-            logger.warning(f"Invalid RSSI in record_wifi: {e}")
+            logger.warning(f"Invalid observation: {e}")
             return
 
         with self._lock:
-            w = self._wifi.get(mac)
+            devices = self._wifi if is_wifi else self._ble
+            vendors = self._wifi_vendor if is_wifi else self._ble_vendor
+
+            w = devices.get(mac)
             if w is None:
                 w = _DeviceWindow(first_seen=timestamp, last_seen=timestamp)
-                self._wifi[mac] = w
+                devices[mac] = w
             w.last_seen = timestamp
             w.rssi_history.append((timestamp, rssi))
-            if vendor and mac not in self._wifi_vendor:
-                self._wifi_vendor[mac] = _vendor_tag(vendor)
+            if vendor and mac not in vendors:
+                vendors[mac] = _vendor_tag(vendor)
 
-    def record_ble(self, mac: str, timestamp: float, rssi: int,
-                   vendor: str = "", services: Optional[List[str]] = None,
-                   mfr_data: Optional[bytes] = None) -> None:  # type: ignore
-        """
-        Record a BLE observation (call from ble_handler on each adv).
+            if not is_wifi:
+                if services:
+                    self._ble_services.setdefault(mac, set()).update(services)
+                if mfr_data:
+                    self._ble_mfr_data[mac] = mfr_data
 
-        Args:
-            mac: BLE MAC address
-            timestamp: Observation timestamp (epoch seconds)
-            rssi: Signal strength (dBm)
-            vendor: Optional vendor string
-            services: Optional list of BLE service UUIDs
-            mfr_data: Optional manufacturer-specific data (bytes)
-        """
-        try:
-            mac = validate_mac(mac)
-        except ValueError as e:
-            logger.warning(f"Invalid MAC in record_ble: {e}")
-            return
+    def record_wifi(self, mac: str, timestamp: float, rssi: int, vendor: str = "") -> None:
+        """Record a WiFi observation."""
+        self._record_observation(mac, timestamp, rssi, vendor, is_wifi=True)
 
-        try:
-            timestamp = validate_timestamp(timestamp, caller="record_ble")
-        except ValueError as e:
-            logger.debug(f"Invalid timestamp in record_ble: {e}")
-            return
+    def record_ble(self, mac: str, timestamp: float, rssi: int, vendor: str = "",
+                   services: Optional[List[str]] = None, mfr_data: Optional[bytes] = None) -> None:
+        """Record a BLE observation."""
+        self._record_observation(mac, timestamp, rssi, vendor, is_wifi=False, services=services, mfr_data=mfr_data)
 
-        try:
-            rssi = validate_rssi(rssi)
-        except ValueError as e:
-            logger.warning(f"Invalid RSSI in record_ble: {e}")
-            return
-
-        with self._lock:
-            b = self._ble.get(mac)
-            if b is None:
-                b = _DeviceWindow(first_seen=timestamp, last_seen=timestamp)
-                self._ble[mac] = b
-            b.last_seen = timestamp
-            b.rssi_history.append((timestamp, rssi))
-            if vendor and mac not in self._ble_vendor:
-                self._ble_vendor[mac] = _vendor_tag(vendor)
-            if services:
-                self._ble_services.setdefault(mac, set()).update(services)
-            if mfr_data:
-                self._ble_mfr_data[mac] = mfr_data
-
-    # ----- analysis -----
-
-    def analyze(self, now: Optional[float] = None) -> List[CrossLink]:  # type: ignore
-        """
-        Run cross-protocol correlation analysis.
-
-        Returns list of new or updated links above LINK_THRESHOLD.
-        Call periodically (e.g., every 15s from the scoring thread).
-        """
+    def analyze(self, now: Optional[float] = None) -> List[CrossLink]:
+        """Run cross-protocol correlation analysis."""
         now = now or time.time()
         with self._lock:
             if now - self._last_analysis < self.ANALYSIS_INTERVAL:
@@ -325,23 +222,17 @@ class CrossProtocolEngine:
             self._last_analysis = now
             return self._analyze_locked(now)
 
-    def _analyze_locked(self, now: float) -> List[CrossLink]:  # type: ignore
+    def _analyze_locked(self, now: float) -> List[CrossLink]:
         """Core analysis under lock."""
         results = []
 
-        # Prune stale entries (>5 minutes since last seen)
         cutoff = now - 300
-        self._wifi = {k: v for k, v in self._wifi.items()
-                      if v.last_seen > cutoff}
-        self._ble = {k: v for k, v in self._ble.items()
-                     if v.last_seen > cutoff}
+        self._wifi = {k: v for k, v in self._wifi.items() if v.last_seen > cutoff}
+        self._ble = {k: v for k, v in self._ble.items() if v.last_seen > cutoff}
 
-        # Only correlate devices active in last 60s
         active_cutoff = now - 60
-        active_wifi = {k: v for k, v in self._wifi.items()
-                       if v.last_seen > active_cutoff}
-        active_ble = {k: v for k, v in self._ble.items()
-                      if v.last_seen > active_cutoff}
+        active_wifi = {k: v for k, v in self._wifi.items() if v.last_seen > active_cutoff}
+        active_ble = {k: v for k, v in self._ble.items() if v.last_seen > active_cutoff}
 
         if not active_wifi or not active_ble:
             return results
@@ -355,7 +246,6 @@ class CrossProtocolEngine:
                 key = (wmac, bmac)
                 existing = self.links.get(key)
                 if existing:
-                    # Update existing link
                     existing.confidence = max(existing.confidence, score)
                     existing.factors = factors
                     existing.last_updated = now
@@ -367,33 +257,26 @@ class CrossProtocolEngine:
                     )
                     self.links[key] = link
                     results.append(link)
-                    logger.debug(
-                        "[CrossProtocol] Link: WiFi %s <-> BLE %s "
-                        "(confidence=%.2f, factors=%s)",
-                        wmac, bmac, score, factors)
+                    logger.debug("[CrossProtocol] Link: WiFi %s <-> BLE %s (confidence=%.2f, factors=%s)",
+                                 wmac, bmac, score, factors)
 
         return results
 
-    def _score_pair(self, wmac: str, wwin: _DeviceWindow,
-                    bmac: str, bwin: _DeviceWindow,
-                    now: float) -> Tuple[float, List[str]]:  # type: ignore
-        """Score a WiFi-BLE pair. Returns (0-1 confidence, factor list)."""
-        scores = []
-        factors = []
+    def _score_pair(self, wmac: str, wwin: _DeviceWindow, bmac: str, bwin: _DeviceWindow,
+                    now: float) -> Tuple[float, List[str]]:
+        """Score a WiFi-BLE pair."""
+        scores, factors = [], []
 
-        # --- 1. Temporal co-occurrence ---
         t_score = self._temporal_score(wwin, bwin)
         if t_score > 0:
             scores.append(("temporal", t_score, 0.40))
             factors.append(f"temporal={t_score:.2f}")
 
-        # --- 2. RSSI correlation ---
         r_score = self._rssi_correlation(wwin, bwin)
         if r_score > 0:
             scores.append(("rssi", r_score, 0.35))
             factors.append(f"rssi_corr={r_score:.2f}")
 
-        # --- 3. Vendor match ---
         v_score = self._vendor_match(wmac, bmac)
         if v_score > 0:
             scores.append(("vendor", v_score, 0.25))
@@ -402,28 +285,18 @@ class CrossProtocolEngine:
         if not scores:
             return 0.0, []
 
-        # Weighted average
         total_weight = sum(w for _, _, w in scores)
         weighted = sum(s * w for _, s, w in scores) / total_weight
         return weighted, factors
 
-    def _temporal_score(self, wwin: _DeviceWindow,
-                        bwin: _DeviceWindow) -> float:  # type: ignore
-        """
-        Score based on temporal co-occurrence.
-
-        High score if devices appear and disappear at similar times.
-        """
-        # Check if first_seen times are close
+    def _temporal_score(self, wwin: _DeviceWindow, bwin: _DeviceWindow) -> float:
+        """Score temporal co-occurrence."""
         appear_delta = abs(wwin.first_seen - bwin.first_seen)
-        # Check if last_seen times are close
         active_delta = abs(wwin.last_seen - bwin.last_seen)
 
-        # Both should be active at similar times
         if active_delta > self.COOCCURRENCE_WINDOW:
             return 0.0
 
-        # Score: closer appearance → higher score
         if appear_delta < 5.0:
             appear_score = 1.0
         elif appear_delta < 30.0:
@@ -431,34 +304,25 @@ class CrossProtocolEngine:
         else:
             appear_score = max(0.0, 0.3 - (appear_delta - 30.0) / 300.0)
 
-        # Continuous co-presence: both have recent RSSI within same windows
         overlap = self._presence_overlap(wwin, bwin)
-        co_presence = min(1.0, overlap / 10.0)  # normalize: 10+ overlapping windows = 1.0
+        co_presence = min(1.0, overlap / 10.0)
 
         return 0.5 * appear_score + 0.5 * co_presence
 
-    def _presence_overlap(self, wwin: _DeviceWindow,
-                          bwin: _DeviceWindow) -> int:  # type: ignore
-        """Count overlapping 5-second time bins with observations from both."""
+    def _presence_overlap(self, wwin: _DeviceWindow, bwin: _DeviceWindow) -> int:
+        """Count overlapping 5-second bins with observations from both."""
         if not wwin.rssi_history or not bwin.rssi_history:
             return 0
-        # Build sets of 5-second bins
         w_bins = set(int(t // 5) for t, _ in wwin.rssi_history)
         b_bins = set(int(t // 5) for t, _ in bwin.rssi_history)
         return len(w_bins & b_bins)
 
-    def _rssi_correlation(self, wwin: _DeviceWindow,
-                          bwin: _DeviceWindow) -> float:  # type: ignore
-        """
-        Pearson correlation of RSSI values in overlapping time windows.
-
-        Both signals should rise and fall together as the device moves.
-        """
+    def _rssi_correlation(self, wwin: _DeviceWindow, bwin: _DeviceWindow) -> float:
+        """Pearson correlation of RSSI in overlapping time windows."""
         if (len(wwin.rssi_history) < self.MIN_RSSI_SAMPLES or
                 len(bwin.rssi_history) < self.MIN_RSSI_SAMPLES):
             return 0.0
 
-        # Bin RSSI by 5-second windows
         w_bins: Dict[int, List[int]] = defaultdict(list)
         for t, r in wwin.rssi_history:
             w_bins[int(t // 5)].append(r)
@@ -467,16 +331,13 @@ class CrossProtocolEngine:
         for t, r in bwin.rssi_history:
             b_bins[int(t // 5)].append(r)
 
-        # Find overlapping bins
         common_bins = sorted(set(w_bins) & set(b_bins))
         if len(common_bins) < 4:
             return 0.0
 
-        # Average RSSI per bin
         w_vals = [sum(w_bins[b]) / len(w_bins[b]) for b in common_bins]
         b_vals = [sum(b_bins[b]) / len(b_bins[b]) for b in common_bins]
 
-        # Pearson correlation
         n = len(w_vals)
         mean_w = sum(w_vals) / n
         mean_b = sum(b_vals) / n
@@ -486,10 +347,9 @@ class CrossProtocolEngine:
         var_b = sum((b - mean_b) ** 2 for b in b_vals)
 
         if var_w < 1e-6 or var_b < 1e-6:
-            # Flat signals — can't determine correlation, but check mean delta
             mean_delta = abs(mean_w - mean_b)
             if mean_delta < self.MAX_RSSI_DELTA:
-                return 0.3  # weak positive: co-located but no movement data
+                return 0.3
             return 0.0
 
         r = cov / (var_w ** 0.5 * var_b ** 0.5)
@@ -497,22 +357,15 @@ class CrossProtocolEngine:
         if r < self.RSSI_CORR_THRESHOLD:
             return 0.0
 
-        # Scale to 0-1
         return min(1.0, (r - self.RSSI_CORR_THRESHOLD) /
                    (1.0 - self.RSSI_CORR_THRESHOLD))
 
-    def _vendor_match(self, wmac: str, bmac: str) -> float:  # type: ignore
-        """
-        Score based on vendor/manufacturer correlation.
-
-        Apple WiFi OUI + Apple BLE manufacturer data = strong match.
-        """
+    def _vendor_match(self, wmac: str, bmac: str) -> float:
+        """Score based on vendor/manufacturer correlation."""
         w_tag = self._wifi_vendor.get(wmac)
         b_tag = self._ble_vendor.get(bmac)
 
-        # Direct OUI-based matching
         if _is_apple_oui(wmac):
-            # Check BLE manufacturer data for Apple company ID
             mfr = self._ble_mfr_data.get(bmac, b"")
             if len(mfr) >= 2:
                 company_id = int.from_bytes(mfr[:2], "little")
@@ -526,21 +379,13 @@ class CrossProtocolEngine:
                 if company_id == _SAMSUNG_BLE_COMPANY_ID:
                     return 0.9
 
-        # Fallback: vendor string matching
         if w_tag and b_tag and w_tag == b_tag:
             return 0.7
 
         return 0.0
 
-    # ----- threat detection -----
-
-    def detect_anomalies(self, state: Any) -> List[dict[str, Any]]:  # type: ignore
-        """
-        Detect cross-protocol anomalies.
-
-        Returns list of anomaly dicts for alert emission.
-        Call after analyze().
-        """
+    def detect_anomalies(self, state: Any) -> List[dict[str, Any]]:
+        """Detect cross-protocol anomalies."""
         anomalies = []
         now = time.time()
 
@@ -549,7 +394,6 @@ class CrossProtocolEngine:
                 if link.confidence < self.LINK_THRESHOLD:
                     continue
 
-                # Check for relay: linked devices with divergent RSSI
                 if self._check_relay_divergence(wmac, bmac, now):
                     anomalies.append({
                         "type": "CROSS_PROTOCOL_RELAY",
@@ -563,12 +407,10 @@ class CrossProtocolEngine:
                         ),
                     })
 
-            # Check for WiFi devices with no BLE counterpart (spoofing indicator)
             for wmac in self._wifi:
-                if self._is_expected_ble_emitter(wmac) and \
-                        not self._has_ble_link(wmac):
+                if self._is_expected_ble_emitter(wmac) and not self._has_ble_link(wmac):
                     w = self._wifi[wmac]
-                    if now - w.first_seen > 120:  # give 2 min for BLE to appear
+                    if now - w.first_seen > 120:
                         anomalies.append({
                             "type": "MISSING_BLE_SIGNATURE",
                             "wifi_mac": wmac,
@@ -582,21 +424,13 @@ class CrossProtocolEngine:
 
         return anomalies
 
-    def _check_relay_divergence(self, wmac: str, bmac: str,
-                                now: float) -> bool:  # type: ignore
-        """
-        Check if a linked WiFi-BLE pair has diverging RSSI trends.
-
-        If WiFi RSSI is increasing while BLE RSSI is decreasing (or vice
-        versa), it suggests the signals are coming from different physical
-        locations — possible relay.
-        """
+    def _check_relay_divergence(self, wmac: str, bmac: str, now: float) -> bool:
+        """Check if linked WiFi-BLE pair has diverging RSSI trends."""
         wwin = self._wifi.get(wmac)
         bwin = self._ble.get(bmac)
         if not wwin or not bwin:
             return False
 
-        # Need recent data from both
         recent_cutoff = now - 30
         w_recent = [(t, r) for t, r in wwin.rssi_history if t > recent_cutoff]
         b_recent = [(t, r) for t, r in bwin.rssi_history if t > recent_cutoff]
@@ -604,37 +438,28 @@ class CrossProtocolEngine:
         if len(w_recent) < 4 or len(b_recent) < 4:
             return False
 
-        # Simple trend: compare first half vs second half average
-        w_first = sum(r for _, r in w_recent[:len(w_recent)//2]) / (len(w_recent)//2)
-        w_second = sum(r for _, r in w_recent[len(w_recent)//2:]) / (len(w_recent) - len(w_recent)//2)
-        b_first = sum(r for _, r in b_recent[:len(b_recent)//2]) / (len(b_recent)//2)
-        b_second = sum(r for _, r in b_recent[len(b_recent)//2:]) / (len(b_recent) - len(b_recent)//2)
+        w_first = sum(r for _, r in w_recent[:len(w_recent)//2]) / max(1, len(w_recent)//2)
+        w_second = sum(r for _, r in w_recent[len(w_recent)//2:]) / max(1, len(w_recent) - len(w_recent)//2)
+        b_first = sum(r for _, r in b_recent[:len(b_recent)//2]) / max(1, len(b_recent)//2)
+        b_second = sum(r for _, r in b_recent[len(b_recent)//2:]) / max(1, len(b_recent) - len(b_recent)//2)
 
         w_trend = w_second - w_first
         b_trend = b_second - b_first
 
-        # Divergence: one increasing by >5dB while other decreasing by >5dB
-        if (w_trend > 5 and b_trend < -5) or (w_trend < -5 and b_trend > 5):
-            return True
+        return (w_trend > 5 and b_trend < -5) or (w_trend < -5 and b_trend > 5)
 
-        return False
-
-    def _is_expected_ble_emitter(self, wmac: str) -> bool:  # type: ignore
-        """Check if a WiFi device's vendor should also emit BLE."""
+    def _is_expected_ble_emitter(self, wmac: str) -> bool:
+        """Check if WiFi device vendor should also emit BLE."""
         tag = self._wifi_vendor.get(wmac)
         if tag in ("apple", "samsung", "google", "microsoft", "huawei", "xiaomi"):
             return True
-        if _is_apple_oui(wmac) or _is_samsung_oui(wmac):
-            return True
-        return False
+        return _is_apple_oui(wmac) or _is_samsung_oui(wmac)
 
-    def _has_ble_link(self, wmac: str) -> bool:  # type: ignore
-        """Check if this WiFi MAC is linked to any BLE MAC."""
+    def _has_ble_link(self, wmac: str) -> bool:
+        """Check if WiFi MAC is linked to any BLE MAC."""
         return any(w == wmac for (w, _) in self.links)
 
-    # ----- query interface -----
-
-    def get_links(self, min_confidence: float = 0.0) -> List[dict[str, Any]]:  # type: ignore
+    def get_links(self, min_confidence: float = 0.0) -> List[dict[str, Any]]:
         """Return all cross-protocol links as serializable dicts."""
         with self._lock:
             return [
@@ -650,12 +475,8 @@ class CrossProtocolEngine:
                 if link.confidence >= min_confidence
             ]
 
-    def get_device_cluster(self, mac: str) -> dict[str, Any]:  # type: ignore
-        """
-        Get all protocol identities linked to a given MAC.
-
-        Returns {wifi_macs: [...], ble_macs: [...], confidence: float}
-        """
+    def get_device_cluster(self, mac: str) -> dict[str, Any]:
+        """Get all protocol identities linked to a given MAC."""
         with self._lock:
             wifi_macs = set()
             ble_macs = set()
@@ -671,7 +492,7 @@ class CrossProtocolEngine:
                 "confidence": round(max_conf, 3),
             }
 
-    def get_statistics(self) -> dict[str, Any]:  # type: ignore
+    def get_statistics(self) -> dict[str, Any]:
         """Engine statistics for SSE emission."""
         with self._lock:
             wifi_macs = set()
@@ -687,20 +508,19 @@ class CrossProtocolEngine:
                 "ble_observed": len(self._ble),
             }
 
-    def get_cluster(self, mac: str) -> Optional[dict[str, Any]]:  # type: ignore
-        """Alias for get_device_cluster (used by routes.py)."""
+    def get_cluster(self, mac: str) -> Optional[dict[str, Any]]:
+        """Alias for get_device_cluster."""
         result = self.get_device_cluster(mac)
         if not result["wifi_macs"] and not result["ble_macs"]:
             return None
         return result
 
-    def prune(self, max_age: float = 600) -> int:  # type: ignore
+    def prune(self, max_age: float = 600) -> int:
         """Remove links older than max_age. Returns count removed."""
         now = time.time()
         cutoff = now - max_age
         with self._lock:
-            stale = [k for k, v in self.links.items()
-                     if v.last_updated < cutoff]
+            stale = [k for k, v in self.links.items() if v.last_updated < cutoff]
             for k in stale:
                 del self.links[k]
             return len(stale)

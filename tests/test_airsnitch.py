@@ -220,7 +220,7 @@ def test_spoof_sn_rssi():
     now, mac = time.time(), "AA:BB:CC:DD:EE:FF"
     cfg = {"mac_spoof_sn_threshold": 5, "mac_spoof_rssi_threshold": 8,
            "airsnitch_rssi_jump_threshold_dbm": 15, "airsnitch_seq_anomaly_window_sec": 120}
-    with patch('detection.airsnitch.CONFIG', cfg):
+    with patch('config.CONFIG', cfg), patch('detection.airsnitch.CONFIG', cfg):
         for i in range(20):
             update_seq_tracker(mac, 3000 if i%2==0 else 500,
                              -30 if i%2==0 else -80, now+0.01*i)
@@ -232,7 +232,7 @@ def test_spoof_sn_multibssid():
     now, mac = time.time(), "AA:BB:CC:DD:EE:FF"
     cfg = {"mac_spoof_sn_threshold": 5, "mac_spoof_rssi_threshold": 8,
            "airsnitch_rssi_jump_threshold_dbm": 15, "airsnitch_seq_anomaly_window_sec": 120}
-    with patch('detection.airsnitch.CONFIG', cfg):
+    with patch('config.CONFIG', cfg), patch('detection.airsnitch.CONFIG', cfg):
         update_seq_tracker(mac, 100, -65, now)
         for i in range(12):
             sn = 3500 if i%2==0 else 100
@@ -248,7 +248,7 @@ def test_spoof_rssi_multibssid():
     now, mac = time.time(), "AA:BB:CC:DD:EE:FF"
     cfg = {"mac_spoof_sn_threshold": 5, "mac_spoof_rssi_threshold": 8,
            "airsnitch_rssi_jump_threshold_dbm": 15, "airsnitch_seq_anomaly_window_sec": 120}
-    with patch('detection.airsnitch.CONFIG', cfg):
+    with patch('config.CONFIG', cfg), patch('detection.airsnitch.CONFIG', cfg):
         for i in range(20):
             rssi = -30 if i%2==0 else -80
             update_seq_tracker(mac, 100+i, rssi, now+0.01*i)

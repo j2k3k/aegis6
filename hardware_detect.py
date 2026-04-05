@@ -1,9 +1,4 @@
-"""
-Aegis-6 Hardware Detection & Antenna Management
-Authoritative source for all hardware detection, adapter enumeration,
-monitor mode start, BLE start, GPS detection, antenna profiles,
-and the auto-setup wizard.
-"""
+"""Aegis-6 Hardware Detection & Antenna Management"""
 
 import glob
 import logging
@@ -34,9 +29,16 @@ def _restore_config_keys(snapshot):
             CONFIG[key] = value
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Known Hardware Databases
-# ═══════════════════════════════════════════════════════════════════
+def _run_cmd(cmd, timeout=5, text=True):
+    """Helper to run subprocess commands with consistent error handling."""
+    try:
+        return subprocess.run(cmd, capture_output=True, text=text, timeout=timeout)
+    except (FileNotFoundError, subprocess.TimeoutExpired, Exception) as e:
+        logger.debug(f"Command failed: {cmd[0]}: {e}")
+        return None
+
+
+# Known Hardware Databases
 
 KNOWN_WIFI_ADAPTERS = {
     ("0e8d", "7961"): {
@@ -95,7 +97,6 @@ KNOWN_WIFI_ADAPTERS = {
     },
 }
 
-# Driver-based fallback lookup (when USB ID isn't matched)
 KNOWN_CHIPSETS = {
     "mt7921": {
         "name": "ALFA AWUS036AXML",
@@ -129,8 +130,8 @@ KNOWN_CHIPSETS = {
     },
     "iwlwifi": {
         "name": "Intel WiFi (built-in)",
-        "wifi6e": False,  # overridden by _supports_6ghz() dynamic check
-        "monitor": True,  # AX200/210/211 support monitor mode on Linux
+        "wifi6e": False,
+        "monitor": True,
         "note": "Internal card — usually can't do monitor mode",
     },
 }
@@ -144,9 +145,7 @@ KNOWN_GPS_DEVICES = {
 }
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Antenna Profiles
-# ═══════════════════════════════════════════════════════════════════
+# Antenna Profiles
 
 ANTENNA_PROFILES = {
     "stock_axml": {
@@ -199,19 +198,14 @@ ANTENNA_PROFILES = {
 }
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Low-Level Helpers (Linux only)
-# ═══════════════════════════════════════════════════════════════════
-
+# Low-Level Helpers (Linux only)
 
 def _get_usb_id(iface_name: str) -> tuple:
     """Get USB vendor:product ID for a network interface."""
     if IS_WINDOWS:
         return "", ""
     try:
-        device_path = f"/sys/class/net/{iface_name}/device"
-        real_path = os.path.realpath(device_path)
-        path = real_path
+        path = os.path.realpath(f"/sys/class/net/{iface_name}/device")
         for _ in range(10):
             vid_path = os.path.join(path, "idVendor")
             pid_path = os.path.join(path, "idProduct")
@@ -223,7 +217,7 @@ def _get_usb_id(iface_name: str) -> tuple:
                 return vid, pid
             path = os.path.dirname(path)
     except Exception as e:
-        logger.error(f"Failed to get VID/PID for interface {iface_name}: {e}")
+        logger.error(f"Failed to get VID/PID for {iface_name}: {e}")
     return "", ""
 
 
@@ -232,10 +226,9 @@ def _get_driver(iface_name: str) -> str:
     if IS_WINDOWS:
         return ""
     try:
-        link = os.readlink(f"/sys/class/net/{iface_name}/device/driver")
-        return os.path.basename(link)
+        return os.path.basename(os.readlink(f"/sys/class/net/{iface_name}/device/driver"))
     except Exception as e:
-        logger.error(f"Failed to get driver for interface {iface_name}: {e}")
+        logger.error(f"Failed to get driver for {iface_name}: {e}")
         return ""
 
 
@@ -248,15 +241,14 @@ def _get_phy_for_iface(iface_name: str) -> str:
         if os.path.exists(phy_path):
             with open(phy_path) as f:
                 return f.read().strip()
-        r = subprocess.run(
-            ["iw", "dev", iface_name, "info"], capture_output=True, text=True, timeout=5
-        )
-        for line in r.stdout.splitlines():
-            if "wiphy" in line:
-                idx = line.strip().split()[-1]
-                return f"phy{idx}"
+        r = _run_cmd(["iw", "dev", iface_name, "info"])
+        if r:
+            for line in r.stdout.splitlines():
+                if "wiphy" in line:
+                    idx = line.strip().split()[-1]
+                    return f"phy{idx}"
     except Exception as e:
-        logger.error(f"Failed to get PHY for interface {iface_name}: {e}")
+        logger.error(f"Failed to get PHY for {iface_name}: {e}")
     return ""
 
 
@@ -265,14 +257,13 @@ def _get_iface_mode(iface_name: str) -> str:
     if IS_WINDOWS:
         return "unknown"
     try:
-        r = subprocess.run(
-            ["iw", "dev", iface_name, "info"], capture_output=True, text=True, timeout=5
-        )
-        for line in r.stdout.splitlines():
-            if "type" in line:
-                return line.strip().split()[-1]
+        r = _run_cmd(["iw", "dev", iface_name, "info"])
+        if r:
+            for line in r.stdout.splitlines():
+                if "type" in line:
+                    return line.strip().split()[-1]
     except Exception as e:
-        logger.error(f"Failed to get interface mode for {iface_name}: {e}")
+        logger.error(f"Failed to get mode for {iface_name}: {e}")
     return "unknown"
 
 
@@ -281,14 +272,13 @@ def _get_iface_mac(iface_name: str) -> str:
     if IS_WINDOWS:
         return ""
     try:
-        r = subprocess.run(
-            ["iw", "dev", iface_name, "info"], capture_output=True, text=True, timeout=5
-        )
-        for line in r.stdout.splitlines():
-            if "addr" in line:
-                return line.strip().split()[-1]
+        r = _run_cmd(["iw", "dev", iface_name, "info"])
+        if r:
+            for line in r.stdout.splitlines():
+                if "addr" in line:
+                    return line.strip().split()[-1]
     except Exception as e:
-        logger.error(f"Failed to get MAC address for interface {iface_name}: {e}")
+        logger.error(f"Failed to get MAC for {iface_name}: {e}")
     return ""
 
 
@@ -299,13 +289,12 @@ def _supports_monitor(iface_name: str) -> bool:
     try:
         phy = _get_phy_for_iface(iface_name)
         if phy:
-            r = subprocess.run(
-                ["iw", phy, "info"], capture_output=True, text=True, timeout=5
-            )
-            return "monitor" in r.stdout.lower()
+            r = _run_cmd(["iw", phy, "info"])
+            if r:
+                return "monitor" in r.stdout.lower()
     except Exception as e:
-        logger.error(f"Failed to check monitor mode support for {iface_name}: {e}")
-    return True  # Assume yes if can't check
+        logger.error(f"Failed to check monitor for {iface_name}: {e}")
+    return True
 
 
 def _supports_6ghz(iface_name: str) -> bool:
@@ -315,26 +304,18 @@ def _supports_6ghz(iface_name: str) -> bool:
     try:
         phy = _get_phy_for_iface(iface_name)
         if phy:
-            r = subprocess.run(
-                ["iw", phy, "info"], capture_output=True, text=True, timeout=5
-            )
-            return "5955" in r.stdout or "6 GHz" in r.stdout
+            r = _run_cmd(["iw", phy, "info"])
+            if r:
+                return "5955" in r.stdout or "6 GHz" in r.stdout
     except Exception as e:
-        logger.error(f"Failed to check 6GHz support for {iface_name}: {e}")
+        logger.error(f"Failed to check 6GHz for {iface_name}: {e}")
     return False
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  WiFi Adapter Detection
-# ═══════════════════════════════════════════════════════════════════
-
+# WiFi Adapter Detection
 
 def detect_wifi_adapters() -> List[Dict]:
-    """
-    Detect all WiFi adapters with driver, chipset, mode, and capability info.
-    Tries USB ID matching first, falls back to driver-based matching.
-    Returns list of dicts sorted by recommendation score.
-    """
+    """Detect all WiFi adapters with driver, chipset, mode, and capability info."""
     if IS_WINDOWS:
         return []
 
@@ -374,7 +355,6 @@ def detect_wifi_adapters() -> List[Dict]:
                 "status_color": "gray",
             }
 
-            # First try: USB ID match (most accurate)
             if known_usb:
                 adapter["chipset_id"] = known_usb["chipset"]
                 adapter["chipset_name"] = known_usb["name"]
@@ -382,7 +362,6 @@ def detect_wifi_adapters() -> List[Dict]:
                 adapter["supports_monitor"] = known_usb["monitor"]
                 adapter["note"] = known_usb["note"]
             else:
-                # Fallback: driver-based match
                 driver_lower = driver.lower()
                 for sig, info in KNOWN_CHIPSETS.items():
                     if sig in driver_lower:
@@ -392,11 +371,9 @@ def detect_wifi_adapters() -> List[Dict]:
                         adapter["note"] = info["note"]
                         break
 
-            # Double-check 6GHz via PHY capabilities
             if not adapter["wifi6e"]:
                 adapter["wifi6e"] = _supports_6ghz(iface_name)
 
-            # Score for recommendation sorting
             score = 0
             if adapter["supports_monitor"]:
                 score += 10
@@ -405,11 +382,10 @@ def detect_wifi_adapters() -> List[Dict]:
             if adapter["mode"] == "monitor":
                 score += 3
             if "mt7921" in driver.lower():
-                score += 8  # Best supported chipset
+                score += 8
             adapter["recommendation_score"] = score
             adapter["recommended"] = score >= 15
 
-            # Status labels
             if mode == "monitor":
                 adapter["status"] = "monitor"
                 adapter["status_label"] = "Monitor Mode ✓"
@@ -426,7 +402,7 @@ def detect_wifi_adapters() -> List[Dict]:
             adapters.append(adapter)
 
     except FileNotFoundError:
-        logger.debug("sysfs net directory not found — expected on non-Linux")
+        logger.debug("sysfs net directory not found")
     except Exception as e:
         logger.debug(f"WiFi adapter detection error: {e}")
 
@@ -434,21 +410,16 @@ def detect_wifi_adapters() -> List[Dict]:
     return adapters
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  BLE Detection
-# ═══════════════════════════════════════════════════════════════════
-
+# BLE Detection
 
 def detect_ble_interfaces() -> List[Dict]:
-    """Detect available BLE interfaces using btmgmt (hciconfig-free)."""
+    """Detect available BLE interfaces using btmgmt."""
     if IS_WINDOWS:
         return []
 
     interfaces = []
-    try:
-        r = subprocess.run(
-            ["btmgmt", "info"], capture_output=True, text=True, timeout=5
-        )
+    r = _run_cmd(["btmgmt", "info"])
+    if r:
         current = None
         for line in r.stdout.splitlines():
             m = re.match(r"^(hci\d+):", line)
@@ -474,7 +445,6 @@ def detect_ble_interfaces() -> List[Dict]:
                     current["status_color"] = "green"
         if current:
             interfaces.append(current)
-        # De-duplicate: keep the first (richest) entry per interface name
         seen = {}
         for iface in interfaces:
             name = iface["name"]
@@ -482,11 +452,7 @@ def detect_ble_interfaces() -> List[Dict]:
                 seen[name] = iface
         interfaces = list(seen.values())
 
-    except FileNotFoundError as e:
-        logger.debug(f"Hardware detection file not found: {e}")
-    # Always fall back to /sys if btmgmt found nothing
     if not interfaces:
-        logger.debug("btmgmt returned no interfaces — using /sys fallback")
         try:
             for hci_path in sorted(glob.glob("/sys/class/bluetooth/hci*")):
                 name = os.path.basename(hci_path)
@@ -496,25 +462,21 @@ def detect_ble_interfaces() -> List[Dict]:
                     with open(addr_file) as f:
                         mac = f.read().strip()
                 except Exception as e:
-                    logger.error(f"Failed to read MAC address from {addr_file}: {e}")
-                interfaces.append(
-                    {
-                        "name": name,
-                        "mac": mac,
-                        "status": "up",
-                        "status_label": "Up & Running ✓",
-                        "status_color": "green",
-                    }
-                )
+                    logger.error(f"Failed to read MAC from {addr_file}: {e}")
+                interfaces.append({
+                    "name": name,
+                    "mac": mac,
+                    "status": "up",
+                    "status_label": "Up & Running ✓",
+                    "status_color": "green",
+                })
         except Exception as e:
             logger.debug(f"BLE detection error: {e}")
+
     return interfaces
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  GPS Detection
-# ═══════════════════════════════════════════════════════════════════
-
+# GPS Detection
 
 def detect_gps_device() -> Dict:
     """Detect connected GPS receiver (BU-353N, u-blox, etc.)."""
@@ -529,23 +491,16 @@ def detect_gps_device() -> Dict:
     if IS_WINDOWS:
         return result
 
-    # Method 1: Check gpsd
-    try:
-        r = subprocess.run(
-            ["gpspipe", "-w", "-n", "1"], capture_output=True, text=True, timeout=5
-        )
-        if r.returncode == 0 and r.stdout.strip():
-            result["found"] = True
-            result["backend"] = "gpsd"
-            result["method"] = "gpsd"
-            result["name"] = "GPS via gpsd"
-            return result
-    except (FileNotFoundError, subprocess.TimeoutExpired) as e:
-        logger.debug(f"Hardware subprocess command failed: {e}")
+    r = _run_cmd(["gpspipe", "-w", "-n", "1"])
+    if r and r.returncode == 0 and r.stdout.strip():
+        result["found"] = True
+        result["backend"] = "gpsd"
+        result["method"] = "gpsd"
+        result["name"] = "GPS via gpsd"
+        return result
 
-    # Method 2: USB ID scan
-    try:
-        r = subprocess.run(["lsusb"], capture_output=True, text=True, timeout=5)
+    r = _run_cmd(["lsusb"])
+    if r:
         for line in r.stdout.splitlines():
             m = re.search(r"ID\s+([0-9a-f]{4}):([0-9a-f]{4})", line, re.I)
             if m:
@@ -556,10 +511,7 @@ def detect_gps_device() -> Dict:
                     result["name"] = name
                     result["method"] = "usb_id"
                     break
-    except Exception as e:
-        logger.error(f"Failed to scan GPS devices via USB ID: {e}")
 
-    # Method 3: Check serial ports
     if not result["found"]:
         for port in sorted(glob.glob("/dev/ttyUSB*") + glob.glob("/dev/ttyACM*")):
             result["found"] = True
@@ -568,132 +520,85 @@ def detect_gps_device() -> Dict:
             result["method"] = result["method"] or "serial_port"
             break
 
-    # Determine backend
     if result["found"] and result["backend"] == "none":
         result["backend"] = "serial"
 
     return result
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Monitor Mode Start (merged: 6GHz param + airmon fallback)
-# ═══════════════════════════════════════════════════════════════════
-
+# Monitor Mode Start
 
 def start_monitor_mode(iface=None, phy=None, is_6g=False) -> tuple:
-    """
-    Put interface into monitor mode.
-    Tries iw first, falls back to airmon-ng.
-    Returns (success: bool, message: str).
-    """
+    """Put interface into monitor mode. Tries iw first, falls back to airmon-ng."""
     if IS_WINDOWS:
         return False, "Monitor mode not supported on Windows"
 
     tc = typed_config()
-    iface = iface or (
-        CONFIG.get("wifi_interface_6g") if is_6g else tc.wifi.interface
-    )
+    iface = iface or (CONFIG.get("wifi_interface_6g") if is_6g else tc.wifi.interface)
     phy = phy or (CONFIG.get("wifi_phy_6g") if is_6g else tc.wifi.phy)
     if not iface:
         return False, f"No {'6GHz ' if is_6g else ''}interface configured"
 
-    # ALWAYS unblock rfkill first — interface can be in monitor mode but rfkill-blocked
     rfkill_was_blocked = False
     try:
-        r = subprocess.run(["rfkill", "list", "wifi"], capture_output=True, text=True, timeout=5)
-        if "Soft blocked: yes" in r.stdout:
+        r = _run_cmd(["rfkill", "list", "wifi"])
+        if r and "Soft blocked: yes" in r.stdout:
             rfkill_was_blocked = True
             logger.info("WiFi rfkill soft-blocked — unblocking")
-        subprocess.run(["rfkill", "unblock", "wifi"], capture_output=True, timeout=5)
+        _run_cmd(["rfkill", "unblock", "wifi"])
         if rfkill_was_blocked:
-            # Give the kernel a moment to re-enable the interface
             time.sleep(0.5)
     except Exception as e:
-        logger.debug(f"rfkill check/unblock: {e}")
+        logger.debug(f"rfkill check: {e}")
 
-    # Already in monitor?
-    try:
-        r = subprocess.run(
-            ["iw", "dev", iface, "info"], capture_output=True, text=True, timeout=5
-        )
-        if "monitor" in r.stdout.lower():
-            # Re-apply monitor flags to ensure 'control otherbss' is set
-            # (adapter may have been put in monitor without these flags)
+    r = _run_cmd(["iw", "dev", iface, "info"])
+    if r and "monitor" in r.stdout.lower():
+        try:
+            _run_cmd(["ip", "link", "set", iface, "down"])
+            r2 = _run_cmd(["iw", iface, "set", "monitor", "control", "otherbss"])
+            if not r2 or r2.returncode != 0:
+                logger.debug("Re-apply 'control otherbss' failed, trying 'none'")
+                _run_cmd(["iw", iface, "set", "monitor", "none"])
+            _run_cmd(["ip", "link", "set", iface, "up"])
+        except Exception as e:
+            logger.debug(f"Monitor re-apply: {e}")
             try:
-                subprocess.run(["ip", "link", "set", iface, "down"],
-                               capture_output=True, timeout=5)
-                r2 = subprocess.run(
-                    ["iw", iface, "set", "monitor", "control", "otherbss"],
-                    capture_output=True, text=True, timeout=5,
-                )
-                if r2.returncode != 0:
-                    logger.debug(f"Re-apply 'control otherbss' failed: {r2.stderr.strip()}")
-                subprocess.run(["ip", "link", "set", iface, "up"],
-                               capture_output=True, timeout=5)
+                _run_cmd(["ip", "link", "set", iface, "up"])
             except Exception as e:
-                logger.debug(f"Re-apply monitor flags: {e}")
-                # Ensure interface is UP even if flag re-apply failed
-                try:
-                    subprocess.run(["ip", "link", "set", iface, "up"],
-                                   capture_output=True, timeout=5)
-                except Exception as e:
-                    logger.debug(f"Hardware detection logic failed: {e}")
-            with state.lock:
-                if is_6g:
-                    state._sensor.monitor_mode_6g_active = True
-                else:
-                    state._sensor.monitor_mode_active = True
-            msg = f"{iface} already in monitor mode (flags refreshed)"
-            if rfkill_was_blocked:
-                msg += " (rfkill unblocked)"
-            return True, msg
-    except Exception as e:
-        logger.error(f"Failed to check monitor mode status for {iface}: {e}")
+                logger.debug(f"Link up: {e}")
+        with state.lock:
+            if is_6g:
+                state._sensor.monitor_mode_6g_active = True
+            else:
+                state._sensor.monitor_mode_active = True
+        msg = f"{iface} already in monitor mode (flags refreshed)"
+        if rfkill_was_blocked:
+            msg += " (rfkill unblocked)"
+        return True, msg
 
-    # Method 1: iw (preferred)
-    # Use 'control otherbss' flags so the firmware delivers ALL frames
-    # including beacons from non-associated APs. Without these flags,
-    # MediaTek/mt76 drivers silently filter beacon frames.
     try:
-        subprocess.run(["ip", "link", "set", iface, "down"],
-                       capture_output=True, text=True, timeout=5)
-
-        # Try with 'control otherbss' first (needed for beacon capture)
-        r = subprocess.run(
-            ["iw", iface, "set", "monitor", "control", "otherbss"],
-            capture_output=True, text=True, timeout=5,
-        )
-        if r.returncode != 0:
-            # Fallback: some drivers don't support these flags
-            logger.debug(f"'control otherbss' failed ({r.stderr.strip()}), trying 'none'")
-            r = subprocess.run(
-                ["iw", iface, "set", "monitor", "none"],
-                capture_output=True, text=True, timeout=5,
-            )
-            if r.returncode != 0:
-                raise RuntimeError(f"iw set monitor: {r.stderr.strip()}")
-
-        r = subprocess.run(["ip", "link", "set", iface, "up"],
-                           capture_output=True, text=True, timeout=5)
-        if r.returncode != 0:
-            raise RuntimeError(f"ip link set up: {r.stderr.strip()}")
-
+        _run_cmd(["ip", "link", "set", iface, "down"])
+        r = _run_cmd(["iw", iface, "set", "monitor", "control", "otherbss"])
+        if not r or r.returncode != 0:
+            logger.debug("'control otherbss' failed, trying 'none'")
+            r = _run_cmd(["iw", iface, "set", "monitor", "none"])
+            if not r or r.returncode != 0:
+                raise RuntimeError(f"iw set monitor failed")
+        r = _run_cmd(["ip", "link", "set", iface, "up"])
+        if not r or r.returncode != 0:
+            raise RuntimeError("ip link set up failed")
         with state.lock:
             if is_6g:
                 state._sensor.monitor_mode_6g_active = True
             else:
                 state._sensor.monitor_mode_active = True
         return True, f"Monitor mode active on {iface} (iw)"
-
     except Exception as iw_err:
         logger.debug(f"iw monitor failed: {iw_err}, trying airmon-ng")
 
-    # Method 2: airmon-ng fallback
     try:
-        r = subprocess.run(
-            ["airmon-ng", "start", iface], capture_output=True, text=True, timeout=15
-        )
-        if r.returncode == 0:
+        r = _run_cmd(["airmon-ng", "start", iface], timeout=15)
+        if r and r.returncode == 0:
             new_iface = iface + "mon"
             if os.path.exists(f"/sys/class/net/{new_iface}"):
                 with state.lock:
@@ -711,47 +616,32 @@ def start_monitor_mode(iface=None, phy=None, is_6g=False) -> tuple:
                     else:
                         state._sensor.monitor_mode_active = True
                 return True, f"Monitor mode active on {iface} (airmon-ng)"
-        return False, f"airmon-ng failed: {r.stderr.strip()}"
+        return False, f"airmon-ng failed"
     except FileNotFoundError:
-        return False, "Neither iw nor airmon-ng succeeded"
+        return False, "Neither iw nor airmon-ng available"
     except Exception as e:
         return False, str(e)
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  BLE Start
-# ═══════════════════════════════════════════════════════════════════
-
+# BLE Start
 
 def start_ble(iface=None) -> tuple:
-    """Activate BLE interface using btmgmt (hciconfig-free)."""
+    """Activate BLE interface using btmgmt."""
     if IS_WINDOWS:
         return False, "BLE hardware control not supported on Windows"
 
     tc = typed_config()
     iface = iface or tc.ble.interface
-    # Validate interface name to prevent command injection via bluetoothctl
     if not re.fullmatch(r"hci\d{1,3}", iface):
         return False, f"Invalid BLE interface name: {iface}"
     idx = re.sub(r"[^0-9]", "", iface) or "0"
 
-    # Try btmgmt first
-    try:
-        r = subprocess.run(
-            ["btmgmt", "--index", idx, "power", "on"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
+    r = _run_cmd(["btmgmt", "--index", idx, "power", "on"])
+    if r and r.returncode == 0:
         state.ble_active = True
         logger.info(f"BLE: {iface} activated via btmgmt")
         return True, f"BLE active on {iface}"
-    except FileNotFoundError as e:
-        logger.debug(f"Hardware detection file not found: {e}")
-    except Exception as e:
-        logger.debug(f"btmgmt power on failed: {e}")
 
-    # Fall back to bluetoothctl
     try:
         script = f"select {iface}\npower on\nquit\n"
         r = subprocess.run(
@@ -764,10 +654,7 @@ def start_ble(iface=None) -> tuple:
         return False, str(e)
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Antenna Management
-# ═══════════════════════════════════════════════════════════════════
-
+# Antenna Management
 
 def set_antenna_profile(profile_id: str, custom_gain: float = None) -> dict:
     """Switch antenna profile and update config."""
@@ -819,10 +706,7 @@ def get_active_antenna() -> dict:
     return {"id": pid, "gain_dbi": CONFIG.get("antenna_gain_dbi", 5.0), **profile}
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Full Hardware Status
-# ═══════════════════════════════════════════════════════════════════
-
+# Full Hardware Status
 
 def get_hardware_status() -> Dict:
     """Full hardware status for dashboard / setup wizard."""
@@ -858,16 +742,10 @@ def get_hardware_status() -> Dict:
     }
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Setup Wizard — First Run Auto-Config
-# ═══════════════════════════════════════════════════════════════════
-
+# Setup Wizard — First Run Auto-Config
 
 def run_auto_setup() -> Dict:
-    """
-    Auto-detect hardware and apply best config.
-    Called from setup wizard or first boot.
-    """
+    """Auto-detect hardware and apply best config."""
     tc = typed_config()
     changes = []
     config_snapshot = _snapshot_config_keys(
@@ -894,7 +772,6 @@ def run_auto_setup() -> Dict:
             "steps": [{"status": "warn", "message": c} for c in changes],
         }
 
-    # ── WiFi Adapters ────────────────────────────────────────
     adapters = detect_wifi_adapters()
 
     if not adapters:
@@ -908,10 +785,8 @@ def run_auto_setup() -> Dict:
                 f"{' ★ WiFi 6E' if a['wifi6e'] else ''}"
             )
 
-        # Pick primary: prefer WiFi 6E + monitor-capable
         wifi6e = [a for a in adapters if a["wifi6e"] and a["supports_monitor"]]
         other = [a for a in adapters if not a["wifi6e"] and a["supports_monitor"]]
-
         primary = wifi6e[0] if wifi6e else other[0] if other else adapters[0]
 
         CONFIG["wifi_interface"] = primary["interface"]
@@ -921,8 +796,6 @@ def run_auto_setup() -> Dict:
             f"({primary.get('chipset_name', 'unknown')})"
         )
 
-        # Dedicated 6GHz if we have a second WiFi 6E adapter
-        # Include adapters that support 6GHz even if monitor flag is uncertain
         all_6e = [a for a in adapters if a["wifi6e"] and a["interface"] != primary["interface"]]
         if not all_6e and len(wifi6e) >= 2:
             all_6e = [wifi6e[1]]
@@ -937,7 +810,6 @@ def run_auto_setup() -> Dict:
             CONFIG.pop("wifi_phy_6g", None)
             CONFIG["enable_6g"] = False
 
-    # ── GPS ──────────────────────────────────────────────────
     gps_info = detect_gps_device()
     if gps_info["found"]:
         if gps_info["port"]:
@@ -948,7 +820,6 @@ def run_auto_setup() -> Dict:
         changes.append("GPS: not detected — will retry in background")
         logger.info("  GPS: not detected")
 
-    # ── BLE ──────────────────────────────────────────────────
     ble = detect_ble_interfaces()
     if ble:
         CONFIG["ble_interface"] = ble[0]["name"]
@@ -958,7 +829,6 @@ def run_auto_setup() -> Dict:
         changes.append("BLE: not detected")
         logger.info("  BLE: not detected")
 
-    # ── Antenna Profile ──────────────────────────────────────
     antenna_id = CONFIG.get("antenna_profile", "stock_axml")
     profile = ANTENNA_PROFILES.get(antenna_id, ANTENNA_PROFILES["stock_axml"])
     CONFIG["antenna_gain_dbi"] = profile["gain_dbi"]
@@ -978,7 +848,6 @@ def run_auto_setup() -> Dict:
             ],
         }
 
-    # ── Auto Monitor Mode ────────────────────────────────────
     if tc.setup.auto_monitor and adapters:
         success, msg = start_monitor_mode()
         if success:
@@ -986,21 +855,10 @@ def run_auto_setup() -> Dict:
         else:
             changes.append(f"⚠ Monitor mode failed: {msg}")
 
-    # ── Auto BLE Up ──────────────────────────────────────────
     if tc.ble.enabled and ble:
         success, msg = start_ble(ble[0]["name"])
         if success:
             changes.append(f"BLE started: {msg}")
-
-    # ── Persist hardware status (setup_complete set by wizard) ──
-
-    # Build steps list matching frontend expectations
-    steps = []
-    for c in changes:
-        steps.append({
-            "status": "warn" if c.startswith("⚠") else "ok",
-            "message": c,
-        })
 
     state.hw_status = get_hardware_status()
 
@@ -1009,6 +867,14 @@ def run_auto_setup() -> Dict:
         logger.info("Hardware detection complete — all systems ready")
     logger.info("=" * 50)
 
+    steps = [
+        {
+            "status": "warn" if c.startswith("⚠") else "ok",
+            "message": c,
+        }
+        for c in changes
+    ]
+
     return {
         "success": bool(adapters),
         "message": "Hardware auto-setup complete" if adapters else "Hardware auto-setup completed with warnings",
@@ -1016,9 +882,7 @@ def run_auto_setup() -> Dict:
     }
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Backward-Compat Aliases
-# ═══════════════════════════════════════════════════════════════════
+# Backward-Compat Aliases
 
 auto_start_monitor = start_monitor_mode
 auto_start_ble = start_ble

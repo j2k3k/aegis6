@@ -277,7 +277,7 @@ class TestApiKeyAuthMode(unittest.TestCase):
             from web.events import _clients, _ip_connection_count
             _clients.clear()
             _ip_connection_count.clear()
-        except:
+        except Exception:
             pass
 
     def test_json_endpoints_require_key(self):

@@ -27,10 +27,14 @@ def _eval_wpa3_downgrade(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool,
       - CVE-2019-9494, CVE-2019-9495, CVE-2019-9496, CVE-2019-9497.
 
     Detection method:
-      Compare the current security advertised by a baselined AP against its
-      baseline record. If the baseline shows WPA3/SAE and we now see WPA2-only
-      (or OPEN), this is a downgrade — either the AP was reconfigured (unlikely
-      mid-session) or an attacker is spoofing the BSSID with weaker security.
+      Dragonblood (CVE-2019-14115): attacker strips SAE AKM from modified beacon,
+      forcing WPA2 downgrade. Detect by comparing beacon RSNE with negotiated security.
+      Key indicators:
+        1. RSNE contains both AKM:2 (PSK) and AKM:8 (SAE) in transition mode
+        2. Beacon advertises SAE but client negotiates WPA2 instead
+        3. MFPC=1 (capable) but MFPR=0 (not required) = transition mode indicator
+           If MFPR=1 (PMF Required), downgrade should be impossible and any WPA2
+           negotiation is highly suspicious.
 
     High fidelity: An AP doesn't spontaneously drop WPA3 to WPA2 mid-operation.
     The only legitimate cause is admin reconfiguration, which would also change
@@ -94,6 +98,9 @@ def _eval_ssid_confusion(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool,
         SSID in PMK derivation or the 4-way handshake. An attacker who controls
         a second SSID with the same credentials can MitM a client by redirecting
         it to the wrong network via a rogue AP.
+      - CVE-2023-52424 (Vanhoef, WiSec 2024): SSID is NOT authenticated during
+        4-way handshake in current 802.11 standard. SSID mismatch between beacon
+        and negotiated connection is the primary indicator of this attack.
       - Affects ALL WPA1/2/3, 802.1X/EAP, and AMPE networks.
       - The attack requires two SSIDs sharing credentials — common in enterprise
         (same RADIUS), roaming agreements, and multi-SSID home routers.
@@ -104,9 +111,13 @@ def _eval_ssid_confusion(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool,
         1. Legitimate SSID change (rare mid-session)
         2. Attacker spoofing the BSSID on a different SSID (confusion setup)
 
-    We cross-check with security mismatch to increase confidence: if the
-    security profile is identical across both SSIDs (same auth type), this
-    matches the SSID confusion precondition.
+      Primary indicator: track SSID changes post-connection. Since SSID is not
+      bound in PMK derivation, an attacker can create a rogue AP with different
+      SSID but same credentials. Detection focuses on BSSID reuse with different SSID.
+
+      We cross-check with security mismatch to increase confidence: if the
+      security profile is identical across both SSIDs (same auth type), this
+      matches the SSID confusion precondition.
     """
     if not dev or not dev.beacon_seen:
         return False, ""

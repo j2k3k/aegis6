@@ -127,7 +127,7 @@ def build_hunt_and_lifecycle_threads():
             logger.debug(f"ImportError for module: {e}")
     if state.alert_lifecycle:
         try:
-            from engines.alert_lifecycle import lifecycle_timeout_checker
+            from alerts.lifecycle import lifecycle_timeout_checker
             thread_defs.append(("LifecycleTimeout", lifecycle_timeout_checker))
             func_name = getattr(lifecycle_timeout_checker, '__name__', '')
             if func_name in _RESTARTABLE_TARGETS:

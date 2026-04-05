@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from state import state
-from engines.alert_escalation import AlertEscalator
+from alerts.escalation import AlertEscalator
 
 
 class TestAlertEscalator(unittest.TestCase):

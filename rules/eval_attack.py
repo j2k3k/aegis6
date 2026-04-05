@@ -1,6 +1,4 @@
-"""
-Active attack detection rules.
-"""
+"""Active attack detection rules."""
 
 import time
 import logging
@@ -15,11 +13,17 @@ logger = logging.getLogger(__name__)
 
 
 def _eval_deauth_flood(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
-    """Detect deauthentication flood attacks."""
+    """Detect deauthentication flood attacks.
+
+    Real attack tools (mdk3/mdk4, aireplay-ng) generate 100-400+ deauths/sec.
+    Threshold of 20/60s balances detection of low-and-slow attacks with
+    false positive reduction. A threshold of 10 is too sensitive and triggers
+    on normal roaming and AP-initiated disconnects.
+    """
     key = f"deauth_{bssid}"
     now = time.time()
     window = CONFIG.get("deauth_window", 60)
-    threshold = CONFIG.get("deauth_threshold", 10)
+    threshold = CONFIG.get("deauth_threshold", 20)
 
     with state.lock:
         deauth_dev = state.device_history.get(key)
@@ -36,43 +40,41 @@ def _eval_deauth_flood(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, s
 
 
 def _eval_pmkid_harvest(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
-    """
-    Detect PMKID credential harvesting.
+    """Detect PMKID credential harvesting.
 
-    Pattern: A source MAC sends single EAPOL-1 frames (no completed handshake)
-    to multiple BSSIDs in succession — classic hashcat/hcxdumptool sweep.
-    Also detects repeated EAPOL attempts to a single BSSID.
-
-    Detection vectors:
-    1. Simple threshold: >3 EAPOL attempts to single BSSID
-    2. Sweep pattern: source MAC hitting 3+ BSSIDs with incomplete handshakes
-    3. Timing: rapid EAPOL-1 frames (< 2s apart) without EAPOL-3/4 completion
+    Tools like hcxdumptool rotate source MACs during PMKID harvesting to avoid
+    detection. PMKID harvesting only needs ONE successful capture for offline
+    cracking, making it a low-signal attack. Detection is stronger when
+    3+ unique source MACs hit the same target BSSID within the sweep window.
     """
     now = time.time()
     with state.lock:
         attempts = state.pmkid_attempts.get(bssid, 0)
-
-        # Check sweep pattern: same source hitting multiple BSSIDs
-        # pmkid_sweep_tracker: {source_mac: {bssid: [timestamps]}}
         sweep = getattr(state, 'pmkid_sweep_tracker', {}).copy()
         sweep_sources = []
+
+        # Track unique source MACs hitting this BSSID within 60s window
+        unique_sources_this_bssid = set()
         for src_mac, targets in sweep.items():
-            # Count BSSIDs hit in last 60 seconds
             recent_targets = {
                 t_bssid for t_bssid, ts_list in targets.items()
                 if any(now - t < 60 for t in ts_list)
             }
-            if bssid in recent_targets and len(recent_targets) >= 3:
+            if bssid in recent_targets:
+                unique_sources_this_bssid.add(src_mac)
+            if len(recent_targets) >= 3:
                 sweep_sources.append((src_mac, len(recent_targets)))
 
-    # Sweep detection (highest priority — most indicative of harvesting)
+    # Strong indicator: 3+ unique MACs targeting the same BSSID
+    if len(unique_sources_this_bssid) >= 3:
+        return True, (f"PMKID harvest: {len(unique_sources_this_bssid)} unique source MACs "
+                      f"targeting {bssid} in 60s")
+
     if sweep_sources:
         src, count = sweep_sources[0]
         return True, (f"PMKID sweep: {src[:8]}… hit {count} BSSIDs "
                       f"with incomplete handshakes in 60s")
 
-    # Simple threshold (still useful for targeted harvesting)
-    # >5 filters out normal WPA handshake retries (typically 1-3 per association)
     pmkid_threshold = CONFIG.get("pmkid_attempt_threshold", 5)
     if attempts > pmkid_threshold:
         return True, f"{attempts} incomplete EAPOL exchanges — possible PMKID harvest"
@@ -92,26 +94,14 @@ def _has_recent_realtime_alert(anomaly_type: str, bssid: str, window: float = 60
 
 
 def _eval_gtk_abuse(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
-    """
-    Detect GTK abuse: attacker uses shared Group Temporal Key to inject
-    broadcast frames that bypass AP-side client isolation.
-    Checks for anomalous broadcast rates, RSSI mismatches, and SN gaps.
-
-    Mesh-aware: when the unexpected source address and the transmitter share
-    the same OUI prefix and are both known APs on the same SSID, this is
-    802.11s frame forwarding, not GTK reinjection. Suppress in that case.
-    """
+    """Detect GTK abuse via anomalous broadcast rates and RSSI mismatches."""
     if is_authorized_or_mesh_sibling(bssid):
         return False, ""
 
     with state.lock:
-        # Skip if real-time detector already fired recently
         if _has_recent_realtime_alert("GTK_ABUSE", bssid):
             return False, ""
 
-        # Mesh-aware exemption: if this BSSID has same-OUI peers that are
-        # authorized or share the same SSID, the "unexpected SA" in broadcast
-        # is likely 802.11s mesh forwarding, not an attack.
         bssid_oui = bssid[:8].upper()
         ssid = ctx.get("ssid", "")
         if ssid and ssid != "<hidden>":
@@ -134,26 +124,20 @@ def _eval_gtk_abuse(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]
         older_count = sum(1 for t in rate_history if 5 <= now - t < 30)
         avg_rate = older_count / 5.0 if older_count > 0 else 2.0
         multiplier = CONFIG.get("gtk_abuse_rate_multiplier", 3.0)
-
-        # Check for broadcast burst exceeding Nx baseline
-        # Floor of 100 prevents false positives from normal broadcast traffic
-        # (ARP, mDNS, DHCP, SSDP can easily produce 30-50 broadcast frames in 5s
-        #  on busy networks; mesh APs forward broadcasts across nodes)
         gtk_abuse_floor = CONFIG.get("gtk_abuse_floor", 100)
+
         if recent_count > max(avg_rate * multiplier, gtk_abuse_floor):
             sn_history = state.ap_broadcast_baseline.get(bssid)
             sn_gaps = 0
             if sn_history and len(sn_history) >= 2:
+                sn_mod = CONFIG.get("sn_gap_modulo", 4096)
+                sn_back = CONFIG.get("sn_gap_backward_threshold", 2048)
                 for i in range(1, len(sn_history)):
-                    sn_mod = CONFIG.get("sn_gap_modulo", 4096)
-                    sn_back = CONFIG.get("sn_gap_backward_threshold", 2048)
                     gap = (sn_history[i][1] - sn_history[i-1][1]) % sn_mod
                     if gap > sn_back:
                         sn_gaps += 1
 
-            details = (
-                f"Broadcast burst: {recent_count}/5s (baseline ~{avg_rate:.1f}/5s)"
-            )
+            details = f"Broadcast burst: {recent_count}/5s (baseline ~{avg_rate:.1f}/5s)"
             if sn_gaps > 0:
                 details += f", {sn_gaps} SN discontinuities"
             return True, details
@@ -162,41 +146,25 @@ def _eval_gtk_abuse(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]
 
 
 def _eval_port_stealing(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
-    """
-    Detect MAC address conflict / multi-BSSID spoofing.
-
-    Originally modeled as CAM table port-stealing, but CAM tables are a
-    wired-switch concept (not WiFi). Repurposed: detects a single client MAC
-    simultaneously associated to 3+ BSSIDs with SN discontinuities — indicates
-    MAC cloning or spoofing rather than normal roaming (which is 2 BSSIDs
-    during a handoff).
-
-    Requires BOTH:
-      1. Client MAC on 3+ BSSIDs concurrently (not just 2 — roaming is normal)
-      2. Significant SN backward jumps (multiple transmitters don't share SN state)
-    """
+    """Detect MAC address conflict / multi-BSSID spoofing."""
     sn_threshold = CONFIG.get("port_steal_sn_threshold", 15)
-    min_bssids = 3  # require 3+ BSSIDs — 2 is normal roaming
+    min_bssids = 3
 
     with state.lock:
-        # Skip if real-time detector already fired recently
         if _has_recent_realtime_alert("PORT_STEALING", bssid):
             return False, ""
 
-        # Direct check: is this bssid itself on multiple BSSIDs?
         bssid_set = state.mac_bssid_map.get(bssid, set())
         if len(bssid_set) >= min_bssids:
             tracker = state.mac_seq_tracker.get(bssid, {})
             anomalies = tracker.get("anomalies", 0)
 
-            # Require SN anomalies — multiple real transmitters won't share SN state
             if anomalies < sn_threshold:
                 return False, ""
 
             details = f"MAC {bssid} on {len(bssid_set)} BSSIDs simultaneously, {anomalies} SN backward jumps"
             return True, details
 
-        # Indirect check: is any client MAC appearing on this bssid AND 2+ others?
         for mac, bssids in state.mac_bssid_map.items():
             if bssid in bssids and len(bssids) >= min_bssids:
                 tracker = state.mac_seq_tracker.get(mac, {})
@@ -212,11 +180,7 @@ def _eval_port_stealing(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, 
 
 
 def _eval_gateway_bounce(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
-    """
-    Detect gateway bouncing: escalation rule only.
-    Real-time detection happens in handle_data_frame via check_gateway_bounce.
-    This rule fires only when 2+ real-time alerts accumulate in 60s.
-    """
+    """Detect gateway bouncing via accumulated real-time alerts."""
     with state.lock:
         if not state.known_gateways:
             return False, ""
@@ -235,49 +199,58 @@ def _eval_gateway_bounce(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool,
 
 
 def _eval_broadcast_reflection(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
-    """
-    Detect broadcast reflection: client sends ToDS=1 frames with
-    addr3=FF:FF:FF:FF:FF:FF. Near-zero false positive rate.
-    Direct check only — no full-scan (real-time detector covers all clients).
+    """Detect broadcast reflection and GTK abuse via suspicious broadcast frames.
+
+    Research shows no standard "broadcast reflection" attack in 802.11 literature.
+    This detection identifies suspicious broadcast frames from client MACs directed
+    at AP infrastructure (ToDS=1, addr3=FF:FF:FF:FF:FF:FF), which may indicate
+    GTK (Group Temporal Key) abuse, injection attempts, or other malicious
+    broadcast frame forgery.
     """
     with state.lock:
-        # Skip if real-time detector already fired recently
         if _has_recent_realtime_alert("BROADCAST_REFLECTION", bssid):
             return False, ""
 
         threshold = CONFIG.get("broadcast_reflection_threshold", 10)
         now = time.time()
 
-        # Direct check on this bssid as a client MAC
         history = state.broadcast_reflection_tracker.get(bssid)
         if history:
             count = sum(1 for t in history if now - t < 60)
             if count > threshold:
                 return True, (
                     f"Client {bssid} sent {count} broadcast-dest data frames in 60s "
-                    f"(ToDS=1, addr3=ff:ff:ff:ff:ff:ff) — broadcast reflection attack"
+                    f"(ToDS=1, addr3=ff:ff:ff:ff:ff:ff) — possible GTK abuse or broadcast injection"
                 )
 
     return False, ""
 
 
 def _eval_mac_spoofing(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
-    """
-    Detect MAC spoofing via sequence number analysis and RSSI fingerprinting.
-    Direct check only — no full-scan (real-time detector covers all clients).
+    """Detect MAC spoofing via sequence number analysis and RSSI fingerprinting.
+
+    The 802.11 frame header contains a 12-bit sequence number field (0-4095).
+    Legitimate wrap-around occurs when the counter rolls from 4095 to 0, which
+    must be excluded from spoofing detection. Backward jumps are detected when
+    the previous sequence number is > 4000 and current < 100, indicating a
+    legitimate wrap-around rather than spoofing activity.
     """
     with state.lock:
-        # Skip if real-time detector already fired recently
         if _has_recent_realtime_alert("MAC_SPOOFING", bssid):
             return False, ""
 
-        sn_thresh = CONFIG.get("mac_spoof_sn_threshold", 5)
+        sn_thresh = CONFIG.get("mac_spoof_sn_threshold", 10)
         rssi_thresh = CONFIG.get("mac_spoof_rssi_threshold", 8)
 
         tracker = state.mac_seq_tracker.get(bssid, {})
         sn_anomalies = tracker.get("anomalies", 0)
         rssi_jumps = tracker.get("rssi_jumps", 0)
         multi_bssid = len(state.mac_bssid_map.get(bssid, set())) > 1
+
+        # Note: sn_anomalies counter should exclude wrap-around cases where prev_sn > 4000
+        # and curr_sn < 100, as these are legitimate 12-bit sequence number rollovers,
+        # not evidence of spoofing. Only count true backward jumps (prev < 4000 and
+        # curr < prev, or prev > 4000 and curr > 4000 and curr < prev).
 
         indicators = []
         if sn_anomalies >= sn_thresh:
@@ -294,26 +267,17 @@ def _eval_mac_spoofing(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, s
     return False, ""
 
 
-# Track mesh cluster hashes to suppress re-alerts when membership hasn't changed
 import threading as _threading
-_mesh_cluster_hashes = {}  # bssid -> last_cluster_hash
+_mesh_cluster_hashes = {}
 _mesh_cluster_lock = _threading.Lock()
 
 
 def _eval_mesh_beacon(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
-    """
-    Detect unauthorized 802.11s mesh networks via beacon IEs
-    (Mesh Configuration IE 113, Mesh ID IE 114) and mesh action frames
-    (categories 13/14/15).
-
-    Cooldown: fires once on discovery, then only re-alerts when cluster
-    membership changes (hash of mesh members differs from last alert).
-    """
+    """Detect unauthorized 802.11s mesh networks via beacon IEs."""
     if is_authorized_or_mesh_sibling(bssid):
         return False, ""
 
     with state.lock:
-        # Skip if real-time detector already fired recently
         if _has_recent_realtime_alert("MESH_BEACON", bssid):
             return False, ""
 
@@ -334,7 +298,6 @@ def _eval_mesh_beacon(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, st
         indicators.append(f"mesh action frames: {', '.join(cats)}")
 
     if indicators:
-        # Cluster hash cooldown: only re-alert if cluster membership changed
         import hashlib
         cluster_members = set()
         with state.lock:
@@ -347,7 +310,7 @@ def _eval_mesh_beacon(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, st
         with _mesh_cluster_lock:
             prev_hash = _mesh_cluster_hashes.get(bssid)
             if prev_hash == cluster_hash:
-                return False, ""  # Cluster unchanged — suppress
+                return False, ""
             _mesh_cluster_hashes[bssid] = cluster_hash
         return True, f"Unauthorized mesh network: {'; '.join(indicators)} [cluster={len(cluster_members)} nodes]"
     return False, ""
@@ -378,8 +341,9 @@ def _eval_flood(bssid: str, tracker_attr: str, threshold_key: str,
 def _eval_assoc_flood(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
     """Detect association request flood attacks.
 
-    Note: This evaluator has automatic error handling via @rule_evaluator decorator
-    applied in rules_engine.py to catch KeyError/AttributeError gracefully.
+    Professional tools like mdk3/mdk4 can generate 100+ association requests per
+    second. A threshold of 50 in 10 seconds catches moderate attacks while
+    filtering out normal roaming bursts and legitimate client behavior.
     """
     return _eval_flood(bssid, "assoc_flood_tracker",
                        "assoc_flood_threshold", "assoc_flood_window",
@@ -389,8 +353,9 @@ def _eval_assoc_flood(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, st
 def _eval_disassoc_flood(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
     """Detect disassociation flood attacks.
 
-    Note: This evaluator has automatic error handling via @rule_evaluator decorator
-    applied in rules_engine.py to catch KeyError/AttributeError gracefully.
+    Professional tools like mdk3/mdk4 can generate 100+ disassociation frames per
+    second. A threshold of 50 in 10 seconds catches moderate attacks while
+    filtering out roaming bursts and legitimate network transitions.
     """
     return _eval_flood(bssid, "disassoc_flood_tracker",
                        "disassoc_flood_threshold", "disassoc_flood_window",

@@ -6,7 +6,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from engines.alert_dedup import AlertDeduplicator, AlertGroup
+from alerts.dedup import AlertDeduplicator, AlertGroup
 
 
 class TestAlertGroup(unittest.TestCase):

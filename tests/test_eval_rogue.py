@@ -106,7 +106,7 @@ class TestSignalScoringFunctions:
 
     @patch('detection.airsnitch.check_sn_monotonicity')
     @pytest.mark.parametrize("violations,total,points", [
-        (20, 100, 30),   # 20% high
+        (20, 100, 25),   # 20% high (research: strong indicator)
         (11, 200, 15),   # 5.5% medium
         (1, 5, 0),       # Insufficient data
     ])
@@ -160,8 +160,8 @@ class TestSignalScoringFunctions:
 
     @patch('rules.eval_rogue.compute_clock_skew')
     @pytest.mark.parametrize("jitter,samples,points", [
-        (600, 50, 10),   # High jitter
-        (300, 50, 5),    # Medium
+        (600, 50, 3),    # High jitter (reduced: correlates with congestion, not rogue APs)
+        (300, 50, 2),    # Medium (minor supporting signal only)
         (30, 50, 0),     # Low
         (600, 10, 0),    # Insufficient samples
     ])
@@ -258,8 +258,8 @@ class TestKarmaAttackDetection:
     @patch('rules.eval_rogue.is_authorized_or_mesh_sibling')
     @pytest.mark.parametrize("num_ssids,authorized,should_trigger", [
         (10, False, False),   # Below threshold
-        (20, False, True),    # Above threshold
-        (20, True, False),    # Authorized suppression
+        (25, False, True),    # Above threshold (>20)
+        (25, True, False),    # Authorized suppression
     ])
     def test_eval_karma_attack(self, mock_auth, num_ssids, authorized, should_trigger, make_dev):
         from rules.eval_rogue import _eval_karma_attack
@@ -306,21 +306,22 @@ class TestHiddenSSIDDetection:
         assert not triggered
 
     @patch('rules.eval_rogue.is_authorized_or_mesh_sibling')
-    def test_eval_hidden_ssid_cluster_same_vendor(self, mock_auth, make_dev):
+    def test_eval_hidden_ssid_cluster_mesh_vendor_suppressed(self, mock_auth, make_dev):
+        """Known mesh vendor OUI (eero) cluster should NOT alert — legitimate mesh backhaul."""
         from rules.eval_rogue import _eval_hidden_ssid
         mock_auth.return_value = False
 
         now = time.time()
-        bssid1 = "AA:BB:CC:DD:EE:00"
+        bssid1 = "00:18:01:DD:EE:00"  # eero OUI
         with state.lock:
             state.hidden_ssid_map[bssid1] = "<hidden>"
             for i in range(1, 10):
-                bssid = f"AA:BB:CC:DD:EE:{i:02X}"
+                bssid = f"00:18:01:DD:EE:{i:02X}"  # All eero OUI
                 state.hidden_ssid_map[bssid] = "<hidden>"
                 state.device_history[bssid] = make_dev(first_seen=now - 5 - i, signal_history=[-50 - i] * 5)
 
         triggered, msg = _eval_hidden_ssid(bssid1, make_dev(), {"ssid": "<hidden>"})
-        assert not triggered  # Same vendor = no alert
+        assert not triggered  # Mesh vendor cluster = no alert
 
     @patch('rules.eval_rogue.is_authorized_or_mesh_sibling')
     def test_eval_hidden_ssid_cluster_multi_vendor(self, mock_auth, make_dev):
@@ -331,8 +332,9 @@ class TestHiddenSSIDDetection:
         bssid1 = "AA:BB:CC:DD:EE:00"
         with state.lock:
             state.hidden_ssid_map[bssid1] = "<hidden>"
-            for v_idx, vendor in enumerate(["DD:EE:FF", "11:22:33"]):
-                for i in range(4):
+            # Need 12+ neighbors to exceed cluster_min threshold
+            for v_idx, vendor in enumerate(["DD:EE:FF", "11:22:33", "44:55:66"]):
+                for i in range(5):
                     bssid = f"{vendor}:{v_idx:02X}{i:02X}:{i:02X}"
                     state.hidden_ssid_map[bssid] = "<hidden>"
                     state.device_history[bssid] = make_dev(first_seen=now - 30 + i)

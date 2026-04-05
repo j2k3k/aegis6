@@ -250,7 +250,7 @@ class TestEvalBroadcastReflection(EvalAttackTestBase):
         dev = self._make_dev()
         triggered, details = _eval_broadcast_reflection(bssid, dev, {})
         self.assertTrue(triggered)
-        self.assertIn("broadcast reflection", details)
+        self.assertIn("broadcast", details)
 
 
 # ═══════════════════════════════════════════════════════════════════

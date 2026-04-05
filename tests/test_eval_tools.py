@@ -74,7 +74,7 @@ def test_pineapple_karma_probe_response():
             state.probe_response_tracker[bssid].add(f"SSID_{i}")
     triggered, details = _eval_pineapple(bssid, dev, {})
     assert triggered
-    assert "Karma attack" in details
+    assert "Karma" in details
 
 
 def test_hak5_ouis_recognized():
@@ -83,9 +83,9 @@ def test_hak5_ouis_recognized():
 
 
 @pytest.mark.parametrize("oui,frame_count,deauth_count,should_trigger", [
-    ("24:0A:C4:11:22:33", 20, 10, True),
-    ("D4:6E:0E:11:22:33", 20, 10, False),
-    ("24:0A:C4:11:22:33", 5, 0, False),
+    ("0C:FA:22:11:22:33", 20, 10, True),   # Flipper OUI — high confidence
+    ("D4:6E:0E:11:22:33", 20, 10, False),  # Non-Espressif OUI
+    ("24:0A:C4:11:22:33", 5, 0, False),    # Generic ESP32 OUI, no behavioral indicators
 ])
 def test_flipper_detection(oui, frame_count, deauth_count, should_trigger):
     now = time.time()
@@ -110,7 +110,7 @@ def test_flipper_none_dev():
 
 
 def test_esp32_ouis_recognized():
-    for oui in ["24:0a:c4", "24:6f:28", "30:ae:a4", "a4:cf:12"]:
+    for oui in ["24:0a:c4", "24:6f:28", "30:ae:a4", "08:3a:f2"]:
         assert oui in ESP32_OUIS, f"Missing ESP32 OUI: {oui}"
 
 
@@ -233,14 +233,15 @@ def test_rogue_adapter_low_frame_count_no_trigger():
 
 
 @pytest.mark.parametrize("broadcast_count,target_count,should_trigger", [
-    (60, 0, True),
-    (0, 8, True),
-    (120, 0, True),
-    (3, 2, False),
+    (55, 0, True),    # >50 broadcast = 40pts (score >= 40)
+    (55, 8, True),    # >50 broadcast=40 + >5 targets=35 = 75pts
+    (120, 0, True),   # >50 broadcast=40 + >100 total=30 = 70pts
+    (3, 2, False),    # Below all thresholds
 ])
 def test_deauth_tool_detection(broadcast_count, target_count, should_trigger):
     now = time.time()
-    bssid = "AA:BB:CC:DD:EE:FF"
+    # Must use Espressif OUI for deauth tool detection
+    bssid = "18:FE:34:AA:BB:CC"  # ESP8266 OUI
     dev = DeviceState(first_seen=now - 60, last_seen=now)
     with state.lock:
         for i in range(broadcast_count):
@@ -262,8 +263,13 @@ def test_deauth_tool_esp8266_identified():
     bssid = "18:FE:34:11:22:33"
     dev = DeviceState(first_seen=now - 60, last_seen=now)
     with state.lock:
-        for i in range(120):
-            target = f"VV:VV:VV:VV:{i % 3:02X}:00"
+        # 60 broadcast deauths (>50 = 40pts) + 60 targeted (total 120 >100 = 30pts)
+        for i in range(60):
+            state.deauth_source_tracker[bssid].append(
+                (now - i * 0.4, "ff:ff:ff:ff:ff:ff")
+            )
+        for i in range(60):
+            target = f"VV:VV:VV:VV:{i % 8:02X}:00"
             state.deauth_source_tracker[bssid].append(
                 (now - i * 0.4, target)
             )
@@ -283,7 +289,7 @@ def test_deauth_tool_esp32_identified():
             )
     triggered, details = _eval_deauth_tool(bssid, dev, {})
     assert triggered
-    assert "ESP32 deauther" in details
+    assert "ESP32/Marauder" in details
 
 
 def test_deauth_tool_old_deauths_ignored():

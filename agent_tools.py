@@ -1,10 +1,4 @@
-"""
-Aegis-6 Agent Tool Registry
-Typed tool definitions + executor functions that query live state and database.
-The agent's reasoning loop calls these to investigate the RF environment.
-
-Each tool is a pure function: (params) -> structured dict.  No LLM calls here.
-"""
+"""Aegis-6 Agent Tool Registry: tool definitions and executor functions for RF environment investigation."""
 
 import json
 import time
@@ -18,10 +12,6 @@ from oui import get_vendor, is_randomized_mac
 
 logger = logging.getLogger(__name__)
 
-
-# ═══════════════════════════════════════════════════════════════════
-#  Tool Schema Definitions (fed to the LLM so it knows what's available)
-# ═══════════════════════════════════════════════════════════════════
 
 TOOL_SCHEMAS: List[Dict[str, Any]] = [
     {
@@ -72,9 +62,7 @@ TOOL_SCHEMAS: List[Dict[str, Any]] = [
         ),
         "parameters": {
             "type": "object",
-            "properties": {
-                "bssid": {"type": "string", "description": "Device BSSID (required)"},
-            },
+            "properties": {"bssid": {"type": "string", "description": "Device BSSID (required)"}},
             "required": ["bssid"],
         },
     },
@@ -104,9 +92,7 @@ TOOL_SCHEMAS: List[Dict[str, Any]] = [
         ),
         "parameters": {
             "type": "object",
-            "properties": {
-                "bssid": {"type": "string", "description": "Device BSSID (required)"},
-            },
+            "properties": {"bssid": {"type": "string", "description": "Device BSSID (required)"}},
             "required": ["bssid"],
         },
     },
@@ -119,9 +105,7 @@ TOOL_SCHEMAS: List[Dict[str, Any]] = [
         ),
         "parameters": {
             "type": "object",
-            "properties": {
-                "cluster_id": {"type": "string", "description": "Specific cluster ID (optional)"},
-            },
+            "properties": {"cluster_id": {"type": "string", "description": "Specific cluster ID (optional)"}},
         },
     },
     {
@@ -132,9 +116,7 @@ TOOL_SCHEMAS: List[Dict[str, Any]] = [
         ),
         "parameters": {
             "type": "object",
-            "properties": {
-                "min_score": {"type": "number", "description": "Min correlation score 0-1 (default 0.5)"},
-            },
+            "properties": {"min_score": {"type": "number", "description": "Min correlation score 0-1 (default 0.5)"}},
         },
     },
     {
@@ -178,10 +160,7 @@ TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "active mission info, and service health. Good starting point for "
             "situational awareness."
         ),
-        "parameters": {
-            "type": "object",
-            "properties": {},
-        },
+        "parameters": {"type": "object", "properties": {}},
     },
     {
         "name": "query_hunt_telemetry",
@@ -193,10 +172,7 @@ TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "returns {active: false}. Use this to provide real-time commentary and "
             "suggest next moves during an active hunt."
         ),
-        "parameters": {
-            "type": "object",
-            "properties": {},
-        },
+        "parameters": {"type": "object", "properties": {}},
     },
     {
         "name": "submit_finding",
@@ -220,9 +196,31 @@ TOOL_SCHEMAS: List[Dict[str, Any]] = [
 ]
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Tool Executor Functions
-# ═══════════════════════════════════════════════════════════════════
+def _get_ssid(dev) -> str:
+    """Extract SSID from device, preferring last_ssid."""
+    if hasattr(dev, 'last_ssid') and dev.last_ssid:
+        return dev.last_ssid
+    return next(iter(dev.ssids_probed), "") if dev.ssids_probed else ""
+
+
+def _build_device_snapshot(bssid: str, dev, now: float, auth_set: set) -> dict:
+    """Build a device snapshot dict for output."""
+    ssid = _get_ssid(dev)
+    sig = list(dev.signal_history)[-1] if dev.signal_history else -100
+    return {
+        "bssid": bssid,
+        "ssid": ssid or "(hidden)",
+        "vendor": dev.vendor or get_vendor(bssid),
+        "signal_dbm": sig,
+        "channel": getattr(dev, 'channel', 0),
+        "security": dev.security,
+        "he_capable": dev.he_capable,
+        "mfp_capable": dev.mfp_capable,
+        "authorized": bssid in auth_set,
+        "age_sec": round(now - dev.first_seen),
+        "last_seen_sec_ago": round(now - getattr(dev, 'last_seen', dev.first_seen)),
+    }
+
 
 def _exec_query_devices(params: dict) -> dict:
     bssid_filter = (params.get("bssid") or "").upper()
@@ -237,8 +235,6 @@ def _exec_query_devices(params: dict) -> dict:
     now = time.time()
     cutoff = now - (last_minutes * 60) if last_minutes else 0
 
-    # Snapshot raw data under read lock — no string formatting or vendor lookups here
-    # OPTIMIZATION: Uses RWLock read mode for concurrent reader access (high-frequency query)
     snapshots = []
     with state.rw_lock.read():
         auth_set = set(state.authorized_devices)
@@ -248,12 +244,7 @@ def _exec_query_devices(params: dict) -> dict:
             if bssid_filter and not bssid.startswith(bssid_filter):
                 continue
 
-            ssid = ""
-            if hasattr(dev, 'last_ssid') and dev.last_ssid:
-                ssid = dev.last_ssid
-            elif dev.ssids_probed:
-                ssid = next(iter(dev.ssids_probed), "")
-
+            ssid = _get_ssid(dev)
             if ssid_filter and ssid_filter not in ssid.lower():
                 continue
             if vendor_filter and vendor_filter not in (dev.vendor or "").lower():
@@ -273,33 +264,11 @@ def _exec_query_devices(params: dict) -> dict:
             if cutoff and last_seen < cutoff:
                 continue
 
-            snapshots.append((
-                bssid, ssid, dev.vendor, sig,
-                getattr(dev, 'channel', 0), dev.security,
-                dev.he_capable, dev.mfp_capable, is_auth,
-                dev.first_seen, last_seen,
-            ))
+            snapshots.append((bssid, dev, now, auth_set))
             if len(snapshots) >= limit:
                 break
 
-    # Build response dicts outside lock (vendor lookups may be slow)
-    results = []
-    for (bssid, ssid, vendor, sig, channel, security,
-         he, mfp, is_auth, first_seen, last_seen) in snapshots:
-        results.append({
-            "bssid": bssid,
-            "ssid": ssid or "(hidden)",
-            "vendor": vendor or get_vendor(bssid),
-            "signal_dbm": sig,
-            "channel": channel,
-            "security": security,
-            "he_capable": he,
-            "mfp_capable": mfp,
-            "authorized": is_auth,
-            "age_sec": round(now - first_seen),
-            "last_seen_sec_ago": round(now - last_seen),
-        })
-
+    results = [_build_device_snapshot(b, d, n, a) for b, d, n, a in snapshots]
     results.sort(key=lambda d: d["last_seen_sec_ago"])
     return {"devices": results, "total_matched": len(results)}
 
@@ -332,14 +301,7 @@ def _exec_query_alerts(params: dict) -> dict:
         args + [limit]
     )
 
-    alerts = [{
-        "timestamp": str(r[0]),
-        "bssid": r[1],
-        "type": r[2],
-        "severity": r[3],
-        "details": r[4],
-    } for r in rows]
-
+    alerts = [{"timestamp": str(r[0]), "bssid": r[1], "type": r[2], "severity": r[3], "details": r[4]} for r in rows]
     return {"alerts": alerts, "count": len(alerts)}
 
 
@@ -351,18 +313,12 @@ def _exec_query_device_detail(params: dict) -> dict:
     result = {"bssid": bssid}
     now = time.time()
 
-    # OPTIMIZATION: Uses RWLock read mode for single device detail query
     with state.rw_lock.read():
         dev = state.device_history.get(bssid)
         if not dev:
             return {"error": f"Device {bssid} not found"}
 
-        ssid = ""
-        if hasattr(dev, 'last_ssid') and dev.last_ssid:
-            ssid = dev.last_ssid
-        elif dev.ssids_probed:
-            ssid = next(iter(dev.ssids_probed), "")
-
+        ssid = _get_ssid(dev)
         sig_hist = list(dev.signal_history)[-20:]
         result.update({
             "ssid": ssid or "(hidden)",
@@ -381,11 +337,9 @@ def _exec_query_device_detail(params: dict) -> dict:
             "ssids_probed": list(dev.ssids_probed)[:15],
         })
 
-        # Beacon jitter
         beacon_times = list(getattr(dev, 'beacon_timestamps', []))[-100:]
         if len(beacon_times) >= 3:
-            intervals = [beacon_times[i+1] - beacon_times[i]
-                         for i in range(len(beacon_times)-1)]
+            intervals = [beacon_times[i+1] - beacon_times[i] for i in range(len(beacon_times)-1)]
             mean_int = statistics.mean(intervals) * 1000
             std_int = statistics.stdev(intervals) * 1000 if len(intervals) > 1 else 0
             result["beacon_jitter"] = {
@@ -395,7 +349,6 @@ def _exec_query_device_detail(params: dict) -> dict:
                 "samples": len(intervals),
             }
 
-        # AirSnitch indicators
         tracker = state.mac_seq_tracker.get(bssid, {})
         result["airsnitch"] = {
             "sn_anomalies": tracker.get("anomalies", 0),
@@ -403,27 +356,26 @@ def _exec_query_device_detail(params: dict) -> dict:
             "multi_bssid": list(state.mac_bssid_map.get(bssid, set())),
         }
 
-        # Bandit detection
         oui6 = bssid.replace(':', '').replace('-', '')[:6].upper()
         ssid_lower = ssid.lower()
-        if oui6 in ('DEADBE', 'DAD00D') or 'pwn' in ssid_lower:
-            result["bandit"] = {"type": "pwnagotchi", "confidence": 0.9}
-        elif oui6 in ('00C0CA', '1CBFCE'):
-            result["bandit"] = {"type": "wifi_pineapple", "confidence": 0.9}
-        elif oui6 in ('ACDD6F', 'DC5475', '240AC4', '3CE90E', 'BCDDC2',
-                       '7CDFA1', 'A4CF12', 'ECFABC', 'C8F09E', 'CC50E3'):
-            result["bandit"] = {"type": "flipper_zero", "confidence": 0.5}
+        bandit_map = {
+            ('DEADBE', 'DAD00D'): ("pwnagotchi", 0.9),
+            ('00C0CA', '1CBFCE'): ("wifi_pineapple", 0.9),
+            ('ACDD6F', 'DC5475', '240AC4', '3CE90E', 'BCDDC2', '7CDFA1', 'A4CF12', 'ECFABC', 'C8F09E', 'CC50E3'): ("flipper_zero", 0.5),
+        }
+        for ouis, (btype, conf) in bandit_map.items():
+            if oui6 in ouis or 'pwn' in ssid_lower:
+                result["bandit"] = {"type": btype, "confidence": conf}
+                break
 
-    # Alerts for this device
     rows = db_read(
         "SELECT timestamp, anomaly_type, severity, details "
         "FROM alerts WHERE bssid = ? ORDER BY timestamp DESC LIMIT 10",
         [bssid]
     )
-    result["recent_alerts"] = [{
-        "timestamp": str(r[0]), "type": r[1],
-        "severity": r[2], "details": r[3],
-    } for r in rows]
+    result["recent_alerts"] = [
+        {"timestamp": str(r[0]), "type": r[1], "severity": r[2], "details": r[3]} for r in rows
+    ]
 
     return result
 
@@ -435,8 +387,6 @@ def _exec_query_ble_devices(params: dict) -> dict:
     limit = min(params.get("limit", 25), 100)
     now = time.time()
 
-    # Snapshot under read lock
-    # OPTIMIZATION: Uses RWLock read mode for concurrent reader access (high-frequency query)
     snapshots = []
     with state.rw_lock.read():
         for mac, d in state.ble_devices.items():
@@ -448,23 +398,21 @@ def _exec_query_ble_devices(params: dict) -> dict:
             if max_distance is not None and dist > max_distance:
                 continue
 
-            snapshots.append((
-                mac, d.name or "", d.vendor or "", d.rssi, dist,
-                d.is_rpa, d.resolved_identity or None,
-                getattr(d, 'btrpa_managed', False),
-                getattr(d, 'last_seen', now),
-            ))
+            snapshots.append((mac, d.name or "", d.vendor or "", d.rssi, dist, d.is_rpa,
+                            d.resolved_identity or None, getattr(d, 'btrpa_managed', False),
+                            getattr(d, 'last_seen', now)))
             if len(snapshots) >= limit:
                 break
 
-    # Build response dicts outside lock
-    results = [{
-        "mac": mac, "name": name, "vendor": vendor, "rssi": rssi,
-        "distance_m": dist, "is_rpa": is_rpa,
-        "resolved_identity": resolved, "btrpa_managed": managed,
-        "last_seen_sec_ago": round(now - last_seen),
-    } for (mac, name, vendor, rssi, dist, is_rpa,
-           resolved, managed, last_seen) in snapshots]
+    results = [
+        {
+            "mac": mac, "name": name, "vendor": vendor, "rssi": rssi,
+            "distance_m": dist, "is_rpa": is_rpa,
+            "resolved_identity": resolved, "btrpa_managed": managed,
+            "last_seen_sec_ago": round(now - last_seen),
+        }
+        for (mac, name, vendor, rssi, dist, is_rpa, resolved, managed, last_seen) in snapshots
+    ]
 
     return {"devices": results, "count": len(results)}
 
@@ -475,62 +423,53 @@ def _exec_query_airsnitch(params: dict) -> dict:
         return {"error": "bssid is required"}
 
     now = time.time()
-    # OPTIMIZATION: Uses RWLock read mode for AirSnitch query
     with state.rw_lock.read():
         tracker = state.mac_seq_tracker.get(bssid, {})
         multi_bssid = list(state.mac_bssid_map.get(bssid, set()))
-        broadcast_60s = sum(
-            1 for t in state.ap_broadcast_rate.get(bssid, [])
-            if now - t < 60
-        )
+        broadcast_60s = sum(1 for t in state.ap_broadcast_rate.get(bssid, []) if now - t < 60)
 
-    # SN monotonicity from detection module
     try:
         from detection.airsnitch import check_sn_monotonicity
         sn_violations, sn_transitions = check_sn_monotonicity(bssid)
     except Exception:
         sn_violations, sn_transitions = 0, 0
 
+    anomalies = tracker.get("anomalies", 0)
+    rssi_jumps = tracker.get("rssi_jumps", 0)
+
+    if anomalies > 2 and rssi_jumps > 2:
+        assessment = "HIGH RISK: Multiple SN anomalies + RSSI jumps suggest two physical transmitters sharing this MAC (evil twin evidence)"
+    elif anomalies == 0:
+        assessment = "Normal"
+    else:
+        assessment = "Elevated: Some anomalies detected, worth monitoring"
+
     return {
         "bssid": bssid,
-        "sn_anomalies": tracker.get("anomalies", 0),
-        "rssi_jumps": tracker.get("rssi_jumps", 0),
+        "sn_anomalies": anomalies,
+        "rssi_jumps": rssi_jumps,
         "sn_backward_jumps": sn_violations,
         "sn_transitions_checked": sn_transitions,
         "multi_bssid_macs": multi_bssid,
         "broadcast_frames_60s": broadcast_60s,
-        "assessment": (
-            "HIGH RISK: Multiple SN anomalies + RSSI jumps suggest two physical "
-            "transmitters sharing this MAC (evil twin evidence)"
-            if tracker.get("anomalies", 0) > 2 and tracker.get("rssi_jumps", 0) > 2
-            else "Normal" if tracker.get("anomalies", 0) == 0
-            else "Elevated: Some anomalies detected, worth monitoring"
-        ),
+        "assessment": assessment,
     }
 
 
 def _exec_query_mesh_clusters(params: dict) -> dict:
     cluster_id = params.get("cluster_id")
 
-    # OPTIMIZATION: Uses RWLock read mode for mesh cluster query
     with state.rw_lock.read():
         clusters_raw = getattr(state, 'mesh_clusters', {})
-        if cluster_id:
-            cluster = clusters_raw.get(cluster_id)
-            if not cluster:
-                return {"error": f"Cluster {cluster_id} not found"}
-            clusters = {cluster_id: cluster}
-        else:
-            clusters = dict(clusters_raw)
+        clusters = {cluster_id: clusters_raw.get(cluster_id)} if cluster_id else dict(clusters_raw)
+
+    if cluster_id and cluster_id not in clusters_raw:
+        return {"error": f"Cluster {cluster_id} not found"}
 
     result = []
     for cid, cluster in clusters.items():
         bssids = list(cluster.get("bssids", set()))
-        entry = {
-            "cluster_id": cid,
-            "bssids": bssids,
-            "node_count": len(bssids),
-        }
+        entry = {"cluster_id": cid, "bssids": bssids, "node_count": len(bssids)}
         try:
             from detection.mesh import check_rssi_spatial_consistency
             rssi_data = check_rssi_spatial_consistency(cid)
@@ -554,114 +493,100 @@ def _exec_query_chains(params: dict) -> dict:
     if state.correlation_engine:
         try:
             raw = state.correlation_engine.get_chains()
-            for c in (raw or []):
-                score = c.get("score", 0)
-                if score >= min_score:
-                    chains.append(c)
+            chains = [c for c in (raw or []) if c.get("score", 0) >= min_score]
         except Exception as e:
             logger.debug(f"Agent tool parsing failed: {e}")
 
     return {"chains": chains, "count": len(chains)}
 
 
+def _score_whitelist_candidate(bssid: str, ssid: str, dev_vendor: str, sig_hist: list,
+                               sec: str, mfp: bool, age: float, sn_anom: int, rssi_jumps: int) -> dict:
+    """Score a device for whitelist suitability."""
+    sig_std = statistics.stdev(sig_hist) if len(sig_hist) > 1 else 999
+    vendor = dev_vendor or get_vendor(bssid)
+    randomized = is_randomized_mac(bssid)
+
+    score = 0.0
+    reasons = []
+
+    if vendor and vendor != "Unknown" and not randomized:
+        score += 25
+        reasons.append(f"Known vendor: {vendor}")
+    elif randomized:
+        score -= 30
+        reasons.append("Randomized MAC (likely transient)")
+
+    if sig_std < 3.0 and len(sig_hist) >= 5:
+        score += 20
+        reasons.append(f"Stable signal (std={sig_std:.1f}dB)")
+
+    if "WPA3" in sec or "WPA2" in sec:
+        score += 15
+        reasons.append(f"Good security: {sec}")
+    elif sec == "OPEN":
+        score -= 20
+        reasons.append("OPEN network (no encryption)")
+
+    if mfp:
+        score += 10
+        reasons.append("MFP/PMF capable")
+
+    if age > 3600:
+        score += 15
+        reasons.append(f"On network {age/3600:.1f}h")
+    elif age > 600:
+        score += 5
+
+    if sn_anom > 0:
+        score -= 30
+        reasons.append(f"SN anomalies: {sn_anom}")
+    if rssi_jumps > 0:
+        score -= 15
+        reasons.append(f"RSSI jumps: {rssi_jumps}")
+
+    return {
+        "bssid": bssid,
+        "ssid": ssid or "(hidden)",
+        "vendor": vendor,
+        "security": sec,
+        "signal_dbm": sig_hist[-1] if sig_hist else -100,
+        "age_minutes": round(age / 60),
+        "score": round(score),
+        "reasons": reasons,
+    }
+
+
 def _exec_suggest_whitelist(params: dict) -> dict:
-    """Analyze devices and suggest whitelist candidates."""
     min_age = params.get("min_age_minutes", 10) * 60
     max_suggestions = min(params.get("max_suggestions", 10), 30)
     now = time.time()
 
-    # Snapshot raw data under lock
     raw_candidates = []
     with state.lock:
         auth_set = set(state.authorized_devices)
-        total_unauth = sum(
-            1 for b in state.device_history
-            if b not in auth_set and not b.startswith("deauth_")
-        )
+        total_unauth = sum(1 for b in state.device_history if b not in auth_set and not b.startswith("deauth_"))
         for bssid, dev in state.device_history.items():
-            if bssid.startswith("deauth_"):
+            if bssid.startswith("deauth_") or bssid in auth_set:
                 continue
-            if bssid in auth_set:
-                continue
-
-            age = now - dev.first_seen
-            if age < min_age:
+            if now - dev.first_seen < min_age:
                 continue
 
-            ssid = ""
-            if hasattr(dev, 'last_ssid') and dev.last_ssid:
-                ssid = dev.last_ssid
-            elif dev.ssids_probed:
-                ssid = next(iter(dev.ssids_probed), "")
-
+            ssid = _get_ssid(dev)
             sig_hist = list(dev.signal_history)[-20:]
             tracker = state.mac_seq_tracker.get(bssid, {})
 
             raw_candidates.append((
                 bssid, ssid, dev.vendor, sig_hist,
-                dev.security or "", dev.mfp_capable, age,
+                dev.security or "", dev.mfp_capable, now - dev.first_seen,
                 tracker.get("anomalies", 0), tracker.get("rssi_jumps", 0),
             ))
 
-    # Score candidates outside lock
-    candidates = []
-    for (bssid, ssid, dev_vendor, sig_hist, sec,
-         mfp, age, sn_anom, rssi_jumps) in raw_candidates:
+    candidates = [
+        _score_whitelist_candidate(bssid, ssid, vendor, sig_hist, sec, mfp, age, sn_anom, rssi_jumps)
+        for (bssid, ssid, vendor, sig_hist, sec, mfp, age, sn_anom, rssi_jumps) in raw_candidates
+    ]
 
-        sig_std = statistics.stdev(sig_hist) if len(sig_hist) > 1 else 999
-        vendor = dev_vendor or get_vendor(bssid)
-        randomized = is_randomized_mac(bssid)
-
-        score = 0.0
-        reasons = []
-
-        if vendor and vendor != "Unknown" and not randomized:
-            score += 25
-            reasons.append(f"Known vendor: {vendor}")
-        elif randomized:
-            score -= 30
-            reasons.append("Randomized MAC (likely transient)")
-
-        if sig_std < 3.0 and len(sig_hist) >= 5:
-            score += 20
-            reasons.append(f"Stable signal (std={sig_std:.1f}dB)")
-
-        if "WPA3" in sec or "WPA2" in sec:
-            score += 15
-            reasons.append(f"Good security: {sec}")
-        elif sec == "OPEN":
-            score -= 20
-            reasons.append("OPEN network (no encryption)")
-
-        if mfp:
-            score += 10
-            reasons.append("MFP/PMF capable")
-
-        if age > 3600:
-            score += 15
-            reasons.append(f"On network {age/3600:.1f}h")
-        elif age > 600:
-            score += 5
-
-        if sn_anom > 0:
-            score -= 30
-            reasons.append(f"SN anomalies: {sn_anom}")
-        if rssi_jumps > 0:
-            score -= 15
-            reasons.append(f"RSSI jumps: {rssi_jumps}")
-
-        candidates.append({
-            "bssid": bssid,
-            "ssid": ssid or "(hidden)",
-            "vendor": vendor,
-            "security": sec,
-            "signal_dbm": sig_hist[-1] if sig_hist else -100,
-            "age_minutes": round(age / 60),
-            "score": round(score),
-            "reasons": reasons,
-        })
-
-    # Check DB for alert history (outside lock)
     for c in candidates:
         try:
             rows = db_read(
@@ -702,9 +627,7 @@ def _exec_authorize_device(params: dict) -> dict:
         if not dev:
             return {"error": f"Device {bssid} not found"}
 
-    ssid = ""
-    if hasattr(dev, 'last_ssid') and dev.last_ssid:
-        ssid = dev.last_ssid
+    ssid = _get_ssid(dev)
 
     with state.lock:
         state.authorized_devices.add(bssid)
@@ -726,7 +649,6 @@ def _exec_query_environment_summary(params: dict) -> dict:
         total_ble = len(state.ble_devices)
         ble_resolved = sum(1 for d in state.ble_devices.values() if d.resolved_identity)
 
-    # Alert counts by severity
     sev_counts = {}
     for sev in ("LOW", "MEDIUM", "HIGH", "CRITICAL"):
         rows = db_read(
@@ -754,37 +676,30 @@ def _exec_query_environment_summary(params: dict) -> dict:
 
 
 def _exec_query_hunt_telemetry(params: dict) -> dict:
-    """Get live hunt mode telemetry for agent commentary."""
     hm = getattr(state, 'hunt_mode', None)
     if not hm or not hm.active:
         return {"active": False}
 
     telem = hm.get_telemetry_dict()
 
-    # Also pull device detail + alerts for the target if it's a WiFi hunt
     target_mac = (telem.get("target") or {}).get("mac", "")
     enrichment = {}
     if target_mac:
-        # Check for alerts on target
         rows = db_read(
             "SELECT timestamp, anomaly_type, severity, details "
             "FROM alerts WHERE bssid = ? ORDER BY timestamp DESC LIMIT 5",
             [target_mac.upper()]
         )
-        enrichment["target_alerts"] = [{
-            "timestamp": str(r[0]), "type": r[1],
-            "severity": r[2], "details": r[3],
-        } for r in rows]
+        enrichment["target_alerts"] = [
+            {"timestamp": str(r[0]), "type": r[1], "severity": r[2], "details": r[3]} for r in rows
+        ]
 
-        # Check airsnitch indicators
         with state.lock:
             tracker = state.mac_seq_tracker.get(target_mac.upper(), {})
             enrichment["target_airsnitch"] = {
                 "sn_anomalies": tracker.get("anomalies", 0),
                 "rssi_jumps": tracker.get("rssi_jumps", 0),
             }
-
-            # Is it authorized?
             enrichment["target_authorized"] = target_mac.upper() in state.authorized_devices
 
     return {
@@ -835,10 +750,6 @@ def _exec_submit_finding(params: dict) -> dict:
     return {"status": "submitted", "severity": severity, "devices": devices}
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Tool Dispatcher
-# ═══════════════════════════════════════════════════════════════════
-
 TOOL_EXECUTORS = {
     "query_devices": _exec_query_devices,
     "query_alerts": _exec_query_alerts,
@@ -854,7 +765,6 @@ TOOL_EXECUTORS = {
     "submit_finding": _exec_submit_finding,
 }
 
-
 MAX_RESULT_LEN = 4000
 
 
@@ -863,7 +773,7 @@ def truncate_result(result: dict) -> str:
     result_str = json.dumps(result, default=str)
     if len(result_str) <= MAX_RESULT_LEN:
         return result_str
-    # Truncate lists first — they're the usual culprit
+
     if isinstance(result, dict):
         truncated = {}
         for k, v in result.items():
@@ -875,15 +785,12 @@ def truncate_result(result: dict) -> str:
         result_str = json.dumps(truncated, default=str)
         if len(result_str) <= MAX_RESULT_LEN:
             return result_str
-    # Last resort: hard truncate with a valid wrapper
+
     return json.dumps({"truncated": result_str[:MAX_RESULT_LEN - 50], "note": "Result truncated"})
 
 
 def execute_tool(name: str, params: dict) -> dict:
-    """
-    Dispatch a tool call by name.  Returns structured result dict.
-    Unknown tools return an error dict (never raises).
-    """
+    """Dispatch a tool call by name. Returns structured result dict. Unknown tools return an error dict."""
     executor = TOOL_EXECUTORS.get(name)
     if not executor:
         return {"error": f"Unknown tool: {name}"}

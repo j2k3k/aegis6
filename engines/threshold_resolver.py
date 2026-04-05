@@ -1,15 +1,4 @@
-"""
-Adaptive Threshold Resolution — Environment Posture × Baseline Context.
-
-Three-layer pipeline:
-  1. Code defaults (config.py DEFAULTS)
-  2. Environment posture (category-based multipliers)
-  3. Baseline context (device density, SSID diversity scaling)
-
-User overrides (aegis6.yaml / Settings API) always trump computed values.
-
-See docs/ADR-001-adaptive-threshold-resolution.md for full architecture.
-"""
+"""Adaptive Threshold Resolution — Environment Posture × Baseline Context."""
 
 from __future__ import annotations
 
@@ -20,149 +9,101 @@ from typing import Any, Dict, Optional, Set, Tuple
 
 logger = logging.getLogger(__name__)
 
-
-# ═══════════════════════════════════════════════════════════════════
-#  Threshold Categories
-# ═══════════════════════════════════════════════════════════════════
-
-# Categories determine HOW a threshold scales:
-#   "attack"     — posture only (physics-based attack indicators)
-#   "traffic"    — posture × device density
-#   "behavioral" — posture × SSID/vendor diversity
-#   "timing"     — posture only (cooldowns, windows)
-#   "structural" — never scales (physics constants)
-#   "policy"     — never scales (compliance flags)
+# Categories: "attack" (posture only), "traffic" (posture×density), "behavioral" (posture×diversity),
+# "timing" (posture only), "structural" (never scales), "policy" (never scales)
 
 THRESHOLD_REGISTRY: Dict[str, Tuple[str, type]] = {
-    # ── Attack sensitivity ─────────────────────────────────────
-    "deauth_threshold":                 ("attack",      int),
-    "pmkid_attempt_threshold":          ("attack",      int),
-    "mac_spoof_sn_threshold":           ("attack",      int),
-    "mac_spoof_rssi_threshold":         ("attack",      int),
-    "mac_spoof_rssi_jump_dbm":          ("attack",      int),
-    "broadcast_reflection_threshold":   ("attack",      int),
-    "port_steal_sn_threshold":          ("attack",      int),
-    "adversarial_threshold":            ("attack",      int),
-    "adversarial_severity_critical":    ("attack",      int),
-    "adversarial_severity_high":        ("attack",      int),
-    "quarantine_threshold":             ("attack",      int),
-    "escalation_threshold":             ("attack",      int),
-    "reassoc_flood_threshold":          ("attack",      int),
-
-    # ── Traffic volume ─────────────────────────────────────────
-    "burst_threshold":                  ("traffic",     int),
-    "exfil_volume_threshold":           ("traffic",     int),
-    "exfil_timing_burst_count":         ("traffic",     int),
-    "gtk_abuse_floor":                  ("traffic",     int),
-    "distributed_burst_threshold":      ("traffic",     int),
-    "sustained_flow_min_frames":        ("traffic",     int),
-    "sustained_flow_min_rate":          ("traffic",     int),
-    "broadcast_relay_bc_threshold":     ("traffic",     int),
-    "broadcast_relay_uc_threshold":     ("traffic",     int),
-    "bimodal_min_frames":               ("traffic",     int),
-    "port_steal_burst_threshold":       ("traffic",     int),
-
-    # ── Behavioral ─────────────────────────────────────────────
-    "karma_ssid_threshold":             ("behavioral",  int),
-    "signal_variance_threshold":        ("behavioral",  int),
-    "rapid_hop_min_channels":           ("behavioral",  int),
-    "hidden_ssid_cluster_min":          ("behavioral",  int),
-    "covert_channel_min_indicators":    ("behavioral",  int),
-    "shared_probe_min_devices":         ("behavioral",  int),
-    "rogue_mesh_score_threshold":       ("behavioral",  int),
-    "rogue_mesh_threshold":             ("behavioral",  int),
-    "jitter_threshold":                 ("behavioral",  float),
-    "covert_beacon_jitter_threshold":   ("behavioral",  float),
-    "covert_sn_gap_min_pattern":        ("behavioral",  int),
+    "deauth_threshold": ("attack", int),
+    "pmkid_attempt_threshold": ("attack", int),
+    "mac_spoof_sn_threshold": ("attack", int),
+    "mac_spoof_rssi_threshold": ("attack", int),
+    "mac_spoof_rssi_jump_dbm": ("attack", int),
+    "broadcast_reflection_threshold": ("attack", int),
+    "port_steal_sn_threshold": ("attack", int),
+    "adversarial_threshold": ("attack", int),
+    "adversarial_severity_critical": ("attack", int),
+    "adversarial_severity_high": ("attack", int),
+    "quarantine_threshold": ("attack", int),
+    "escalation_threshold": ("attack", int),
+    "reassoc_flood_threshold": ("attack", int),
+    "auth_flood_threshold": ("attack", int),
+    "chan_switch_detection_threshold": ("attack", int),
+    "wps_bruteforce_threshold": ("attack", int),
+    "krack_msg3_threshold": ("attack", int),
+    "beacon_spoof_rssi_variance": ("behavioral", int),
+    "burst_threshold": ("traffic", int),
+    "exfil_volume_threshold": ("traffic", int),
+    "exfil_timing_burst_count": ("traffic", int),
+    "gtk_abuse_floor": ("traffic", int),
+    "distributed_burst_threshold": ("traffic", int),
+    "sustained_flow_min_frames": ("traffic", int),
+    "sustained_flow_min_rate": ("traffic", int),
+    "broadcast_relay_bc_threshold": ("traffic", int),
+    "broadcast_relay_uc_threshold": ("traffic", int),
+    "bimodal_min_frames": ("traffic", int),
+    "port_steal_burst_threshold": ("traffic", int),
+    "karma_ssid_threshold": ("behavioral", int),
+    "signal_variance_threshold": ("behavioral", int),
+    "rapid_hop_min_channels": ("behavioral", int),
+    "hidden_ssid_cluster_min": ("behavioral", int),
+    "covert_channel_min_indicators": ("behavioral", int),
+    "shared_probe_min_devices": ("behavioral", int),
+    "rogue_mesh_score_threshold": ("behavioral", int),
+    "rogue_mesh_threshold": ("behavioral", int),
+    "jitter_threshold": ("behavioral", float),
+    "covert_beacon_jitter_threshold": ("behavioral", float),
+    "covert_sn_gap_min_pattern": ("behavioral", int),
     "behavioral_rssi_erratic_threshold": ("behavioral", int),
-    "slow_burn_min_hits":               ("behavioral",  int),
-    "alert_group_min_size":             ("behavioral",  int),
-    "cross_detection_min_types":        ("behavioral",  int),
-    "heartbeat_min_devices":            ("behavioral",  int),
-
-    # ── Timing ─────────────────────────────────────────────────
-    "alert_cooldown":                   ("timing",      int),
-    "correlation_window":               ("timing",      int),
-    "deauth_window":                    ("timing",      int),
-    "alert_group_window":               ("timing",      int),
-    "escalation_window":                ("timing",      int),
-    "escalation_cooldown":              ("timing",      int),
-    "quarantine_window":                ("timing",      int),
-    "quarantine_duration":              ("timing",      int),
-    "startup_grace_period":             ("timing",      int),
-    "airsnitch_alert_cooldown":         ("timing",      int),
-    "rapid_hop_min_window":             ("timing",      int),
-    "rapid_hop_max_window":             ("timing",      int),
-    "slow_burn_window":                 ("timing",      int),
-    "cross_detection_window":           ("timing",      int),
-
-    # ── Structural (never scales) ──────────────────────────────
-    "signal_history_window":            ("structural",  int),
-    "hidden_ssid_rssi_proximity_dbm":   ("structural",  int),
-    "hidden_ssid_timing_window":        ("structural",  int),
-    "broadcast_rate_history_min":       ("structural",  int),
-    "sn_gap_modulo":                    ("structural",  int),
-    "sn_gap_backward_threshold":        ("structural",  int),
-    "sn_transition_min":                ("structural",  int),
-    "mesh_frame_size_small":            ("structural",  int),
-    "mesh_frame_size_large":            ("structural",  int),
-    "clock_skew_min_samples":           ("structural",  int),
-    "clock_skew_similarity_ppm":        ("structural",  float),
-    "clock_skew_confidence_threshold":  ("structural",  float),
-    "clock_skew_swap_threshold_ppm":    ("structural",  float),
-    "beacon_hash_change_threshold":     ("structural",  int),
-    "identity_fp_similarity_threshold": ("structural",  float),
-    "cross_proto_link_threshold":       ("structural",  float),
-    "cross_proto_rssi_corr_threshold":  ("structural",  float),
-    "gtk_abuse_rate_multiplier":        ("structural",  float),
-    "mac_spoof_min_indicators":         ("structural",  int),
+    "slow_burn_min_hits": ("behavioral", int),
+    "alert_group_min_size": ("behavioral", int),
+    "cross_detection_min_types": ("behavioral", int),
+    "heartbeat_min_devices": ("behavioral", int),
+    "alert_cooldown": ("timing", int),
+    "correlation_window": ("timing", int),
+    "deauth_window": ("timing", int),
+    "alert_group_window": ("timing", int),
+    "escalation_window": ("timing", int),
+    "escalation_cooldown": ("timing", int),
+    "quarantine_window": ("timing", int),
+    "quarantine_duration": ("timing", int),
+    "startup_grace_period": ("timing", int),
+    "airsnitch_alert_cooldown": ("timing", int),
+    "rapid_hop_min_window": ("timing", int),
+    "rapid_hop_max_window": ("timing", int),
+    "slow_burn_window": ("timing", int),
+    "cross_detection_window": ("timing", int),
+    "signal_history_window": ("structural", int),
+    "hidden_ssid_rssi_proximity_dbm": ("structural", int),
+    "hidden_ssid_timing_window": ("structural", int),
+    "broadcast_rate_history_min": ("structural", int),
+    "sn_gap_modulo": ("structural", int),
+    "sn_gap_backward_threshold": ("structural", int),
+    "sn_transition_min": ("structural", int),
+    "mesh_frame_size_small": ("structural", int),
+    "mesh_frame_size_large": ("structural", int),
+    "clock_skew_min_samples": ("structural", int),
+    "clock_skew_similarity_ppm": ("structural", float),
+    "clock_skew_confidence_threshold": ("structural", float),
+    "clock_skew_swap_threshold_ppm": ("structural", float),
+    "beacon_hash_change_threshold": ("structural", int),
+    "identity_fp_similarity_threshold": ("structural", float),
+    "cross_proto_link_threshold": ("structural", float),
+    "cross_proto_rssi_corr_threshold": ("structural", float),
+    "gtk_abuse_rate_multiplier": ("structural", float),
+    "mac_spoof_min_indicators": ("structural", int),
 }
-
-
-# ═══════════════════════════════════════════════════════════════════
-#  Environment Multipliers
-# ═══════════════════════════════════════════════════════════════════
-# < 1.0 = more sensitive (fires sooner)
-# = 1.0 = corporate baseline (reference)
-# > 1.0 = less sensitive (tolerates more)
 
 ENV_MULTIPLIERS: Dict[str, Dict[str, float]] = {
-    "secure_facility": {
-        "attack":      0.3,
-        "traffic":     0.4,
-        "behavioral":  0.5,
-        "timing":      0.3,   # shorter cooldowns, faster alerts
-    },
-    "corporate": {
-        "attack":      1.0,
-        "traffic":     1.0,
-        "behavioral":  1.0,
-        "timing":      1.0,
-    },
-    "conference": {
-        "attack":      2.5,
-        "traffic":     3.0,
-        "behavioral":  2.0,
-        "timing":      2.0,
-    },
-    "field_ops": {
-        "attack":      0.5,
-        "traffic":     0.6,
-        "behavioral":  0.6,
-        "timing":      0.5,
-    },
-    "home_lab": {
-        "attack":      2.0,
-        "traffic":     2.0,
-        "behavioral":  1.5,
-        "timing":      2.0,
-    },
+    "secure_facility": {"attack": 0.3, "traffic": 0.4, "behavioral": 0.5, "timing": 0.3},
+    "corporate": {"attack": 1.0, "traffic": 1.0, "behavioral": 1.0, "timing": 1.0},
+    "conference": {"attack": 2.5, "traffic": 3.0, "behavioral": 2.0, "timing": 2.0},
+    "field_ops": {"attack": 0.5, "traffic": 0.6, "behavioral": 0.6, "timing": 0.5},
+    "home_lab": {"attack": 2.0, "traffic": 2.0, "behavioral": 1.5, "timing": 2.0},
 }
 
+_provenance: Dict[str, str] = {}
+_resolved_cache: Dict[str, Any] = {}
 
-# ═══════════════════════════════════════════════════════════════════
-#  Baseline Context
-# ═══════════════════════════════════════════════════════════════════
 
 @dataclass
 class BaselineContext:
@@ -178,42 +119,24 @@ class BaselineContext:
 
     @property
     def density_factor(self) -> float:
-        """Scale traffic thresholds by device density.
-
-        More devices = more normal traffic volume = raise thresholds.
-        Breakpoints calibrated from real deployments:
-          <10  devices: small home/lab
-          10-50: typical office floor
-          50-200: large enterprise / conference wing
-          200+: stadium / expo hall
-        """
+        """Scale thresholds by device density (10→1.5, 200→2.0)."""
         if self.device_count < 10:
             return 0.8
         elif self.device_count < 50:
             return 1.0
         elif self.device_count < 200:
-            return 1.0 + (self.device_count - 50) / 300   # 1.0 → 1.5
+            return 1.0 + (self.device_count - 50) / 300
         else:
-            return 1.5 + (self.device_count - 200) / 400   # 1.5 → 2.0+
-            # cap at 3.0 to avoid absurd thresholds
+            return min(3.0, 1.5 + (self.device_count - 200) / 400)
 
     @property
     def ssid_factor(self) -> float:
-        """Scale SSID-based thresholds by SSID diversity.
-
-        Environments with many legitimate SSIDs (enterprise multi-VLAN,
-        conference hotspots) need higher karma/SSID-pool thresholds.
-        Reference: 15 SSIDs = corporate normal = 1.0x.
-        """
+        """Scale SSID thresholds by SSID diversity (reference: 15 SSIDs = 1.0x)."""
         return max(0.8, self.ssid_count / 15.0)
 
     @property
     def mesh_factor(self) -> float:
-        """Scale mesh-related thresholds by detected mesh density.
-
-        Environments with known mesh infrastructure need wider tolerance
-        for hidden SSIDs, same-OUI clusters, and broadcast relay.
-        """
+        """Scale mesh thresholds by detected mesh density."""
         if self.mesh_cluster_count == 0:
             return 1.0
         elif self.mesh_cluster_count <= 2:
@@ -222,15 +145,8 @@ class BaselineContext:
             return 1.5 + min(self.mesh_cluster_count - 2, 5) * 0.1
 
 
-def compute_baseline_context(baseline: Optional[dict[str, Any]]) -> Optional[BaselineContext]:  # type: ignore
-    """Derive BaselineContext from a loaded baseline dict.
-
-    Args:
-        baseline: The active baseline dict (state.active_baseline)
-
-    Returns:
-        BaselineContext if baseline is valid, None otherwise.
-    """
+def compute_baseline_context(baseline: Optional[dict[str, Any]]) -> Optional[BaselineContext]:
+    """Derive BaselineContext from a loaded baseline dict."""
     if not baseline:
         return None
 
@@ -238,11 +154,7 @@ def compute_baseline_context(baseline: Optional[dict[str, Any]]) -> Optional[Bas
     if not devices:
         return None
 
-    ssids = set()
-    ouis = set()
-    channels = set()
-    open_ssids = set()
-    signals = []
+    ssids, ouis, channels, open_ssids, signals = set(), set(), set(), set(), []
     oui_counts: Dict[str, int] = {}
 
     for bssid, info in devices.items():
@@ -257,17 +169,13 @@ def compute_baseline_context(baseline: Optional[dict[str, Any]]) -> Optional[Bas
             ouis.add(oui)
             oui_counts[oui] = oui_counts.get(oui, 0) + 1
 
-        for ch in info.get("channels", []):
-            channels.add(ch)
+        channels.update(info.get("channels", []))
 
         sig = info.get("avg_signal")
         if sig is not None and sig > -100:
             signals.append(sig)
 
-    # Mesh clusters: OUI groups with 3+ members
     mesh_clusters = sum(1 for count in oui_counts.values() if count >= 3)
-
-    # Signal statistics
     avg_sig = sum(signals) / len(signals) if signals else -70.0
     sig_spread = 15.0
     if len(signals) >= 2:
@@ -286,33 +194,17 @@ def compute_baseline_context(baseline: Optional[dict[str, Any]]) -> Optional[Bas
     )
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Resolution Engine
-# ═══════════════════════════════════════════════════════════════════
-
-# Track provenance: why each threshold has its current value
-_provenance: Dict[str, str] = {}      # key → "user" | "environment" | "baseline" | "default"
-_resolved_cache: Dict[str, Any] = {}  # key → last resolved value
-
-
 def resolve_threshold(
     key: str,
     defaults: dict[str, Any],
     user_overrides: Set[str],
     environment: str = "corporate",
     baseline_ctx: Optional[BaselineContext] = None,
-) -> Tuple[Any, str]:  # type: ignore
-    """Resolve a single threshold through the pipeline.
-
-    Returns:
-        (effective_value, source) where source is one of:
-        "user", "environment+baseline", "environment", "default"
-    """
-    # Layer 3: User override always wins
+) -> Tuple[Any, str]:
+    """Resolve a single threshold through the pipeline."""
     if key in user_overrides:
         return defaults.get(key), "user"
 
-    # Not in registry → don't scale, return default
     entry = THRESHOLD_REGISTRY.get(key)
     if not entry:
         return defaults.get(key), "default"
@@ -322,15 +214,12 @@ def resolve_threshold(
     if default_val is None:
         return None, "default"
 
-    # Structural and policy never scale
     if category in ("structural", "policy"):
         return default_val, "default"
 
-    # Layer 1: Environment multiplier
     env_mults = ENV_MULTIPLIERS.get(environment, ENV_MULTIPLIERS["corporate"])
     env_mult = env_mults.get(category, 1.0)
 
-    # Layer 2: Baseline adjustment
     baseline_mult = 1.0
     source = "environment"
     if baseline_ctx:
@@ -338,19 +227,12 @@ def resolve_threshold(
             baseline_mult = baseline_ctx.density_factor
             source = "environment+baseline"
         elif category == "behavioral":
-            # Use SSID factor for SSID-related thresholds, density for others
             ssid_keys = {"karma_ssid_threshold", "hidden_ssid_cluster_min",
                          "shared_probe_min_devices", "covert_sn_gap_min_pattern"}
-            if key in ssid_keys:
-                baseline_mult = baseline_ctx.ssid_factor
-            else:
-                baseline_mult = baseline_ctx.density_factor
+            baseline_mult = baseline_ctx.ssid_factor if key in ssid_keys else baseline_ctx.density_factor
             source = "environment+baseline"
 
-    # Compute effective value
     raw = float(default_val) * env_mult * baseline_mult
-
-    # Clamp: never go below 1 for int thresholds, never negative
     if dtype == int:
         effective = max(1, int(round(raw)))
     elif dtype == float:
@@ -358,7 +240,6 @@ def resolve_threshold(
     else:
         effective = raw
 
-    # If nothing changed, it's still "default"
     if env_mult == 1.0 and baseline_mult == 1.0:
         source = "default"
 
@@ -371,19 +252,8 @@ def resolve_all(
     user_overrides: Set[str],
     environment: str = "corporate",
     baseline_ctx: Optional[BaselineContext] = None,
-) -> Dict[str, str]:  # type: ignore
-    """Resolve all registered thresholds and update config in-place.
-
-    Args:
-        config: The live CONFIG dict to update.
-        defaults: The DEFAULTS dict (code defaults).
-        user_overrides: Set of keys explicitly set by the user.
-        environment: Current deployment environment key.
-        baseline_ctx: Computed baseline context (or None).
-
-    Returns:
-        Dict of {key: source} provenance for all resolved thresholds.
-    """
+) -> Dict[str, str]:
+    """Resolve all registered thresholds and update config in-place."""
     global _provenance, _resolved_cache
 
     provenance = {}
@@ -391,9 +261,8 @@ def resolve_all(
 
     for key in THRESHOLD_REGISTRY:
         if key not in defaults:
-            continue  # threshold registered but not in defaults (future-proofing)
+            continue
 
-        # User overrides: preserve the value already in config
         if key in user_overrides:
             provenance[key] = "user"
             continue
@@ -420,7 +289,7 @@ def resolve_all(
             f"baseline={'active' if baseline_ctx else 'none'}, "
             f"{len(changes)} thresholds updated"
         )
-        for key, old, new, src in changes[:10]:  # log first 10
+        for key, old, new, src in changes[:10]:
             logger.debug(f"  {key}: {old} → {new} ({src})")
         if len(changes) > 10:
             logger.debug(f"  ... and {len(changes) - 10} more")
@@ -428,12 +297,12 @@ def resolve_all(
     return provenance
 
 
-def get_provenance() -> Dict[str, str]:  # type: ignore
+def get_provenance() -> Dict[str, str]:
     """Return the provenance map from the last resolve_all() call."""
     return dict(_provenance)
 
 
-def get_threshold_detail(key: str, config: dict[str, Any], defaults: dict[str, Any]) -> dict[str, Any]:  # type: ignore
+def get_threshold_detail(key: str, config: dict[str, Any], defaults: dict[str, Any]) -> dict[str, Any]:
     """Return detailed info about a single threshold for the API."""
     entry = THRESHOLD_REGISTRY.get(key)
     category = entry[0] if entry else "unregistered"
@@ -447,7 +316,7 @@ def get_threshold_detail(key: str, config: dict[str, Any], defaults: dict[str, A
     }
 
 
-def get_all_threshold_details(config: dict[str, Any], defaults: dict[str, Any]) -> list[dict[str, Any]]:  # type: ignore
+def get_all_threshold_details(config: dict[str, Any], defaults: dict[str, Any]) -> list[dict[str, Any]]:
     """Return details for all registered thresholds."""
     return [
         get_threshold_detail(key, config, defaults)
@@ -460,20 +329,13 @@ def preview_environment(
     defaults: dict[str, Any],
     environment: str,
     baseline_ctx: Optional[BaselineContext] = None,
-) -> Dict[str, Any]:  # type: ignore
-    """Preview what thresholds would be for a given environment.
-
-    Does NOT modify CONFIG — returns a preview dict.
-    """
+) -> Dict[str, Any]:
+    """Preview thresholds for a given environment without modifying CONFIG."""
     preview = {}
-    empty_overrides: Set[str] = set()
-
     for key in THRESHOLD_REGISTRY:
         if key not in defaults:
             continue
-        effective, source = resolve_threshold(
-            key, defaults, empty_overrides, environment, baseline_ctx
-        )
+        effective, source = resolve_threshold(key, defaults, set(), environment, baseline_ctx)
         if effective is not None:
             preview[key] = {
                 "value": effective,
@@ -481,27 +343,16 @@ def preview_environment(
                 "source": source,
                 "changed": effective != defaults[key],
             }
-
     return preview
 
-
-# ═══════════════════════════════════════════════════════════════════
-#  Field Validation — structured snapshots for tuning multipliers
-# ═══════════════════════════════════════════════════════════════════
 
 def resolution_snapshot(
     config: dict[str, Any],
     defaults: dict[str, Any],
     environment: str,
     baseline_ctx: Optional[BaselineContext] = None,
-) -> dict[str, Any]:  # type: ignore
-    """Produce a structured snapshot of the current threshold state.
-
-    Designed for field validation: log these periodically so operators
-    (or future analysis scripts) can evaluate multiplier effectiveness.
-
-    Returns a dict suitable for JSON serialization and logging.
-    """
+) -> dict[str, Any]:
+    """Produce a structured snapshot of current threshold state for field validation."""
     import time
 
     snapshot = {
@@ -514,7 +365,6 @@ def resolution_snapshot(
         "thresholds": {},
     }
 
-    # Baseline metrics (if active)
     if baseline_ctx:
         snapshot["baseline_metrics"] = {
             "device_count": baseline_ctx.device_count,
@@ -526,7 +376,6 @@ def resolution_snapshot(
             "mesh_clusters": baseline_ctx.mesh_cluster_count,
         }
 
-    # Per-threshold detail
     for key in sorted(THRESHOLD_REGISTRY):
         if key not in defaults:
             continue
@@ -545,11 +394,9 @@ def resolution_snapshot(
             "source": source,
         }
 
-    # Provenance counts
     for source in _provenance.values():
         snapshot["provenance_summary"][source] = snapshot["provenance_summary"].get(source, 0) + 1
 
-    # Category summaries: avg ratio per category
     cat_ratios: Dict[str, list] = {}
     for info in snapshot["thresholds"].values():
         if info["ratio"] is not None and info["category"] not in ("structural", "policy"):
@@ -572,16 +419,11 @@ def log_resolution_snapshot(
     environment: str,
     baseline_ctx: Optional[BaselineContext] = None,
     trigger: str = "manual",
-) -> dict[str, Any]:  # type: ignore
-    """Log a resolution snapshot at INFO level for field validation.
-
-    Call after resolve_all() with the same parameters.
-    Returns the snapshot dict (also logged as structured JSON).
-    """
+) -> dict[str, Any]:
+    """Log a resolution snapshot at INFO level for field validation."""
     snap = resolution_snapshot(config, defaults, environment, baseline_ctx)
     snap["trigger"] = trigger
 
-    # Structured log line for easy grep/parse
     logger.debug(
         f"THRESHOLD_SNAPSHOT trigger={trigger} env={environment} "
         f"baseline={'active' if baseline_ctx else 'none'} "

@@ -57,7 +57,7 @@ class TestStateLockSafety(unittest.TestCase):
         state.start_time = time.time() - 300
         # Clear escalator to prevent SUSTAINED_ATTACK meta-alerts from prior tests
         try:
-            from engines.alert_escalation import alert_escalator
+            from alerts.escalation import alert_escalator
             alert_escalator.clear()
         except ImportError:
             pass
@@ -147,7 +147,7 @@ class TestGracefulShutdown(unittest.TestCase):
 
 class TestAlertDedupThreadSafety(unittest.TestCase):
     def test_concurrent_record(self):
-        from engines.alert_dedup import AlertDeduplicator
+        from alerts.dedup import AlertDeduplicator
         dedup = AlertDeduplicator()
         errors = []
 
@@ -169,7 +169,7 @@ class TestAlertDedupThreadSafety(unittest.TestCase):
         self.assertEqual(dedup.get_stats()["total_recorded"], 200)
 
     def test_concurrent_flush(self):
-        from engines.alert_dedup import AlertDeduplicator
+        from alerts.dedup import AlertDeduplicator
         dedup = AlertDeduplicator()
         for i in range(100):
             dedup.record("X", f"B{i % 10}", "HIGH")
@@ -194,7 +194,7 @@ class TestAlertDedupThreadSafety(unittest.TestCase):
 
 class TestAlertEscalatorThreadSafety(unittest.TestCase):
     def test_concurrent_alerts(self):
-        from engines.alert_escalation import AlertEscalator
+        from alerts.escalation import AlertEscalator
         esc = AlertEscalator()
         errors = []
 

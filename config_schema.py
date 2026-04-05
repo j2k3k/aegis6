@@ -1,22 +1,4 @@
-"""
-Aegis-6 Typed Configuration Schema — domain dataclasses with validation.
-
-Usage:
-    from config import CONFIG
-    from config_schema import TypedConfig, validate_config
-
-    # Type-safe access to config values
-    cfg = TypedConfig(CONFIG)
-    cfg.wifi.interface        # str
-    cfg.detection.deauth_threshold  # int
-    cfg.web.port              # int
-
-    # Validation with schema checks
-    validate_config(CONFIG)   # logs warnings for unknown keys or type mismatches
-
-Each domain dataclass is frozen — read-only after construction.
-Values come from the CONFIG dict at construction time.
-"""
+"""Aegis-6 Typed Configuration Schema — domain dataclasses with validation."""
 from __future__ import annotations
 
 import logging
@@ -24,8 +6,440 @@ from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
 
+DEFAULTS = {
+    "wifi_interface": "wlan1mon",
+    "wifi_phy": "wlan1",
+    "wifi_interface_6g": None,
+    "wifi_phy_6g": None,
+    "hop_interval": 0.3,
+    "channels_2g": (1, 6, 11),
+    "channels_5g": (36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112,
+                    116, 120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161, 165),
+    "channels_6g": (1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 45, 49, 53, 57, 61),
+    "enable_6g": True,
 
-# ── WiFi ──────────────────────────────────────────────────────────────────
+    "adaptive_dwell": True,
+    "min_dwell": 0.1,
+    "max_dwell": 1.0,
+    "dwell_decay": 0.95,
+
+    "ble_interface": "hci0",
+    "ble_enabled": True,
+    "ble_scan_duration": 5.0,
+
+    "ble_rpa_enabled": True,
+    "irk_resolve_on_scan": True,
+
+    "btrpa_scan_path": "",
+    "btrpa_scan_primary": False,
+    "btrpa_gui_port": 8089,
+    "btrpa_gui_host": "0.0.0.0",
+    "btrpa_environment": "outdoor",
+    "btrpa_rssi_window": 5,
+    "btrpa_alert_within": 0.0,
+    "btrpa_active_scan": False,
+    "btrpa_extra_args": (),
+
+    "deauth_threshold": 20,
+    "deauth_window": 10,
+
+    "assoc_flood_threshold": 50,
+    "assoc_flood_window": 10,
+    "disassoc_flood_threshold": 50,
+    "disassoc_flood_window": 10,
+
+    "burst_threshold": 5000,
+    "jitter_threshold": 12.0,
+
+    "exfil_volume_threshold": 500000,
+    "exfil_volume_window": 60,
+
+    "exfil_timing_burst_count": 20,
+    "exfil_timing_burst_window": 2.0,
+
+    "correlation_window": 60,
+    "correlation_threshold": 0.85,
+
+    "distributed_burst_window": 5.0,
+    "distributed_burst_threshold": 500000,
+
+    "p2p_session_timeout": 300,
+
+    "alert_cooldown": 30,
+    "audio_alerts": True,
+    "deauth_response_count": 5,
+
+    "db_path": "aegis6_recon.db",
+    "oui_path": "oui.txt",
+    "pcap_dir": "captures",
+    "db_batch_interval": 2.0,
+    "db_batch_size": 100,
+    "signal_retention_hours": 24,
+
+    "pcap_max_size_mb": 100,
+    "pcap_max_duration_sec": 3600,
+
+    "gps_enabled": True,
+    "gps_track_interval": 5.0,
+    "gps_serial_port": "",
+    "gps_serial_baud": 0,
+    "gpsd_no_fix_timeout": 60,
+
+    "wifi_geo_enabled": True,
+    "wifi_geo_provider": "beacondb",
+    "wifi_geo_api_key": "",
+    "wifi_geo_interval": 60,
+
+    "missions_dir": "missions",
+    "reports_dir": "reports",
+    "active_mission": None,
+
+    "baseline_dir": "baselines",
+
+    "map_tile_url": "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+    "map_tile_attribution": "&copy; OpenStreetMap contributors",
+    "map_default_zoom": 17,
+
+    "web_host": "127.0.0.1",
+    "web_port": 5000,
+    "api_key": "",
+    "log_json": False,
+    "api_rate_limit": 10,
+    "api_rate_burst": 30,
+    "csrf_trusted_origins": [],
+
+    "credential_leak": {
+        "enabled": True,
+        "check_interval": 300,
+        "prefix_len": 4,
+        "api_timeout": 10,
+    },
+
+    "setup_complete": False,
+    "deployment_environment": "corporate",
+
+    "ingest_mode": "live",
+    "pcap_replay_speed": 0,
+    "pcap_replay_loop": False,
+    "pcap_upload_dir": "uploads",
+    "pcap_max_upload_mb": 500,
+    "pcap_upload_quota_gb": 10,
+    "reports_max_count": 50,
+    "reports_max_age_days": 30,
+
+    "alert_webhook": None,
+
+    "antenna_gain_dbi": 5.0,
+
+    "discovery_scan_interval": 300,
+    "discovery_scan_dwell_ms": 200,
+
+    "mesh_viz_enabled": True,
+
+    "rogue_mesh_score_threshold": 100,
+    "shared_probe_min_devices": 3,
+    "unassociated_data_min_age": 120,
+    "startup_grace_period": 90,
+
+    "broadcast_reflection_threshold": 10,
+    "mac_spoof_sn_threshold": 10,
+    "mac_spoof_rssi_threshold": 8,
+    "mac_spoof_rssi_jump_dbm": 20,
+
+    "gtk_abuse_rate_multiplier": 3.0,
+    "gtk_abuse_floor": 100,
+
+    "port_steal_burst_threshold": 100,
+    "port_steal_sn_threshold": 3,
+
+    "reassoc_flood_threshold": 50,
+
+    "pmkid_attempt_threshold": 5,
+
+    "karma_ssid_threshold": 20,
+
+    "hidden_ssid_cluster_min": 12,
+
+    "beacon_hash_change_threshold": 4,
+
+    "signal_variance_threshold": 250,
+
+    "signal_history_window": 10,
+    "hidden_ssid_rssi_proximity_dbm": 15,
+    "hidden_ssid_timing_window": 60,
+    "broadcast_rate_history_min": 10,
+    "sn_gap_modulo": 4096,
+    "sn_gap_backward_threshold": 2048,
+    "sn_transition_min": 10,
+    "mesh_frame_size_small": 200,
+    "mesh_frame_size_large": 400,
+    "rogue_adapter_rssi_threshold": -50,
+    "covert_channel_min_indicators": 2,
+    "rapid_hop_min_channels": 10,
+    "rapid_hop_min_window": 5,
+    "rapid_hop_max_window": 30,
+    "gateway_bounce_correlation_window": 0.005,
+    "known_gateway_macs": (),
+
+    "clock_skew_min_samples": 50,
+    "clock_skew_similarity_ppm": 0.5,
+    "clock_skew_confidence_threshold": 0.95,
+    "clock_skew_swap_threshold_ppm": 2.0,
+    "clock_skew_interval": 15,
+
+    "covert_beacon_jitter_threshold": 500.0,
+    "covert_sn_gap_min_pattern": 5,
+
+    "chan_switch_detection_window": 30,
+    "chan_switch_detection_threshold": 3,
+    "auth_flood_window": 10,
+    "auth_flood_threshold": 100,
+    "wps_bruteforce_window": 60,
+    "wps_bruteforce_threshold": 10,
+    "krack_detection_window": 30,
+    "krack_msg3_threshold": 5,
+    "beacon_spoof_rssi_variance": 150,
+
+    "psc_channels_6g": (5, 21, 37, 53, 69, 85, 101, 117, 133, 149, 165, 181, 197, 213, 229),
+
+    "scan_phase1_dwell": 200,
+    "scan_phase2_dwell": 100,
+    "scan_phase3_dwell": 400,
+
+    "behavioral_casing_min_windows": 3,
+    "behavioral_loiter_min_minutes": 30,
+    "behavioral_cadence_change_factor": 3.0,
+    "behavioral_rssi_erratic_threshold": 15,
+
+    "mab_enabled": True,
+    "mab_exploration_weight": 2.0,
+    "mab_base_dwell_ms": 100,
+    "mab_min_dwell_ms": 50,
+    "mab_max_dwell_ms": 500,
+
+    "zone_tx_power": -40,
+    "zone_path_loss_exp": 2.7,
+    "zone_rssi_alpha": 0.3,
+    "zone_suppress_distant": True,
+
+    "hunt_kalman_q_rssi": 0.01,
+    "hunt_kalman_q_vel": 0.1,
+    "hunt_kalman_r": 4.0,
+    "hunt_hysteresis_db_per_sec": 0.5,
+    "hunt_convergence_rssi": -40,
+    "hunt_convergence_stable_sec": 5.0,
+    "hunt_lost_timeout_sec": 10.0,
+    "hunt_audio_enabled": True,
+
+    "spectrum_noise_sigma": 3.0,
+    "spectrum_rssi_drop_threshold": 15,
+    "spectrum_rate_drop_threshold": 0.8,
+    "spectrum_beacon_loss_threshold": 0.5,
+
+    "ui_frontend": "kernelcon",
+
+    "alert_pcap_enabled": False,
+    "alert_pcap_dir": "captures/alerts",
+    "alert_pcap_ring_size": 5000,
+    "alert_pcap_pre_sec": 10,
+    "alert_pcap_post_sec": 3,
+    "alert_pcap_cooldown": 30,
+    "alert_pcap_max_mb": 10,
+
+    "alert_group_window": 60,
+    "alert_group_min_size": 3,
+    "escalation_threshold": 5,
+    "escalation_window": 300,
+    "escalation_cooldown": 600,
+
+    "quarantine_threshold": 3,
+    "quarantine_threshold_multiplier": 0.5,
+    "quarantine_window": 300,
+    "quarantine_duration": 600,
+
+    "airsnitch_seq_anomaly_window_sec": 120,
+    "airsnitch_rssi_jump_threshold_dbm": 15,
+    "airsnitch_broadcast_rate_multiplier": 3,
+    "airsnitch_rssi_mismatch_threshold_dbm": 15,
+    "mac_spoof_min_indicators": 2,
+
+    "cross_proto_link_threshold": 0.55,
+    "cross_proto_rssi_corr_threshold": 0.4,
+    "cross_proto_cooccurrence_window_sec": 10.0,
+    "cross_proto_prune_inactive_sec": 300,
+    "cross_proto_missing_ble_grace_period_sec": 120,
+
+    "identity_fp_similarity_threshold": 0.75,
+    "identity_fp_scan_cap": 200,
+    "identity_cadence_max_interval_ms": 60000,
+
+    "cross_detection_window": 60,
+    "cross_detection_min_types": 3,
+
+    "heartbeat_window": 60,
+    "heartbeat_tolerance": 0.15,
+    "heartbeat_min_devices": 2,
+
+    "sustained_flow_window": 30,
+    "sustained_flow_min_rate": 5,
+    "sustained_flow_min_frames": 50,
+
+    "slow_burn_window": 600,
+    "slow_burn_min_hits": 5,
+
+    "broadcast_relay_window": 60,
+    "broadcast_relay_bc_threshold": 5,
+    "broadcast_relay_uc_threshold": 5,
+
+    "multi_channel_window": 30,
+    "rogue_mesh_threshold": 50,
+    "vendor_cluster_window": 300,
+
+    "bimodal_min_frames": 50,
+
+    "eviction_device_ttl": 3600,
+    "eviction_mac_bssid_ttl": 600,
+    "eviction_burst_ttl": 60,
+    "eviction_ble_ttl": 3600,
+    "eviction_seq_tracker_ttl": 600,
+
+    "oui_auto_update": False,
+    "oui_check_interval": 86400,
+    "oui_max_age_days": 90,
+
+    "learning_stable_beacons": 10,
+
+    "webhook_batch_interval": 5,
+    "webhook_format": "json",
+    "webhook_max_batch": 50,
+
+    "auth_provider": "",
+
+    "agent": {
+        "enabled": False,
+        "provider": "ollama",
+        "model": "llama3.1:8b",
+        "base_url": "http://localhost:11434/v1",
+        "api_key": "",
+        "system_prompt": "",
+        "temperature": 0.1,
+        "max_tokens": 1024,
+        "max_iterations": 5,
+        "native_tool_calling": True,
+        "auto_review": False,
+        "review_interval": 300,
+        "alert_on_findings": True,
+    },
+
+    "antenna_profile": "omnidirectional",
+    "auto_monitor": True,
+
+    "channel_dwell_6g": 0.5,
+
+    "viz_timeline_window": 300,
+
+    "zone_boundary_immediate": 10,
+    "zone_boundary_near": 50,
+    "zone_boundary_medium": 150,
+    "zone_boundary_far": 500,
+
+    "adversarial_analysis_interval": 15,
+    "adversarial_threshold": 40,
+    "adversarial_min_observation_sec": 10,
+    "adversarial_min_channels": 10,
+    "adversarial_channel_window_sec": 10,
+    "adversarial_no_assoc_min_frames": 10,
+    "adversarial_no_assoc_min_duration": 30,
+    "adversarial_ack_leak_threshold": 3,
+    "adversarial_min_total_frames": 20,
+    "adversarial_rssi_min_samples": 10,
+    "adversarial_rssi_max_std": 2.0,
+    "adversarial_rssi_min_mean": -50,
+    "adversarial_min_hop_samples": 20,
+    "adversarial_min_hop_intervals": 10,
+    "adversarial_hop_cv_threshold": 0.1,
+    "adversarial_severity_critical": 80,
+    "adversarial_severity_high": 60,
+
+    "airsnitch_alert_cooldown": 30,
+    "airsnitch_cache_max_size": 1000,
+
+    "privacy_mac_hashing": False,
+    "privacy_mac_salt": "aegis6-default-salt",
+    "privacy_retention": {
+        "signals": 24,
+        "ble_devices": 24,
+        "alerts": 168,
+        "gps_track": 48,
+        "rule_hits": 168,
+        "audit_log": 8760,
+    },
+
+    "alert_lifecycle_check_interval": 30,
+    "alert_lifecycle_resolved_prune_age": 3600,
+    "alert_lifecycle_confidence_enrichment": 0.8,
+    "alert_lifecycle_corroboration_escalation": 5,
+    "alert_lifecycle_auto_resolve_deauth_flood": 300,
+    "alert_lifecycle_auto_resolve_burst_exfil": 300,
+    "alert_lifecycle_auto_resolve_regular_timing_exfil": 600,
+    "alert_lifecycle_auto_resolve_volume_exfil": 600,
+    "alert_lifecycle_auto_resolve_signal_anomaly": 600,
+    "alert_lifecycle_auto_resolve_bss_color_collision": 600,
+    "alert_lifecycle_auto_resolve_twt_anomaly": 600,
+    "alert_lifecycle_auto_resolve_broadcast_reflection": 300,
+    "alert_lifecycle_auto_resolve_gtk_abuse": 600,
+    "alert_lifecycle_auto_resolve_port_stealing": 300,
+    "alert_lifecycle_auto_resolve_gateway_bounce": 300,
+    "alert_lifecycle_auto_resolve_mac_spoofing": 600,
+    "alert_lifecycle_auto_resolve_behavioral_anomaly": 900,
+    "alert_lifecycle_auto_resolve_evil_twin": 3600,
+    "alert_lifecycle_auto_resolve_karma_attack": 3600,
+    "alert_lifecycle_auto_resolve_pmkid_harvest": 3600,
+    "alert_lifecycle_auto_resolve_rogue_mesh": 0,
+    "alert_lifecycle_auto_resolve_mesh_beacon": 0,
+    "alert_lifecycle_auto_resolve_chain_exfil_multi_hop": 0,
+
+    "unauthorized_device_age_threshold": 60,
+    "burst_exfil_window": 5,
+    "open_network_longevity_threshold": 1800,
+    "unassociated_data_frame_threshold": 50,
+    "distributed_burst_min_devices": 4,
+    "covert_channel_nav_hits_threshold": 10,
+    "covert_channel_window": 60,
+    "trigger_frame_stats_min": 10,
+    "trigger_frame_window": 60,
+    "trigger_frame_count_variance_threshold": 1.0,
+    "mac_cluster_min_size": 4,
+    "ie_fingerprint_min_macs": 2,
+    "signal_track_min_samples": 15,
+    "channel_hop_min_recent": 20,
+    "ble_signal_variance_threshold": 200,
+    "ble_scan_count_rpa_threshold": 2,
+    "ble_confidence_threshold": 0.6,
+    "ble_adv_flood_cooldown": 30,
+    "mesh_hidden_in_cluster_threshold": 2,
+    "mesh_relay_frame_threshold": 10,
+    "mesh_relay_recent_window": 60,
+    "mesh_broadcast_threshold": 5,
+    "mesh_unicast_threshold": 5,
+    "mesh_dr_ap_threshold": 3,
+    "mesh_dr_client_threshold": 3,
+    "mesh_periodic_min_duration": 10,
+    "mesh_periodic_min_rate": 10,
+    "mesh_periodic_distance_min": 1.0,
+    "mesh_periodic_distance_max": 30.0,
+    "mesh_periodic_cv_threshold": 0.3,
+    "mesh_periodic_peers_threshold": 2,
+    "mesh_frame_size_small_threshold": 200,
+    "mesh_frame_size_large_threshold": 400,
+    "downgrade_ssid_count_threshold": 3,
+    "disconnect_anomaly_reason_count": 2,
+    "pmkid_sweep_bssid_threshold": 3,
+    "pmkid_sweep_window": 60,
+    "gateway_bounce_min_alerts": 2,
+    "mac_spoof_multi_bssid_threshold": 3,
+}
+
 
 @dataclass(frozen=True, slots=True)
 class WiFiConfig:
@@ -67,8 +481,6 @@ class BTRPAConfig:
     extra_args: tuple
 
 
-# ── Detection ─────────────────────────────────────────────────────────────
-
 @dataclass(frozen=True, slots=True)
 class DetectionConfig:
     deauth_threshold: int
@@ -84,6 +496,15 @@ class DetectionConfig:
     distributed_burst_window: float
     distributed_burst_threshold: int
     p2p_session_timeout: int
+    chan_switch_detection_window: int
+    chan_switch_detection_threshold: int
+    auth_flood_window: int
+    auth_flood_threshold: int
+    wps_bruteforce_window: int
+    wps_bruteforce_threshold: int
+    krack_detection_window: int
+    krack_msg3_threshold: int
+    beacon_spoof_rssi_variance: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,8 +526,6 @@ class AlertConfig:
     pcap_cooldown: int
 
 
-# ── Storage ───────────────────────────────────────────────────────────────
-
 @dataclass(frozen=True, slots=True)
 class StorageConfig:
     db_path: str
@@ -124,8 +543,6 @@ class StorageConfig:
     baseline_dir: str
 
 
-# ── GPS ───────────────────────────────────────────────────────────────────
-
 @dataclass(frozen=True, slots=True)
 class GPSConfig:
     enabled: bool
@@ -139,8 +556,6 @@ class GPSConfig:
     wifi_geo_interval: int
 
 
-# ── Web ───────────────────────────────────────────────────────────────────
-
 @dataclass(frozen=True, slots=True)
 class WebConfig:
     host: str
@@ -150,8 +565,6 @@ class WebConfig:
     rate_limit: int
     rate_burst: int
 
-
-# ── Setup / Ingest ────────────────────────────────────────────────────────
 
 @dataclass(frozen=True, slots=True)
 class SetupConfig:
@@ -163,16 +576,12 @@ class SetupConfig:
     auto_monitor: bool
 
 
-# ── Map ───────────────────────────────────────────────────────────────────
-
 @dataclass(frozen=True, slots=True)
 class MapConfig:
     tile_url: str
     tile_attribution: str
     default_zoom: int
 
-
-# ── Hunt Mode ─────────────────────────────────────────────────────────────
 
 @dataclass(frozen=True, slots=True)
 class HuntConfig:
@@ -186,8 +595,6 @@ class HuntConfig:
     audio_enabled: bool
 
 
-# ── Zone Estimation ───────────────────────────────────────────────────────
-
 @dataclass(frozen=True, slots=True)
 class ZoneConfig:
     tx_power: int
@@ -199,8 +606,6 @@ class ZoneConfig:
     boundary_medium: int
     boundary_far: int
 
-
-# ── AirSnitch ─────────────────────────────────────────────────────────────
 
 @dataclass(frozen=True, slots=True)
 class AirsnitchConfig:
@@ -223,8 +628,6 @@ class AirsnitchConfig:
     cache_max_size: int
 
 
-# ── Agent ─────────────────────────────────────────────────────────────────
-
 @dataclass(frozen=True, slots=True)
 class AgentConfig:
     enabled: bool
@@ -242,8 +645,6 @@ class AgentConfig:
     alert_on_findings: bool
 
 
-# ── Eviction ──────────────────────────────────────────────────────────────
-
 @dataclass(frozen=True, slots=True)
 class EvictionConfig:
     device_ttl: int
@@ -252,8 +653,6 @@ class EvictionConfig:
     ble_ttl: int
     seq_tracker_ttl: int
 
-
-# ── Scanning ──────────────────────────────────────────────────────────────
 
 @dataclass(frozen=True, slots=True)
 class ScanConfig:
@@ -270,8 +669,6 @@ class ScanConfig:
     mab_max_dwell_ms: int
 
 
-# ── Quarantine ────────────────────────────────────────────────────────────
-
 @dataclass(frozen=True, slots=True)
 class QuarantineConfig:
     threshold: int
@@ -280,20 +677,8 @@ class QuarantineConfig:
     duration: int
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-#  Top-level typed config
-# ═══════════════════════════════════════════════════════════════════════════
-
 class TypedConfig:
-    """Read-only typed view of the CONFIG dict.
-
-    Construct from the CONFIG dict. Accessing attributes returns frozen
-    domain dataclasses with typed fields.
-
-    This does NOT replace CONFIG — it's a parallel typed accessor.
-    CONFIG dict remains the source of truth; TypedConfig is rebuilt
-    when you need a fresh snapshot.
-    """
+    """Read-only typed view of the CONFIG dict."""
 
     __slots__ = (
         'wifi', 'ble', 'btrpa', 'detection', 'alert', 'storage',
@@ -344,7 +729,7 @@ class TypedConfig:
         ))
 
         object.__setattr__(self, 'detection', DetectionConfig(
-            deauth_threshold=g("deauth_threshold", 50),
+            deauth_threshold=g("deauth_threshold", 20),
             deauth_window=g("deauth_window", 10),
             burst_threshold=g("burst_threshold", 5000),
             jitter_threshold=g("jitter_threshold", 12.0),
@@ -357,6 +742,15 @@ class TypedConfig:
             distributed_burst_window=g("distributed_burst_window", 5.0),
             distributed_burst_threshold=g("distributed_burst_threshold", 500000),
             p2p_session_timeout=g("p2p_session_timeout", 300),
+            chan_switch_detection_window=g("chan_switch_detection_window", 30),
+            chan_switch_detection_threshold=g("chan_switch_detection_threshold", 3),
+            auth_flood_window=g("auth_flood_window", 10),
+            auth_flood_threshold=g("auth_flood_threshold", 100),
+            wps_bruteforce_window=g("wps_bruteforce_window", 60),
+            wps_bruteforce_threshold=g("wps_bruteforce_threshold", 10),
+            krack_detection_window=g("krack_detection_window", 30),
+            krack_msg3_threshold=g("krack_msg3_threshold", 5),
+            beacon_spoof_rssi_variance=g("beacon_spoof_rssi_variance", 150),
         ))
 
         object.__setattr__(self, 'alert', AlertConfig(
@@ -453,7 +847,7 @@ class TypedConfig:
 
         object.__setattr__(self, 'airsnitch', AirsnitchConfig(
             broadcast_reflection_threshold=g("broadcast_reflection_threshold", 10),
-            mac_spoof_sn_threshold=g("mac_spoof_sn_threshold", 5),
+            mac_spoof_sn_threshold=g("mac_spoof_sn_threshold", 10),
             mac_spoof_rssi_threshold=g("mac_spoof_rssi_threshold", 8),
             mac_spoof_rssi_jump_dbm=g("mac_spoof_rssi_jump_dbm", 20),
             gtk_abuse_rate_multiplier=g("gtk_abuse_rate_multiplier", 3.0),
@@ -462,9 +856,9 @@ class TypedConfig:
             port_steal_sn_threshold=g("port_steal_sn_threshold", 3),
             reassoc_flood_threshold=g("reassoc_flood_threshold", 50),
             pmkid_attempt_threshold=g("pmkid_attempt_threshold", 5),
-            karma_ssid_threshold=g("karma_ssid_threshold", 15),
-            hidden_ssid_cluster_min=g("hidden_ssid_cluster_min", 5),
-            beacon_hash_change_threshold=g("beacon_hash_change_threshold", 3),
+            karma_ssid_threshold=g("karma_ssid_threshold", 20),
+            hidden_ssid_cluster_min=g("hidden_ssid_cluster_min", 12),
+            beacon_hash_change_threshold=g("beacon_hash_change_threshold", 4),
             signal_variance_threshold=g("signal_variance_threshold", 250),
             signal_history_window=g("signal_history_window", 10),
             alert_cooldown=g("airsnitch_alert_cooldown", 30),
@@ -524,29 +918,20 @@ class TypedConfig:
         return f"TypedConfig({domains})"
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-#  Configuration Schema Validation
-# ═══════════════════════════════════════════════════════════════════════════
-
-# Map of known configuration keys by domain, with expected types for validation.
-# This provides the ground truth for what keys are recognized.
 _KNOWN_KEYS = {
-    # WiFi domain
+    # WiFi
     "wifi_interface", "wifi_phy", "wifi_interface_6g", "wifi_phy_6g",
     "hop_interval", "channels_2g", "channels_5g", "channels_6g",
     "enable_6g", "adaptive_dwell", "min_dwell", "max_dwell", "dwell_decay",
     "channel_dwell_6g", "antenna_gain_dbi",
-
-    # BLE domain
+    # BLE
     "ble_interface", "ble_enabled", "ble_scan_duration",
     "ble_rpa_enabled", "irk_resolve_on_scan",
-
-    # btrpa domain
+    # BTRPA
     "btrpa_scan_path", "btrpa_scan_primary", "btrpa_gui_port", "btrpa_gui_host",
     "btrpa_environment", "btrpa_rssi_window", "btrpa_alert_within",
     "btrpa_active_scan", "btrpa_extra_args",
-
-    # Detection thresholds
+    # Detection
     "deauth_threshold", "deauth_window",
     "assoc_flood_threshold", "assoc_flood_window",
     "disassoc_flood_threshold", "disassoc_flood_window",
@@ -555,53 +940,48 @@ _KNOWN_KEYS = {
     "exfil_timing_burst_count", "exfil_timing_burst_window",
     "correlation_window", "correlation_threshold",
     "distributed_burst_window", "distributed_burst_threshold",
-    "p2p_session_timeout",
-    "deauth_response_count",
-
-    # Alert domain
+    "p2p_session_timeout", "deauth_response_count",
+    "chan_switch_detection_window", "chan_switch_detection_threshold",
+    "auth_flood_window", "auth_flood_threshold",
+    "wps_bruteforce_window", "wps_bruteforce_threshold",
+    "krack_detection_window", "krack_msg3_threshold",
+    "beacon_spoof_rssi_variance",
+    # Alert
     "alert_cooldown", "audio_alerts", "alert_webhook",
     "alert_group_window", "alert_group_min_size",
     "escalation_threshold", "escalation_window", "escalation_cooldown",
     "alert_pcap_enabled", "alert_pcap_dir", "alert_pcap_ring_size",
     "alert_pcap_pre_sec", "alert_pcap_post_sec", "alert_pcap_cooldown",
     "alert_pcap_max_mb",
-
-    # Storage domain
+    # Storage
     "db_path", "oui_path", "pcap_dir",
     "db_batch_interval", "db_batch_size",
     "signal_retention_hours", "pcap_max_size_mb", "pcap_max_duration_sec",
     "pcap_upload_dir", "pcap_max_upload_mb",
     "missions_dir", "reports_dir", "baseline_dir",
     "reports_max_count", "reports_max_age_days",
-
-    # GPS domain
+    # GPS
     "gps_enabled", "gps_track_interval", "gps_serial_port", "gps_serial_baud",
     "gpsd_no_fix_timeout",
     "wifi_geo_enabled", "wifi_geo_provider", "wifi_geo_api_key", "wifi_geo_interval",
-
-    # Web domain
+    # Web
     "web_host", "web_port", "api_key", "log_json",
     "api_rate_limit", "api_rate_burst", "csrf_trusted_origins",
-
-    # Setup / Ingest domain
+    # Setup
     "setup_complete", "deployment_environment", "ingest_mode",
     "pcap_replay_speed", "pcap_replay_loop", "auto_monitor",
-
-    # Map domain
+    # Map
     "map_tile_url", "map_tile_attribution", "map_default_zoom",
-
-    # Hunt mode domain
+    # Hunt
     "hunt_kalman_q_rssi", "hunt_kalman_q_vel", "hunt_kalman_r",
     "hunt_hysteresis_db_per_sec", "hunt_convergence_rssi",
     "hunt_convergence_stable_sec", "hunt_lost_timeout_sec", "hunt_audio_enabled",
-
-    # Zone estimation domain
+    # Zone
     "zone_tx_power", "zone_path_loss_exp", "zone_rssi_alpha",
     "zone_suppress_distant",
     "zone_boundary_immediate", "zone_boundary_near",
     "zone_boundary_medium", "zone_boundary_far",
-
-    # AirSnitch attack detection domain
+    # AirSnitch
     "broadcast_reflection_threshold", "mac_spoof_sn_threshold",
     "mac_spoof_rssi_threshold", "mac_spoof_rssi_jump_dbm",
     "gtk_abuse_rate_multiplier", "gtk_abuse_floor",
@@ -620,84 +1000,64 @@ _KNOWN_KEYS = {
     "airsnitch_broadcast_rate_multiplier", "airsnitch_rssi_mismatch_threshold_dbm",
     "mac_spoof_min_indicators", "airsnitch_alert_cooldown", "airsnitch_cache_max_size",
     "rogue_mesh_score_threshold", "rogue_mesh_threshold",
-
-    # Clock skew domain
+    # Clock Skew
     "clock_skew_min_samples", "clock_skew_similarity_ppm",
     "clock_skew_confidence_threshold", "clock_skew_swap_threshold_ppm",
     "clock_skew_interval",
-
-    # Covert channel / spectrum domain
+    # Covert Channel / Spectrum
     "covert_beacon_jitter_threshold", "covert_sn_gap_min_pattern",
     "spectrum_noise_sigma", "spectrum_rssi_drop_threshold",
     "spectrum_rate_drop_threshold", "spectrum_beacon_loss_threshold",
-
-    # Scanning / MAB domain
+    # Scanning / MAB
     "discovery_scan_interval", "discovery_scan_dwell_ms",
     "scan_phase1_dwell", "scan_phase2_dwell", "scan_phase3_dwell",
     "psc_channels_6g",
     "mab_enabled", "mab_exploration_weight", "mab_base_dwell_ms",
     "mab_min_dwell_ms", "mab_max_dwell_ms",
-
-    # Quarantine domain
+    # Quarantine
     "quarantine_threshold", "quarantine_threshold_multiplier",
     "quarantine_window", "quarantine_duration",
-
-    # Behavioral domain
+    # Behavioral
     "behavioral_casing_min_windows", "behavioral_loiter_min_minutes",
     "behavioral_cadence_change_factor", "behavioral_rssi_erratic_threshold",
-
-    # Cross-protocol correlation domain
+    # Cross-protocol
     "cross_proto_link_threshold", "cross_proto_rssi_corr_threshold",
     "cross_proto_cooccurrence_window_sec", "cross_proto_prune_inactive_sec",
     "cross_proto_missing_ble_grace_period_sec",
-
-    # Identity engine domain
+    # Identity
     "identity_fp_similarity_threshold", "identity_fp_scan_cap",
     "identity_cadence_max_interval_ms",
-
-    # Cross-detection correlation domain
+    # Cross-detection
     "cross_detection_window", "cross_detection_min_types",
-
-    # Heartbeat / flow detection domain
+    # Heartbeat / Flow
     "heartbeat_window", "heartbeat_tolerance", "heartbeat_min_devices",
     "sustained_flow_window", "sustained_flow_min_rate", "sustained_flow_min_frames",
     "slow_burn_window", "slow_burn_min_hits",
-
-    # Broadcast relay domain
+    # Broadcast Relay
     "broadcast_relay_window", "broadcast_relay_bc_threshold",
     "broadcast_relay_uc_threshold",
-
-    # Multi-channel / mesh domain
+    # Multi-channel / Mesh
     "multi_channel_window", "vendor_cluster_window",
     "mesh_viz_enabled",
     "shared_probe_min_devices", "unassociated_data_min_age", "startup_grace_period",
-
-    # Bimodal frame analysis domain
+    # Bimodal Frame Analysis
     "bimodal_min_frames",
-
-    # Eviction domain
+    # Eviction
     "eviction_device_ttl", "eviction_mac_bssid_ttl", "eviction_burst_ttl",
     "eviction_ble_ttl", "eviction_seq_tracker_ttl",
-
-    # OUI update domain
+    # OUI Update
     "oui_auto_update", "oui_check_interval", "oui_max_age_days",
-
-    # Baseline learning domain
+    # Baseline Learning
     "learning_stable_beacons",
-
-    # Webhook domain
+    # Webhook
     "webhook_batch_interval", "webhook_format", "webhook_max_batch",
-
-    # Auth domain
+    # Auth
     "auth_provider",
-
-    # Credential leak domain
+    # Credential Leak
     "credential_leak",
-
-    # Active mission domain
+    # Active Mission
     "active_mission",
-
-    # Adversarial detection domain
+    # Adversarial Detection
     "adversarial_analysis_interval", "adversarial_threshold",
     "adversarial_min_observation_sec", "adversarial_min_channels",
     "adversarial_channel_window_sec", "adversarial_no_assoc_min_frames",
@@ -707,20 +1067,15 @@ _KNOWN_KEYS = {
     "adversarial_min_hop_samples", "adversarial_min_hop_intervals",
     "adversarial_hop_cv_threshold", "adversarial_severity_critical",
     "adversarial_severity_high",
-
-    # UI / Visualization domain
+    # UI / Visualization
     "ui_frontend", "viz_timeline_window",
-
-    # Antenna domain
+    # Antenna
     "antenna_profile",
-
-    # Privacy / Data Retention domain
+    # Privacy / Data Retention
     "privacy_mac_hashing", "privacy_mac_salt", "privacy_retention",
-
-    # Agent domain
+    # Agent
     "agent",
-
-    # Alert lifecycle management domain
+    # Alert Lifecycle Management
     "alert_lifecycle_auto_resolve_behavioral_anomaly",
     "alert_lifecycle_auto_resolve_broadcast_reflection",
     "alert_lifecycle_auto_resolve_bss_color_collision",
@@ -744,25 +1099,20 @@ _KNOWN_KEYS = {
     "alert_lifecycle_confidence_enrichment",
     "alert_lifecycle_corroboration_escalation",
     "alert_lifecycle_resolved_prune_age",
-
-    # PCAP quota domain
+    # PCAP Quota
     "pcap_upload_quota_gb",
-
-    # BLE advanced detection domain
+    # BLE Advanced Detection
     "ble_adv_flood_cooldown",
     "ble_confidence_threshold",
     "ble_scan_count_rpa_threshold",
     "ble_signal_variance_threshold",
-
-    # Advanced exfiltration domain
+    # Advanced Exfiltration
     "burst_exfil_window",
     "covert_channel_nav_hits_threshold",
     "covert_channel_window",
-
-    # Channel / frequency hopping domain
+    # Channel / Frequency Hopping
     "channel_hop_min_recent",
-
-    # Anomaly detection domain
+    # Anomaly Detection
     "disconnect_anomaly_reason_count",
     "distributed_burst_min_devices",
     "downgrade_ssid_count_threshold",
@@ -771,18 +1121,14 @@ _KNOWN_KEYS = {
     "trigger_frame_window",
     "unassociated_data_frame_threshold",
     "unauthorized_device_age_threshold",
-
-    # Gateway / routing domain
+    # Gateway / Routing
     "gateway_bounce_min_alerts",
-
-    # Fingerprinting domain
+    # Fingerprinting
     "ie_fingerprint_min_macs",
-
-    # MAC clustering domain
+    # MAC Clustering
     "mac_cluster_min_size",
     "mac_spoof_multi_bssid_threshold",
-
-    # Mesh advanced detection domain
+    # Mesh Advanced Detection
     "mesh_broadcast_threshold",
     "mesh_dr_ap_threshold",
     "mesh_dr_client_threshold",
@@ -798,45 +1144,22 @@ _KNOWN_KEYS = {
     "mesh_relay_frame_threshold",
     "mesh_relay_recent_window",
     "mesh_unicast_threshold",
-
-    # Open network detection domain
+    # Open Network Detection
     "open_network_longevity_threshold",
-
-    # PMKID analysis domain
+    # PMKID Analysis
     "pmkid_sweep_bssid_threshold",
     "pmkid_sweep_window",
-
-    # Signal tracking domain
+    # Signal Tracking
     "signal_track_min_samples",
 }
 
 
 def validate_config(cfg: dict) -> dict:
-    """Validate CONFIG against the known schema.
-
-    Checks for:
-    - Unknown keys (logs warning, does not reject)
-    - Type mismatches (logs warning, leaves value as-is)
-
-    The CONFIG dict itself is NOT modified — this is purely for validation
-    and operator awareness. The actual type checking happens in _validate_config()
-    in config.py during load.
-
-    Args:
-        cfg: The CONFIG dict to validate.
-
-    Returns:
-        The same dict (unmodified).
-    """
-    unknown = []
-    for key in cfg.keys():
-        if key not in _KNOWN_KEYS:
-            unknown.append(key)
-
+    """Validate CONFIG against known schema, warn on unknown keys."""
+    unknown = [k for k in cfg.keys() if k not in _KNOWN_KEYS]
     if unknown:
         logger.warning(
             f"Unknown config keys (will be ignored): {', '.join(sorted(unknown))}. "
             f"These may be typos or deprecated settings — check the schema."
         )
-
     return cfg

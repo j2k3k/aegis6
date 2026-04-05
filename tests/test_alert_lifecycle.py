@@ -5,7 +5,7 @@ Run: python -m pytest tests/test_alert_lifecycle.py -v
 
 import time
 import pytest
-from engines.alert_lifecycle import AlertLifecycleManager, AlertState
+from alerts.lifecycle import AlertLifecycleManager, AlertState
 
 
 @pytest.fixture

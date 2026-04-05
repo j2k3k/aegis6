@@ -12,7 +12,7 @@ from models import BLEDevice, TransmitEvent
 def reset_read_conn():
     if hasattr(_read_local, 'con'):
         try: _read_local.con.close()
-        except: pass
+        except Exception: pass
         delattr(_read_local, 'con')
 
 
@@ -35,7 +35,7 @@ def cleanup_db(orig, tmp):
     reset_read_conn()
     if os.path.exists(tmp):
         try: os.remove(tmp)
-        except: pass
+        except Exception: pass
 
 
 def wait_writer():

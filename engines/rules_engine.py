@@ -1,16 +1,4 @@
-"""
-Aegis-6 Rule-Based Detection Engine
-Configurable, composable rules that evaluate device state and generate alerts.
-Each rule is a self-contained detection unit with conditions, severity, and cooldowns.
-
-Rule evaluators have been extracted to focused modules:
-  rules/eval_rogue.py   — Evil twin, karma, hidden SSID, clock skew, beacon hash
-  rules/eval_attack.py  — Deauth, PMKID, GTK abuse, port stealing, gateway bounce
-  rules/eval_anomaly.py — Signal, exfil, channel hop, covert channel, trigger
-  rules/eval_mesh.py    — Rogue mesh, mesh indicators, chain correlation, P2P
-  rules/eval_tools.py   — Pineapple, Flipper, evil twin tools, rogue adapter
-  rules/eval_ble.py     — BLE RPA, RSSI anomaly, MAC randomization, behavioral
-"""
+"""Aegis-6 Rule-Based Detection Engine."""
 
 from __future__ import annotations
 
@@ -19,7 +7,7 @@ import logging
 import threading
 import queue
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Callable, Any, Tuple, Coroutine
+from typing import Dict, List, Optional, Callable, Any, Tuple
 from enum import Enum
 from collections import defaultdict
 
@@ -29,10 +17,6 @@ from alerts.dedup import alert_dedup
 
 logger = logging.getLogger(__name__)
 
-
-# ═══════════════════════════════════════════════════════════════════
-#  Enums
-# ═══════════════════════════════════════════════════════════════════
 
 class Severity(Enum):
     INFO = "INFO"
@@ -52,13 +36,9 @@ class RuleCategory(Enum):
     BLE = "BLE"
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Rule Definition
-# ═══════════════════════════════════════════════════════════════════
-
 @dataclass
 class Rule:
-    """A single detection rule."""
+    """Single detection rule."""
     id: str
     name: str
     description: str
@@ -67,11 +47,7 @@ class Rule:
     enabled: bool = True
     cooldown_sec: float = 30.0
     score_points: int = 0
-
-    # (bssid, dev, context) -> (triggered: bool, details: str)
     evaluate: Callable[..., Tuple[bool, str]] = field(default=None, repr=False)
-
-    # Internal tracking — guarded by _lock for cross-thread safety
     _last_fired: Dict[str, float] = field(default_factory=dict, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
@@ -83,11 +59,9 @@ class Rule:
     def mark_fired(self, bssid: str) -> None:
         with self._lock:
             self._last_fired[bssid] = time.time()
-            # Prevent unbounded growth — prune stale entries every 1000 BSSIDs
             if len(self._last_fired) > 1000:
                 now = time.time()
-                stale = [k for k, t in self._last_fired.items()
-                         if now - t > self.cooldown_sec * 10]
+                stale = [k for k, t in self._last_fired.items() if now - t > self.cooldown_sec * 10]
                 for k in stale:
                     del self._last_fired[k]
 
@@ -96,22 +70,16 @@ class Rule:
             self._last_fired.clear()
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Import Rule Evaluators
-# ═══════════════════════════════════════════════════════════════════
-
+# Import rule evaluators
 from rules.eval_rogue import (  # noqa: E402
     _eval_evil_twin, _eval_karma_attack, _eval_hidden_ssid,
     _eval_shared_probe_ssid, _eval_beacon_hash_change,
 )
-from rules.eval_rogue_classify import (  # noqa: E402
-    _eval_rogue_classification,
-)
+from rules.eval_rogue_classify import _eval_rogue_classification  # noqa: E402
 from rules.eval_attack import (  # noqa: E402
-    _eval_deauth_flood, _eval_pmkid_harvest,
-    _eval_gtk_abuse, _eval_port_stealing, _eval_gateway_bounce,
-    _eval_broadcast_reflection, _eval_mac_spoofing, _eval_mesh_beacon,
-    _eval_assoc_flood, _eval_disassoc_flood,
+    _eval_deauth_flood, _eval_pmkid_harvest, _eval_gtk_abuse, _eval_port_stealing,
+    _eval_gateway_bounce, _eval_broadcast_reflection, _eval_mac_spoofing,
+    _eval_mesh_beacon, _eval_assoc_flood, _eval_disassoc_flood,
 )
 from rules.eval_anomaly import (  # noqa: E402
     _eval_signal_anomaly, _eval_burst_exfil, _eval_rapid_channel_hop,
@@ -129,517 +97,239 @@ from rules.eval_tools import (  # noqa: E402
     _eval_rogue_adapter, _eval_deauth_tool,
 )
 from rules.eval_ble import (  # noqa: E402
-    _eval_ble_rpa_resolved, _eval_ble_rssi_anomaly,
-    _eval_findmy_tracker, _eval_behavioral,
-    _eval_ble_proximity_alert, _eval_ble_wifi_correlation,
+    _eval_ble_rpa_resolved, _eval_ble_rssi_anomaly, _eval_findmy_tracker,
+    _eval_behavioral, _eval_ble_proximity_alert, _eval_ble_wifi_correlation,
     _eval_ble_adv_flood,
 )
 from rules.eval_network import (  # noqa: E402
-    _eval_unexpected_bssid, _eval_crypto_change,
-    _eval_network_channel_violation,
+    _eval_unexpected_bssid, _eval_crypto_change, _eval_network_channel_violation,
 )
 from rules.eval_disconnect import (  # noqa: E402
     _eval_disconnect_anomaly, _eval_unusual_reason_code,
 )
-from rules.eval_asset import (  # noqa: E402
-    _eval_new_oui_prefix,
-)
+from rules.eval_asset import _eval_new_oui_prefix  # noqa: E402
 from rules.eval_downgrade import (  # noqa: E402
     _eval_wpa3_downgrade, _eval_ssid_confusion,
 )
-from engines.spectrum_anomaly import (  # noqa: E402
-    _eval_spectrum_anomaly,
+from rules.eval_protocol import (  # noqa: E402
+    _eval_chan_switch_abuse, _eval_auth_flood, _eval_wps_bruteforce,
+    _eval_krack_replay, _eval_beacon_spoof,
 )
-
-# Import the @rule_evaluator decorator and apply it to the 4 new evaluators
+from engines.spectrum_anomaly import _eval_spectrum_anomaly  # noqa: E402
 from rules import rule_evaluator  # noqa: E402
 
-# Apply decorator to evaluators for consistent error handling
+# Wrap evaluators with error handling
 _eval_assoc_flood = rule_evaluator(_eval_assoc_flood)
 _eval_disassoc_flood = rule_evaluator(_eval_disassoc_flood)
 _eval_rogue_classification = rule_evaluator(_eval_rogue_classification)
 _eval_spectrum_anomaly = rule_evaluator(_eval_spectrum_anomaly)
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Rule Registry
-# ═══════════════════════════════════════════════════════════════════
+def _rule(rule_id: str, name: str, desc: str, cat: RuleCategory, sev: Severity,
+          cooldown: float = 30.0, points: int = 0, eval_fn: Callable = None) -> Rule:
+    """Helper to create rules concisely."""
+    return Rule(id=rule_id, name=name, description=desc, category=cat, severity=sev,
+                cooldown_sec=cooldown, score_points=points, evaluate=eval_fn)
+
 
 DEFAULT_RULES: List[Rule] = [
-    Rule(
-        id="BLE_RPA_RESOLVED", name="BLE RPA Identity Resolved",
-        description="BLE device with randomized address resolved to known identity via IRK",
-        category=RuleCategory.BLE, severity=Severity.INFO,
-        cooldown_sec=300, score_points=3,
-        evaluate=_eval_ble_rpa_resolved,
-    ),
-    # Rogue AP detection
-    Rule(
-        id="EVIL_TWIN", name="Evil Twin Detection",
-        description="Multi-signal confidence-scored evil twin detection (clock skew, IE structure, SN, security, RSSI, jitter)",
-        category=RuleCategory.ROGUE_AP, severity=Severity.HIGH,
-        cooldown_sec=120, score_points=20,
-        evaluate=_eval_evil_twin,
-    ),
-    Rule(
-        id="KARMA_ATTACK", name="Karma/MANA Attack",
-        description="AP responding to multiple unique SSIDs",
-        category=RuleCategory.ROGUE_AP, severity=Severity.HIGH,
-        cooldown_sec=60, score_points=25,
-        evaluate=_eval_karma_attack,
-    ),
-    Rule(
-        id="HIDDEN_SSID", name="Hidden SSID Broadcaster",
-        description="Hidden SSID broadcast — escalates when clustered",
-        category=RuleCategory.ROGUE_AP, severity=Severity.LOW,
-        cooldown_sec=120, score_points=5,
-        evaluate=_eval_hidden_ssid,
-    ),
-    Rule(
-        id="ROGUE_CLASSIFY", name="Rogue AP Classification",
-        description="Categorizes unauthorized APs: neighbor, on-wire, evil-twin, or misconfigured",
-        category=RuleCategory.ROGUE_AP, severity=Severity.MEDIUM,
-        cooldown_sec=300, score_points=15,
-        evaluate=_eval_rogue_classification,
-    ),
-
-    # Attack detection
-    Rule(
-        id="DEAUTH_FLOOD", name="Deauthentication Flood",
-        description="High rate of deauth frames indicating DoS attack",
-        category=RuleCategory.ATTACK, severity=Severity.CRITICAL,
-        cooldown_sec=15, score_points=35,
-        evaluate=_eval_deauth_flood,
-    ),
-    Rule(
-        id="PMKID_HARVEST", name="PMKID Credential Harvest",
-        description="Repeated EAPOL key exchanges suggesting credential capture",
-        category=RuleCategory.ATTACK, severity=Severity.HIGH,
-        cooldown_sec=60, score_points=25,
-        evaluate=_eval_pmkid_harvest,
-    ),
-    Rule(
-        id="KRACK_ATTACK", name="KRACK Key Reinstallation Attack",
-        description="EAPOL msg3 retransmitted ≥5x (exceeds max vendor retry of 4) — CVE-2017-13077, patched since 2017",
-        category=RuleCategory.ATTACK, severity=Severity.HIGH,
-        cooldown_sec=120, score_points=20,
-    ),
-    # KR00K_ATTACK removed — was security theater (reason-7 counting ≠ Kr00k).
-    # Reason-7 disassocs still tracked for UNUSUAL_REASON_CODE statistical rule.
-    # NOTE: REASSOC_FLOOD is emitted directly from handlers/mgmt.py via
-    # enqueue_alert_nowait(), bypassing the rules engine evaluate loop.
-    # This Rule entry exists only so the rule ID is registered for alert
-    # dedup, risk scoring, and enable/disable via the UI.
-    # Cooldown is managed by enqueue_alert_nowait's _alert_cooldowns dict.
-    Rule(
-        id="REASSOC_FLOOD", name="Reassociation Flood",
-        description="≥20 reassoc requests in 10s to single AP — handler-emitted, not rules-engine-evaluated",
-        category=RuleCategory.ATTACK, severity=Severity.HIGH,
-        cooldown_sec=30, score_points=20,
-    ),
-    Rule(
-        id="ASSOC_FLOOD", name="Association Flood",
-        description="High rate of association requests — DoS or AP table exhaustion",
-        category=RuleCategory.ATTACK, severity=Severity.HIGH,
-        cooldown_sec=15, score_points=30,
-        evaluate=_eval_assoc_flood,
-    ),
-    Rule(
-        id="DISASSOC_FLOOD", name="Disassociation Flood",
-        description="High rate of disassociation frames — DoS attack variant",
-        category=RuleCategory.ATTACK, severity=Severity.CRITICAL,
-        cooldown_sec=15, score_points=35,
-        evaluate=_eval_disassoc_flood,
-    ),
-
-    # Exfiltration detection
-    Rule(
-        id="BURST_EXFIL", name="Burst Data Exfiltration",
-        description="High-entropy burst traffic from single device",
-        category=RuleCategory.EXFILTRATION, severity=Severity.HIGH,
-        cooldown_sec=30, score_points=20,
-        evaluate=_eval_burst_exfil,
-    ),
-    Rule(
-        id="DISTRIBUTED_BURST", name="Distributed Burst Exfil",
-        description="Coordinated burst traffic across 4+ devices (tuned for mesh environments)",
-        category=RuleCategory.EXFILTRATION, severity=Severity.HIGH,
-        cooldown_sec=60, score_points=30,
-        evaluate=_eval_distributed_burst,
-    ),
-
-    # Anomaly detection
-    Rule(
-        id="SIGNAL_ANOMALY", name="Signal Strength Anomaly",
-        description="Sudden RSSI variance suggesting spoofing or movement",
-        category=RuleCategory.ANOMALY, severity=Severity.MEDIUM,
-        cooldown_sec=60, score_points=10,
-        evaluate=_eval_signal_anomaly,
-    ),
-    Rule(
-        id="RAPID_CHANNEL_HOP", name="Rapid Channel Hopping",
-        description="Device switching channels rapidly — potential scanner",
-        category=RuleCategory.ANOMALY, severity=Severity.MEDIUM,
-        cooldown_sec=60, score_points=15,
-        evaluate=_eval_rapid_channel_hop,
-    ),
-    Rule(
-        id="UNEXPECTED_CHANNEL", name="Unexpected Channel",
-        description="SSID observed on a channel not in its baseline",
-        category=RuleCategory.ANOMALY, severity=Severity.HIGH,
-        cooldown_sec=120, score_points=20,
-        evaluate=_eval_unexpected_channel,
-    ),
-    Rule(
-        id="MULTI_SIGNAL_TRACK", name="Multiple Signal Tracks",
-        description="BSSID has 2+ distinct RSSI clusters — possible evil twin or co-channel spoofing",
-        category=RuleCategory.ANOMALY, severity=Severity.HIGH,
-        cooldown_sec=180, score_points=25,
-        evaluate=_eval_multi_signal_track,
-    ),
-    Rule(
-        id="SPECTRUM_ANOMALY", name="Spectrum Anomaly",
-        description="RF spectrum anomaly detected (noise spike, signal degradation, beacon loss) — possible jamming",
-        category=RuleCategory.ANOMALY, severity=Severity.HIGH,
-        cooldown_sec=60, score_points=25,
-        evaluate=_eval_spectrum_anomaly,
-    ),
-
-    # Monitored network rules (Sprint 5)
-    Rule(
-        id="UNEXPECTED_BSSID", name="Unexpected BSSID on Monitored Network",
-        description="BSSID advertises a monitored SSID but is not in the expected list",
-        category=RuleCategory.ANOMALY, severity=Severity.HIGH,
-        cooldown_sec=300, score_points=30,
-        evaluate=_eval_unexpected_bssid,
-    ),
-    Rule(
-        id="CRYPTO_CHANGE", name="Crypto Change on Monitored Network",
-        description="Monitored network encryption type changed from expected",
-        category=RuleCategory.ANOMALY, severity=Severity.CRITICAL,
-        cooldown_sec=120, score_points=35,
-        evaluate=_eval_crypto_change,
-    ),
-    Rule(
-        id="NETWORK_CHANNEL_VIOLATION", name="Monitored Network Channel Violation",
-        description="Monitored SSID observed on a channel not in its expected list",
-        category=RuleCategory.ANOMALY, severity=Severity.MEDIUM,
-        cooldown_sec=120, score_points=15,
-        evaluate=_eval_network_channel_violation,
-    ),
-
-    # ── Disconnect Anomaly Rules (Sprint 6) ──────────────────────
-    Rule(
-        id="DISCONNECT_ANOMALY", name="Disconnect Rate Anomaly",
-        description="Deauth/disassoc rate exceeds 3-sigma above per-BSSID baseline (adaptive, not fixed threshold)",
-        category=RuleCategory.ATTACK, severity=Severity.HIGH,
-        cooldown_sec=60, score_points=30,
-        evaluate=_eval_disconnect_anomaly,
-    ),
-    Rule(
-        id="UNUSUAL_REASON_CODE", name="Suspicious Disconnect Reason Codes",
-        description="High ratio of class 2/3 reason codes (6/7) — commonly injected by deauth attack tools",
-        category=RuleCategory.ATTACK, severity=Severity.HIGH,
-        cooldown_sec=120, score_points=25,
-        evaluate=_eval_unusual_reason_code,
-    ),
-
-    # ── Asset Classification Rules (Sprint 8) ────────────────────
-    Rule(
-        id="NEW_OUI_PREFIX", name="New Vendor OUI Detected",
-        description="Previously unseen OUI prefix appeared — new device vendor in environment",
-        category=RuleCategory.ANOMALY, severity=Severity.LOW,
-        cooldown_sec=600, score_points=5,
-        evaluate=_eval_new_oui_prefix,
-    ),
-
-    Rule(
-        id="UNAUTHORIZED", name="Unauthorized Device",
-        description="New device not in authorized list — informational only, does not contribute to risk score",
-        category=RuleCategory.ANOMALY, severity=Severity.LOW,
-        cooldown_sec=300, score_points=0,
-        evaluate=_eval_unauthorized_device,
-    ),
-
-    # Policy violations
-    Rule(
-        id="OPEN_NETWORK", name="Open Network Detected",
-        description="Unencrypted network in monitored area",
-        category=RuleCategory.POLICY, severity=Severity.MEDIUM,
-        cooldown_sec=300, score_points=10,
-        evaluate=_eval_open_network,
-    ),
-    Rule(
-        id="WEP_NETWORK", name="WEP Network Detected",
-        description="WEP-encrypted network (trivially crackable)",
-        category=RuleCategory.POLICY, severity=Severity.HIGH,
-        cooldown_sec=300, score_points=15,
-        evaluate=_eval_wep_network,
-    ),
-
-    # Chain detection
-    Rule(
-        id="CHAIN_CORRELATION", name="Timing Chain Correlation",
-        description="Device is part of a timing-correlated exfil chain",
-        category=RuleCategory.CHAIN, severity=Severity.CRITICAL,
-        cooldown_sec=60, score_points=30,
-        evaluate=_eval_chain_correlation,
-    ),
-    Rule(
-        id="P2P_ACTIVITY", name="WiFi Direct P2P Activity",
-        description="Device in P2P sessions with multiple peers",
-        category=RuleCategory.CHAIN, severity=Severity.HIGH,
-        cooldown_sec=120, score_points=20,
-        evaluate=_eval_p2p_activity,
-    ),
-    Rule(
-        id="ROGUE_MESH", name="Rogue WiFi 6 Mesh Network",
-        description="Convergence of indicators suggesting a hidden rogue mesh (dynamic severity)",
-        category=RuleCategory.CHAIN, severity=Severity.MEDIUM,
-        cooldown_sec=120, score_points=15,
-        evaluate=_eval_rogue_mesh,
-    ),
-
-    # Shared probe SSID
-    Rule(
-        id="SHARED_PROBE_SSID", name="Shared Probe for Unknown SSID",
-        description="Multiple devices probing for same non-existent SSID",
-        category=RuleCategory.ROGUE_AP, severity=Severity.HIGH,
-        cooldown_sec=120, score_points=25,
-        evaluate=_eval_shared_probe_ssid,
-    ),
-
-    # Unassociated data device
-    Rule(
-        id="UNASSOCIATED_DATA", name="Unassociated Data Device",
-        description="Device sending data without associating to any known AP",
-        category=RuleCategory.ANOMALY, severity=Severity.MEDIUM,
-        cooldown_sec=300, score_points=15,
-        evaluate=_eval_unassociated_data,
-    ),
-
-    # AirSnitch Client Isolation Bypass Detection
-    Rule(
-        id="GTK_ABUSE", name="GTK Abuse (Client Isolation Bypass)",
-        description="Attacker using GTK to inject broadcast frames bypassing AP client isolation",
-        category=RuleCategory.ATTACK, severity=Severity.HIGH,
-        cooldown_sec=120, score_points=25,
-        evaluate=_eval_gtk_abuse,
-    ),
-    Rule(
-        id="PORT_STEALING", name="Port Stealing Attack",
-        description="Same MAC on multiple BSSIDs with rapid frame bursts — CAM table poisoning",
-        category=RuleCategory.ATTACK, severity=Severity.HIGH,
-        cooldown_sec=30, score_points=25,
-        evaluate=_eval_port_stealing,
-    ),
-    Rule(
-        id="GATEWAY_BOUNCE", name="Gateway Bounce Attack",
-        description="Correlated ToDS/FromDS frame pairs through gateway — L3 client isolation bypass",
-        category=RuleCategory.ATTACK, severity=Severity.MEDIUM,
-        cooldown_sec=60, score_points=20,
-        evaluate=_eval_gateway_bounce,
-    ),
-    Rule(
-        id="BROADCAST_REFLECTION", name="Broadcast Reflection Attack",
-        description="Client sending broadcast-dest data frames (ToDS=1, addr3=broadcast) at high rate",
-        category=RuleCategory.ATTACK, severity=Severity.HIGH,
-        cooldown_sec=30, score_points=30,
-        evaluate=_eval_broadcast_reflection,
-    ),
-    Rule(
-        id="MAC_SPOOFING", name="MAC Address Spoofing",
-        description="Sequence number anomalies and RSSI jumps indicate two devices sharing one MAC",
-        category=RuleCategory.ATTACK, severity=Severity.HIGH,
-        cooldown_sec=60, score_points=25,
-        evaluate=_eval_mac_spoofing,
-    ),
-    Rule(
-        id="MESH_BEACON", name="Unauthorized Mesh Network",
-        description="802.11s mesh beacons (IE 113/114) or mesh action frames from unauthorized device",
-        category=RuleCategory.CHAIN, severity=Severity.HIGH,
-        cooldown_sec=120, score_points=30,
-        evaluate=_eval_mesh_beacon,
-    ),
-    Rule(
-        id="EXTERNAL_MESH", name="External Mesh Network Detected",
-        description="Neighbor mesh network (same SSID + OUI, all unauthorized, unknown SSID) in airspace",
-        category=RuleCategory.CHAIN, severity=Severity.MEDIUM,
-        cooldown_sec=300, score_points=10,
-        evaluate=_eval_external_mesh,
-    ),
-    Rule(
-        id="SUSPICIOUS_MESH", name="Suspicious Mesh Network Detected",
-        description="Mesh network using authorized SSID but all nodes unauthorized — potential evil twin mesh",
-        category=RuleCategory.CHAIN, severity=Severity.HIGH,
-        cooldown_sec=120, score_points=40,
-        evaluate=_eval_suspicious_mesh,
-    ),
-
-    # CLOCK_SKEW_MISMATCH removed — now a signal in EVIL_TWIN confidence scorer.
-
-    # MAC De-Randomization Cluster
-    Rule(
-        id="MAC_DERAND_CLUSTER", name="MAC De-Randomization Cluster",
-        description="Multiple randomized MACs linked to same physical device via fingerprint + SN continuity",
-        category=RuleCategory.ANOMALY, severity=Severity.MEDIUM,
-        cooldown_sec=300, score_points=15,
-        evaluate=_eval_mac_derand_cluster,
-    ),
-
-    # Trigger Frame Anomaly
-    Rule(
-        id="TRIGGER_ANOMALY", name="Trigger Frame Anomaly",
-        description="Unusual WiFi 6 trigger frame patterns indicating rogue AP or attack tool",
-        category=RuleCategory.ROGUE_AP, severity=Severity.HIGH,
-        cooldown_sec=60, score_points=20,
-        evaluate=_eval_trigger_anomaly,
-    ),
-
-    # Covert Channel Detection — research-quality, requires all 3 indicators
-    Rule(
-        id="COVERT_CHANNEL", name="Covert Channel Detected",
-        description="All three indicators present: beacon timing anomaly + SN gap pattern + NAV abuse (research-quality)",
-        category=RuleCategory.EXFILTRATION, severity=Severity.HIGH,
-        cooldown_sec=300, score_points=20,
-        evaluate=_eval_covert_channel,
-    ),
-
-    # Beacon Hash Change
-    Rule(
-        id="BEACON_HASH_CHANGE", name="Beacon Content Changed",
-        description="AP beacon element hash changed from baseline — possible replacement or compromise",
-        category=RuleCategory.ROGUE_AP, severity=Severity.MEDIUM,
-        cooldown_sec=300, score_points=10,
-        evaluate=_eval_beacon_hash_change,
-    ),
-
-    # BLE rules
-    Rule(
-        id="BLE_RSSI_ANOMALY", name="BLE RSSI Anomaly",
-        description="BLE device with rapidly changing signal strength",
-        category=RuleCategory.BLE, severity=Severity.MEDIUM,
-        cooldown_sec=60, score_points=10,
-        evaluate=_eval_ble_rssi_anomaly,
-    ),
-    # BLE_MAC_RANDOM removed — every modern phone uses BLE MAC randomization; pure noise.
-    Rule(
-        id="BLE_PROXIMITY_ALERT", name="Known BLE Device in Proximity",
-        description="Resolved BLE identity entered close range (btrpa distance estimation)",
-        category=RuleCategory.BLE, severity=Severity.MEDIUM,
-        cooldown_sec=60, score_points=10,
-        evaluate=_eval_ble_proximity_alert,
-    ),
-    Rule(
-        id="BLE_WIFI_CORRELATION", name="BLE Identity Near WiFi Threat",
-        description="Resolved BLE device detected near active evil twin or rogue AP",
-        category=RuleCategory.BLE, severity=Severity.CRITICAL,
-        cooldown_sec=120, score_points=45,
-        evaluate=_eval_ble_wifi_correlation,
-    ),
-    Rule(
-        id="FINDMY_TRACKER", name="Apple Find My / OpenHaystack Tracker",
-        description="BLE device broadcasting Apple Offline Finding payload — AirTag, OpenHaystack clone, or DIY tracker",
-        category=RuleCategory.BLE, severity=Severity.HIGH,
-        cooldown_sec=300, score_points=25,
-        evaluate=_eval_findmy_tracker,
-    ),
-
-    # Behavioral signatures
-    Rule(
-        id="BEHAVIORAL_ANOMALY", name="Behavioral Anomaly Detected",
-        description="Device exhibits suspicious temporal behavior pattern (casing, loitering, cadence shift, erratic RSSI, shadow network)",
-        category=RuleCategory.ANOMALY, severity=Severity.HIGH,
-        cooldown_sec=300, score_points=30,
-        evaluate=_eval_behavioral,
-    ),
-
-    # Threat tool signatures
-    Rule(
-        id="WIFI_PINEAPPLE", name="WiFi Pineapple Detected",
-        description="Hak5 WiFi Pineapple or similar karma/PineAP attack platform",
-        category=RuleCategory.ROGUE_AP, severity=Severity.CRITICAL,
-        cooldown_sec=120, score_points=50,
-        evaluate=_eval_pineapple,
-    ),
-    Rule(
-        id="FLIPPER_WIFI", name="Flipper Zero WiFi Activity",
-        description="ESP32-based attack tool with suspicious behavior",
-        category=RuleCategory.ANOMALY, severity=Severity.HIGH,
-        cooldown_sec=120, score_points=35,
-        evaluate=_eval_flipper,
-    ),
-    Rule(
-        id="EVIL_TWIN_TOOL", name="Evil Twin Attack Tooling",
-        description="Automated evil twin attack infrastructure detected (hostapd-mana, wifiphisher)",
-        category=RuleCategory.ROGUE_AP, severity=Severity.CRITICAL,
-        cooldown_sec=120, score_points=50,
-        evaluate=_eval_evil_twin_tool,
-    ),
-    Rule(
-        id="ROGUE_USB_ADAPTER", name="Rogue USB WiFi Implant",
-        description="Possible O.MG cable or USB WiFi implant (close-range, data-only, Espressif/Realtek)",
-        category=RuleCategory.ANOMALY, severity=Severity.HIGH,
-        cooldown_sec=300, score_points=40,
-        evaluate=_eval_rogue_adapter,
-    ),
-    Rule(
-        id="DEAUTH_TOOL", name="Deauthentication Tool Active",
-        description="Dedicated deauth tool flooding the airspace",
-        category=RuleCategory.ATTACK, severity=Severity.CRITICAL,
-        cooldown_sec=60, score_points=50,
-        evaluate=_eval_deauth_tool,
-    ),
-
-    # ── New rules: protocol downgrade / emerging attacks ────────────
-    Rule(
-        id="WPA3_DOWNGRADE", name="WPA3 Downgrade Attack",
-        description="AP in baseline advertised WPA3/SAE but now seen with WPA2-only — "
-                    "Dragonblood transition-mode downgrade (CVE-2019-9494 family)",
-        category=RuleCategory.ATTACK, severity=Severity.CRITICAL,
-        cooldown_sec=120, score_points=50,
-        evaluate=_eval_wpa3_downgrade,
-    ),
-    Rule(
-        id="SSID_CONFUSION", name="SSID Confusion (CVE-2023-52424)",
-        description="Client migrated between SSIDs sharing credentials without deauth — "
-                    "potential SSID confusion MitM (Vanhoef, WiSec 2024)",
-        category=RuleCategory.ATTACK, severity=Severity.HIGH,
-        cooldown_sec=300, score_points=35,
-        evaluate=_eval_ssid_confusion,
-    ),
-    Rule(
-        id="BLE_ADV_FLOOD", name="BLE Advertising Flood / Notification Spam",
-        description="Massive surge of BLE advertisements — Flipper Zero notification spam "
-                    "or BLE DoS (DEF CON 31, BlueDoS SECRYPT 2024)",
-        category=RuleCategory.BLE, severity=Severity.HIGH,
-        cooldown_sec=60, score_points=25,
-        evaluate=_eval_ble_adv_flood,
-    ),
+    _rule("BLE_RPA_RESOLVED", "BLE RPA Identity Resolved",
+          "BLE device with randomized address resolved to known identity via IRK",
+          RuleCategory.BLE, Severity.INFO, 300, 3, _eval_ble_rpa_resolved),
+    _rule("EVIL_TWIN", "Evil Twin Detection",
+          "Multi-signal confidence-scored evil twin detection (clock skew, IE structure, SN, security, RSSI, jitter)",
+          RuleCategory.ROGUE_AP, Severity.HIGH, 120, 20, _eval_evil_twin),
+    _rule("KARMA_ATTACK", "Karma/MANA Attack",
+          "AP responding to multiple unique SSIDs",
+          RuleCategory.ROGUE_AP, Severity.HIGH, 60, 25, _eval_karma_attack),
+    _rule("HIDDEN_SSID", "Hidden SSID Broadcaster",
+          "Hidden SSID broadcast — escalates when clustered",
+          RuleCategory.ROGUE_AP, Severity.LOW, 120, 5, _eval_hidden_ssid),
+    _rule("ROGUE_CLASSIFY", "Rogue AP Classification",
+          "Categorizes unauthorized APs: neighbor, on-wire, evil-twin, or misconfigured",
+          RuleCategory.ROGUE_AP, Severity.MEDIUM, 300, 15, _eval_rogue_classification),
+    _rule("DEAUTH_FLOOD", "Deauthentication Flood",
+          "High rate of deauth frames indicating DoS attack",
+          RuleCategory.ATTACK, Severity.CRITICAL, 15, 35, _eval_deauth_flood),
+    _rule("PMKID_HARVEST", "PMKID Credential Harvest",
+          "Repeated EAPOL key exchanges suggesting credential capture",
+          RuleCategory.ATTACK, Severity.HIGH, 60, 25, _eval_pmkid_harvest),
+    _rule("KRACK_ATTACK", "KRACK Key Reinstallation Attack",
+          "EAPOL msg3 retransmitted ≥5x (exceeds max vendor retry of 4) — CVE-2017-13077",
+          RuleCategory.ATTACK, Severity.HIGH, 120, 20, _eval_krack_replay),
+    _rule("REASSOC_FLOOD", "Reassociation Flood",
+          "≥20 reassoc requests in 10s to single AP — handler-emitted, not rules-engine-evaluated",
+          RuleCategory.ATTACK, Severity.HIGH, 30, 20),
+    _rule("ASSOC_FLOOD", "Association Flood",
+          "High rate of association requests — DoS or AP table exhaustion",
+          RuleCategory.ATTACK, Severity.HIGH, 15, 30, _eval_assoc_flood),
+    _rule("DISASSOC_FLOOD", "Disassociation Flood",
+          "High rate of disassociation frames — DoS attack variant",
+          RuleCategory.ATTACK, Severity.CRITICAL, 15, 35, _eval_disassoc_flood),
+    _rule("BURST_EXFIL", "Burst Data Exfiltration",
+          "High-entropy burst traffic from single device",
+          RuleCategory.EXFILTRATION, Severity.HIGH, 30, 20, _eval_burst_exfil),
+    _rule("DISTRIBUTED_BURST", "Distributed Burst Exfil",
+          "Coordinated burst traffic across 4+ devices (tuned for mesh environments)",
+          RuleCategory.EXFILTRATION, Severity.HIGH, 60, 30, _eval_distributed_burst),
+    _rule("SIGNAL_ANOMALY", "Signal Strength Anomaly",
+          "Sudden RSSI variance suggesting spoofing or movement",
+          RuleCategory.ANOMALY, Severity.MEDIUM, 60, 10, _eval_signal_anomaly),
+    _rule("RAPID_CHANNEL_HOP", "Rapid Channel Hopping",
+          "Device switching channels rapidly — potential scanner",
+          RuleCategory.ANOMALY, Severity.MEDIUM, 60, 15, _eval_rapid_channel_hop),
+    _rule("UNEXPECTED_CHANNEL", "Unexpected Channel",
+          "SSID observed on a channel not in its baseline",
+          RuleCategory.ANOMALY, Severity.HIGH, 120, 20, _eval_unexpected_channel),
+    _rule("MULTI_SIGNAL_TRACK", "Multiple Signal Tracks",
+          "BSSID has 2+ distinct RSSI clusters — possible evil twin or co-channel spoofing",
+          RuleCategory.ANOMALY, Severity.HIGH, 180, 25, _eval_multi_signal_track),
+    _rule("SPECTRUM_ANOMALY", "Spectrum Anomaly",
+          "RF spectrum anomaly detected (noise spike, signal degradation, beacon loss) — possible jamming",
+          RuleCategory.ANOMALY, Severity.HIGH, 60, 25, _eval_spectrum_anomaly),
+    _rule("UNEXPECTED_BSSID", "Unexpected BSSID on Monitored Network",
+          "BSSID advertises a monitored SSID but is not in the expected list",
+          RuleCategory.ANOMALY, Severity.HIGH, 300, 30, _eval_unexpected_bssid),
+    _rule("CRYPTO_CHANGE", "Crypto Change on Monitored Network",
+          "Monitored network encryption type changed from expected",
+          RuleCategory.ANOMALY, Severity.CRITICAL, 120, 35, _eval_crypto_change),
+    _rule("NETWORK_CHANNEL_VIOLATION", "Monitored Network Channel Violation",
+          "Monitored SSID observed on a channel not in its expected list",
+          RuleCategory.ANOMALY, Severity.MEDIUM, 120, 15, _eval_network_channel_violation),
+    _rule("DISCONNECT_ANOMALY", "Disconnect Rate Anomaly",
+          "Deauth/disassoc rate exceeds 3-sigma above per-BSSID baseline (adaptive, not fixed threshold)",
+          RuleCategory.ATTACK, Severity.HIGH, 60, 30, _eval_disconnect_anomaly),
+    _rule("UNUSUAL_REASON_CODE", "Suspicious Disconnect Reason Codes",
+          "High ratio of class 2/3 reason codes (6/7) — commonly injected by deauth attack tools",
+          RuleCategory.ATTACK, Severity.HIGH, 120, 25, _eval_unusual_reason_code),
+    _rule("NEW_OUI_PREFIX", "New Vendor OUI Detected",
+          "Previously unseen OUI prefix appeared — new device vendor in environment",
+          RuleCategory.ANOMALY, Severity.LOW, 600, 5, _eval_new_oui_prefix),
+    _rule("UNAUTHORIZED", "Unauthorized Device",
+          "New device not in authorized list — informational only, does not contribute to risk score",
+          RuleCategory.ANOMALY, Severity.LOW, 300, 0, _eval_unauthorized_device),
+    _rule("OPEN_NETWORK", "Open Network Detected",
+          "Unencrypted network in monitored area",
+          RuleCategory.POLICY, Severity.MEDIUM, 300, 10, _eval_open_network),
+    _rule("WEP_NETWORK", "WEP Network Detected",
+          "WEP-encrypted network (trivially crackable)",
+          RuleCategory.POLICY, Severity.HIGH, 300, 15, _eval_wep_network),
+    _rule("CHAIN_CORRELATION", "Timing Chain Correlation",
+          "Device is part of a timing-correlated exfil chain",
+          RuleCategory.CHAIN, Severity.CRITICAL, 60, 30, _eval_chain_correlation),
+    _rule("P2P_ACTIVITY", "WiFi Direct P2P Activity",
+          "Device in P2P sessions with multiple peers",
+          RuleCategory.CHAIN, Severity.HIGH, 120, 20, _eval_p2p_activity),
+    _rule("ROGUE_MESH", "Rogue WiFi 6 Mesh Network",
+          "Convergence of indicators suggesting a hidden rogue mesh (dynamic severity)",
+          RuleCategory.CHAIN, Severity.MEDIUM, 120, 15, _eval_rogue_mesh),
+    _rule("SHARED_PROBE_SSID", "Shared Probe for Unknown SSID",
+          "Multiple devices probing for same non-existent SSID",
+          RuleCategory.ROGUE_AP, Severity.HIGH, 120, 25, _eval_shared_probe_ssid),
+    _rule("UNASSOCIATED_DATA", "Unassociated Data Device",
+          "Device sending data without associating to any known AP",
+          RuleCategory.ANOMALY, Severity.MEDIUM, 300, 15, _eval_unassociated_data),
+    _rule("GTK_ABUSE", "GTK Abuse (Client Isolation Bypass)",
+          "Attacker using GTK to inject broadcast frames bypassing AP client isolation",
+          RuleCategory.ATTACK, Severity.HIGH, 120, 25, _eval_gtk_abuse),
+    _rule("PORT_STEALING", "Port Stealing Attack",
+          "Same MAC on multiple BSSIDs with rapid frame bursts — CAM table poisoning",
+          RuleCategory.ATTACK, Severity.HIGH, 30, 25, _eval_port_stealing),
+    _rule("GATEWAY_BOUNCE", "Gateway Bounce Attack",
+          "Correlated ToDS/FromDS frame pairs through gateway — L3 client isolation bypass",
+          RuleCategory.ATTACK, Severity.MEDIUM, 60, 20, _eval_gateway_bounce),
+    _rule("BROADCAST_REFLECTION", "Broadcast Reflection Attack",
+          "Client sending broadcast-dest data frames (ToDS=1, addr3=broadcast) at high rate",
+          RuleCategory.ATTACK, Severity.HIGH, 30, 30, _eval_broadcast_reflection),
+    _rule("MAC_SPOOFING", "MAC Address Spoofing",
+          "Sequence number anomalies and RSSI jumps indicate two devices sharing one MAC",
+          RuleCategory.ATTACK, Severity.HIGH, 60, 25, _eval_mac_spoofing),
+    _rule("MESH_BEACON", "Unauthorized Mesh Network",
+          "802.11s mesh beacons (IE 113/114) or mesh action frames from unauthorized device",
+          RuleCategory.CHAIN, Severity.HIGH, 120, 30, _eval_mesh_beacon),
+    _rule("EXTERNAL_MESH", "External Mesh Network Detected",
+          "Neighbor mesh network (same SSID + OUI, all unauthorized, unknown SSID) in airspace",
+          RuleCategory.CHAIN, Severity.MEDIUM, 300, 10, _eval_external_mesh),
+    _rule("SUSPICIOUS_MESH", "Suspicious Mesh Network Detected",
+          "Mesh network using authorized SSID but all nodes unauthorized — potential evil twin mesh",
+          RuleCategory.CHAIN, Severity.HIGH, 120, 40, _eval_suspicious_mesh),
+    _rule("MAC_DERAND_CLUSTER", "MAC De-Randomization Cluster",
+          "Multiple randomized MACs linked to same physical device via fingerprint + SN continuity",
+          RuleCategory.ANOMALY, Severity.MEDIUM, 300, 15, _eval_mac_derand_cluster),
+    _rule("TRIGGER_ANOMALY", "Trigger Frame Anomaly",
+          "Unusual WiFi 6 trigger frame patterns indicating rogue AP or attack tool",
+          RuleCategory.ROGUE_AP, Severity.HIGH, 60, 20, _eval_trigger_anomaly),
+    _rule("COVERT_CHANNEL", "Covert Channel Detected",
+          "All three indicators present: beacon timing anomaly + SN gap pattern + NAV abuse (research-quality)",
+          RuleCategory.EXFILTRATION, Severity.HIGH, 300, 20, _eval_covert_channel),
+    _rule("BEACON_HASH_CHANGE", "Beacon Content Changed",
+          "AP beacon element hash changed from baseline — possible replacement or compromise",
+          RuleCategory.ROGUE_AP, Severity.MEDIUM, 300, 10, _eval_beacon_hash_change),
+    _rule("BLE_RSSI_ANOMALY", "BLE RSSI Anomaly",
+          "BLE device with rapidly changing signal strength",
+          RuleCategory.BLE, Severity.MEDIUM, 60, 10, _eval_ble_rssi_anomaly),
+    _rule("BLE_PROXIMITY_ALERT", "Known BLE Device in Proximity",
+          "Resolved BLE identity entered close range (btrpa distance estimation)",
+          RuleCategory.BLE, Severity.MEDIUM, 60, 10, _eval_ble_proximity_alert),
+    _rule("BLE_WIFI_CORRELATION", "BLE Identity Near WiFi Threat",
+          "Resolved BLE device detected near active evil twin or rogue AP",
+          RuleCategory.BLE, Severity.CRITICAL, 120, 45, _eval_ble_wifi_correlation),
+    _rule("FINDMY_TRACKER", "Apple Find My / OpenHaystack Tracker",
+          "BLE device broadcasting Apple Offline Finding payload — AirTag, OpenHaystack clone, or DIY tracker",
+          RuleCategory.BLE, Severity.HIGH, 300, 25, _eval_findmy_tracker),
+    _rule("BEHAVIORAL_ANOMALY", "Behavioral Anomaly Detected",
+          "Device exhibits suspicious temporal behavior pattern (casing, loitering, cadence shift, erratic RSSI, shadow network)",
+          RuleCategory.ANOMALY, Severity.HIGH, 300, 30, _eval_behavioral),
+    _rule("WIFI_PINEAPPLE", "WiFi Pineapple Detected",
+          "Hak5 WiFi Pineapple or similar karma/PineAP attack platform",
+          RuleCategory.ROGUE_AP, Severity.CRITICAL, 120, 50, _eval_pineapple),
+    _rule("FLIPPER_WIFI", "Flipper Zero WiFi Activity",
+          "ESP32-based attack tool with suspicious behavior",
+          RuleCategory.ANOMALY, Severity.HIGH, 120, 35, _eval_flipper),
+    _rule("EVIL_TWIN_TOOL", "Evil Twin Attack Tooling",
+          "Automated evil twin attack infrastructure detected (hostapd-mana, wifiphisher)",
+          RuleCategory.ROGUE_AP, Severity.CRITICAL, 120, 50, _eval_evil_twin_tool),
+    _rule("ROGUE_USB_ADAPTER", "Rogue USB WiFi Implant",
+          "Possible O.MG cable or USB WiFi implant (close-range, data-only, Espressif/Realtek)",
+          RuleCategory.ANOMALY, Severity.HIGH, 300, 40, _eval_rogue_adapter),
+    _rule("DEAUTH_TOOL", "Deauthentication Tool Active",
+          "Dedicated deauth tool flooding the airspace",
+          RuleCategory.ATTACK, Severity.CRITICAL, 60, 50, _eval_deauth_tool),
+    _rule("WPA3_DOWNGRADE", "WPA3 Downgrade Attack",
+          "AP in baseline advertised WPA3/SAE but now seen with WPA2-only — Dragonblood transition-mode downgrade (CVE-2019-9494 family)",
+          RuleCategory.ATTACK, Severity.CRITICAL, 120, 50, _eval_wpa3_downgrade),
+    _rule("SSID_CONFUSION", "SSID Confusion (CVE-2023-52424)",
+          "Client migrated between SSIDs sharing credentials without deauth — potential SSID confusion MitM (Vanhoef, WiSec 2024)",
+          RuleCategory.ATTACK, Severity.HIGH, 300, 35, _eval_ssid_confusion),
+    _rule("BLE_ADV_FLOOD", "BLE Advertising Flood / Notification Spam",
+          "Massive surge of BLE advertisements — Flipper Zero notification spam or BLE DoS (DEF CON 31, BlueDoS SECRYPT 2024)",
+          RuleCategory.BLE, Severity.HIGH, 60, 25, _eval_ble_adv_flood),
+    _rule("CHAN_SWITCH_ABUSE", "Forged Channel Switch Announcement",
+          "Unauthorized source sending Channel Switch Announcement frames — MC-MitM setup (Vanhoef 2023)",
+          RuleCategory.ATTACK, Severity.CRITICAL, 60, 45, _eval_chan_switch_abuse),
+    _rule("AUTH_FLOOD", "Authentication Frame Flood",
+          "High rate of auth frames — AP table exhaustion DoS (mdk4/wifijammer)",
+          RuleCategory.ATTACK, Severity.HIGH, 15, 30, _eval_auth_flood),
+    _rule("WPS_BRUTEFORCE", "WPS PIN Brute-Force",
+          "Rapid WPS authentication attempts — Reaver/Bully/PixieWPS attack",
+          RuleCategory.ATTACK, Severity.CRITICAL, 60, 40, _eval_wps_bruteforce),
+    _rule("BEACON_SPOOF", "Beacon Frame Injection",
+          "Forged beacons from second transmitter on same BSSID — RSSI variance + rate anomaly (WiSec 2020)",
+          RuleCategory.ROGUE_AP, Severity.HIGH, 120, 30, _eval_beacon_spoof),
 ]
 
 
-# ═══════════════════════════════════════════════════════════════════
-#  Rules Engine
-# ═══════════════════════════════════════════════════════════════════
-
 class RulesEngine:
-    """
-    Evaluates all enabled rules against a device and generates alerts.
-    Thread-safe — call evaluate_device() from any thread.
-    """
+    """Evaluates all enabled rules against a device and generates alerts."""
 
     def __init__(self, rules: Optional[List[Rule]] = None):
         self.rules = {r.id: r for r in (rules or DEFAULT_RULES)}
         self._stats = defaultdict(int)
-        logger.debug(f"Rules engine initialized with {len(self.rules)} rules "
-                      f"({sum(1 for r in self.rules.values() if r.enabled)} enabled)")
+        enabled_count = sum(1 for r in self.rules.values() if r.enabled)
+        logger.debug(f"Rules engine initialized with {len(self.rules)} rules ({enabled_count} enabled)")
 
     def evaluate_device(self, bssid: str, context: Optional[dict] = None) -> List[dict]:
-        """
-        Run all enabled rules against a device.
-        Returns list of triggered rule results with details.
-        """
+        """Run all enabled rules against a device. Returns list of triggered results."""
         ctx = context or {}
         triggered = []
 
@@ -647,11 +337,7 @@ class RulesEngine:
             dev = state.device_history.get(bssid)
 
         for rule in self.rules.values():
-            if not rule.enabled:
-                continue
-            if not rule.can_fire(bssid):
-                continue
-            if rule.evaluate is None:
+            if not rule.enabled or not rule.can_fire(bssid) or rule.evaluate is None:
                 continue
 
             try:
@@ -660,53 +346,41 @@ class RulesEngine:
                 logger.debug(f"Rule {rule.id} error for {bssid}: {e}")
                 continue
 
-            if fired:
-                rule.mark_fired(bssid)
-                self._stats[rule.id] += 1
+            if not fired:
+                continue
 
-                result = {
-                    "rule_id": rule.id,
-                    "rule_name": rule.name,
-                    "category": rule.category.value,
-                    "severity": rule.severity.value,
-                    "score_points": rule.score_points,
-                    "details": details,
-                    "bssid": bssid,
-                    "timestamp": time.time(),
-                }
-                triggered.append(result)
+            rule.mark_fired(bssid)
+            self._stats[rule.id] += 1
+            triggered.append({
+                "rule_id": rule.id, "rule_name": rule.name,
+                "category": rule.category.value, "severity": rule.severity.value,
+                "score_points": rule.score_points, "details": details,
+                "bssid": bssid, "timestamp": time.time(),
+            })
 
-                # ── Alert dedup: absorb duplicates within 5-min window ──
-                is_new = alert_dedup.record(
-                    rule.id, bssid, rule.severity.value, details)
-                if not is_new:
-                    # Absorbed into existing group — skip emitting individual alert
-                    logger.debug(f"RULE {rule.id} [{rule.severity.value}] {bssid}: deduped")
-                    continue
+            is_new = alert_dedup.record(rule.id, bssid, rule.severity.value, details)
+            if not is_new:
+                logger.debug(f"RULE {rule.id} [{rule.severity.value}] {bssid}: deduped")
+                continue
 
-                alert = AlertRecord(
-                    timestamp=time.time(),
-                    bssid=bssid,
-                    anomaly_type=rule.id,
-                    severity=rule.severity.value,
-                    details=f"[{rule.name}] {details}",
-                    channel=state.current_channel,
-                )
-                # ── FIX: Use put_nowait to prevent blocking packet handler thread ──
+            alert = AlertRecord(
+                timestamp=time.time(), bssid=bssid, anomaly_type=rule.id,
+                severity=rule.severity.value, details=f"[{rule.name}] {details}",
+                channel=state.current_channel,
+            )
+            try:
+                state.alert_queue.put_nowait(alert)
+            except queue.Full:
+                state._alert_queue_full_count += 1
+                if state._alert_queue_full_count <= 1 or state._alert_queue_full_count % 100 == 0:
+                    logger.warning(f"Alert queue full (rule {rule.id}, dropped {state._alert_queue_full_count} so far)")
                 try:
+                    state.alert_queue.get_nowait()
                     state.alert_queue.put_nowait(alert)
-                except queue.Full:
-                    state._alert_queue_full_count += 1
-                    if state._alert_queue_full_count <= 1 or state._alert_queue_full_count % 100 == 0:
-                        logger.warning("Alert queue full (rule %s, dropped %d so far)",
-                                       rule.id, state._alert_queue_full_count)
-                    try:
-                        state.alert_queue.get_nowait()
-                        state.alert_queue.put_nowait(alert)
-                    except queue.Empty as e:
-                        logger.debug(f"Failed to dequeue and requeue alert: {e}")
+                except queue.Empty as e:
+                    logger.debug(f"Failed to dequeue and requeue alert: {e}")
 
-                logger.debug(f"RULE {rule.id} [{rule.severity.value}] {bssid}: {details}")
+            logger.debug(f"RULE {rule.id} [{rule.severity.value}] {bssid}: {details}")
 
         return triggered
 
@@ -714,16 +388,11 @@ class RulesEngine:
         """Run rules against all tracked devices."""
         all_triggered = []
 
-        # Snapshot all device data in a single lock acquisition to reduce contention
         with state.lock:
-            snapshot = [
-                (bssid, dev) for bssid, dev in state.device_history.items()
-                if not bssid.startswith("deauth_")
-            ]
+            snapshot = [(bssid, dev) for bssid, dev in state.device_history.items()
+                        if not bssid.startswith("deauth_")]
 
         for bssid, dev in snapshot:
-            # FIX #3: fall back to dev.ssids if ssids_probed is empty
-            # so AP-broadcast SSIDs still feed EVIL_TWIN, OPEN_NETWORK, etc.
             ssid = ""
             if hasattr(dev, 'ssids_probed') and dev.ssids_probed:
                 ssid = next(iter(dev.ssids_probed))
@@ -737,7 +406,6 @@ class RulesEngine:
                 "device_type": getattr(dev, 'device_type', 'WIFI'),
             }
 
-            # Add channel info to context
             with state.lock:
                 if hasattr(dev, 'channels_seen'):
                     ctx["channels_seen"] = list(dev.channels_seen)
@@ -749,10 +417,7 @@ class RulesEngine:
         return all_triggered
 
     def evaluation_loop(self, interval: float = 5.0):
-        """
-        Background thread target. Periodically evaluates all rules
-        against all devices to catch slow-developing threats.
-        """
+        """Background thread: periodically evaluates all rules against all devices."""
         logger.debug(f"Rules evaluation loop started (interval={interval}s)")
         while not state.shutdown.is_set():
             try:
@@ -764,8 +429,6 @@ class RulesEngine:
             except Exception as e:
                 logger.error(f"Rules evaluation error: {e}")
             state.shutdown.wait(interval)
-
-    # ── Rule Management ───────────────────────────────────────────
 
     def enable_rule(self, rule_id: str):
         if rule_id in self.rules:
@@ -802,15 +465,10 @@ class RulesEngine:
             "trigger_counts": dict(self._stats),
             "rules": [
                 {
-                    "id": r.id,
-                    "name": r.name,
-                    "category": r.category.value,
-                    "severity": r.severity.value,
-                    "enabled": r.enabled,
-                    "cooldown_sec": r.cooldown_sec,
-                    "score_points": r.score_points,
-                    "description": r.description,
-                    "triggers": self._stats.get(r.id, 0),
+                    "id": r.id, "name": r.name, "category": r.category.value,
+                    "severity": r.severity.value, "enabled": r.enabled,
+                    "cooldown_sec": r.cooldown_sec, "score_points": r.score_points,
+                    "description": r.description, "triggers": self._stats.get(r.id, 0),
                 }
                 for r in self.rules.values()
             ],
