@@ -1,18 +1,38 @@
 import * as PS from '../panelStyles'
 
+const IconLive = ({ active }) => (
+  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke={active ? 'var(--aegis-accent)' : 'var(--aegis-muted)'} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M12 20v-4" />
+    <path d="M12 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4z" />
+    <path d="M8.5 13.5 6 16" />
+    <path d="M15.5 13.5 18 16" />
+    <path d="M5.5 6.5C7.3 4.9 9.5 4 12 4s4.7.9 6.5 2.5" />
+    <path d="M8 9.5c1.1-.9 2.5-1.5 4-1.5s2.9.6 4 1.5" />
+  </svg>
+)
+
+const IconPcap = ({ active }) => (
+  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke={active ? 'var(--aegis-accent)' : 'var(--aegis-muted)'} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+    <polyline points="14 2 14 8 20 8" />
+    <path d="M12 18v-6" />
+    <path d="M9 15l3-3 3 3" />
+  </svg>
+)
+
 export function IngestModePhase({ ingestMode, onSelectMode }) {
   const modes = [
     {
       id: 'live',
       title: 'Live Monitor Mode',
-      icon: '📡',
+      Icon: IconLive,
       desc: 'Use a WiFi adapter in monitor mode to capture live traffic. Requires compatible hardware.',
       tags: ['Real-time detection', 'Hardware required', 'Full IDS capability'],
     },
     {
       id: 'pcap',
       title: 'PCAP File Upload',
-      icon: '📁',
+      Icon: IconPcap,
       desc: 'Upload a .pcap capture file for offline analysis. No special hardware needed.',
       tags: ['Offline analysis', 'No hardware needed', 'Replay at any speed'],
     },
@@ -48,7 +68,7 @@ export function IngestModePhase({ ingestMode, onSelectMode }) {
                    transition: 'all 0.15s ease',
                  }}>
               <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14 }}>
-                <span style={{ fontSize: 28, lineHeight: 1 }}>{m.icon}</span>
+                <m.Icon active={active} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{
                     fontSize: 14, fontWeight: 700,
