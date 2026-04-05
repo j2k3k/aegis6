@@ -16,14 +16,17 @@ export const SignalChart = memo(function SignalChart({ data, height = 120 }) {
       <LineChart data={data}>
         <CartesianGrid strokeDasharray="3 3" stroke="var(--aegis-border)" />
         <XAxis dataKey="time" tick={axisTickStyle} interval="preserveStartEnd" />
-        <YAxis tick={axisTickStyle} width={40}
+        <YAxis yAxisId="left" tick={axisTickStyle} width={40}
                label={{ value: 'dBm', angle: -90, position: 'insideLeft', offset: 5,
+                        style: { fontSize: 9, fill: 'var(--aegis-muted)' } }} />
+        <YAxis yAxisId="right" orientation="right" tick={axisTickStyle} width={40}
+               label={{ value: 'ms', angle: 90, position: 'insideRight', offset: 5,
                         style: { fontSize: 9, fill: 'var(--aegis-muted)' } }} />
         <Tooltip content={<CustomSignalTooltip />} />
         <Legend wrapperStyle={{ fontSize: 9, paddingTop: 4 }} />
-        <Line type="monotone" dataKey="signal" name="Signal (dBm)"
+        <Line yAxisId="left" type="monotone" dataKey="signal" name="Signal (dBm)"
               stroke="var(--aegis-accent)" strokeWidth={1.5} dot={false} />
-        <Line type="monotone" dataKey="jitter" name="Jitter (ms)"
+        <Line yAxisId="right" type="monotone" dataKey="jitter" name="Jitter (ms)"
               stroke="var(--aegis-warning)" strokeWidth={1} dot={false} strokeDasharray="4 2" />
       </LineChart>
     </ResponsiveContainer>

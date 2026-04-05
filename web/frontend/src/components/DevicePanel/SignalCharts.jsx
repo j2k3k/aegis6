@@ -9,7 +9,7 @@ const chartTooltipStyle = {
   fontSize: '10px',
 }
 
-export function SignalSparkline({ signalHistory }) {
+export function SignalSparkline({ signalHistory, height = 80 }) {
   const data = (signalHistory || []).map((v, i) => ({ i, signal: v }))
   if (data.length === 0) return null
 
@@ -18,7 +18,7 @@ export function SignalSparkline({ signalHistory }) {
       <div className="text-[10px] font-medium mb-1" style={{ color: 'var(--aegis-muted)' }}>
         Signal History
       </div>
-      <ResponsiveContainer width="100%" height={60} minWidth={0} minHeight={0}>
+      <ResponsiveContainer width="100%" height={height} minWidth={0} minHeight={0}>
         <AreaChart data={data}>
           <defs>
             <linearGradient id="signalGrad" x1="0" y1="0" x2="0" y2="1">

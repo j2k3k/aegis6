@@ -20,7 +20,7 @@ _clients: list = []
 _clients_lock = threading.Lock()
 
 _ip_connection_count: dict = {}
-MAX_CONNECTIONS_PER_IP = 10
+MAX_CONNECTIONS_PER_IP = 4  # was 10 — typically only 1-2 tabs open per client
 _last_hunt_telemetry_active = False
 
 INTERVALS = {
@@ -38,23 +38,30 @@ INTERVALS = {
 
 def _broadcast(event: str, data):
     """Send SSE event to all connected clients, remove dead queues immediately."""
+    # Serialize JSON outside the lock to avoid holding it during expensive work
     msg = f"event: {event}\ndata: {json.dumps(data, default=str)}\n\n"
-    dead = []
+    # Copy-then-release: snapshot client list under lock, then push without it
     with _clients_lock:
-        for q in _clients:
-            try:
-                q.put_nowait(msg)
-            except Exception as e:
-                logger.debug(f"SSE queue put failed: {e}", exc_info=True)
-                dead.append(q)
-        for q in dead:
-            _clients.remove(q)
+        clients_snapshot = list(_clients)
+    dead = []
+    for q in clients_snapshot:
+        try:
+            q.put_nowait(msg)
+        except Exception:
+            dead.append(q)
+    if dead:
+        with _clients_lock:
+            for q in dead:
+                try:
+                    _clients.remove(q)
+                except ValueError:
+                    pass
 
 
 def register_sse(app):
     """Register the /api/stream SSE endpoint on the Flask app."""
 
-    MAX_SSE_CLIENTS = 50
+    MAX_SSE_CLIENTS = 20  # was 50 — keep headroom for HTTP requests (32 Waitress threads)
 
     @app.route("/api/stream")
     def sse_stream():
@@ -176,7 +183,7 @@ def _emit_status():
 
 
 def _emit_devices():
-    """Push WiFi device table."""
+    """Push WiFi device table. Lock is released before sort+broadcast to reduce contention."""
     try:
         now = time.time()
         devices = []
@@ -200,7 +207,7 @@ def _emit_devices():
                 d["vendor"] = resolve_vendor(d.get("vendor", ""), bssid)
                 d["custom_name"] = custom_names.get(bssid.upper(), "")
                 devices.append(d)
-
+        # Sort and broadcast outside state.lock to reduce contention
         devices.sort(key=lambda d: d["last_seen"], reverse=True)
         _broadcast("devices", devices)
     except Exception as e:

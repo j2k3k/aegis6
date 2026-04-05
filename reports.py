@@ -77,7 +77,8 @@ def generate_report(title: str = None, notes: str = "") -> str:
                 "frame_count": dev.frame_count,
             })
 
-    # Alerts from DB
+    # Alerts from DB — fall back to in-memory recent_alerts if DB is empty
+    # (batch writer may not have flushed alert_queue to disk yet)
     alert_rows = db_read(
         "SELECT * FROM alerts ORDER BY timestamp DESC LIMIT 500"
     )
@@ -93,6 +94,19 @@ def generate_report(title: str = None, notes: str = "") -> str:
             "title": info["title"],
             "icon": info["icon"],
         })
+    if not alerts and hasattr(state, 'recent_alerts') and state.recent_alerts:
+        mem_alerts = list(state.recent_alerts)[-500:]
+        for a in reversed(mem_alerts):
+            info = get_alert_info(a.anomaly_type)
+            alerts.append({
+                "timestamp": str(datetime.fromtimestamp(a.timestamp)),
+                "bssid": a.bssid,
+                "type": a.anomaly_type,
+                "severity": a.severity,
+                "details": a.details,
+                "title": info["title"],
+                "icon": info["icon"],
+            })
 
     # Mission notes from DB — reads from mission_notes (not mission_logs)
     note_rows = db_read(

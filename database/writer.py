@@ -624,7 +624,7 @@ def _prune_external(now):
 
 def memory_pruner():
     """Background thread periodically pruning in-memory data structures to prevent unbounded growth."""
-    PRUNE_INTERVAL = 300
+    PRUNE_INTERVAL = 60  # was 300 — more aggressive to prevent Pi memory/serialization pressure
 
     while not state.shutdown.is_set():
         try:

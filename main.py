@@ -245,7 +245,7 @@ def start_web_server():
     try:
         from waitress import create_server
         logger.info(f"Dashboard (Waitress+SSE): http://{display_host}:{port}")
-        _web_server = create_server(app, host=host, port=port, threads=16)
+        _web_server = create_server(app, host=host, port=port, threads=32)
         try:
             _web_server.run()
         except OSError as e:

@@ -268,12 +268,21 @@ export function SetupWizard({ onClose, onComplete }) {
   // ── Hardware detection ──
   useEffect(() => { if (ingestMode === 'live' && phase === PHASE.HARDWARE) detectHardware() }, [])
 
-  const detectHardware = async () => {
+  const detectHardware = async (retries = 2) => {
     setHwLoading(true)
     setHwMsg('')
-    const data = await apiFetch('/api/setup/detect')
-    if (data) setHwDetected(data)
-    else setHwMsg('Hardware detection failed')
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      const data = await apiFetch('/api/setup/detect')
+      const hasDevices = data && (data.wifi?.length || data.ble?.length || data.gps)
+      if (hasDevices) {
+        setHwDetected(data)
+        setHwLoading(false)
+        return
+      }
+      // Short delay before retry — lets USB/BLE subsystems finish initializing
+      if (attempt < retries) await new Promise(r => setTimeout(r, 1500))
+    }
+    setHwMsg('Hardware detection failed. Please try again or proceed without detection.')
     setHwLoading(false)
   }
 

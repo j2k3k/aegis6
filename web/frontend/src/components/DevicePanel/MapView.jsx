@@ -130,8 +130,18 @@ export function MapView() {
       if (statusData) setGpsStatus(statusData)
     }
     fetchData()
-    const interval = setInterval(fetchData, 30000)
-    return () => clearInterval(interval)
+    // Poll fast (3s) until map is centered on a real GPS fix, then slow down to 30s
+    let fast = setInterval(fetchData, 3000)
+    let slow = null
+    const checkCentered = setInterval(() => {
+      if (hasFittedRef.current && fast) {
+        clearInterval(fast)
+        fast = null
+        slow = setInterval(fetchData, 30000)
+        clearInterval(checkCentered)
+      }
+    }, 3000)
+    return () => { fast && clearInterval(fast); slow && clearInterval(slow); clearInterval(checkCentered) }
   }, [])
 
   // Fetch zone summary
@@ -270,12 +280,12 @@ export function MapView() {
     return () => clearInterval(interval)
   }, [])
 
-  // Center map on GPS fix when available (before track data arrives)
-  // Accept mode >= 1 (wifi geolocation) — better than Kansas City fallback
+  // Center map on GPS when valid coordinates exist — ignore mode flapping
+  // (GPS mode oscillates 0↔3 even with good coords; centering on lat/lon != 0 is safe)
   useEffect(() => {
     if (!mapRef.current || hasFittedRef.current) return
-    if (gpsStatus && gpsStatus.lat && gpsStatus.lon && gpsStatus.mode >= 1) {
-      // Zoom level based on accuracy: GPS fix (mode 2-3) = 19, WiFi (mode 1) = 18
+    if (gpsStatus && gpsStatus.lat && gpsStatus.lon &&
+        (gpsStatus.lat !== 0 || gpsStatus.lon !== 0)) {
       const zoom = gpsStatus.mode >= 2 ? 19 : 18
       mapRef.current.setView([gpsStatus.lat, gpsStatus.lon], zoom)
       hasFittedRef.current = true

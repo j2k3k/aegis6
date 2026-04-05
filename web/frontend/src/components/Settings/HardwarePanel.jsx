@@ -43,7 +43,16 @@ export function HardwarePanel() {
 
   useEffect(() => {
     loadHardware()
+    // Poll GPS status every 5s so mode/position stay fresh (GPS mode flaps 0↔3)
+    const gpsInterval = setInterval(async () => {
+      const [gpsData, gpsLive] = await Promise.all([
+        apiFetch('/api/hardware/gps', {}, { retries: 0 }),
+        apiFetch('/api/gps/source', {}, { retries: 0 }),
+      ])
+      if (gpsData || gpsLive) setGps(prev => ({ ...(prev || {}), ...(gpsData || {}), ...(gpsLive || {}) }))
+    }, 5000)
     return () => {
+      clearInterval(gpsInterval)
       if (actionTimerRef.current) clearTimeout(actionTimerRef.current)
     }
   }, [])
@@ -105,9 +114,14 @@ export function HardwarePanel() {
         <div className="space-y-2">
           {gps ? (
             <div className="space-y-0.5">
-              <div>Status: <span className="font-medium" style={{ color: gps.mode >= 2 ? '#30d158' : gps.mode === 1 ? '#ff9f0a' : '#ff453a' }}>{
+              <div>Status: <span className="font-medium" style={{ color:
+                gps.mode >= 2 ? '#30d158' :
+                gps.mode === 1 ? '#ff9f0a' :
+                (gps.lat && gps.lon) ? '#ff9f0a' : '#ff453a'
+              }}>{
                 gps.mode >= 2 ? `${gps.mode}D Satellite Fix (${gps.satellites_used || '?'} sats)` :
                 gps.mode === 1 ? `WiFi Geolocation (±${gps.accuracy?.toFixed(0) || '?'}m)` :
+                (gps.lat && gps.lon) ? 'Position Available (mode unstable)' :
                 'No Fix'
               }</span></div>
               {gps.lat ? <div>Position: {gps.lat?.toFixed(6)}, {gps.lon?.toFixed(6)}</div> : null}
