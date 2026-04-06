@@ -27,6 +27,7 @@ import {
 } from './meshGraphUtils'
 import { MeshToolbar } from './MeshToolbar'
 import { MeshLegend } from './MeshLegend'
+import { DraggablePanel } from './DraggablePanel'
 import { MeshMinimap } from './MeshMinimap'
 
 // ── Risk color helper ──────────────────────────────────────────
@@ -790,45 +791,38 @@ export function MeshGraph() {
         </button>
       </div>
 
-      {/* SSID color legend — clickable to dim SSIDs */}
+      {/* SSID color legend — clickable to dim SSIDs, draggable + collapsible */}
       {ssidLegendItems.length > 0 && showLegend && (
-        <div className="absolute bottom-14 left-2 z-10 rounded overflow-y-auto"
-             style={{
-               background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)',
-               padding: '6px 8px', maxHeight: 260, maxWidth: 200,
-               scrollbarWidth: 'thin',
-             }}>
-          <div className="text-[10px] mb-1" style={{ color: 'var(--aegis-muted)', fontWeight: 600 }}>
-            SSID Groups
-          </div>
-          {ssidLegendItems.map(item => {
-            const isDimmed = dimmedSsids.has(item.ssid)
-            return (
-              <div key={item.ssid}
-                   className="flex items-center gap-2 py-0.5 cursor-pointer"
-                   style={{ opacity: isDimmed ? 0.35 : 1 }}
-                   title={isDimmed ? `Show ${item.ssid}` : `Dim ${item.ssid}`}
-                   onClick={() => setDimmedSsids(prev => {
-                     const next = new Set(prev)
-                     next.has(item.ssid) ? next.delete(item.ssid) : next.add(item.ssid)
-                     return next
-                   })}>
-                <span style={{
-                  width: 10, height: 10, borderRadius: '50%',
-                  border: `2px solid ${item.color}`,
-                  background: isDimmed ? 'transparent' : item.color,
-                  display: 'inline-block', flexShrink: 0,
-                }} />
-                <span className="text-[11px] truncate" style={{ color: 'var(--aegis-text)', maxWidth: 130 }}>
-                  {item.ssid}
-                </span>
-                <span className="text-[10px]" style={{ color: 'var(--aegis-muted)', marginLeft: 'auto' }}>
-                  {item.count}
-                </span>
-              </div>
-            )
-          })}
-        </div>
+        <DraggablePanel title="SSID Groups" defaultPos={{ x: 8, y: 160 }}
+                        maxBodyHeight={240} style={{ maxWidth: 210 }}>
+            {ssidLegendItems.map(item => {
+              const isDimmed = dimmedSsids.has(item.ssid)
+              return (
+                <div key={item.ssid}
+                     className="flex items-center gap-2 py-0.5 cursor-pointer"
+                     style={{ opacity: isDimmed ? 0.35 : 1 }}
+                     title={isDimmed ? `Show ${item.ssid}` : `Dim ${item.ssid}`}
+                     onClick={() => setDimmedSsids(prev => {
+                       const next = new Set(prev)
+                       next.has(item.ssid) ? next.delete(item.ssid) : next.add(item.ssid)
+                       return next
+                     })}>
+                  <span style={{
+                    width: 10, height: 10, borderRadius: '50%',
+                    border: `2px solid ${item.color}`,
+                    background: isDimmed ? 'transparent' : item.color,
+                    display: 'inline-block', flexShrink: 0,
+                  }} />
+                  <span className="text-[11px] truncate" style={{ color: 'var(--aegis-text)', maxWidth: 130 }}>
+                    {item.ssid}
+                  </span>
+                  <span className="text-[10px]" style={{ color: 'var(--aegis-muted)', marginLeft: 'auto' }}>
+                    {item.count}
+                  </span>
+                </div>
+              )
+            })}
+        </DraggablePanel>
       )}
 
       {showMinimap && (
