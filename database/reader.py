@@ -86,6 +86,15 @@ def db_read(query: str, params: list[Any] | None = None) -> list[Any]:
             return []
     except Exception as e:
         logger.error(f"db_read error: {e}")
+        if "invalidated" in str(e).lower() or "fatal" in str(e).lower():
+            _read_local.con = None
+            try:
+                con = get_read_connection()
+                if params:
+                    return con.execute(query, params).fetchall()
+                return con.execute(query).fetchall()
+            except Exception as re_err:
+                logger.error(f"db_read reconnect failed: {re_err}")
         return []
 
 
@@ -109,4 +118,6 @@ def db_read_dict(query: str, params: list[Any] | None = None, columns: list[str]
         return [dict(zip(columns, row, strict=True)) for row in rows]
     except Exception as e:
         logger.error(f"db_read_dict error: {e}")
+        if "invalidated" in str(e).lower() or "fatal" in str(e).lower():
+            _read_local.con = None
         return []

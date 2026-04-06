@@ -106,7 +106,20 @@ def db_batch_writer():
 
         except Exception as e:
             logger.error(f"Batch writer error: {e}")
-            time.sleep(1)
+            if "invalidated" in str(e).lower() or "fatal" in str(e).lower():
+                logger.warning("DuckDB fatally invalidated — reconnecting writer")
+                try:
+                    con.close()
+                except Exception:
+                    pass
+                try:
+                    con = duckdb.connect(CONFIG["db_path"])
+                    logger.info("Writer reconnected to DuckDB")
+                except Exception as re_err:
+                    logger.error(f"Writer reconnect failed: {re_err}")
+                    time.sleep(5)
+            else:
+                time.sleep(1)
 
     try:
         if signals_batch:
