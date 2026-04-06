@@ -108,7 +108,7 @@ class TestAuditLogLogging:
         log._initialized = True
         log._entry_count = 0
 
-        with patch('state.state'):
+        with patch('database.db_write_sync'):
             log.log("SYSTEM", "TEST_ACTION")
 
         assert log._entry_count == 1
@@ -119,7 +119,7 @@ class TestAuditLogLogging:
         log._initialized = True
         log._prev_hash = "GENESIS"
 
-        with patch('state.state'):
+        with patch('database.db_write_sync'):
             old_hash = log._prev_hash
             log.log("SYSTEM", "TEST_ACTION")
             assert log._prev_hash != old_hash
@@ -129,7 +129,7 @@ class TestAuditLogLogging:
         log = AuditLog()
         log._initialized = True
 
-        with patch('state.state'):
+        with patch('database.db_write_sync'):
             log.log("INVALID_CAT", "TEST_ACTION")
             # Entry count should still increment (category normalized internally)
             assert log._entry_count == 1
