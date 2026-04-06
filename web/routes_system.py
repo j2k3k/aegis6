@@ -132,14 +132,16 @@ def api_infra_approve():
     if not bssids or not isinstance(bssids, list): return json_error("bssids list required", 400)
     approved, skipped = 0, 0
     with state.lock:
-        learned = set(state._operator.learned_devices.keys())
+        learned = {k.upper(): v for k, v in state._operator.learned_devices.items()}
     for bssid in bssids:
         bssid = bssid.strip().upper()
         if bssid not in learned or bssid in state.authorized_devices: skipped += 1; continue
-        profile = state._operator.learned_devices.get(bssid, {})
+        profile = learned.get(bssid, {})
         state.write_queue.put(("authorize", {"bssid": bssid, "vendor": profile.get("vendor", ""), "ssid": profile.get("ssid", "")}))
+        with state.lock:
+            state.authorized_devices.add(bssid)
         approved += 1
-    return json_ok({"approved": approved, "skipped": skipped, "total_authorized": len(state.authorized_devices) + approved})
+    return json_ok({"approved": approved, "skipped": skipped, "total_authorized": len(state.authorized_devices)})
 
 def api_infra_needs_setup():
     tc = typed_config()
