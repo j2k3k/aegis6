@@ -104,11 +104,36 @@ def _score_ssid_count(bssid: str, dev: Any) -> Tuple[int, str]:
 
 
 def _score_chain_involvement(bssid: str) -> Tuple[int, str]:
-    """Part of a detected relay chain."""
+    """Score chain involvement with confidence decay from chain endpoints.
+
+    Devices at chain endpoints (likely relay ingress/egress) get full weight.
+    Interior devices get decayed score: base_confidence * (0.85 ** hop_distance).
+    Final score: 0-20 points scaled by confidence.
+    """
+    DECAY_FACTOR = CONFIG.get("chain_confidence_decay", 0.85)
+    MAX_POINTS = 20
+
     with state.lock:
         for _key, cand in state.chain_candidates.items():
-            if bssid in cand.devices:
-                return 15, f"Part of {len(cand.devices)}-hop relay chain (corr: {cand.correlation_score:.2f})"
+            if bssid not in cand.devices:
+                continue
+            devices = list(cand.devices)
+            n = len(devices)
+            if n < 2:
+                continue
+
+            idx = devices.index(bssid)
+            hop_distance = min(idx, n - 1 - idx)
+            base_confidence = cand.correlation_score
+            decayed = base_confidence * (DECAY_FACTOR ** hop_distance)
+            points = round(MAX_POINTS * decayed)
+            points = max(0, min(MAX_POINTS, points))
+
+            if points > 0:
+                return points, (
+                    f"Part of {n}-hop relay chain (corr={base_confidence:.2f}, "
+                    f"hop={hop_distance}, decayed={decayed:.2f})"
+                )
     return 0, ""
 
 

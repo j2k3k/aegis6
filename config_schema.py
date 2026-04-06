@@ -293,6 +293,8 @@ DEFAULTS = {
 
     "multi_channel_window": 30,
     "rogue_mesh_threshold": 50,
+    "commercial_mesh_reduction_enabled": True,
+    "chain_confidence_decay": 0.85,
     "vendor_cluster_window": 300,
 
     "bimodal_min_frames": 50,
@@ -1000,6 +1002,7 @@ _KNOWN_KEYS = {
     "airsnitch_broadcast_rate_multiplier", "airsnitch_rssi_mismatch_threshold_dbm",
     "mac_spoof_min_indicators", "airsnitch_alert_cooldown", "airsnitch_cache_max_size",
     "rogue_mesh_score_threshold", "rogue_mesh_threshold",
+    "commercial_mesh_reduction_enabled", "chain_confidence_decay",
     # Clock Skew
     "clock_skew_min_samples", "clock_skew_similarity_ppm",
     "clock_skew_confidence_threshold", "clock_skew_swap_threshold_ppm",

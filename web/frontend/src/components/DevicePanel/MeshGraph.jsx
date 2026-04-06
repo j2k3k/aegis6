@@ -902,13 +902,17 @@ export function MeshGraph() {
           if (!s || !t) return null
           const isHovered = hoveredEdge === i
           const eitherDimmed = isNodeDimmed(s) || isNodeDimmed(t)
+          // Confidence-scaled rendering: higher confidence = thicker + more opaque
+          const conf = e.confidence ?? 0.5
+          const baseWidth = 1 + conf * 1.5  // 1.0 at conf=0 → 2.5 at conf=1
+          const baseOpacity = 0.2 + conf * 0.5  // 0.2 at conf=0 → 0.7 at conf=1
           return (
             <g key={`edge-${i}`}>
               <line
                 x1={s.x} y1={s.y} x2={t.x} y2={t.y}
                 stroke={EDGE_COLORS[e.type] || 'var(--aegis-muted)'}
-                strokeWidth={isHovered ? 2.5 : 1.5}
-                opacity={isHovered ? 0.9 : eitherDimmed ? 0.12 : 0.4}
+                strokeWidth={isHovered ? baseWidth + 1 : baseWidth}
+                opacity={isHovered ? 0.9 : eitherDimmed ? 0.12 : baseOpacity}
                 data-src={e.source} data-tgt={e.target}
                 style={{ transition: 'opacity 0.15s' }}
               />
@@ -922,13 +926,14 @@ export function MeshGraph() {
               {isHovered && (() => {
                 const mid = getEdgeMid(e)
                 if (!mid) return null
+                const confLabel = conf > 0 ? ` (${Math.round(conf * 100)}%)` : ''
                 return (
                   <g>
-                    <rect x={mid.x - 24} y={mid.y - 8} width="48" height="14" rx="3"
+                    <rect x={mid.x - 32} y={mid.y - 8} width="64" height="14" rx="3"
                           fill="var(--aegis-bg2)" stroke={EDGE_COLORS[e.type]} strokeWidth="0.5" />
                     <text x={mid.x} y={mid.y + 3} textAnchor="middle"
                           fontSize="8" fontWeight="600" fill={EDGE_COLORS[e.type]}>
-                      {EDGE_LABELS[e.type] || e.type}
+                      {EDGE_LABELS[e.type] || e.type}{confLabel}
                     </text>
                   </g>
                 )
@@ -997,6 +1002,17 @@ export function MeshGraph() {
                       onMouseLeave={() => setHoveredNode(null)}
                       style={{ cursor: 'grab', transition: 'fill-opacity 0.15s, r 0.3s' }}
               />
+              {/* Gateway indicator — diamond badge for likely gateways */}
+              {n.gatewayScore >= 0.6 && (
+                <g pointerEvents="none" opacity={isDimmed ? 0.2 : 0.85}>
+                  <polygon
+                    points={`${n.x},${n.y - r - 8} ${n.x + 5},${n.y - r - 3} ${n.x},${n.y - r + 2} ${n.x - 5},${n.y - r - 3}`}
+                    fill={n.gatewayScore >= 0.9 ? '#facc15' : '#94a3b8'}
+                    stroke="var(--aegis-bg)" strokeWidth="1"
+                  />
+                  <title>Gateway likelihood: {Math.round(n.gatewayScore * 100)}%</title>
+                </g>
+              )}
               {/* Risk score inside node for elevated+ */}
               {n.riskScore >= 40 && (
                 <text x={n.x} y={n.y + 3.5} textAnchor="middle"
@@ -1026,6 +1042,15 @@ export function MeshGraph() {
                       fill="var(--aegis-accent)" fontSize="8" fontWeight="500"
                       pointerEvents="none">
                   {n.ssid}
+                </text>
+              )}
+              {/* Gateway score in hover tooltip */}
+              {isHovered && n.gatewayScore > 0 && (
+                <text x={n.x} y={n.y - r - (n.ssid && n.ssid !== label ? 16 : 6)}
+                      textAnchor="middle" fontSize="7" fontWeight="500"
+                      fill={n.gatewayScore >= 0.9 ? '#facc15' : '#94a3b8'}
+                      pointerEvents="none">
+                  GW: {Math.round(n.gatewayScore * 100)}%
                 </text>
               )}
               {/* Risk factors tooltip on hover */}

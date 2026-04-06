@@ -32,6 +32,16 @@ export function MeshLegend({ edgeTypes }) {
           </div>
         )}
       </div>
+      <div className="flex items-center gap-1.5 mt-0.5">
+        <svg width="10" height="10" viewBox="0 0 10 10">
+          <polygon points="5,0 10,5 5,10 0,5" fill="#facc15" />
+        </svg>
+        <span style={{ color: 'var(--aegis-text)' }}>Gateway node</span>
+      </div>
+      <div className="flex items-center gap-1.5">
+        <span style={{ color: 'var(--aegis-muted)', fontSize: 8 }}>━━</span>
+        <span style={{ color: 'var(--aegis-text)' }}>Edge width = confidence</span>
+      </div>
       <div className="mt-1 pt-1" style={{ borderTop: '1px solid var(--aegis-border)', color: 'var(--aegis-muted)' }}>
         Scroll to zoom · Drag background to pan · Drag nodes to reposition
       </div>

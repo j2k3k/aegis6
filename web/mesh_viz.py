@@ -53,6 +53,65 @@ def _build_node(mac, dev, now):
     return node
 
 
+def _compute_gateway_scores(nodes: dict, edges: list) -> dict:
+    """Score each node's likelihood of being a mesh gateway (0.0-1.0).
+
+    Heuristic: peer_ratio * 0.4 + signal_rank * 0.3 + is_ap * 0.2 + channel_diversity * 0.1
+
+    ESP-Mesh-Lite override: if state has a known root node, it gets score 1.0.
+    """
+    if not nodes:
+        return {}
+
+    # Count peers per node from edges
+    peer_count = {}
+    for edge in edges:
+        for mac in (edge["source"], edge["target"]):
+            peer_count[mac] = peer_count.get(mac, 0) + 1
+
+    max_peers = max(peer_count.values(), default=1)
+
+    # Signal strength ranking (stronger = more likely gateway)
+    signals = {mac: n.get("signal_dbm", -100) for mac, n in nodes.items()}
+    sorted_by_signal = sorted(signals.keys(), key=lambda m: signals[m], reverse=True)
+    signal_ranks = {mac: i for i, mac in enumerate(sorted_by_signal)}
+    n_nodes = len(nodes) or 1
+
+    # Channel diversity from edges
+    node_channels = {}
+    for edge in edges:
+        etype = edge.get("type", "")
+        for mac in (edge["source"], edge["target"]):
+            if mac not in node_channels:
+                node_channels[mac] = set()
+            node_channels[mac].add(etype)
+
+    scores = {}
+    for mac, node in nodes.items():
+        peers = peer_count.get(mac, 0)
+        peer_ratio = peers / max_peers if max_peers > 0 else 0
+
+        rank = signal_ranks.get(mac, n_nodes - 1)
+        signal_rank = 1.0 - (rank / n_nodes)
+
+        is_ap = 1.0 if not node.get("is_hidden", False) and node.get("he_capable", False) else 0.0
+
+        ch_types = node_channels.get(mac, set())
+        channel_div = min(1.0, len(ch_types) / 3.0)
+
+        gw = (peer_ratio * 0.4 + signal_rank * 0.3 + is_ap * 0.2 + channel_div * 0.1)
+        scores[mac] = round(gw, 3)
+
+    # ESP-Mesh-Lite override: root node = definite gateway
+    with state.lock:
+        for node_id, ml_node in getattr(state, 'mesh_lite_nodes', {}).items():
+            root_mac = ml_node.get("root_mac")
+            if root_mac and root_mac in scores:
+                scores[root_mac] = 1.0
+
+    return scores
+
+
 @_require_mesh_viz_enabled
 def mesh_viz_topology():
     """Return nodes and edges for mesh topology graph."""
@@ -109,12 +168,18 @@ def mesh_viz_topology():
             if mac in nodes:
                 nodes[mac]["detection_hits"] = {dt: ts for dt, ts in hits.items() if now - ts < 300}
 
-        # Build edges
+        # Build edges — each edge carries a confidence score [0.0-1.0]
         for oui, cluster in state.vendor_cluster_tracker.items():
             macs = sorted(cluster["macs"])
+            is_known = cluster.get("known_mesh", False)
+            conf = 0.8 if is_known else 0.6
             for i in range(len(macs)):
                 for j in range(i + 1, len(macs)):
-                    edges.append({"source": macs[i], "target": macs[j], "type": "oui_cluster", "label": f"OUI {oui}"})
+                    edges.append({
+                        "source": macs[i], "target": macs[j],
+                        "type": "oui_cluster", "label": f"OUI {oui}",
+                        "confidence": conf,
+                    })
 
         for (src, dst), frames in state.sustained_flow_tracker.items():
             if len(frames) >= 20:
@@ -123,12 +188,14 @@ def mesh_viz_topology():
                     dur = recent[-1][0] - recent[0][0]
                     if dur > 5:
                         rate = len(recent) / dur
+                        conf = min(1.0, len(recent) / 50)
                         for mac in (src, dst):
                             if mac not in nodes:
                                 nodes[mac] = _build_node(mac, state.device_history.get(mac), now)
                         edges.append({
                             "source": src, "target": dst, "type": "sustained_flow",
                             "label": f"{rate:.1f} fps", "rate": round(rate, 1),
+                            "confidence": round(conf, 2),
                         })
 
         for _cluster_id, members in state.mac_clusters.items():
@@ -145,6 +212,7 @@ def mesh_viz_topology():
                         edges.append({
                             "source": suspicious[i], "target": suspicious[j],
                             "type": "fingerprint_cluster", "label": "same IE fingerprint",
+                            "confidence": 0.7,
                         })
 
         for chain in state.detected_chains:
@@ -158,7 +226,16 @@ def mesh_viz_topology():
                     edges.append({
                         "source": devices[i], "target": devices[i + 1],
                         "type": "timing_chain", "label": f"r={corr:.2f}",
+                        "confidence": round(corr, 2),
                     })
+
+        # Compute gateway scores for all topology nodes
+        gateway_scores = _compute_gateway_scores(nodes, edges)
+
+    # Merge gateway scores into node dicts
+    for mac, gw in gateway_scores.items():
+        if mac in nodes:
+            nodes[mac]["gateway_score"] = gw
 
     return jsonify({"nodes": list(nodes.values()), "edges": edges, "timestamp": now})
 

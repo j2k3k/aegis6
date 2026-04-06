@@ -119,33 +119,36 @@ export function buildGraph(meshStatus, wifiDevices, bleDevices, riskScores = [],
 
   const clusters = meshStatus?.fingerprint_clusters || {}
   const chains = meshStatus?.detected_chains || []
+  const gatewayScores = meshStatus?.gateway_scores || {}
   const nodeSet = new Set()
   const edges = []
 
-  // Cluster edges
+  // Cluster edges — fingerprint clusters get fixed 0.7 confidence
   Object.entries(clusters).forEach(([, members]) => {
     members.forEach(m => nodeSet.add(m))
     // Star topology: connect all members to first (hub) — O(n) instead of O(n²)
     if (members.length > 1) {
       const hub = members[0]
       for (let i = 1; i < members.length; i++) {
-        edges.push({ source: hub, target: members[i], type: 'cluster' })
+        edges.push({ source: hub, target: members[i], type: 'cluster', confidence: 0.7 })
       }
     }
   })
 
-  // Chain edges
+  // Chain edges — carry confidence from correlation_score
   chains.forEach(c => {
     const devs = typeof c === 'string' ? c.split(',').map(s => s.trim()) : (c.devices || [])
+    const corr = c.correlation_score ?? 0
     devs.forEach(d => nodeSet.add(d))
     for (let i = 0; i < devs.length - 1; i++) {
-      edges.push({ source: devs[i], target: devs[i + 1], type: 'chain' })
+      edges.push({ source: devs[i], target: devs[i + 1], type: 'chain', confidence: corr })
     }
   })
 
   const nodes = Array.from(nodeSet).map(id => {
     const risk = riskMap[id.toUpperCase()] || riskMap[id.toLowerCase()] || null
     const alertCount = alertMap[id.toUpperCase()] || alertMap[id.toLowerCase()] || 0
+    const gw = gatewayScores[id] ?? gatewayScores[id.toUpperCase()] ?? gatewayScores[id.toLowerCase()] ?? 0
     return {
       id,
       vendor: vendorMap[id.toLowerCase()] || '',
@@ -155,6 +158,7 @@ export function buildGraph(meshStatus, wifiDevices, bleDevices, riskScores = [],
       riskLevel: risk?.level ?? 'normal',
       riskFactors: risk?.factors || [],
       alertCount,
+      gatewayScore: gw,
     }
   })
 

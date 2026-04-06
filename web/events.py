@@ -456,7 +456,7 @@ def _emit_airsnitch():
 
 
 def _emit_mesh_status():
-    """Push mesh detection status."""
+    """Push mesh detection status with gateway scores."""
     try:
         with state.lock:
             hidden_he = sum(
@@ -466,10 +466,34 @@ def _emit_mesh_status():
             )
             clusters = {k: list(v) for k, v in state.mac_clusters.items() if len(v) >= 2}
             chains = list(state.detected_chains)
+
+            # Lightweight gateway scoring: peer ratio from chain membership only.
+            # The topology API (_compute_gateway_scores) uses a richer heuristic
+            # (signal strength, AP status, channel diversity). This is intentionally
+            # simpler to keep SSE emission cheap on the Pi.
+            gateway_scores = {}
+            peer_count = {}
+            chain_macs = set()
+            for chain in chains:
+                devs = chain.get("devices", [])
+                for d in devs:
+                    chain_macs.add(d)
+                    peer_count[d] = peer_count.get(d, 0) + len(devs) - 1
+            if peer_count:
+                max_peers = max(peer_count.values()) or 1
+                for mac in chain_macs:
+                    gateway_scores[mac] = round(peer_count.get(mac, 0) / max_peers, 3)
+            # ESP-Mesh-Lite root override
+            for _nid, ml in getattr(state, 'mesh_lite_nodes', {}).items():
+                root = ml.get("root_mac")
+                if root:
+                    gateway_scores[root] = 1.0
+
         _broadcast("mesh_status", {
             "hidden_wifi6_aps": hidden_he,
             "fingerprint_clusters": clusters,
             "detected_chains": chains,
+            "gateway_scores": gateway_scores,
         })
     except Exception as e:
         logger.debug(f"Mesh status emit error: {e}")

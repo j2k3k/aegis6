@@ -253,6 +253,34 @@ def _mesh_advanced_indicators(bssid: str) -> Tuple[int, list]:
     return score, evidence
 
 
+def _commercial_mesh_reduction(bssid: str, oui: str, evidence: list) -> Tuple[int, str]:
+    """Reduce score for known commercial mesh vendors (eero, Orbi, Deco, etc.)
+    that show no exfiltration indicators.
+
+    Returns a negative adjustment (up to -40) and a reason string.
+    """
+    if not CONFIG.get("commercial_mesh_reduction_enabled", True):
+        return 0, ""
+
+    from detection.mesh import _COMMERCIAL_MESH_VENDORS
+    vendor = _COMMERCIAL_MESH_VENDORS.get(oui)
+    if not vendor:
+        return 0, ""
+
+    # Check for exfiltration indicators — if present, don't reduce
+    exfil_keywords = ("exfil", "sustained flow", "relay", "unassociated data")
+    has_exfil = any(
+        any(kw in e.lower() for kw in exfil_keywords)
+        for e in evidence
+    )
+    if has_exfil:
+        return 0, ""
+
+    # Known commercial vendor with no exfil chains → reduce
+    reduction = -40
+    return reduction, f"Commercial mesh vendor ({vendor}) — no exfil indicators"
+
+
 def _eval_rogue_mesh(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
     """Composite rule: detect rogue mesh networks."""
     if not dev or is_authorized_or_mesh_sibling(bssid):
@@ -277,6 +305,12 @@ def _eval_rogue_mesh(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str
 
     score = s1 + s2 + s3 + s4
     evidence = e1 + e2 + e3 + e4
+
+    # Apply commercial mesh reduction, clamp to non-negative
+    s_cm, e_cm = _commercial_mesh_reduction(bssid, oui, evidence)
+    if s_cm != 0:
+        score = max(0, score + s_cm)
+        evidence.append(e_cm)
 
     threshold = CONFIG.get("rogue_mesh_threshold", 50)
 

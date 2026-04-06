@@ -59,7 +59,7 @@ class FakeAlert:
 
 @dataclass
 class FakeChain:
-    devices: set
+    devices: list
     correlation_score: float = 0.9
 
 
@@ -140,11 +140,12 @@ class TestScoreSSIDCount:
 
 
 class TestScoreChainInvolvement:
-    @pytest.mark.parametrize("in_chain,expected_score", [(True, 15), (False, 0)])
+    @pytest.mark.parametrize("in_chain,expected_score", [(True, 18), (False, 0)])
     @patch("engines.risk_scoring.state")
     def test_chain(self, mock_state, in_chain, expected_score):
         if in_chain:
-            mock_state.chain_candidates = {"c1": FakeChain(devices={"MAC", "OTHER"})}
+            # corr=0.9, endpoint (hop=0): round(20 * 0.9) = 18
+            mock_state.chain_candidates = {"c1": FakeChain(devices=["MAC", "OTHER"])}
         else:
             mock_state.chain_candidates = {}
         mock_state.lock = MagicMock()
@@ -288,7 +289,7 @@ class TestScoreDevice:
             FakeAlert("ROGUE", "EVIL_TWIN", "CRITICAL"),
             FakeAlert("ROGUE", "DEAUTH_FLOOD", "CRITICAL"),
         ])
-        mock_state.chain_candidates = {"c1": FakeChain(devices={"ROGUE", "OTHER"})}
+        mock_state.chain_candidates = {"c1": FakeChain(devices=["ROGUE", "OTHER"])}
         mock_state.p2p_graph = {"ROGUE": {"A", "B", "C"}}
         mock_state.mac_seq_tracker = {"ROGUE": {"anomalies": 12, "rssi_jumps": 12}}
         mock_state.mesh_beacons = {"ROGUE": {"mesh_id": "evil"}}
