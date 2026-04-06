@@ -121,7 +121,10 @@ def db_batch_writer():
             else:
                 time.sleep(1)
 
+    # Attempt shutdown flush — skip if DB was fatally invalidated
     try:
+        # Quick health check before flushing
+        con.execute("SELECT 1")
         if signals_batch:
             con.executemany(
                 "INSERT INTO signals VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -144,9 +147,15 @@ def db_batch_writer():
             )
         logger.info("Batch writer: flushed remaining data on shutdown")
     except Exception as e:
-        logger.error(f"Batch writer shutdown flush error: {e}")
+        if "invalidated" in str(e).lower() or "fatal" in str(e).lower():
+            logger.info(f"Batch writer: skipping shutdown flush — DB invalidated ({len(signals_batch)} signals, {len(alerts_batch)} alerts dropped)")
+        else:
+            logger.error(f"Batch writer shutdown flush error: {e}")
     finally:
-        con.close()
+        try:
+            con.close()
+        except Exception:
+            pass
 
 
 def _handle_mission(con, data):
