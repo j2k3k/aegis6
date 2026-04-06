@@ -22,7 +22,23 @@ def reset_all_data():
         "rule_hits", "device_identities", "autoencoder_state", "rsn_baselines",
         "rsn_changes", "deauth_baselines", "adversarial_detections", "situations",
     ]
-    con = duckdb.connect(CONFIG["db_path"])
+    con = None
+    try:
+        con = duckdb.connect(CONFIG["db_path"])
+        con.execute("SELECT 1")  # health check
+    except Exception as e:
+        logger.warning(f"reset_all_data: DB corrupt ({e}) — recovering")
+        if con is not None:
+            try:
+                con.close()
+            except Exception:
+                pass
+        from .schema import recover_database
+        con = recover_database()
+        con.close()
+        logger.info("Full reset: recovered corrupt DB (fresh database)")
+        return list(tables)
+
     cleared = []
     for table in tables:
         try:

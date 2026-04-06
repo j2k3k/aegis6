@@ -7,6 +7,7 @@ Reads use read_only=True connections (safe from any thread).
 # Re-export schema functions
 from .schema import (  # noqa: E402
     init_db,
+    recover_database,
     _SCHEMA_VERSION,
     _SCHEMA_MIGRATIONS,
     _TABLE_REBUILDS,
@@ -21,6 +22,7 @@ from .reader import (  # noqa: E402
     db_read,
     db_read_dict,
     db_write_sync,
+    is_fatal_db_error,
     _read_local,
 )
 
@@ -63,10 +65,10 @@ ALLOWED_TABLES = frozenset({
 
 __all__ = [
     "ALLOWED_TABLES",
-    "init_db", "_SCHEMA_VERSION", "_SCHEMA_MIGRATIONS", "_TABLE_REBUILDS",
+    "init_db", "recover_database", "_SCHEMA_VERSION", "_SCHEMA_MIGRATIONS", "_TABLE_REBUILDS",
     "_apply_schema_migrations", "_safe_table",
     "get_read_connection", "close_read_connection", "db_read", "db_read_dict",
-    "db_write_sync", "_read_local",
+    "db_write_sync", "is_fatal_db_error", "_read_local",
     "db_batch_writer", "queue_track", "queue_ble", "memory_pruner", "ACTION_HANDLERS",
     "save_autoencoder_weights", "load_autoencoder_weights",
     "save_rsn_baselines", "load_rsn_baselines",

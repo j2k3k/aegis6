@@ -51,7 +51,10 @@ aegis6/
 ├── main.py                  # Entry point — signal handling, thread launch, web server
 ├── config.py                # YAML config loader, secret management, threshold resolution
 ├── state.py                 # Central shared state (lock hierarchy, device tracking)
-├── database.py              # DuckDB persistence, batch writer, migrations
+├── database/                # DuckDB persistence package
+│   ├── schema.py            #   Init, migration, recovery (recover_database)
+│   ├── reader.py            #   Thread-local read connections, db_read, db_read_dict
+│   └── writer.py            #   Batch writer (db_batch_writer), memory pruner
 ├── engine_init.py           # ENGINE_MANIFEST table-driven engine initialization
 ├── thread_defs.py           # All background thread definitions (build_* functions)
 ├── oui.py                   # IEEE OUI vendor lookup + custom tags
@@ -183,9 +186,68 @@ state.lock (L1) → state.alert_lock (L2) → state.service_lock (L3) → state.
 
 Key pattern: **Snapshot-read-release** — acquire lock to snapshot state (O(1)), release immediately, process outside lock. See `THREADING.md` for full lock hierarchy and domains.
 
-### Database (`database.py`)
+### Database (`database/`)
 
-DuckDB single-writer pattern — all writes go through `state.write_queue` → `db_batch_writer` thread. `db_read()` provides thread-safe reads (DuckDB supports concurrent reads). Auto-migration on startup via column presence checks.
+DuckDB single-writer pattern with package-based module split: `schema.py` (init, migration, recovery), `reader.py` (thread-local read connections, read helpers), and `writer.py` (batch writer, memory pruner). All writes go through `state.write_queue` → `db_batch_writer` thread. `db_read()` provides thread-safe reads (DuckDB supports concurrent reads). Auto-migration on startup via column presence checks.
+
+### Database Recovery & Resilience
+
+**Database Module Structure**: The database layer is organized as a `database/` package with three focused modules:
+- `schema.py` — Schema definition, initialization, migrations, and recovery
+- `reader.py` — Thread-local read connections, read helpers, and fatal error detection
+- `writer.py` — Batch writer thread and memory pruner
+
+**`recover_database()`** (in `database/schema.py`): Nuclear recovery option for corrupted databases. Holds `_recovery_lock` during recovery. First attempts a health check by loading `schema_version` and `signals` table. If healthy, returns the existing connection. If corrupt, deletes the DB file and all DuckDB sidecars (`.wal`, `.tmp`), then recreates the schema from scratch. Returns a read-write connection (callers must close it and open a proper read connection via `get_read_connection()`).
+
+**`is_fatal_db_error()`** (in `database/reader.py`): Centralized fatal error detection — returns True if exception message contains "invalidated" or "fatal". Used by `db_read()`, `db_read_dict()`, and `db_write_sync()` to trigger recovery. Pattern:
+
+```python
+try:
+    # ... execute query ...
+except Exception as e:
+    if is_fatal_db_error(e):
+        recover_database()
+        # retry or handle
+```
+
+**Read-Pool Integrity**: `get_read_connection()` returns thread-local connections via `threading.local()`. After recovery, the recovery connection (read-write) must NOT be stored in the read pool. Standard pattern:
+
+```python
+con = recover_database()  # returns read-write connection
+con.close()
+_read_local.con = None   # clear thread-local cache
+con = get_read_connection()  # get fresh read connection
+```
+
+**Connection Leak Prevention**: `recover_database()` uses a `test_con = None` guard pattern. If the health check fails partway through, the except block safely closes `test_con` if it was opened:
+
+```python
+test_con = None
+try:
+    test_con = duckdb.connect(...)
+    test_con.execute("SELECT schema_version FROM schema_version").fetchall()
+    return test_con  # healthy
+except Exception:
+    if test_con:
+        test_con.close()
+    # delete db file and sidecars, recreate schema
+```
+
+**`db_write_sync()`**: Synchronous write for operations requiring immediate visibility (e.g., investigation creation). Opens its own connection, executes, closes. On fatal error, attempts recovery and retry:
+
+```python
+def db_write_sync(query_str, params):
+    try:
+        con = duckdb.connect(db_path)
+        result = con.execute(query_str, params).fetchall()
+        con.close()
+        return result
+    except Exception as e:
+        if is_fatal_db_error(e):
+            recover_database()
+            return db_write_sync(query_str, params)  # retry
+        raise
+```
 
 ### Engine Initialization (`engine_init.py`)
 

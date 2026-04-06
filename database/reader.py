@@ -12,6 +12,19 @@ from config import CONFIG
 
 logger = logging.getLogger(__name__)
 
+
+def is_fatal_db_error(exc: Exception) -> bool:
+    """Check if a DuckDB exception indicates unrecoverable corruption."""
+    msg = str(exc).lower()
+    return "invalidated" in msg or "fatal" in msg
+
+
+def _try_recover():
+    """Attempt DB recovery. Returns fresh connection or raises."""
+    from .schema import recover_database
+    return recover_database()
+
+
 # ── Read connection pool (one per thread) ─────────────────────────
 _read_local = threading.local()
 
@@ -59,6 +72,19 @@ def db_write_sync(query: str, params: list[Any] | None = None) -> None:
         finally:
             con.close()
     except Exception as e:
+        if is_fatal_db_error(e):
+            logger.warning(f"db_write_sync: fatal DB error — attempting recovery: {e}")
+            try:
+                recovered = _try_recover()
+                try:
+                    recovered.execute(query, params or [])
+                finally:
+                    recovered.close()
+                logger.info("db_write_sync: recovered and retried successfully")
+                return
+            except Exception as re_err:
+                logger.error(f"db_write_sync: recovery failed: {re_err}")
+                raise re_err from e
         logger.error(f"db_write_sync error: {e}")
         raise
 
@@ -85,16 +111,21 @@ def db_read(query: str, params: list[Any] | None = None) -> list[Any]:
             logger.error(f"db_read retry failed: {e}")
             return []
     except Exception as e:
-        logger.error(f"db_read error: {e}")
-        if "invalidated" in str(e).lower() or "fatal" in str(e).lower():
+        if is_fatal_db_error(e):
+            logger.warning(f"db_read: fatal DB corruption detected: {e}")
             _read_local.con = None
             try:
+                recovered = _try_recover()
+                recovered.close()  # recovery conn is read-write; open a proper read-only one
                 con = get_read_connection()
+                logger.info("db_read: recovered from fatal DB corruption")
                 if params:
                     return con.execute(query, params).fetchall()
                 return con.execute(query).fetchall()
             except Exception as re_err:
-                logger.error(f"db_read reconnect failed: {re_err}")
+                logger.error(f"db_read recovery failed: {re_err}")
+        else:
+            logger.error(f"db_read error: {e}")
         return []
 
 
@@ -117,7 +148,26 @@ def db_read_dict(query: str, params: list[Any] | None = None, columns: list[str]
             columns = [desc[0] for desc in result.description]
         return [dict(zip(columns, row, strict=True)) for row in rows]
     except Exception as e:
-        logger.error(f"db_read_dict error: {e}")
-        if "invalidated" in str(e).lower() or "fatal" in str(e).lower():
+        if is_fatal_db_error(e):
+            logger.warning(f"db_read_dict: fatal DB corruption detected: {e}")
             _read_local.con = None
+            try:
+                recovered = _try_recover()
+                recovered.close()  # recovery conn is read-write; open a proper read-only one
+                con = get_read_connection()
+                logger.info("db_read_dict: recovered from fatal DB corruption")
+                if params:
+                    result = con.execute(query, params)
+                else:
+                    result = con.execute(query)
+                rows = result.fetchall()
+                if not rows:
+                    return []
+                if columns is None:
+                    columns = [desc[0] for desc in result.description]
+                return [dict(zip(columns, row, strict=True)) for row in rows]
+            except Exception as re_err:
+                logger.error(f"db_read_dict recovery failed: {re_err}")
+        else:
+            logger.error(f"db_read_dict error: {e}")
         return []

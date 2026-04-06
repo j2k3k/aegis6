@@ -9,6 +9,7 @@ from engines.risk_scoring import score_all_devices
 from web.validators import _valid_mac
 from web.middleware import require_confirmation, get_json_body
 from web.responses import json_error
+from web.route_constants import MAX_DEVICE_NAME_LENGTH
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +18,6 @@ BEACON_HISTORY_DISPLAY_LIMIT = 100
 BEACON_INTERVAL_SAMPLES_LIMIT = 30
 SOFTWARE_AP_JITTER_THRESHOLD = 2.0
 MAX_PROBES_PER_DEVICE, MAX_SSIDS_PER_DEVICE = 20, 20
-MAX_DEVICE_NAME_LENGTH = 128
 BEACON_SAMPLES_MIN, MIN_INTERVALS_FOR_STDEV = 3, 2
 BROADCAST_RATE_WINDOW_60S, DEVICE_ALERTS_QUERY_LIMIT = 60, 100
 MAC_OUI6_LENGTH = 6
@@ -74,8 +74,8 @@ def _build_device_detail(mac, device_data):
 
     try:
         alerts = db_read(
-            f"SELECT timestamp, anomaly_type, severity, details FROM alerts WHERE bssid = ? ORDER BY timestamp DESC LIMIT {DEVICE_ALERTS_QUERY_LIMIT}",
-            [mac]
+            "SELECT timestamp, anomaly_type, severity, details FROM alerts WHERE bssid = ? ORDER BY timestamp DESC LIMIT ?",
+            [mac, DEVICE_ALERTS_QUERY_LIMIT]
         )
         result["alerts"] = [{"timestamp": str(r[0]), "anomaly_type": r[1], "severity": r[2], "details": r[3]} for r in alerts]
     except (OSError, IOError):

@@ -6,7 +6,7 @@ import duckdb
 from datetime import datetime
 from config import CONFIG
 from state import state
-from .reader import db_read
+from .reader import db_read, is_fatal_db_error
 
 logger = logging.getLogger(__name__)
 
@@ -16,6 +16,7 @@ def _get_persist_connection():
 
     These run on shutdown or periodic save — NOT through the batch writer.
     Uses a separate connection so we don't dirty the read pool.
+    If the DB is fatally corrupt, triggers recovery automatically.
 
     IMPORTANT: Callers MUST close this connection when done to prevent resource leaks.
     Pattern:
@@ -25,7 +26,22 @@ def _get_persist_connection():
         finally:
             con.close()
     """
-    return duckdb.connect(CONFIG["db_path"])
+    con = None
+    try:
+        con = duckdb.connect(CONFIG["db_path"])
+        con.execute("SELECT 1")  # health check
+        return con
+    except Exception as e:
+        if is_fatal_db_error(e):
+            logger.warning(f"_get_persist_connection: DB corrupt ({e}) — recovering")
+            if con is not None:
+                try:
+                    con.close()
+                except Exception:
+                    pass
+            from .schema import recover_database
+            return recover_database()
+        raise
 
 
 def save_autoencoder_weights():

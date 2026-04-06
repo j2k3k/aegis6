@@ -20,7 +20,11 @@ _clients: list = []
 _clients_lock = threading.Lock()
 
 _ip_connection_count: dict = {}
-MAX_CONNECTIONS_PER_IP = 4  # was 10 — typically only 1-2 tabs open per client
+MAX_CONNECTIONS_PER_IP = 4      # was 10 — typically only 1-2 tabs open per client
+SSE_QUEUE_MAXSIZE = 100         # per-client SSE message queue depth
+SSE_DEFAULT_QUERY_LIMIT = 50    # default LIMIT for SSE database queries
+SSE_SIGNALS_QUERY_LIMIT = 100   # signals query is larger due to high volume
+SSE_MAX_SSIDS_PER_PROBE = 10    # cap SSIDs shown per probe client
 _last_hunt_telemetry_active = False
 
 INTERVALS = {
@@ -80,7 +84,7 @@ def register_sse(app):
 
             _ip_connection_count[client_ip] = ip_count + 1
 
-        q = Queue(maxsize=100)
+        q = Queue(maxsize=SSE_QUEUE_MAXSIZE)
         with _clients_lock:
             _clients.append(q)
 
@@ -295,7 +299,8 @@ def _emit_signals():
     try:
         rows = db_read(
             "SELECT timestamp, signal_dbm, jitter_ms "
-            "FROM signals ORDER BY timestamp DESC LIMIT 100"
+            "FROM signals ORDER BY timestamp DESC LIMIT ?",
+            [SSE_SIGNALS_QUERY_LIMIT]
         )
         data = [{"timestamp": str(r[0]), "signal_dbm": r[1], "jitter_ms": r[2]} for r in rows]
         _broadcast("signals", data)
@@ -308,8 +313,8 @@ def _emit_probes():
     try:
         probes = []
         with state.lock:
-            for client, ssids in list(state.probe_tracker.items())[:50]:
-                probes.append({"client": client, "ssids": list(ssids)[:10]})
+            for client, ssids in list(state.probe_tracker.items())[:SSE_DEFAULT_QUERY_LIMIT]:
+                probes.append({"client": client, "ssids": list(ssids)[:SSE_MAX_SSIDS_PER_PROBE]})
         _broadcast("probes", probes)
     except Exception as e:
         logger.debug(f"Probe emit error: {e}")
@@ -338,12 +343,13 @@ def _emit_services():
 
 
 def _emit_notes():
-    """Push mission notes (non-deleted, most recent 50)."""
+    """Push mission notes (non-deleted, most recent batch)."""
     try:
         rows = db_read(
             "SELECT id, timestamp, operator, title, note, deleted, mission, tag, investigation_id "
             "FROM mission_notes WHERE deleted = false "
-            "ORDER BY timestamp DESC LIMIT 50"
+            "ORDER BY timestamp DESC LIMIT ?",
+            [SSE_DEFAULT_QUERY_LIMIT]
         )
         if rows:
             data = [{
@@ -360,7 +366,8 @@ def _emit_notes():
             rows = db_read(
                 "SELECT id, timestamp, operator, note, deleted, mission "
                 "FROM mission_notes WHERE deleted = false "
-                "ORDER BY timestamp DESC LIMIT 50"
+                "ORDER BY timestamp DESC LIMIT ?",
+                [SSE_DEFAULT_QUERY_LIMIT]
             )
             data = [{
                 "id": r[0], "timestamp": str(r[1]), "operator": r[2],
@@ -388,7 +395,8 @@ def _emit_p2p_sessions():
     try:
         rows = db_read(
             "SELECT timestamp, device_a, device_b, action_type, duration_sec "
-            "FROM p2p_sessions ORDER BY timestamp DESC LIMIT 50"
+            "FROM p2p_sessions ORDER BY timestamp DESC LIMIT ?",
+            [SSE_DEFAULT_QUERY_LIMIT]
         )
         sessions = [{
             "timestamp": str(r[0]), "device_a": r[1], "device_b": r[2],
@@ -468,14 +476,14 @@ def _emit_mesh_status():
 
 
 def _emit_identities():
-    """Push top 50 device identities sorted by last_seen desc."""
+    """Push top device identities sorted by last_seen desc."""
     try:
         engine = getattr(state, 'identity_engine', None)
         if not engine:
             return
         identities = engine.get_all_identities()
         identities.sort(key=lambda i: i.last_seen, reverse=True)
-        data = [engine.to_dict(i) for i in identities[:50]]
+        data = [engine.to_dict(i) for i in identities[:SSE_DEFAULT_QUERY_LIMIT]]
         _broadcast("identities", data)
     except Exception as e:
         logger.debug(f"Identity emit error: {e}")
@@ -545,7 +553,7 @@ def _emit_cross_protocol():
             return
         links = engine.get_links()
         stats = engine.get_statistics()
-        _broadcast("cross_protocol", {"links": links[:50], "stats": stats})
+        _broadcast("cross_protocol", {"links": links[:SSE_DEFAULT_QUERY_LIMIT], "stats": stats})
     except Exception as e:
         logger.debug(f"Cross-protocol emit error: {e}")
 
@@ -668,7 +676,7 @@ def _emit_btrpa_live():
         devices = bridge.live_scanner.get_devices()
         status = bridge.live_scanner.get_status()
         _broadcast("btrpa_live", {
-            "devices": devices[-100:],
+            "devices": devices[-SSE_SIGNALS_QUERY_LIMIT:],
             "scanner": {
                 "running": status["running"],
                 "devices_ingested": status["devices_ingested"],
@@ -684,7 +692,7 @@ def _emit_rpa_resolutions():
     """Push recent RPA resolution log entries."""
     try:
         with state.lock:
-            entries = list(state.rpa_resolve_log)[-50:]
+            entries = list(state.rpa_resolve_log)[-SSE_DEFAULT_QUERY_LIMIT:]
         if entries:
             _broadcast("rpa_resolutions", entries)
     except Exception as e:

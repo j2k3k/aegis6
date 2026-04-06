@@ -164,45 +164,82 @@ def api_service_status():
 
 # ── Service Install ───────────────────────────────────
 
-_ALLOWED_INSTALL_PREFIXES = ("git clone https://github.com/HackingDave/btrpa-scan", "pip install --break-system-packages ", "pip install ")
+import os as _os
+import re as _re
+
+# Strict allowlist: only known-safe install commands (no shell=True)
+_ALLOWED_REPO_URL = "https://github.com/HackingDave/btrpa-scan"
+_SAFE_REPO_DIR_RE = _re.compile(r'^[a-zA-Z0-9_-]+$')  # alphanumeric repo dirs only
+
+def _run_cmd(args: list, timeout: int = 120) -> '_sp.CompletedProcess':
+    """Run a command as argument list (never shell=True)."""
+    return _sp.run(args, capture_output=True, text=True, timeout=timeout, cwd="/tmp")
 
 def api_system_install():
     data = request.get_json(silent=True) or {}
     service, command = data.get("service", ""), data.get("command", "")
-    if not service or not command: return json_error("service and command required", 400)
-    if not any(command.startswith(prefix) for prefix in _ALLOWED_INSTALL_PREFIXES):
-        logger.warning("Install rejected: %s", command[:100])
-        return json_error("Command not permitted", 403)
+    if not service or not command:
+        return json_error("service and command required", 400)
+
+    # Parse and validate each sub-command against strict allowlist
     parts = [p.strip() for p in command.split("&&")]
+    cmd_sequences = []  # list of arg-lists to run in order
+
     for part in parts:
-        if not any(part.startswith(prefix) for prefix in _ALLOWED_INSTALL_PREFIXES):
-            logger.warning("Install rejected sub-command: %s", part[:100])
+        tokens = part.split()
+        if not tokens:
+            return json_error("Empty sub-command", 400)
+
+        if tokens[0] == "git" and len(tokens) >= 3 and tokens[1] == "clone":
+            # Only allow cloning our known repo
+            url = tokens[2]
+            if url.rstrip("/").rstrip(".git") != _ALLOWED_REPO_URL.rstrip("/").rstrip(".git"):
+                logger.warning("Install rejected: unauthorized repo %s", url[:100])
+                return json_error("Only btrpa-scan repo is permitted", 403)
+            repo_dir = url.rstrip("/").split("/")[-1].replace(".git", "")
+            if not _SAFE_REPO_DIR_RE.match(repo_dir):
+                return json_error("Invalid repository name", 400)
+            clone_path = f"/tmp/{repo_dir}"
+            if _os.path.isdir(clone_path):
+                logger.info("Install: %s exists — pulling latest", clone_path)
+                cmd_sequences.append(["git", "-C", clone_path, "pull"])
+            else:
+                cmd_sequences.append(["git", "clone", _ALLOWED_REPO_URL, clone_path])
+
+        elif tokens[0] == "pip" and "install" in tokens:
+            # Allow pip install with safe flags only; strip any shell metacharacters
+            safe_tokens = ["pip", "install", "--break-system-packages"]
+            for tok in tokens[2:]:  # skip "pip install"
+                if tok.startswith("-") and tok not in ("--break-system-packages", "--user", "--upgrade", "-U"):
+                    continue  # skip unknown flags
+                if tok == "install":
+                    continue
+                # Only allow package names starting with alphanumeric (with version specifiers)
+                if _re.match(r'^[a-zA-Z0-9][a-zA-Z0-9_.><=!-]*$', tok):
+                    safe_tokens.append(tok)
+            cmd_sequences.append(safe_tokens)
+
+        else:
+            logger.warning("Install rejected: unrecognized command %s", part[:100])
             return json_error("Command not permitted", 403)
-    clone_part = parts[0] if parts[0].startswith("git clone ") else None
-    if clone_part:
-        import os
-        repo_dir = clone_part.rstrip("/").split("/")[-1].replace(".git", "")
-        clone_path = f"/tmp/{repo_dir}"
-        if os.path.isdir(clone_path):
-            logger.info("Install: %s exists — pulling latest", clone_path)
-            parts[0] = f"git -C {clone_path} pull"
-            command = " && ".join(parts)
-    logger.info("Installing %s: %s", service, command)
+
+    logger.info("Installing %s: %s", service, [" ".join(c) for c in cmd_sequences])
     try:
-        result = _sp.run(command, shell=True, capture_output=True, text=True, timeout=120, cwd="/tmp")
-        if result.returncode == 128 and "already exists" in (result.stderr or ""):
-            import os
-            clone_cmd = parts[0] if parts[0].startswith("git clone ") or parts[0].startswith("git -C ") else parts[0]
-            repo_dir = clone_cmd.rstrip("/").split("/")[-1].replace(".git", "")
-            pull_path = f"/tmp/{repo_dir}"
-            logger.info("Clone conflict — falling back to pull in %s", pull_path)
-            retry_parts = [f"git -C {pull_path} pull"] + parts[1:]
-            retry_cmd = " && ".join(retry_parts)
-            result = _sp.run(retry_cmd, shell=True, capture_output=True, text=True, timeout=120, cwd="/tmp")
-        if result.returncode == 0:
-            state.set_service_status(service, {"status": "unavailable", "reason": "Installed — restart Aegis-6"})
-            return json_ok({"message": "Installed — restart Aegis-6 to activate", "output": result.stdout[-500:]})
-        return json_error(f"Install failed ({result.returncode}): {result.stderr[-300:]}", 500)
+        last_result = None
+        for args in cmd_sequences:
+            last_result = _run_cmd(args)
+            if last_result.returncode == 128 and "already exists" in (last_result.stderr or ""):
+                # Clone conflict — fall back to pull
+                repo_dir = args[-1].rstrip("/").split("/")[-1]
+                pull_path = f"/tmp/{repo_dir}"
+                logger.info("Clone conflict — falling back to pull in %s", pull_path)
+                last_result = _run_cmd(["git", "-C", pull_path, "pull"])
+            if last_result.returncode != 0:
+                return json_error(
+                    f"Install failed ({last_result.returncode}): {last_result.stderr[-300:]}", 500)
+        state.set_service_status(service, {"status": "unavailable", "reason": "Installed — restart Aegis-6"})
+        stdout = last_result.stdout[-500:] if last_result else ""
+        return json_ok({"message": "Installed — restart Aegis-6 to activate", "output": stdout})
     except _sp.TimeoutExpired:
         return json_error("Install timed out (120s)", 500)
     except Exception as e:

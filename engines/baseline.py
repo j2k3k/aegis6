@@ -48,7 +48,8 @@ def list_baselines() -> List[dict[str, Any]]:
                         "device_count": len(data.get("devices", {})),
                         "filename": f,
                     })
-            except Exception:
+            except Exception as e:
+                logger.debug(f"Skipping corrupt baseline file {f}: {e}")
                 continue
     return results
 

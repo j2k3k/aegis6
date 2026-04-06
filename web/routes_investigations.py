@@ -41,7 +41,7 @@ def _gather_correlations(mac):
 
     # Alerts
     try:
-        rows = db_read(f"SELECT timestamp, bssid, anomaly_type, severity, details FROM alerts WHERE UPPER(bssid) = ? ORDER BY timestamp DESC LIMIT {INVESTIGATION_ALERTS_QUERY_LIMIT}", [mac_upper])
+        rows = db_read("SELECT timestamp, bssid, anomaly_type, severity, details FROM alerts WHERE UPPER(bssid) = ? ORDER BY timestamp DESC LIMIT ?", [mac_upper, INVESTIGATION_ALERTS_QUERY_LIMIT])
         for r in rows:
             items.append(("alert", f"{r[0]}::{r[1]}::{r[2]}", f"{r[3]} - {r[2]}", json.dumps({"timestamp": str(r[0]), "bssid": r[1], "anomaly_type": r[2], "severity": r[3], "details": r[4]}, default=str)))
     except Exception as e:
@@ -84,7 +84,7 @@ def _gather_correlations(mac):
 
     # Chain detections
     try:
-        rows = db_read(f"SELECT timestamp, chain_type, devices, correlation_score, details FROM chain_detections WHERE devices LIKE ? ORDER BY timestamp DESC LIMIT {INVESTIGATION_EVENT_QUERY_LIMIT}", [f"%{mac_upper}%"])
+        rows = db_read("SELECT timestamp, chain_type, devices, correlation_score, details FROM chain_detections WHERE devices LIKE ? ORDER BY timestamp DESC LIMIT ?", [f"%{mac_upper}%", INVESTIGATION_EVENT_QUERY_LIMIT])
         for r in rows:
             items.append(("chain", f"{r[0]}::{r[1]}", f"Chain: {r[1]} (score {r[3]:.1f})" if r[3] else f"Chain: {r[1]}", json.dumps({"timestamp": str(r[0]), "chain_type": r[1], "devices": r[2], "correlation_score": r[3], "details": r[4]}, default=str)))
     except Exception as e:
@@ -92,7 +92,7 @@ def _gather_correlations(mac):
 
     # P2P sessions
     try:
-        rows = db_read(f"SELECT timestamp, device_a, device_b, action_type, duration_sec FROM p2p_sessions WHERE UPPER(device_a) = ? OR UPPER(device_b) = ? ORDER BY timestamp DESC LIMIT {INVESTIGATION_EVENT_QUERY_LIMIT}", [mac_upper, mac_upper])
+        rows = db_read("SELECT timestamp, device_a, device_b, action_type, duration_sec FROM p2p_sessions WHERE UPPER(device_a) = ? OR UPPER(device_b) = ? ORDER BY timestamp DESC LIMIT ?", [mac_upper, mac_upper, INVESTIGATION_EVENT_QUERY_LIMIT])
         for r in rows:
             other = r[2] if r[1].upper() == mac_upper else r[1]
             items.append(("p2p_session", f"{r[0]}::{r[1]}::{r[2]}", f"P2P: {r[3]} with {other}", json.dumps({"timestamp": str(r[0]), "device_a": r[1], "device_b": r[2], "action_type": r[3], "duration_sec": r[4]}, default=str)))
@@ -101,7 +101,7 @@ def _gather_correlations(mac):
 
     # Adversarial
     try:
-        rows = db_read(f"SELECT timestamp, mac, score, indicators, details FROM adversarial_detections WHERE UPPER(mac) = ? ORDER BY timestamp DESC LIMIT {INVESTIGATION_ANOMALY_QUERY_LIMIT}", [mac_upper])
+        rows = db_read("SELECT timestamp, mac, score, indicators, details FROM adversarial_detections WHERE UPPER(mac) = ? ORDER BY timestamp DESC LIMIT ?", [mac_upper, INVESTIGATION_ANOMALY_QUERY_LIMIT])
         for r in rows:
             items.append(("adversarial", f"{r[0]}::{r[1]}", f"Adversarial: score {r[2]}", json.dumps({"timestamp": str(r[0]), "mac": r[1], "score": r[2], "indicators": r[3], "details": r[4]}, default=str)))
     except Exception as e:
@@ -109,7 +109,7 @@ def _gather_correlations(mac):
 
     # RSN changes
     try:
-        rows = db_read(f"SELECT timestamp, bssid, old_hash, new_hash, similarity, is_downgrade, differences FROM rsn_changes WHERE UPPER(bssid) = ? ORDER BY timestamp DESC LIMIT {INVESTIGATION_ANOMALY_QUERY_LIMIT}", [mac_upper])
+        rows = db_read("SELECT timestamp, bssid, old_hash, new_hash, similarity, is_downgrade, differences FROM rsn_changes WHERE UPPER(bssid) = ? ORDER BY timestamp DESC LIMIT ?", [mac_upper, INVESTIGATION_ANOMALY_QUERY_LIMIT])
         for r in rows:
             items.append(("rsn_change", f"{r[0]}::{r[1]}", f"RSN Change {'(DOWNGRADE)' if r[5] else ''}: {r[4]:.0%} similarity", json.dumps({"timestamp": str(r[0]), "bssid": r[1], "old_hash": r[2], "new_hash": r[3], "similarity": r[4], "is_downgrade": r[5], "differences": r[6]}, default=str)))
     except Exception as e:
@@ -117,7 +117,7 @@ def _gather_correlations(mac):
 
     # Countermeasures
     try:
-        rows = db_read(f"SELECT timestamp, target_bssid, action, packets_sent FROM countermeasure_log WHERE UPPER(target_bssid) = ? ORDER BY timestamp DESC LIMIT {INVESTIGATION_EVENT_QUERY_LIMIT}", [mac_upper])
+        rows = db_read("SELECT timestamp, target_bssid, action, packets_sent FROM countermeasure_log WHERE UPPER(target_bssid) = ? ORDER BY timestamp DESC LIMIT ?", [mac_upper, INVESTIGATION_EVENT_QUERY_LIMIT])
         for r in rows:
             items.append(("countermeasure", f"{r[0]}::{r[1]}::{r[2]}", f"Countermeasure: {r[2]} ({r[3]} pkts)", json.dumps({"timestamp": str(r[0]), "target_bssid": r[1], "action": r[2], "packets_sent": r[3]}, default=str)))
     except Exception as e:
@@ -145,9 +145,10 @@ def api_investigation_detail(inv_id):
     inv['items'] = db_read_dict("SELECT id, investigation_id, item_type, item_id, item_label, item_data, added_by, added_at FROM investigation_items WHERE investigation_id = ? ORDER BY added_at DESC", [inv_id])
     try:
         inv['notes'] = db_read_dict("SELECT id, timestamp, operator, title, note, tag FROM mission_notes WHERE investigation_id = ? AND deleted = false ORDER BY timestamp DESC", [inv_id])
-    except Exception:
+    except Exception as e:
+        logger.debug(f"Notes query for investigation {inv_id}: {e}")
         inv['notes'] = []
-    inv['timeline'] = db_read_dict(f"SELECT id, investigation_id, timestamp, action, operator, details FROM investigation_timeline WHERE investigation_id = ? ORDER BY timestamp DESC LIMIT {INVESTIGATION_TIMELINE_QUERY_LIMIT}", [inv_id])
+    inv['timeline'] = db_read_dict("SELECT id, investigation_id, timestamp, action, operator, details FROM investigation_timeline WHERE investigation_id = ? ORDER BY timestamp DESC LIMIT ?", [inv_id, INVESTIGATION_TIMELINE_QUERY_LIMIT])
     return json_ok(inv)
 
 def api_investigation_create():
@@ -234,19 +235,19 @@ def api_investigation_generate_report(inv_id):
     inv_notes = []
     try:
         inv_notes = db_read_dict("SELECT operator, title, note, timestamp, tag FROM mission_notes WHERE investigation_id = ? AND deleted = false ORDER BY timestamp ASC", [inv_id])
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug(f"Notes query for report {inv_id}: {e}")
     timeline = db_read_dict("SELECT timestamp, action, operator, details FROM investigation_timeline WHERE investigation_id = ? ORDER BY timestamp ASC", [inv_id])
     device_macs = [it['item_id'] for it in items if it['item_type'] == 'device']
     inv_alerts = []
     for mac in device_macs:
         try:
-            arows = db_read(f"SELECT timestamp, bssid, anomaly_type, severity, details FROM alerts WHERE UPPER(bssid) = ? ORDER BY timestamp DESC LIMIT {INVESTIGATION_ALERTS_QUERY_LIMIT}", [mac.upper()])
+            arows = db_read("SELECT timestamp, bssid, anomaly_type, severity, details FROM alerts WHERE UPPER(bssid) = ? ORDER BY timestamp DESC LIMIT ?", [mac.upper(), INVESTIGATION_ALERTS_QUERY_LIMIT])
             for r in arows:
                 info = get_alert_info(r[2])
                 inv_alerts.append({"timestamp": str(r[0]), "bssid": r[1], "type": r[2], "severity": r[3], "details": r[4], "title": info["title"], "icon": info["icon"]})
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"Alerts query for report device {mac}: {e}")
     sev_counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
     for a in inv_alerts:
         sev_counts[a["severity"]] = sev_counts.get(a["severity"], 0) + 1
@@ -363,7 +364,7 @@ def check_auto_investigations():
     import time as _time
     now, lookback, cooldown, min_sev_rank = _time.time(), cfg_lookback * 60, cfg_cooldown * 60, SEVERITY_RANK.get(cfg_min_severity, 2)
     try:
-        rows = db_read(f"SELECT bssid, count(*) as cnt, max(severity) as max_sev FROM alerts WHERE timestamp > now() - interval ? minute GROUP BY bssid HAVING count(*) >= ? ORDER BY cnt DESC LIMIT {AUTO_INVESTIGATION_TOP_DEVICES}", [cfg_lookback, cfg_min_alerts])
+        rows = db_read("SELECT bssid, count(*) as cnt, max(severity) as max_sev FROM alerts WHERE timestamp > now() - interval ? minute GROUP BY bssid HAVING count(*) >= ? ORDER BY cnt DESC LIMIT ?", [cfg_lookback, cfg_min_alerts, AUTO_INVESTIGATION_TOP_DEVICES])
         for bssid, cnt, max_sev in rows:
             sev_rank = SEVERITY_RANK.get((max_sev or '').lower(), 0)
             if sev_rank < min_sev_rank: continue

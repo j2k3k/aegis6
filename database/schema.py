@@ -1,11 +1,15 @@
 """
 Database schema creation, versioning, and migrations.
 """
+import glob as _glob
 import logging
+import os
+import threading
 import duckdb
 from config import CONFIG
 
 logger = logging.getLogger(__name__)
+_recovery_lock = threading.Lock()
 
 # Schema version: increment when adding a new migration batch
 _SCHEMA_VERSION = 2
@@ -292,8 +296,8 @@ def _create_indexes(con):
     # Conditional index — only if migration has added the column
     try:
         con.execute("CREATE INDEX IF NOT EXISTS idx_notes_investigation ON mission_notes(investigation_id)")
-    except Exception:
-        pass  # Column may not exist yet on first run with old DB
+    except Exception as e:
+        logger.debug(f"idx_notes_investigation skipped (column may not exist yet): {e}")
 
 
 def _migrate_legacy_data(con):
@@ -380,26 +384,115 @@ def _apply_schema_migrations(con):
     logger.info(f"Schema migration completed: v{_SCHEMA_VERSION}")
 
 
+def recover_database() -> duckdb.DuckDBPyConnection:
+    """Nuke a fatally-corrupted DuckDB file and recreate from scratch.
+
+    Called by reader/writer when DuckDB reports a fatal index corruption.
+    Returns a fresh connection. Signal/alert history is lost but the
+    system keeps running. Thread-safe via _recovery_lock.
+    """
+    with _recovery_lock:
+        db_path = CONFIG["db_path"]
+
+        # If another thread already recovered, the file will be fresh — just connect.
+        # Verify by checking schema_version table exists (empty DB wouldn't have it).
+        if os.path.exists(db_path):
+            test_con = None
+            try:
+                test_con = duckdb.connect(db_path)
+                ver = test_con.execute(
+                    "SELECT version FROM schema_version LIMIT 1"
+                ).fetchone()
+                if ver:
+                    # Also verify an indexed table is readable (catches index corruption)
+                    test_con.execute("SELECT count(*) FROM signals LIMIT 1")
+                    logger.info("DuckDB recovery: another thread already recovered — reusing")
+                    return test_con
+                test_con.close()
+                test_con = None
+            except Exception as e:
+                logger.debug(f"DuckDB recovery: health check failed ({e}), proceeding with nuke")
+                if test_con is not None:
+                    try:
+                        test_con.close()
+                    except Exception:
+                        pass
+
+        logger.warning(f"DuckDB recovery: deleting corrupt database {db_path}")
+        # Remove DB file and all DuckDB sidecar files (.wal, .tmp, lock, etc.)
+        for path in [db_path] + _glob.glob(db_path + ".*"):
+            try:
+                if os.path.exists(path):
+                    os.remove(path)
+                    logger.info(f"  removed {path}")
+            except OSError as e:
+                logger.error(f"  failed to remove {path}: {e}")
+
+        con = duckdb.connect(db_path)
+        _create_core_tables(con)
+        _create_metadata_tables(con)
+        _create_analysis_tables(con)
+        _create_engine_tables(con)
+        _create_investigation_tables(con)
+        _create_pcap_tables(con)
+        _create_indexes(con)
+        _set_schema_version(con, _SCHEMA_VERSION)
+        logger.warning("DuckDB recovery: fresh database created — signal/alert history was reset")
+        return con
+
+
 def init_db():
-    """Create tables and load authorized devices into memory."""
+    """Create tables and load authorized devices into memory.
+
+    If the existing DB file is corrupt (e.g. from a previous crash), automatically
+    recover by deleting it and recreating from scratch.
+    """
     from state import state
 
-    con = duckdb.connect(CONFIG["db_path"])
+    db_path = CONFIG["db_path"]
 
-    _create_core_tables(con)
-    _create_metadata_tables(con)
-    _create_analysis_tables(con)
-    _create_engine_tables(con)
-    _create_investigation_tables(con)
-    _create_pcap_tables(con)
+    con = None
+    try:
+        con = duckdb.connect(db_path)
+        con.execute("SELECT 1")
+        # Deeper check: verify indexed tables are intact (catches index corruption)
+        try:
+            con.execute("SELECT count(*) FROM signals LIMIT 1")
+        except Exception:
+            pass  # table may not exist yet on first run
+    except Exception as e:
+        logger.warning(f"init_db: existing database is corrupt ({e}) — recovering")
+        if con is not None:
+            try:
+                con.close()
+            except Exception:
+                pass
+        con = recover_database()
 
-    _migrate_legacy_data(con)
-    _apply_schema_migrations(con)
+    try:
+        _create_core_tables(con)
+        _create_metadata_tables(con)
+        _create_analysis_tables(con)
+        _create_engine_tables(con)
+        _create_investigation_tables(con)
+        _create_pcap_tables(con)
 
-    # Indexes AFTER migrations so new columns exist
-    _create_indexes(con)
+        _migrate_legacy_data(con)
+        _apply_schema_migrations(con)
 
-    rows = con.execute("SELECT bssid FROM authorized_devices").fetchall()
+        # Indexes AFTER migrations so new columns exist
+        _create_indexes(con)
+
+        rows = con.execute("SELECT bssid FROM authorized_devices").fetchall()
+    except Exception as e:
+        logger.warning(f"init_db: schema setup failed ({e}) — recovering")
+        try:
+            con.close()
+        except Exception:
+            pass
+        con = recover_database()
+        rows = con.execute("SELECT bssid FROM authorized_devices").fetchall()
+
     # Use domain object directly to avoid proxy shadowing
     with state.lock:
         state._devices.authorized_devices.clear()

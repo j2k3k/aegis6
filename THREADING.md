@@ -121,3 +121,35 @@ lock          (primary — all other shared state)
 ## Deferred Service Startup
 
 When running the first-time setup wizard, hardware-dependent threads (WiFi, BLE, GPS, DiscoveryScan) are deferred until the wizard completes. `start_deferred_services()` in `main.py` is called by `/api/setup/complete` and launches these threads post-setup using the same `build_*` functions from `thread_defs.py`.
+
+## Recovery Patterns
+
+### Thread Restart Error Handling
+
+The `ThreadMonitor` in `main.py` wraps thread restarts in try/except with error logging. If a restart itself fails, the error is logged rather than crashing the monitor, allowing recovery attempts to be made in the next cycle.
+
+### DB Recovery from Any Thread
+
+Any thread encountering a fatal DuckDB error (detected via `is_fatal_db_error()`) can trigger `recover_database()`. The recovery lock (`_recovery_lock` in `schema.py`) serializes concurrent recovery attempts:
+
+- If recovery is already in progress, waiting threads block until complete.
+- If another thread already recovered, the health check succeeds and the existing recovered DB is reused.
+- If recovery fails, an exception is raised and logged by the thread.
+
+### Read Connection Invalidation
+
+After recovery, threads must clear their thread-local read connection and refresh:
+
+1. Set `_read_local.con = None` to invalidate the stale connection.
+2. Call `get_read_connection()` to acquire a fresh connection from the recovered DB.
+
+The stale connection would fail with "invalidated" errors on any subsequent query.
+
+### Single-Writer Enforcement During Recovery
+
+`recover_database()` returns a read-write connection. Callers in read paths (`db_read`, `db_read_dict`) must:
+
+- Close the returned connection immediately after reading.
+- Never store it in the thread-local read pool.
+
+Storing a write connection in the read pool would violate the single-writer-via-write-queue pattern and create race conditions.

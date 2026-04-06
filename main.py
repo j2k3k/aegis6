@@ -18,6 +18,10 @@ from state import state
 
 logger = logging.getLogger(__name__)
 
+# ── Config defaults ──────────────────────────────────────────────────────
+_DEFAULT_WEB_HOST = "0.0.0.0"
+_DEFAULT_WEB_PORT = 5000
+
 
 class _JSONFormatter(logging.Formatter):
     """Structured JSON log formatter for machine-parseable output."""
@@ -129,11 +133,14 @@ def _thread_monitor():
                 if thread.is_alive():
                     continue
                 if name in RESTARTABLE:
-                    logger.warning(f"Thread '{name}' died — restarting")
-                    wrapped = _safe_thread_target(name, target)
-                    t = threading.Thread(target=wrapped, daemon=True, name=name)
-                    t.start()
-                    _tracked_threads[i] = (name, t, target)
+                    try:
+                        logger.warning(f"Thread '{name}' died — restarting")
+                        wrapped = _safe_thread_target(name, target)
+                        t = threading.Thread(target=wrapped, daemon=True, name=name)
+                        t.start()
+                        _tracked_threads[i] = (name, t, target)
+                    except Exception as e:
+                        logger.error(f"Failed to restart thread '{name}': {e}")
                 else:
                     logger.error(f"Thread '{name}' has died!")
                     with state.service_lock:
@@ -236,8 +243,8 @@ def start_web_server():
 
     app = create_app()
 
-    host = CONFIG.get("web_host", "0.0.0.0")
-    port = CONFIG.get("web_port", 5000)
+    host = CONFIG.get("web_host", _DEFAULT_WEB_HOST)
+    port = CONFIG.get("web_port", _DEFAULT_WEB_PORT)
     display_host = _get_lan_ip() if host in ("0.0.0.0", "::") else host
 
     start_emitter()
@@ -374,8 +381,8 @@ def _run_web_server_and_wait():
     _print_status_summary()
 
     logger.info("-" * 60)
-    host = CONFIG.get("web_host", "0.0.0.0")
-    port = CONFIG.get("web_port", 5000)
+    host = CONFIG.get("web_host", _DEFAULT_WEB_HOST)
+    port = CONFIG.get("web_port", _DEFAULT_WEB_PORT)
     if host in ("0.0.0.0", "::"):
         # Show the actual LAN IP so the user knows where to point their browser
         lan_ip = _get_lan_ip()

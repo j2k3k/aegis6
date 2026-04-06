@@ -125,12 +125,14 @@ def _sniff_pcap_traffic_type(path: str, max_packets: int = PCAP_SNIFF_MAX_PACKET
     wifi_count, eth_count, sampled = 0, 0, 0
     try:
         reader = PcapReader(path)
-        for pkt in reader:
-            sampled += 1
-            if pkt.haslayer(Dot11): wifi_count += 1
-            else: eth_count += 1
-            if sampled >= max_packets: break
-        reader.close()
+        try:
+            for pkt in reader:
+                sampled += 1
+                if pkt.haslayer(Dot11): wifi_count += 1
+                else: eth_count += 1
+                if sampled >= max_packets: break
+        finally:
+            reader.close()
     except Exception as e:
         logger.warning(f"PCAP sniff failed: {e}")
         return {"has_wifi": None, "has_ethernet": None, "warning": None, "packets_sampled": 0, "wifi_frames": 0}
@@ -269,18 +271,11 @@ def export_alerts():
 
 @require_confirmation
 def api_clear_events():
-    from database import get_read_connection, _safe_table
-    try:
-        con = get_read_connection()
-        for table in ("alerts", "signals", "chain_detections", "rule_hits", "adversarial_detections", "rsn_changes"):
-            try:
-                con.execute(f"DELETE FROM {_safe_table(table)}")
-            except (OSError, IOError, ValueError) as e:
-                logger.debug(f"Could not clear {table}: {e}")
-        logger.info("Cleared event tables")
-    except (OSError, IOError, ValueError) as e:
-        logger.warning(f"DB clear failed: {e}")
-        state.write_queue.put(("clear_events", {"tables": ["alerts", "signals", "chain_detections", "rule_hits", "adversarial_detections", "rsn_changes"]}))
+    # Route through the single-writer queue — never DELETE on a read connection
+    state.write_queue.put(("clear_events", {
+        "tables": ["alerts", "signals", "chain_detections", "rule_hits",
+                    "adversarial_detections", "rsn_changes"]
+    }))
     with state.lock:
         state.device_history.clear()
         state.ble_devices.clear()

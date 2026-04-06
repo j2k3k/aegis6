@@ -545,8 +545,8 @@ class BtrpaBridge:
                 "status": "running",
                 "reason": f"{irk_count} IRKs loaded",
             })
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"Failed to update btrpa-scan service status: {e}")
 
     def resolve(self, mac: str) -> Optional[ResolveResult]:
         """Try to resolve RPA against all known IRKs."""

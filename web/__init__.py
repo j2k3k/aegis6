@@ -95,8 +95,8 @@ def create_app() -> Flask:
             result = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=2)
             if result.returncode == 0:
                 _csrf_trusted_origins.update(f"http://{ip}:{_bind_port}" for ip in result.stdout.strip().split())
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"Failed to resolve local IPs for CSRF origins: {e}")
 
     logger.debug(f"CSRF trusted origins: {_csrf_trusted_origins}")
 

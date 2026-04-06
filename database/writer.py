@@ -7,6 +7,7 @@ from queue import Empty
 from config import CONFIG, typed_config
 from state import state
 from .schema import _safe_table
+from .reader import is_fatal_db_error
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +30,41 @@ def queue_ble(ble_device, lat: float = 0.0, lon: float = 0.0):
         "adv_type": ble_device.adv_type,
         "distance_m": getattr(ble_device, "distance_m", 0.0),
     }))
+
+
+_RECOVERY_RETRY_DELAY = 5   # seconds to wait after failed DB recovery
+_MAX_RULE_FIRED_AGE = 600   # seconds before stale rule._last_fired entries are pruned
+_PRUNE_INTERVAL = 60        # seconds between memory pruner cycles
+
+
+def _flush_signals(con, batch: list) -> None:
+    """Flush pending signal records to DuckDB."""
+    if not batch:
+        return
+    con.executemany(
+        "INSERT INTO signals VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        [(
+            datetime.fromtimestamp(s.timestamp), s.bssid, s.ssid, s.vendor,
+            s.signal_dbm, s.dist_ft, s.jitter_ms, s.entropy, s.anomaly_type,
+            s.lat, s.lon, s.channel, s.frequency, s.frame_type,
+            s.he_capable, s.security, s.device_type,
+            getattr(s, 'mfp_capable', False),
+            getattr(s, 'is_randomized_mac', False),
+        ) for s in batch]
+    )
+
+
+def _flush_alerts(con, batch: list) -> None:
+    """Flush pending alert records to DuckDB."""
+    if not batch:
+        return
+    con.executemany(
+        "INSERT INTO alerts (timestamp, bssid, anomaly_type, severity, details) VALUES (?,?,?,?,?)",
+        [(
+            datetime.fromtimestamp(a.timestamp), a.bssid,
+            a.anomaly_type, a.severity, a.details
+        ) for a in batch]
+    )
 
 
 def db_batch_writer():
@@ -80,74 +116,44 @@ def db_batch_writer():
                 len(signals_batch) >= tc.storage.db_batch_size
                 or now - last_flush >= tc.storage.db_batch_interval
             ):
-                con.executemany(
-                    "INSERT INTO signals VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    [(
-                        datetime.fromtimestamp(s.timestamp), s.bssid, s.ssid, s.vendor,
-                        s.signal_dbm, s.dist_ft, s.jitter_ms, s.entropy, s.anomaly_type,
-                        s.lat, s.lon, s.channel, s.frequency, s.frame_type,
-                        s.he_capable, s.security, s.device_type,
-                        getattr(s, 'mfp_capable', False),
-                        getattr(s, 'is_randomized_mac', False),
-                    ) for s in signals_batch]
-                )
+                _flush_signals(con, signals_batch)
                 signals_batch.clear()
                 last_flush = now
 
             if alerts_batch:
-                con.executemany(
-                    "INSERT INTO alerts (timestamp, bssid, anomaly_type, severity, details) VALUES (?,?,?,?,?)",
-                    [(
-                        datetime.fromtimestamp(a.timestamp), a.bssid,
-                        a.anomaly_type, a.severity, a.details
-                    ) for a in alerts_batch]
-                )
+                _flush_alerts(con, alerts_batch)
                 alerts_batch.clear()
 
         except Exception as e:
             logger.error(f"Batch writer error: {e}")
-            if "invalidated" in str(e).lower() or "fatal" in str(e).lower():
-                logger.warning("DuckDB fatally invalidated — reconnecting writer")
+            if is_fatal_db_error(e):
+                logger.warning("DuckDB fatally invalidated — recovering database")
                 try:
                     con.close()
                 except Exception:
                     pass
                 try:
+                    from .schema import recover_database
+                    recovered_con = recover_database()
+                    recovered_con.close()  # recovery creates schema; we open our own long-lived conn
                     con = duckdb.connect(CONFIG["db_path"])
-                    logger.info("Writer reconnected to DuckDB")
+                    signals_batch.clear()
+                    alerts_batch.clear()
+                    logger.info("Writer recovered with fresh database")
                 except Exception as re_err:
-                    logger.error(f"Writer reconnect failed: {re_err}")
-                    time.sleep(5)
+                    logger.error(f"Writer recovery failed: {re_err}")
+                    time.sleep(_RECOVERY_RETRY_DELAY)
             else:
                 time.sleep(1)
 
     # Attempt shutdown flush — skip if DB was fatally invalidated
     try:
-        # Quick health check before flushing
-        con.execute("SELECT 1")
-        if signals_batch:
-            con.executemany(
-                "INSERT INTO signals VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                [(
-                    datetime.fromtimestamp(s.timestamp), s.bssid, s.ssid, s.vendor,
-                    s.signal_dbm, s.dist_ft, s.jitter_ms, s.entropy, s.anomaly_type,
-                    s.lat, s.lon, s.channel, s.frequency, s.frame_type,
-                    s.he_capable, s.security, s.device_type,
-                    getattr(s, 'mfp_capable', False),
-                    getattr(s, 'is_randomized_mac', False),
-                ) for s in signals_batch]
-            )
-        if alerts_batch:
-            con.executemany(
-                "INSERT INTO alerts (timestamp, bssid, anomaly_type, severity, details) VALUES (?,?,?,?,?)",
-                [(
-                    datetime.fromtimestamp(a.timestamp), a.bssid,
-                    a.anomaly_type, a.severity, a.details
-                ) for a in alerts_batch]
-            )
+        con.execute("SELECT 1")  # health check
+        _flush_signals(con, signals_batch)
+        _flush_alerts(con, alerts_batch)
         logger.info("Batch writer: flushed remaining data on shutdown")
     except Exception as e:
-        if "invalidated" in str(e).lower() or "fatal" in str(e).lower():
+        if is_fatal_db_error(e):
             logger.info(f"Batch writer: skipping shutdown flush — DB invalidated ({len(signals_batch)} signals, {len(alerts_batch)} alerts dropped)")
         else:
             logger.error(f"Batch writer shutdown flush error: {e}")
@@ -221,6 +227,13 @@ def _handle_ble(con, data):
     )
 
 
+def _note_exists(con, note_id: str) -> bool:
+    """Check if a mission note exists (used by update/delete/restore handlers)."""
+    return con.execute(
+        "SELECT 1 FROM mission_notes WHERE id = ? LIMIT 1", [note_id]
+    ).fetchone() is not None
+
+
 def _handle_note_create(con, data):
     """Create a new mission note."""
     con.execute(
@@ -235,10 +248,7 @@ def _handle_note_create(con, data):
 
 def _handle_note_update(con, data):
     """Update an existing mission note."""
-    exists = con.execute(
-        "SELECT 1 FROM mission_notes WHERE id = ? LIMIT 1", [data["id"]]
-    ).fetchone()
-    if not exists:
+    if not _note_exists(con, data["id"]):
         logger.warning(f"Note update skipped — note {data['id']} no longer exists")
         return
     tag = data.get("tag")
@@ -256,10 +266,7 @@ def _handle_note_update(con, data):
 
 def _handle_note_delete(con, data):
     """Mark a mission note as deleted."""
-    exists = con.execute(
-        "SELECT 1 FROM mission_notes WHERE id = ? LIMIT 1", [data["id"]]
-    ).fetchone()
-    if not exists:
+    if not _note_exists(con, data["id"]):
         logger.warning(f"Note delete skipped — note {data['id']} no longer exists")
         return
     con.execute(
@@ -270,10 +277,7 @@ def _handle_note_delete(con, data):
 
 def _handle_note_restore(con, data):
     """Restore a deleted mission note."""
-    exists = con.execute(
-        "SELECT 1 FROM mission_notes WHERE id = ? LIMIT 1", [data["id"]]
-    ).fetchone()
-    if not exists:
+    if not _note_exists(con, data["id"]):
         logger.warning(f"Note restore skipped — note {data['id']} no longer exists")
         return
     con.execute(
@@ -331,9 +335,11 @@ def _handle_retention_prune(con, data):
     """Prune old signal and alert records based on retention policy."""
     hours = max(1, int(data.get("retention_hours", 24)))
     try:
+        interval_str = f"{hours} hours"
         for table in ("signals", "alerts", "ble_devices", "gps_track"):
             con.execute(
-                f"DELETE FROM {_safe_table(table)} WHERE timestamp < datetime('now', '-{hours} hours')",
+                f"DELETE FROM {_safe_table(table)} WHERE timestamp < current_timestamp - INTERVAL ?",
+                [interval_str],
             )
         logger.debug(f"DB retention: pruned records older than {hours}h")
     except Exception as e:
@@ -380,11 +386,11 @@ def _do_cleanup(con, data=None):
             "rule_hits", "gps_track", "ble_devices", "p2p_sessions"
         ]
         for table in tables:
-            con.execute(f"DELETE FROM {table} WHERE timestamp < now() - interval '24 hours'")
-        con.execute("DELETE FROM adversarial_detections WHERE timestamp < now() - interval '7 days'")
-        con.execute("DELETE FROM rsn_changes WHERE timestamp < now() - interval '7 days'")
+            con.execute(f"DELETE FROM {_safe_table(table)} WHERE timestamp < now() - interval '24 hours'")
+        con.execute(f"DELETE FROM {_safe_table('adversarial_detections')} WHERE timestamp < now() - interval '7 days'")
+        con.execute(f"DELETE FROM {_safe_table('rsn_changes')} WHERE timestamp < now() - interval '7 days'")
         con.execute(
-            "DELETE FROM mission_notes "
+            f"DELETE FROM {_safe_table('mission_notes')} "
             "WHERE deleted = true AND timestamp < now() - interval '30 days'"
         )
         logger.info("Cleanup: removed data older than 24h")
@@ -408,17 +414,24 @@ def _handle_investigation_upsert(con, data):
     )
 
 
+_INVESTIGATION_UPDATE_COLS = (
+    "title", "description", "status", "severity", "tags", "updated_at", "closed_at",
+)
+
 def _handle_investigation_update(con, data):
-    """Update investigation fields."""
+    """Update investigation fields (only whitelisted columns)."""
     fields = []
     params = []
-    for col in ("title", "description", "status", "severity", "tags",
-                "updated_at", "closed_at"):
+    for col in _INVESTIGATION_UPDATE_COLS:
         if col in data:
             fields.append(f"{col} = ?")
             params.append(data[col])
     if fields:
-        params.append(data["id"])
+        inv_id = data.get("id")
+        if not inv_id:
+            logger.warning("investigation_update: missing id")
+            return
+        params.append(inv_id)
         con.execute(
             f"UPDATE investigations SET {', '.join(fields)} WHERE id = ?",
             params
@@ -599,12 +612,11 @@ def _prune_external(now):
 
     try:
         if state.rules_engine:
-            MAX_RULE_FIRED_AGE = 600
             for rule in state.rules_engine.rules:
                 with rule._lock:
                     stale_fired = [
                         b for b, t in rule._last_fired.items()
-                        if now - t > MAX_RULE_FIRED_AGE
+                        if now - t > _MAX_RULE_FIRED_AGE
                     ]
                     for b in stale_fired:
                         del rule._last_fired[b]
@@ -646,11 +658,9 @@ def _prune_external(now):
 
 def memory_pruner():
     """Background thread periodically pruning in-memory data structures to prevent unbounded growth."""
-    PRUNE_INTERVAL = 60  # was 300 — more aggressive to prevent Pi memory/serialization pressure
-
     while not state.shutdown.is_set():
         try:
-            state.shutdown.wait(PRUNE_INTERVAL)
+            state.shutdown.wait(_PRUNE_INTERVAL)
             if state.shutdown.is_set():
                 break
             now = time.time()
