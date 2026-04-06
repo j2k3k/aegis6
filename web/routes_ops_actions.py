@@ -64,14 +64,15 @@ def _discover_hardware_siblings(bssid: str) -> list:
     except (ValueError, IndexError):
         return []
 
+    bssid_lower = bssid.lower()
     with state.lock:
-        target_dev = state.device_history.get(bssid)
+        target_dev = state.device_history.get(bssid_lower) or state.device_history.get(bssid)
         target_signal = getattr(target_dev, 'signal_dbm', None) or getattr(target_dev, 'rssi', None) if target_dev else None
         target_rssi_samples = list(getattr(target_dev, 'signal_history', []))[-BEACON_HISTORY_DISPLAY_LIMIT:] if target_dev else []
 
         candidates_raw = []
         for dev_bssid, dev in state.device_history.items():
-            if dev_bssid == bssid or dev_bssid in state.authorized_devices or dev_bssid[:MAC_OUI_LENGTH].upper() != oui:
+            if dev_bssid == bssid_lower or dev_bssid == bssid or dev_bssid in state.authorized_devices or dev_bssid[:MAC_OUI_LENGTH].upper() != oui:
                 continue
             try:
                 dev_bytes = bytes.fromhex(dev_bssid.replace(":", ""))
@@ -141,7 +142,7 @@ def authorize_device():
         return json_error("Invalid or missing MAC address", 400)
 
     with state.lock:
-        device_known = bssid in state.device_history
+        device_known = bssid in state.device_history or bssid.lower() in state.device_history
     if not device_known:
         return json_error("Device not found — only observed devices can be authorized", 404)
 
