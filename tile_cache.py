@@ -330,25 +330,26 @@ def start_download(lat: float, lon: float, radius_km: float = 1.0) -> dict:
     """Start background tile download for an area. Returns immediately."""
     global _download_thread
 
-    if _download_thread and _download_thread.is_alive():
-        return {"error": "Download already in progress", "progress": get_download_progress()}
+    with _download_lock:
+        if _download_thread and _download_thread.is_alive():
+            return {"error": "Download already in progress", "progress": get_download_progress()}
 
-    if not (-90 <= lat <= 90) or not (-180 <= lon <= 180):
-        return {"error": "Invalid coordinates"}
-    radius_km = min(max(radius_km, 0.1), 5.0)
+        if not (-90 <= lat <= 90) or not (-180 <= lon <= 180):
+            return {"error": "Invalid coordinates"}
+        radius_km = min(max(radius_km, 0.1), 5.0)
 
-    est = estimate_tile_count(lat, lon, radius_km)
-    if est["estimated_mb"] > MAX_CACHE_SIZE_MB:
-        return {"error": f"Estimated {est['estimated_mb']}MB exceeds {MAX_CACHE_SIZE_MB}MB limit",
-                "estimate": est}
+        est = estimate_tile_count(lat, lon, radius_km)
+        if est["estimated_mb"] > MAX_CACHE_SIZE_MB:
+            return {"error": f"Estimated {est['estimated_mb']}MB exceeds {MAX_CACHE_SIZE_MB}MB limit",
+                    "estimate": est}
 
-    os.makedirs(TILE_CACHE_DIR, exist_ok=True)
-    _download_thread = threading.Thread(
-        target=_download_worker, args=(lat, lon, radius_km),
-        daemon=True, name="tile-download"
-    )
-    _download_thread.start()
-    return {"started": True, "estimate": est}
+        os.makedirs(TILE_CACHE_DIR, exist_ok=True)
+        _download_thread = threading.Thread(
+            target=_download_worker, args=(lat, lon, radius_km),
+            daemon=True, name="tile-download"
+        )
+        _download_thread.start()
+        return {"started": True, "estimate": est}
 
 
 def cancel_download():

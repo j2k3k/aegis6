@@ -16,7 +16,7 @@ from web.route_constants import MAX_TAG_LENGTH
 logger = logging.getLogger(__name__)
 
 # Constants
-UUID_HEX_TRUNCATE = 8
+UUID_HEX_LENGTH = 32  # Full UUID hex — no truncation
 MAX_NOTE_LENGTH = 2000
 MAX_BASELINE_NAME_LENGTH = 64
 
@@ -90,7 +90,7 @@ def api_notes_create():
     note = data.get('note', '').strip()[:MAX_NOTE_LENGTH]
     if not note:
         return json_error("note is required", 400)
-    note_id = uuid.uuid4().hex[:UUID_HEX_TRUNCATE]
+    note_id = uuid.uuid4().hex[:UUID_HEX_LENGTH]
     operator = _current_operator()
     mission = state.active_mission.name if state.active_mission else ''
     title = data.get('title', '').strip()[:200]

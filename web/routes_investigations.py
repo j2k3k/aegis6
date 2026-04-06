@@ -19,7 +19,7 @@ from web.route_constants import (
 
 logger = logging.getLogger(__name__)
 
-_new_id = lambda: uuid.uuid4().hex[:8]
+_new_id = lambda: uuid.uuid4().hex
 VALID_STATUSES = ('open', 'in_progress', 'closed')
 VALID_SEVERITIES = ('low', 'medium', 'high', 'critical')
 VALID_ITEM_TYPES = ('device', 'alert', 'chain', 'cross_protocol', 'ble_cluster', 'identity_rotation', 'p2p_session', 'adversarial', 'rsn_change', 'countermeasure')
@@ -158,7 +158,7 @@ def api_investigation_create():
         return json_error("title required", 400)
     inv_id = _new_id()
     now = datetime.now()
-    db_write_sync("INSERT OR REPLACE INTO investigations (id, title, description, status, severity, operator, created_at, updated_at, closed_at, auto_created, tags, mission) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    db_write_sync("INSERT INTO investigations (id, title, description, status, severity, operator, created_at, updated_at, closed_at, auto_created, tags, mission) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [inv_id, title, data.get('description', '').strip()[:2000], "open", data.get('severity', 'medium'), _current_operator(), now, now, None, data.get('auto_created', False), data.get('tags', ''), state.active_mission.name if state.active_mission else ''])
     _log_action(inv_id, "created", f"Investigation created: {title}")
     return json_status("created", id=inv_id)

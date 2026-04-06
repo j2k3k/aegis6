@@ -135,11 +135,11 @@ class TestAuditLogLogging:
             assert log._entry_count == 1
 
     def test_log_with_all_fields(self):
-        """log() should accept all optional fields."""
+        """log() should accept all optional fields and write synchronously."""
         log = AuditLog()
         log._initialized = True
 
-        with patch('state.state') as mock_state:
+        with patch('database.db_write_sync') as mock_write:
             log.log(
                 category="CONFIG",
                 action="RULE_DISABLED",
@@ -148,8 +148,8 @@ class TestAuditLogLogging:
                 details="Rule was manually disabled"
             )
 
-            # Check that write_queue.put was called
-            assert mock_state.write_queue.put.called
+            # Check that db_write_sync was called (synchronous write)
+            assert mock_write.called
 
     def test_log_caps_details_length(self):
         """log() should cap details to 2000 characters."""
@@ -157,13 +157,14 @@ class TestAuditLogLogging:
         log._initialized = True
         long_details = "x" * 5000
 
-        with patch('state.state') as mock_state:
+        with patch('database.db_write_sync') as mock_write:
             log.log("SYSTEM", "ACTION", details=long_details)
 
-            # Check the record that was put in the queue
-            call_args = mock_state.write_queue.put.call_args
-            record = call_args[0][0][1]  # Get the record dict
-            assert len(record["details"]) <= 2000
+            # Check the params passed to db_write_sync
+            call_args = mock_write.call_args
+            params = call_args[0][1]  # second positional arg is the params list
+            details_val = params[7]  # details is at index 7
+            assert len(details_val) <= 2000
 
 
 class TestChainVerification:

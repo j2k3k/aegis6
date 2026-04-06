@@ -247,11 +247,19 @@ def create_app() -> Flask:
             "key_fingerprint": hashlib.sha256(new_key.encode()).hexdigest()[:16],
         })
         logger.info("API key rotated — all sessions invalidated")
-        return jsonify({"key": new_key})
+        try:
+            from engines.audit_log import audit_log
+            audit_log.log("AUTH", "KEY_ROTATED", operator=session.get("operator_name", ""), details="API key rotated, all sessions invalidated")
+        except Exception:
+            pass
+        from config import _get_key_file_path
+        return jsonify({"rotated": True, "key_file": str(_get_key_file_path())})
 
     @app.route("/api/auth/current_key", methods=["GET"])
     def api_auth_current_key():
-        return jsonify({"key": CONFIG.get("api_key", "")})
+        """Key readback removed for security — retrieve from key file on disk."""
+        from config import _get_key_file_path
+        return jsonify({"key": "***REDACTED***", "key_file": str(_get_key_file_path()), "message": "API key is no longer exposed via HTTP. Read it from the key file on disk."})
 
     def _is_authenticated():
         """Check X-API-Key header or session cookie (with key fingerprint validation)."""
@@ -348,7 +356,10 @@ def create_app() -> Flask:
             lat, lon = float(lat), float(lon)
         except (TypeError, ValueError):
             return json_error("lat/lon must be numbers", 400)
-        radius = min(float(body.get("radius_km", 1.0)), 5.0)
+        try:
+            radius = min(float(body.get("radius_km", 1.0)), 5.0)
+        except (TypeError, ValueError):
+            return json_error("radius_km must be a number", 400)
         result = start_download(lat, lon, radius)
         return jsonify(result), (409 if "error" in result else 200)
 
@@ -379,7 +390,10 @@ def create_app() -> Flask:
             lat, lon = float(lat), float(lon)
         except (TypeError, ValueError):
             return json_error("lat/lon must be numbers", 400)
-        radius = min(float(body.get("radius_km", 1.0)), 5.0)
+        try:
+            radius = min(float(body.get("radius_km", 1.0)), 5.0)
+        except (TypeError, ValueError):
+            return json_error("radius_km must be a number", 400)
         return jsonify(estimate_tile_count(lat, lon, radius))
 
     @app.route("/api/tiles/cache", methods=["DELETE"])

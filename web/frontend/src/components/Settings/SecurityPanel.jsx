@@ -44,9 +44,10 @@ export function SecurityPanel() {
     setRotating(true)
     setError('')
     try {
-      const newKey = await rotateKey()
-      setCurrentKey(newKey)
+      const keyFile = await rotateKey()
+      setCurrentKey(`Key rotated. Retrieve from: ${keyFile}`)
       setShowKey(true)
+      setCopied(false)
       setConfirmRotate(false)
     } catch {
       setError('Key rotation failed')

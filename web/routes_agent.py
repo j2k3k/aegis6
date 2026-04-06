@@ -1,5 +1,5 @@
 """Agent routes: AI chat, streaming, situations, hunt advisor."""
-import time, logging
+import time, logging, threading
 from copy import deepcopy
 from flask import jsonify, request, Response
 
@@ -11,6 +11,9 @@ from web.responses import json_ok, json_error
 from web.route_constants import MAX_CONCURRENT_AGENT_STREAMS
 
 logger = logging.getLogger(__name__)
+
+_stream_lock = threading.Lock()
+_agent_stream_counts: dict[str, int] = {}
 
 
 def agent_status():
@@ -139,12 +142,11 @@ def agent_chat_stream(agent):
         return json_error("message required", 400)
 
     client_ip = request.remote_addr
-    _agent_stream_counts = getattr(agent_chat_stream, '_ip_counts', {})
-    agent_chat_stream._ip_counts = _agent_stream_counts
-    current = _agent_stream_counts.get(client_ip, 0)
-    if current >= MAX_CONCURRENT_AGENT_STREAMS:
-        return json_error("Too many concurrent agent streams", 429)
-    _agent_stream_counts[client_ip] = current + 1
+    with _stream_lock:
+        current = _agent_stream_counts.get(client_ip, 0)
+        if current >= MAX_CONCURRENT_AGENT_STREAMS:
+            return json_error("Too many concurrent agent streams", 429)
+        _agent_stream_counts[client_ip] = current + 1
 
     cfg = CONFIG.get("agent", {})
     from agent import SYSTEM_PROMPT
@@ -183,11 +185,11 @@ def agent_chat_stream(agent):
             logger.error(f"Agent stream error: {e}", exc_info=True)
             yield f"event: error\ndata: {_json.dumps({'error': 'Internal error — check server logs'})}\n\n"
         finally:
-            counts = getattr(agent_chat_stream, '_ip_counts', {})
-            if client_ip in counts:
-                counts[client_ip] -= 1
-                if counts[client_ip] <= 0:
-                    del counts[client_ip]
+            with _stream_lock:
+                if client_ip in _agent_stream_counts:
+                    _agent_stream_counts[client_ip] -= 1
+                    if _agent_stream_counts[client_ip] <= 0:
+                        del _agent_stream_counts[client_ip]
 
     return Response(generate(), mimetype='text/event-stream',
                     headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})

@@ -5,34 +5,29 @@
  *   - Browser sessions use cookie-based auth (set by POST /api/auth/login)
  *   - Programmatic clients use X-API-Key header
  *   - EventSource and window.open() use the session cookie automatically
+ *
+ * Security: API key is held in memory only — never persisted to
+ * sessionStorage/localStorage to limit XSS blast radius.
  */
 
-const SESSION_STORAGE_KEY = 'aegis6.apiKey'
+// In-memory only — cleared on tab close, not accessible to storage APIs
+let _memoryApiKey = ''
 
 /**
- * Get API key from sessionStorage (used for programmatic/header auth).
+ * Get API key from memory (used for programmatic/header auth).
  */
 export function getApiKey() {
-  if (typeof window === 'undefined') return ''
-  try {
-    return window.sessionStorage?.getItem(SESSION_STORAGE_KEY) || ''
-  } catch {
-    return ''
-  }
+  return _memoryApiKey
 }
 
 /**
- * Store API key in sessionStorage.
+ * Store API key in memory only.
  * @param {string} key
  */
 export function setApiKey(key) {
-  try {
-    if (key) {
-      window.sessionStorage?.setItem(SESSION_STORAGE_KEY, key)
-    } else {
-      window.sessionStorage?.removeItem(SESSION_STORAGE_KEY)
-    }
-  } catch {}
+  _memoryApiKey = key || ''
+  // Migrate: clear any legacy sessionStorage entry
+  try { window.sessionStorage?.removeItem('aegis6.apiKey') } catch {}
 }
 
 export function withApiKeyHeaders(headers = {}) {
@@ -76,7 +71,7 @@ export async function login(apiKey) {
     const data = await res.json().catch(() => ({}))
     throw new Error(data.error || `Login failed (${res.status})`)
   }
-  // Also store in sessionStorage for X-API-Key header on non-cookie paths
+  // Store in memory only for X-API-Key header on non-cookie paths
   setApiKey(apiKey)
   return res.json()
 }
@@ -91,7 +86,7 @@ export async function checkAuth() {
 }
 
 /**
- * Logout — clear session cookie.
+ * Logout — clear session cookie and in-memory key.
  */
 export async function logout() {
   setApiKey('')
@@ -103,24 +98,26 @@ export async function logout() {
 
 /**
  * Rotate API key — generates new key, invalidates all sessions.
+ * Key is no longer returned by the server for security.
  * Caller must re-authenticate after this.
  */
 export async function rotateKey() {
   const res = await authFetch('/api/auth/rotate', { method: 'POST' })
   if (!res.ok) throw new Error('Key rotation failed')
   const data = await res.json()
-  setApiKey(data.key)
-  return data.key
+  // Key is no longer returned — user must read it from key file
+  setApiKey('')
+  return data.key_file || '(see key file on disk)'
 }
 
 /**
- * Get current API key (requires authenticated session).
+ * Get current API key — no longer exposed via HTTP for security.
  */
 export async function getCurrentKey() {
   const res = await authFetch('/api/auth/current_key')
   if (!res.ok) throw new Error('Failed to fetch key')
   const data = await res.json()
-  return data.key
+  return data.message || data.key
 }
 
 export async function downloadApiFile(url, fallbackName) {

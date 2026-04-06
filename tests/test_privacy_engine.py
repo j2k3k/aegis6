@@ -18,13 +18,17 @@ class TestPrivacyManagerInitialization:
     """Test PrivacyManager initialization."""
 
     def test_privacy_manager_init(self):
-        """PrivacyManager should initialize with default settings."""
-        with patch('engines.privacy.CONFIG', {}):
+        """PrivacyManager should auto-generate a random salt when none configured."""
+        with patch('engines.privacy.CONFIG', {}), \
+             patch('config.config_update') as mock_update:
             manager = PrivacyManager()
 
-            assert manager._salt == "aegis6-default-salt"
+            # Salt should be a 64-char hex string (32 bytes)
+            assert len(manager._salt) == 64
             assert manager._mac_hashing is False
             assert isinstance(manager._retention_policies, dict)
+            # Should have persisted the generated salt
+            mock_update.assert_called_once()
 
     def test_privacy_manager_loads_config(self):
         """PrivacyManager should load settings from CONFIG."""

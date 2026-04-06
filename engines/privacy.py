@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import secrets
 import time
 import threading
 from datetime import datetime, timedelta
@@ -25,7 +26,13 @@ class PrivacyManager:
     """Manages privacy controls for Aegis-6."""
 
     def __init__(self):
-        self._salt = CONFIG.get("privacy_mac_salt", "aegis6-default-salt")
+        configured_salt = CONFIG.get("privacy_mac_salt", "")
+        if not configured_salt:
+            configured_salt = secrets.token_hex(32)
+            from config import config_update
+            config_update("privacy_mac_salt", configured_salt, persist=True)
+            logger.info("Generated random privacy MAC salt (persisted to config)")
+        self._salt = configured_salt
         self._mac_hashing = CONFIG.get("privacy_mac_hashing", False)
         self._retention_policies = CONFIG.get("privacy_retention", {
             "signals": 24,       # hours

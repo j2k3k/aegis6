@@ -30,11 +30,13 @@ def api_whoami():
 @require_confirmation
 def api_set_operator():
     data = get_json_body()
-    name = data.get('name', '').strip()[:MAX_BASELINE_NAME_LENGTH]
+    name = (data.get('name', '') or data.get('operator', '')).strip()[:MAX_BASELINE_NAME_LENGTH]
     # Bind operator name to this session so users can only set their own identity.
     # The global state.operator_name is used as default for unauthenticated mode.
     _session['operator_name'] = name
-    state.operator_name = name
+    # Only set global fallback if no auth is configured (single-operator mode)
+    if not CONFIG.get("api_key"):
+        state.operator_name = name
     return json_ok({"operator": name})
 
 

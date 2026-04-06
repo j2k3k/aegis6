@@ -231,7 +231,7 @@ def api_unified_search():
 
 def api_audit_log():
     from engines.audit_log import audit_log
-    entries = audit_log.query(category=request.args.get("category", ""), action=request.args.get("action", ""), operator=request.args.get("operator", ""), target=request.args.get("target", ""), limit=int(request.args.get("limit", 100)))
+    entries = audit_log.query(category=request.args.get("category", ""), action=request.args.get("action", ""), operator=request.args.get("operator", ""), target=request.args.get("target", ""), limit=min(int(request.args.get("limit", 100)), 1000))
     return jsonify({"entries": entries, "count": len(entries)})
 
 def api_audit_verify():
@@ -240,16 +240,37 @@ def api_audit_verify():
 
 # ── Privacy Routes ────────────────────────────────────
 
+@require_confirmation
 def api_privacy_config():
     from engines.privacy import privacy_manager
     if request.method == "GET": return jsonify(privacy_manager.get_config())
-    data = request.get_json(force=True)
+    data = request.get_json(silent=True) or {}
     privacy_manager.update_config(mac_hashing=data.get("mac_hashing"), retention=data.get("retention"))
+    # Persist privacy config
+    from config import config_update
+    if "mac_hashing" in data:
+        config_update("privacy_mac_hashing", data["mac_hashing"], persist=True)
+    if "retention" in data:
+        config_update("privacy_retention_hours", data["retention"], persist=True)
+    try:
+        from engines.audit_log import audit_log
+        from web.routes_ops_auth import _current_operator
+        audit_log.log("CONFIG", "PRIVACY_CONFIG_UPDATED", operator=_current_operator(), details=str({k: v for k, v in data.items() if k in ("mac_hashing", "retention")}))
+    except Exception:
+        pass
     return jsonify({"ok": True, "config": privacy_manager.get_config()})
 
+@require_confirmation
 def api_privacy_enforce_retention():
     from engines.privacy import privacy_manager
-    return jsonify({"deleted": privacy_manager.enforce_retention()})
+    result = privacy_manager.enforce_retention()
+    try:
+        from engines.audit_log import audit_log
+        from web.routes_ops_auth import _current_operator
+        audit_log.log("SYSTEM", "RETENTION_ENFORCED", operator=_current_operator(), details=str(result))
+    except Exception:
+        pass
+    return jsonify({"deleted": result})
 
 # ── Coverage Routes ───────────────────────────────────
 

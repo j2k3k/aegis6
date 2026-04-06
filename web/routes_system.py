@@ -25,7 +25,7 @@ def _ensure_scan_services():
     if not state.monitor_mode_active:
         try:
             from hardware_detect import start_monitor_mode
-            ok, msg, _ = start_monitor_mode()
+            ok, msg = start_monitor_mode()
             mon_msg = msg if ok else f"failed: {msg}"
             if ok: logger.info(f"Monitor mode enabled: {msg}")
             else: logger.warning(f"Monitor mode failed: {msg}")

@@ -813,7 +813,7 @@ def run_auto_setup() -> Dict:
     gps_info = detect_gps_device()
     if gps_info["found"]:
         if gps_info["port"]:
-            CONFIG["gps_port"] = gps_info["port"]
+            CONFIG["gps_serial_port"] = gps_info["port"]
         changes.append(f"GPS: {gps_info['name']} ({gps_info['backend']})")
         logger.info(f"  GPS: {gps_info['name']} on {gps_info.get('port', 'gpsd')}")
     else:

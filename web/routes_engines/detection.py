@@ -44,7 +44,9 @@ def api_autoencoder_collect(engine):
         engine.start_collection()
         return json_ok()
     elif action == "stop":
-        return jsonify({"samples": len(engine._training_data)})
+        with engine._lock:
+            engine._collecting = False
+        return jsonify({"samples": len(engine._training_data), "collecting": False})
     return json_error("Invalid action", 400)
 
 

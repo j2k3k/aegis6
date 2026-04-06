@@ -100,12 +100,11 @@ class AuditLog:
         now_us = int(time.time() * 1_000_000)
 
         with self._lock:
-            self._entry_count += 1
-            seq_id = self._entry_count
+            next_seq = self._entry_count + 1
 
             # Build the entry data for hashing
             entry_data = json.dumps({
-                "seq": seq_id,
+                "seq": next_seq,
                 "ts_us": now_us,
                 "cat": category,
                 "act": action,
@@ -116,26 +115,19 @@ class AuditLog:
 
             entry_hash = self._compute_hash(self._prev_hash, entry_data)
             prev_hash = self._prev_hash
-            self._prev_hash = entry_hash
 
-        # Write to database via queue
-        try:
-            from state import state
-            record = {
-                "seq_id": seq_id,
-                "timestamp": datetime.fromtimestamp(now_us / 1_000_000),
-                "ts_us": now_us,
-                "category": category,
-                "action": action,
-                "operator": operator,
-                "target": target,
-                "details": details[:2000],  # Cap details length
-                "prev_hash": prev_hash,
-                "entry_hash": entry_hash,
-            }
-            state.write_queue.put(("audit_log", record))
-        except Exception as e:
-            logger.error(f"Audit log write failed: {e}")
+            # Write synchronously — only advance chain state on success
+            try:
+                from database import db_write_sync
+                db_write_sync(
+                    "INSERT INTO audit_log (seq_id, timestamp, ts_us, category, action, operator, target, details, prev_hash, entry_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [next_seq, datetime.fromtimestamp(now_us / 1_000_000), now_us, category, action, operator, target, details[:2000], prev_hash, entry_hash],
+                )
+                # Commit succeeded — advance chain
+                self._entry_count = next_seq
+                self._prev_hash = entry_hash
+            except Exception as e:
+                logger.error(f"Audit log write failed — chain NOT advanced: {e}")
 
     def verify_chain(self, limit: int = 0) -> dict[str, Any]:
         """Verify the integrity of the audit log hash chain.

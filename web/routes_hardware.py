@@ -80,7 +80,7 @@ def api_gps_source():
     new_source = data.get("source", "").lower()
     if new_source not in ("both", "gps", "wifi"): return json_error("source must be 'both', 'gps', or 'wifi'", 400)
     from config import config_update
-    config_update("gps_source", new_source)
+    config_update("gps_source", new_source, persist=True)
     state.gps_reload.set()
     logger.info("GPS source changed to: %s", new_source)
     return json_ok({"source": new_source, "configured_source": new_source})
@@ -175,11 +175,18 @@ def _run_cmd(args: list, timeout: int = 120) -> '_sp.CompletedProcess':
     """Run a command as argument list (never shell=True)."""
     return _sp.run(args, capture_output=True, text=True, timeout=timeout, cwd="/tmp")
 
+@require_confirmation
 def api_system_install():
     data = request.get_json(silent=True) or {}
     service, command = data.get("service", ""), data.get("command", "")
     if not service or not command:
         return json_error("service and command required", 400)
+
+    # Fixed allowlist of installable packages — pip install runs setup.py
+    # which is arbitrary code execution, so we restrict to known-good packages.
+    _ALLOWED_PACKAGES = frozenset({
+        "btrpa-scan", "gpsd-py3", "pynmea2", "bleak",
+    })
 
     # Parse and validate each sub-command against strict allowlist
     parts = [p.strip() for p in command.split("&&")]
@@ -207,16 +214,25 @@ def api_system_install():
                 cmd_sequences.append(["git", "clone", _ALLOWED_REPO_URL, clone_path])
 
         elif tokens[0] == "pip" and "install" in tokens:
-            # Allow pip install with safe flags only; strip any shell metacharacters
+            # Only allow known-good packages — pip install runs arbitrary setup.py
             safe_tokens = ["pip", "install", "--break-system-packages"]
-            for tok in tokens[2:]:  # skip "pip install"
+            rejected = []
+            for tok in tokens[2:]:
                 if tok.startswith("-") and tok not in ("--break-system-packages", "--user", "--upgrade", "-U"):
-                    continue  # skip unknown flags
+                    continue
                 if tok == "install":
                     continue
-                # Only allow package names starting with alphanumeric (with version specifiers)
-                if _re.match(r'^[a-zA-Z0-9][a-zA-Z0-9_.><=!-]*$', tok):
+                # Strip version specifiers for allowlist check
+                pkg_name = _re.split(r'[><=!]', tok)[0].lower()
+                if pkg_name in _ALLOWED_PACKAGES:
                     safe_tokens.append(tok)
+                else:
+                    rejected.append(tok)
+            if rejected:
+                logger.warning("Install rejected: unauthorized packages %s", rejected)
+                return json_error(f"Package(s) not in allowlist: {', '.join(rejected)}", 403)
+            if len(safe_tokens) <= 3:
+                return json_error("No valid packages specified", 400)
             cmd_sequences.append(safe_tokens)
 
         else:
@@ -238,6 +254,12 @@ def api_system_install():
                 return json_error(
                     f"Install failed ({last_result.returncode}): {last_result.stderr[-300:]}", 500)
         state.set_service_status(service, {"status": "unavailable", "reason": "Installed — restart Aegis-6"})
+        try:
+            from engines.audit_log import audit_log
+            from web.routes_ops_auth import _current_operator
+            audit_log.log("SYSTEM", "PACKAGE_INSTALLED", operator=_current_operator(), target=service, details=command[:200])
+        except Exception:
+            pass
         stdout = last_result.stdout[-500:] if last_result else ""
         return json_ok({"message": "Installed — restart Aegis-6 to activate", "output": stdout})
     except _sp.TimeoutExpired:

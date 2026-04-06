@@ -165,9 +165,8 @@ def _apply_secret_overrides(cfg: dict[str, object]) -> None:
                     _get_key_file_path()
                 )
                 print("\n" + "=" * 60)
-                print("  AEGIS-6 API KEY (save this — required for login)")
-                print(f"  {new_key}")
-                print(f"  Stored in: {_get_key_file_path()}")
+                print("  AEGIS-6 API KEY auto-generated (required for login)")
+                print(f"  Retrieve from: {_get_key_file_path()}")
                 print("=" * 60 + "\n")
             except Exception as e:
                 logger.error("Failed to auto-generate API key: %s", e)

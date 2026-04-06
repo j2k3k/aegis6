@@ -198,6 +198,7 @@ def authorize_device():
     return jsonify(resp)
 
 
+@require_confirmation
 def bulk_authorize_devices():
     """Authorize or deauthorize multiple devices at once."""
     data = request.get_json(silent=True) or {}
@@ -242,6 +243,14 @@ def bulk_authorize_devices():
                 state.authorized_devices.discard(bssid)
             state.write_queue.put(("unauthorize", {"bssid": bssid}))
         results.append(bssid)
+
+    try:
+        from engines.audit_log import audit_log
+        from web.routes_ops_auth import _current_operator
+        action = "BULK_AUTHORIZE" if authorized else "BULK_DEAUTHORIZE"
+        audit_log.log("OPERATOR", action, operator=_current_operator(), target=",".join(results[:10]), details=f"{len(results)} devices")
+    except Exception:
+        pass
 
     resp = {"authorized": authorized, "count": len(results), "bssids": results}
     if all_auto_authorized:

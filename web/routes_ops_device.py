@@ -257,7 +257,8 @@ def api_detection_feedback():
     if verdict not in ("tp", "fp", "fn"):
         return json_error("verdict must be tp, fp, or fn", 400)
 
-    detection_metrics.record_feedback(rule_id, bssid, verdict, data.get("operator", ""))
+    from web.routes_ops_auth import _current_operator
+    detection_metrics.record_feedback(rule_id, bssid, verdict, _current_operator())
     return jsonify({"ok": True, "metrics": detection_metrics.get_rule_metrics(rule_id)})
 
 

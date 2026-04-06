@@ -85,7 +85,7 @@ DEFAULTS = {
     "gps_serial_baud": 0,
     "gpsd_no_fix_timeout": 60,
 
-    "wifi_geo_enabled": True,
+    "wifi_geo_enabled": False,
     "wifi_geo_provider": "beacondb",
     "wifi_geo_api_key": "",
     "wifi_geo_interval": 60,
@@ -365,7 +365,7 @@ DEFAULTS = {
     "airsnitch_cache_max_size": 1000,
 
     "privacy_mac_hashing": False,
-    "privacy_mac_salt": "aegis6-default-salt",
+    "privacy_mac_salt": "",
     "privacy_retention": {
         "signals": 24,
         "ble_devices": 24,
