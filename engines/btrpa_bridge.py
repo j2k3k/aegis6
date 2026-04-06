@@ -71,6 +71,21 @@ def _get_search_paths(configured_path: Optional[str] = None) -> List[str]:
         os.path.join(os.path.dirname(__file__), "..", "btrpa-scan"),
         "/opt/btrpa-scan",
     ])
+    # Also check pip-installed package location
+    try:
+        import btrpa_scan as _bs
+        pkg_dir = os.path.dirname(os.path.abspath(_bs.__file__))
+        if pkg_dir not in paths:
+            paths.append(pkg_dir)
+    except ImportError:
+        pass
+    try:
+        import btrpa as _bp
+        pkg_dir = os.path.dirname(os.path.abspath(_bp.__file__))
+        if pkg_dir not in paths:
+            paths.append(pkg_dir)
+    except ImportError:
+        pass
     return paths
 
 
@@ -84,21 +99,22 @@ def _load_btrpa_module() -> bool:
 
     tc = typed_config()
     for path in _get_search_paths(tc.btrpa.scan_path):
-        script = os.path.join(path, "btrpa-scan.py")
-        if os.path.isfile(script):
-            try:
-                if path not in sys.path:
-                    sys.path.insert(0, path)
-                import importlib.util
-                spec = importlib.util.spec_from_file_location("btrpa_scan", script)
-                mod = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(mod)
-                _btrpa_module = mod
-                _btrpa_available = True
-                logger.info(f"btrpa-scan loaded from {script}")
-                return True
-            except Exception as e:
-                logger.debug(f"Failed to load btrpa-scan from {script}: {e}")
+        for name in ("btrpa-scan.py", "btrpa_scan.py", "scan.py"):
+            script = os.path.join(path, name)
+            if os.path.isfile(script):
+                try:
+                    if path not in sys.path:
+                        sys.path.insert(0, path)
+                    import importlib.util
+                    spec = importlib.util.spec_from_file_location("btrpa_scan", script)
+                    mod = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(mod)
+                    _btrpa_module = mod
+                    _btrpa_available = True
+                    logger.info(f"btrpa-scan loaded from {script}")
+                    return True
+                except Exception as e:
+                    logger.debug(f"Failed to load btrpa-scan from {script}: {e}")
 
     logger.debug("btrpa-scan not found — install: git clone https://github.com/HackingDave/btrpa-scan.git")
     return False
@@ -170,13 +186,17 @@ class BtrpaLiveScanner:
         """Locate btrpa-scan.py on disk."""
         tc = typed_config()
         for path in _get_search_paths(tc.btrpa.scan_path):
-            script = os.path.join(path, "btrpa-scan.py")
-            if os.path.isfile(script):
-                return script
+            for name in ("btrpa-scan.py", "btrpa_scan.py", "scan.py"):
+                script = os.path.join(path, name)
+                if os.path.isfile(script):
+                    return script
 
         import shutil
-        which = shutil.which("btrpa-scan")
-        return which if which else None
+        for cmd in ("btrpa-scan", "btrpa_scan", "btrpa"):
+            which = shutil.which(cmd)
+            if which:
+                return which
+        return None
 
     def start(self, irk_hex: Optional[str] = None, target_mac: Optional[str] = None) -> bool:
         """Start btrpa-scan with GUI and JSON logging."""

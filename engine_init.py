@@ -177,9 +177,16 @@ def _init_btrpa_bridge():
             logger.debug(f"btrpa-scan bridge: {irk_count} IRKs loaded")
         else:
             logger.debug("btrpa-scan bridge ready (no IRKs yet)")
-        state.set_service_status("btrpa-scan", {"status": "running", "reason": f"{irk_count} IRKs loaded"})
-        if not bridge.live_scanner._find_script():
-            logger.debug("btrpa-scan not installed — IRK management works, live scanner/GUI unavailable. "
+        if bridge.live_scanner._find_script():
+            state.set_service_status("btrpa-scan", {"status": "running", "reason": f"{irk_count} IRKs loaded"})
+        elif bridge.available:
+            state.set_service_status("btrpa-scan", {
+                "status": "running",
+                "reason": f"IRK engine ready ({irk_count} IRKs) — live scanner not found",
+            })
+            logger.debug("btrpa-scan IRK engine loaded but live scanner script not found")
+        else:
+            logger.debug("btrpa-scan not installed — "
                         "Install: git clone https://github.com/HackingDave/btrpa-scan.git")
             state.set_service_status("btrpa-scan", {
                 "status": "unavailable",
