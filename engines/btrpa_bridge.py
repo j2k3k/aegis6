@@ -521,6 +521,7 @@ class BtrpaBridge:
                 )
             self._save()
         logger.info(f"Added IRK: {label or clean[:16]}...")
+        self._update_service_status()
         return True
 
     def remove_irk(self, irk_hex: str) -> bool:
@@ -531,8 +532,21 @@ class BtrpaBridge:
             if clean in self.irks:
                 del self.irks[clean]
                 self._save()
+                self._update_service_status()
                 return True
         return False
+
+    def _update_service_status(self):
+        """Update the service status with current IRK count."""
+        try:
+            from state import state
+            irk_count = len(self.irks)
+            state.set_service_status("btrpa-scan", {
+                "status": "running",
+                "reason": f"{irk_count} IRKs loaded",
+            })
+        except Exception:
+            pass
 
     def resolve(self, mac: str) -> Optional[ResolveResult]:
         """Try to resolve RPA against all known IRKs."""
@@ -645,6 +659,8 @@ class BtrpaBridge:
                 if line and not line.startswith("#"):
                     results.append(self._try_import_irk(line, "", ""))
 
+        if any(r.get("status") == "added" for r in results):
+            self._update_service_status()
         return results
 
     def _try_import_irk(self, irk_hex: str, label: str, identity: str) -> dict[str, Any]:
