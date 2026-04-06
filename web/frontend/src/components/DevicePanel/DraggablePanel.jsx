@@ -85,6 +85,7 @@ export function DraggablePanel({ title, defaultPos = { x: 8, y: 8 }, children, m
         <button
           className="text-[9px] px-1 py-0.5 rounded hover:bg-white/10 shrink-0"
           style={{ color: 'var(--aegis-muted)', background: 'none', border: 'none', cursor: 'pointer', lineHeight: 1 }}
+          onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => { e.stopPropagation(); setCollapsed(c => !c) }}
           title={collapsed ? 'Expand' : 'Collapse'}
         >

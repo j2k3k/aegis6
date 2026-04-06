@@ -21,7 +21,7 @@ import { useUIStore } from '../../stores/uiStore'
 import { useHuntStore } from '../../stores/huntStore'
 import { addItemToInvestigation } from '../../hooks/useInvestigationActions'
 import {
-  EDGE_COLORS, EDGE_LABELS, NODE_RADIUS, LABEL_OFFSET, GROUP_PAD,
+  EDGE_COLORS, EDGE_LABELS, EDGE_DASH, NODE_RADIUS, LABEL_OFFSET, GROUP_PAD,
   RISK_COLORS, NODE_RADIUS_BASE, nodeRadius, ssidColor,
   buildGraph, layoutNodes,
 } from './meshGraphUtils'
@@ -35,46 +35,50 @@ function riskColor(level) {
   return RISK_COLORS[level] || RISK_COLORS.normal
 }
 
-// ── Threat Summary Strip ─────────────────────────────────────
+// ── Threat Summary Strip (elevated) ─────────────────────────────
 function ThreatStrip({ nodes, onFocusNode }) {
-  // Only show nodes with elevated+ risk
   const threats = useMemo(() =>
     nodes
       .filter(n => n.riskScore >= 40)
       .sort((a, b) => b.riskScore - a.riskScore)
-      .slice(0, 8),
+      .slice(0, 10),
     [nodes]
   )
 
   if (threats.length === 0) return null
 
   return (
-    <div className="absolute top-9 left-2 right-16 z-10 flex items-center gap-1 overflow-x-auto"
-         style={{ scrollbarWidth: 'none' }}>
-      <span className="text-[9px] shrink-0 mr-1" style={{ color: 'var(--aegis-danger)' }}>THREATS</span>
+    <div className="absolute top-9 left-2 right-16 z-10 flex items-center gap-1.5 overflow-x-auto py-1 px-1"
+         style={{ scrollbarWidth: 'none', background: 'var(--aegis-bg2)', borderRadius: 6, border: '1px solid var(--aegis-border)', opacity: 0.95 }}>
+      <span className="text-[10px] font-bold shrink-0 mr-1 px-1" style={{ color: 'var(--aegis-danger)' }}>THREATS</span>
       {threats.map(n => {
         const color = riskColor(n.riskLevel)
         return (
           <button key={n.id}
                   onClick={() => onFocusNode(n.id)}
-                  className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] shrink-0 hover:opacity-80 transition-opacity"
+                  className="flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] shrink-0 hover:opacity-80 transition-opacity"
                   style={{
-                    background: `${color}18`,
-                    border: `1px solid ${color}40`,
+                    background: `${color}22`,
+                    border: `1px solid ${color}50`,
                     color,
                     cursor: 'pointer',
                   }}
                   title={`${n.vendor || n.id} — Risk: ${n.riskScore} (${n.riskLevel})${n.alertCount ? ` — ${n.alertCount} alert(s)` : ''}`}>
             <span style={{
-              width: 6, height: 6, borderRadius: '50%',
+              width: 8, height: 8, borderRadius: '50%',
               background: color, display: 'inline-block',
             }} />
-            <span className="truncate" style={{ maxWidth: 80 }}>
+            <span className="truncate" style={{ maxWidth: 90, fontWeight: 500 }}>
               {n.vendor && n.vendor !== 'Unknown' ? n.vendor : n.id.slice(-8)}
             </span>
-            <span style={{ fontWeight: 700 }}>{n.riskScore}</span>
+            <span style={{ fontWeight: 700, fontSize: 12 }}>{n.riskScore}</span>
             {n.alertCount > 0 && (
-              <span style={{ fontSize: 8, opacity: 0.7 }}>⚠{n.alertCount}</span>
+              <span className="inline-flex items-center gap-0.5" style={{ fontSize: 9, opacity: 0.8 }}>
+                <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" />
+                </svg>
+                {n.alertCount}
+              </span>
             )}
           </button>
         )
@@ -121,6 +125,38 @@ function EdgeTypeToggles({ edgeTypes, hiddenEdgeTypes, setHiddenEdgeTypes }) {
   )
 }
 
+
+// ── Context Menu SVG Icons (11x11) ───────────────────────────
+const CtxIconDim = () => (
+  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="var(--aegis-muted)" strokeWidth="2" strokeLinecap="round">
+    <circle cx="12" cy="12" r="10" /><path d="M12 2a10 10 0 010 20" fill="var(--aegis-muted)" fillOpacity="0.4" />
+  </svg>
+)
+const CtxIconHide = () => (
+  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="var(--aegis-muted)" strokeWidth="2.5" strokeLinecap="round">
+    <line x1="6" y1="6" x2="18" y2="18" /><line x1="6" y1="18" x2="18" y2="6" />
+  </svg>
+)
+const CtxIconClipboard = () => (
+  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="var(--aegis-muted)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="8" y="2" width="8" height="4" rx="1" /><path d="M16 4h2a2 2 0 012 2v14a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2h2" />
+  </svg>
+)
+const CtxIconTarget = () => (
+  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="var(--aegis-muted)" strokeWidth="2" strokeLinecap="round">
+    <circle cx="12" cy="12" r="10" /><circle cx="12" cy="12" r="6" /><circle cx="12" cy="12" r="2" fill="var(--aegis-muted)" />
+  </svg>
+)
+const CtxIconCheck = () => (
+  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="var(--aegis-muted)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+    <polyline points="4 12 10 18 20 6" />
+  </svg>
+)
+const CtxIconUnlock = () => (
+  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="var(--aegis-muted)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 019.9-1" />
+  </svg>
+)
 
 // ── Context Menu ──────────────────────────────────────────────
 
@@ -173,14 +209,14 @@ function NodeContextMenu({ x, y, nodeId, nodeData, onClose, onDim, onHide, onDim
            onMouseEnter={e => e.currentTarget.style.background = 'var(--aegis-bg3)'}
            onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
            onClick={() => { onDim(nodeId); onClose() }}>
-        <span style={{ opacity: 0.5 }}>◐</span> Dim
+        <CtxIconDim /> Dim
       </div>
 
       <div className={hoverClass} style={itemStyle}
            onMouseEnter={e => e.currentTarget.style.background = 'var(--aegis-bg3)'}
            onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
            onClick={() => { onHide(nodeId); onClose() }}>
-        <span style={{ opacity: 0.5 }}>✕</span> Hide from graph
+        <CtxIconHide /> Hide from graph
       </div>
 
       {/* SSID group actions */}
@@ -194,13 +230,13 @@ function NodeContextMenu({ x, y, nodeId, nodeData, onClose, onDim, onHide, onDim
                onMouseEnter={e => e.currentTarget.style.background = 'var(--aegis-bg3)'}
                onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
                onClick={() => { onDimSSID(nodeData.ssid); onClose() }}>
-            <span style={{ opacity: 0.5 }}>◐</span> Dim SSID group
+            <CtxIconDim /> Dim SSID group
           </div>
           <div className={hoverClass} style={itemStyle}
                onMouseEnter={e => e.currentTarget.style.background = 'var(--aegis-bg3)'}
                onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
                onClick={() => { onHideSSID(nodeData.ssid); onClose() }}>
-            <span style={{ opacity: 0.5 }}>✕</span> Hide SSID group
+            <CtxIconHide /> Hide SSID group
           </div>
         </>
       )}
@@ -211,7 +247,7 @@ function NodeContextMenu({ x, y, nodeId, nodeData, onClose, onDim, onHide, onDim
            onMouseEnter={e => { e.currentTarget.style.background = 'var(--aegis-bg3)'; setShowInvSub(true) }}
            onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; setShowInvSub(false) }}
            onClick={() => setShowInvSub(!showInvSub)}>
-        <span style={{ opacity: 0.5 }}>📋</span> Add to Investigation
+        <CtxIconClipboard /> Add to Investigation
         <span style={{ marginLeft: 'auto', fontSize: 9, opacity: 0.4 }}>▸</span>
         {showInvSub && openInvestigations.length > 0 && (
           <div
@@ -263,7 +299,7 @@ function NodeContextMenu({ x, y, nodeId, nodeData, onClose, onDim, onHide, onDim
            onMouseEnter={e => e.currentTarget.style.background = 'var(--aegis-bg3)'}
            onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
            onClick={() => { onHunt(nodeId, nodeData); onClose() }}>
-        <span style={{ opacity: 0.5 }}>🎯</span> Hunt this Device
+        <CtxIconTarget /> Hunt this Device
       </div>
 
       <div style={{ borderTop: '1px solid var(--aegis-border)', margin: '2px 0' }} />
@@ -272,7 +308,7 @@ function NodeContextMenu({ x, y, nodeId, nodeData, onClose, onDim, onHide, onDim
            onMouseEnter={e => e.currentTarget.style.background = 'var(--aegis-bg3)'}
            onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
            onClick={() => { onAuthorize(nodeId); onClose() }}>
-        <span style={{ opacity: 0.5 }}>{isAuthorized ? '🔓' : '✓'}</span>
+        {isAuthorized ? <CtxIconUnlock /> : <CtxIconCheck />}
         {isAuthorized ? 'Deauthorize' : 'Authorize'}
       </div>
     </div>
@@ -324,6 +360,9 @@ export function MeshGraph() {
   const [showLegend, setShowLegend] = useState(true)
   const [showMinimap, setShowMinimap] = useState(true)
   const [dimAuthorized, setDimAuthorized] = useState(true)
+  const [threatFocus, setThreatFocus] = useState(false)    // Threat Focus mode
+  const [showLabels, setShowLabels] = useState(true)        // Label visibility toggle
+  const [ssidLimit, setSsidLimit] = useState(0)             // 0 = show all SSIDs
   const viewBoxInitialized = useRef(false)
   const userHasInteracted = useRef(false)
 
@@ -447,8 +486,8 @@ export function MeshGraph() {
       items.push({ ssid, color: ssidColor(ssid), count: visCount })
     })
     items.sort((a, b) => b.count - a.count)
-    return items
-  }, [groups, visibleNodeIds])
+    return ssidLimit > 0 ? items.slice(0, ssidLimit) : items
+  }, [groups, visibleNodeIds, ssidLimit])
 
   // Active edge types for legend / toggles
   const edgeTypes = useMemo(() => {
@@ -695,22 +734,36 @@ export function MeshGraph() {
     return { x: (s.x + t.x) / 2, y: (s.y + t.y) / 2 }
   }
 
+  // Build set of 1-hop neighbor IDs for threat focus mode
+  const threatNeighborIds = useMemo(() => {
+    if (!threatFocus) return null
+    const threatIds = new Set(nodes.filter(n => n.riskScore >= 40).map(n => n.id))
+    const neighbors = new Set(threatIds)
+    edges.forEach(e => {
+      if (threatIds.has(e.source)) neighbors.add(e.target)
+      if (threatIds.has(e.target)) neighbors.add(e.source)
+    })
+    return neighbors
+  }, [threatFocus, nodes, edges])
+
   // Determine if a node should be dimmed
   const isNodeDimmed = useCallback((n) => {
     if (dimmedNodes.has(n.id)) return true
     if (dimAuthorized && n.authorized) return true
     if (n.ssid && dimmedSsids.has(n.ssid)) return true
+    // Threat focus: dim everything outside threat + 1-hop neighbors
+    if (threatFocus && threatNeighborIds && !threatNeighborIds.has(n.id)) return true
     return false
-  }, [dimmedNodes, dimAuthorized, dimmedSsids])
+  }, [dimmedNodes, dimAuthorized, dimmedSsids, threatFocus, threatNeighborIds])
 
   // Should this node show its label without hover?
-  // Show labels for: elevated+ risk, hovered, or has alerts
   const shouldShowLabel = useCallback((n, isHovered) => {
     if (isHovered) return true
-    if (n.riskScore >= 40) return true  // elevated+
+    if (!showLabels) return false       // Labels toggled off globally
+    if (n.riskScore >= 40) return true   // elevated+
     if (n.alertCount > 0) return true
     return false
-  }, [])
+  }, [showLabels])
 
   // ── Empty state ───────────────────────────────────────────────
 
@@ -718,7 +771,11 @@ export function MeshGraph() {
     return (
       <div ref={wrapperRef} className="w-full h-full flex items-center justify-center" style={{ color: 'var(--aegis-muted)' }}>
         <div className="text-center">
-          <div className="text-2xl mb-2" style={{ opacity: 0.3 }}>⬡</div>
+          <div className="mb-2" style={{ opacity: 0.3 }}>
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+              <polygon points="12,2 22,8.5 22,15.5 12,22 2,15.5 2,8.5" />
+            </svg>
+          </div>
           <div className="text-xs">No mesh relationships detected</div>
           <div className="text-[10px] mt-1" style={{ opacity: 0.5 }}>
             Clusters and chains will appear as devices are analyzed
@@ -737,6 +794,8 @@ export function MeshGraph() {
         canvasW={canvasW} canvasH={canvasH} setViewBox={setViewBox}
         showLegend={showLegend} setShowLegend={setShowLegend}
         showMinimap={showMinimap} setShowMinimap={setShowMinimap}
+        threatFocus={threatFocus} setThreatFocus={setThreatFocus}
+        showLabels={showLabels} setShowLabels={setShowLabels}
         fitToView={fitToView}
       />
 
@@ -787,14 +846,21 @@ export function MeshGraph() {
                 }}
                 onClick={() => setMeshPaused(p => !p)}
                 title={meshPaused ? 'Resume live updates' : 'Freeze graph for analysis'}>
-          {meshPaused ? '▶ Resume' : '⏸ Freeze'}
+          <span className="inline-flex items-center gap-1">
+            {meshPaused ? (
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><polygon points="5,3 19,12 5,21" /></svg>
+            ) : (
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="3" width="6" height="18" rx="1" /><rect x="14" y="3" width="6" height="18" rx="1" /></svg>
+            )}
+            {meshPaused ? 'Resume' : 'Freeze'}
+          </span>
         </button>
       </div>
 
       {/* SSID color legend — clickable to dim SSIDs, draggable + collapsible */}
       {ssidLegendItems.length > 0 && showLegend && (
         <DraggablePanel title="SSID Groups" defaultPos={{ x: 8, y: 160 }}
-                        maxBodyHeight={240} style={{ maxWidth: 210 }}>
+                        maxBodyHeight={240} style={{ maxWidth: 220 }}>
             {ssidLegendItems.map(item => {
               const isDimmed = dimmedSsids.has(item.ssid)
               return (
@@ -822,6 +888,23 @@ export function MeshGraph() {
                 </div>
               )
             })}
+            {/* SSID limit selector */}
+            <div className="flex items-center gap-1 mt-1 pt-1" style={{ borderTop: '1px solid var(--aegis-border)' }}>
+              <span className="text-[9px]" style={{ color: 'var(--aegis-muted)' }}>Show:</span>
+              {[0, 5, 10].map(v => (
+                <button key={v}
+                        className="text-[9px] px-1.5 py-0.5 rounded"
+                        style={{
+                          background: ssidLimit === v ? 'var(--aegis-accent)' : 'transparent',
+                          color: ssidLimit === v ? 'var(--aegis-on-color)' : 'var(--aegis-muted)',
+                          border: 'none', cursor: 'pointer',
+                        }}
+                        onPointerDown={e => e.stopPropagation()}
+                        onClick={e => { e.stopPropagation(); setSsidLimit(v) }}>
+                  {v === 0 ? 'All' : `Top ${v}`}
+                </button>
+              ))}
+            </div>
         </DraggablePanel>
       )}
 
@@ -865,7 +948,10 @@ export function MeshGraph() {
                fontWeight: 600, opacity: 0.85,
                pointerEvents: 'none',
              }}>
-          ⏸ FROZEN — interact freely, data paused
+          <span className="inline-flex items-center gap-1">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="3" width="6" height="18" rx="1" /><rect x="14" y="3" width="6" height="18" rx="1" /></svg>
+            FROZEN — interact freely, data paused
+          </span>
         </div>
       )}
 
@@ -896,17 +982,19 @@ export function MeshGraph() {
           if (!s || !t) return null
           const isHovered = hoveredEdge === i
           const eitherDimmed = isNodeDimmed(s) || isNodeDimmed(t)
-          // Confidence-scaled rendering: higher confidence = thicker + more opaque
+          // Confidence-scaled rendering: wider range for visibility
           const conf = e.confidence ?? 0.5
-          const baseWidth = 1 + conf * 1.5  // 1.0 at conf=0 → 2.5 at conf=1
-          const baseOpacity = 0.2 + conf * 0.5  // 0.2 at conf=0 → 0.7 at conf=1
+          const baseWidth = 1 + conf * 4     // 1.0 at conf=0 → 5.0 at conf=1
+          const baseOpacity = 0.15 + conf * 0.55  // 0.15 at conf=0 → 0.70 at conf=1
+          const dash = EDGE_DASH[e.type] || 'none'
           return (
             <g key={`edge-${i}`}>
               <line
                 x1={s.x} y1={s.y} x2={t.x} y2={t.y}
                 stroke={EDGE_COLORS[e.type] || 'var(--aegis-muted)'}
-                strokeWidth={isHovered ? baseWidth + 1 : baseWidth}
-                opacity={isHovered ? 0.9 : eitherDimmed ? 0.12 : baseOpacity}
+                strokeWidth={isHovered ? baseWidth + 1.5 : baseWidth}
+                strokeDasharray={dash}
+                opacity={isHovered ? 0.9 : eitherDimmed ? 0.08 : baseOpacity}
                 data-src={e.source} data-tgt={e.target}
                 style={{ transition: 'opacity 0.15s' }}
               />

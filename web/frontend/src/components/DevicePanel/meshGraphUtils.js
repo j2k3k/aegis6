@@ -17,6 +17,14 @@ export const EDGE_LABELS = {
   probe: 'Probe',
 }
 
+// SVG dash patterns per edge type for accessibility (not just color)
+export const EDGE_DASH = {
+  cluster: 'none',           // solid
+  chain: '6 3',              // dashed
+  multi_bssid: '2 2',        // dotted
+  probe: '8 3 2 3',          // dash-dot
+}
+
 // Risk level → color mapping
 export const RISK_COLORS = {
   critical: '#ef4444', // red
