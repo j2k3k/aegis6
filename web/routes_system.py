@@ -147,7 +147,8 @@ def api_infra_needs_setup():
     tc = typed_config()
     auth_count, infra_done, hw_done = len(state.authorized_devices), CONFIG.get("baseline_setup_complete", False), tc.setup.complete
     needs_infra, needs_hw = auth_count < 3 and not infra_done, not hw_done
-    return json_ok({"needs_setup": needs_infra or needs_hw, "needs_hardware": needs_hw, "needs_infrastructure": needs_infra, "authorized_count": auth_count, "hardware_complete": hw_done, "infrastructure_complete": infra_done})
+    # Always prompt wizard on app start — users can skip if they want
+    return json_ok({"needs_setup": True, "needs_hardware": needs_hw, "needs_infrastructure": needs_infra, "authorized_count": auth_count, "hardware_complete": hw_done, "infrastructure_complete": infra_done})
 
 @require_confirmation
 def api_infra_complete_setup():

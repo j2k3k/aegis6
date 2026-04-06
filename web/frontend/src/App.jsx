@@ -74,9 +74,6 @@ function AuthenticatedApp() {
   useEffect(() => {
     const checkSetup = async () => {
       try {
-        if (localStorage.getItem('aegis-setup-dismissed')) return
-      } catch { /* private browsing */ }
-      try {
         const data = await apiFetch('/api/infrastructure/needs-setup', {}, { retries: 1 })
         if (data && data.needs_setup) {
           useUIStore.getState().setSetupWizardOpen(true)
@@ -175,11 +172,9 @@ function AuthenticatedApp() {
             <SetupWizard
               onClose={() => {
                 useUIStore.getState().setSetupWizardOpen(false)
-                try { localStorage.setItem('aegis-setup-dismissed', '1') } catch {}
               }}
               onComplete={() => {
                 useUIStore.getState().setSetupWizardOpen(false)
-                try { localStorage.setItem('aegis-setup-dismissed', '1') } catch {}
               }}
             />
           </Suspense>
