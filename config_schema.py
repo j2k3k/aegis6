@@ -85,7 +85,7 @@ DEFAULTS = {
     "gps_serial_baud": 0,
     "gpsd_no_fix_timeout": 60,
 
-    "wifi_geo_enabled": False,
+    "wifi_geo_enabled": True,
     "wifi_geo_provider": "beacondb",
     "wifi_geo_api_key": "",
     "wifi_geo_interval": 60,

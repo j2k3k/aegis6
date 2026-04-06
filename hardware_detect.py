@@ -512,7 +512,8 @@ def detect_gps_device() -> Dict:
                     result["method"] = "usb_id"
                     break
 
-    if not result["found"]:
+    # Scan for serial port — even if USB ID matched, we still need the tty device
+    if not result["port"]:
         for port in sorted(glob.glob("/dev/ttyUSB*") + glob.glob("/dev/ttyACM*")):
             result["found"] = True
             result["name"] = result["name"] or f"Serial GPS on {port}"

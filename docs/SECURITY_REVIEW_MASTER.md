@@ -995,6 +995,6 @@ All 25 findings verified and remediated. Full test suite: **2915 passed, 0 faile
 | F-020 | **FIXED** | Default `privacy_mac_salt` changed to `""`. `PrivacyManager.__init__` auto-generates `secrets.token_hex(32)` and persists via `config_update(..., persist=True)`. |
 | F-021 | **FIXED** | Audit log `limit` parameter capped at `min(requested, 1000)`. |
 | F-022 | **FIXED** | Added `audit_log.log()` calls to: API key rotation, bulk authorize/deauthorize, package install, privacy config update, retention enforcement. |
-| F-023 | **FIXED** | Changed `"wifi_geo_enabled": True` → `False` in `config_schema.py`. |
+| F-023 | **DEFERRED** | Reverted to `True` — disabling breaks GPS fallback for indoor deployments. TODO: add setup wizard prompt for privacy-sensitive deployments. |
 | F-024 | **FIXED** | Added `windows-latest` to CI matrix (`os: [ubuntu-latest, windows-latest]`). Lint/mypy only run on ubuntu. |
 | F-025 | **FIXED** | Added "Verify dist freshness" step to CI: `git diff --exit-code web/frontend/dist` after build. |
