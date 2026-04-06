@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, useRef, useCallback } from 'react'
 import { useUIStore } from '../../stores/uiStore'
+import { useMacLabel } from '../../hooks/useMacLabel'
 import { firstMac, formatRelativeTime } from '../../utils/formatTime'
 import { severityColor } from '../shared/SeverityBadge'
 
@@ -8,6 +9,7 @@ export function AlertBadge({ alerts, reviewedAlerts, unreviewedCount, markAllRev
   const [open, setOpen] = useState(false)
   const ref = useRef(null)
   const enterInvestigate = useUIStore(s => s.enterInvestigate)
+  const resolve = useMacLabel()
 
   // Close on outside click
   useEffect(() => {
@@ -119,7 +121,12 @@ export function AlertBadge({ alerts, reviewedAlerts, unreviewedCount, markAllRev
                         {(alert.anomaly_type || 'ALERT').replace(/_/g, ' ')}
                       </div>
                       <div className="truncate" style={{ color: 'var(--aegis-muted)', fontSize: 10 }}>
-                        {alert.bssid?.slice(-8)?.toUpperCase() || 'Unknown'}
+                        {(() => {
+                          const info = resolve(alert.bssid)
+                          return info.vendor
+                            ? `${info.short} · ${info.vendor}`
+                            : (info.short || 'Unknown')
+                        })()}
                         {alert.timestamp ? ` · ${formatTime(alert.timestamp)}` : ''}
                       </div>
                     </div>

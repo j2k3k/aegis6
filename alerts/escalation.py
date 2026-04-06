@@ -86,7 +86,7 @@ class AlertEscalator:
                     details=details_str,
                     cooldown=cooldown,
                 )
-                logger.warning(f"Alert escalation: {bssid} — {details_str}")
+                logger.debug(f"Alert escalation: {bssid} — {details_str}")
 
     def prune(self, max_age: float = None):
         """Remove stale history entries."""

@@ -185,7 +185,7 @@ def handle_probe_response(pkt: Any) -> None:
     with state.lock:
         if bssid in state.hidden_ssid_map and ssid and ssid != "<HIDDEN>" and len(ssid) <= 32:
             state.hidden_ssid_map[bssid] = ssid
-            logger.info(f"Hidden SSID de-cloaked: {bssid} → '{ssid}'")
+            logger.debug(f"Hidden SSID de-cloaked: {bssid} → '{ssid}'")
 
         dev = state.device_history.get(bssid)
         if dev and ssid and ssid != "<HIDDEN>":

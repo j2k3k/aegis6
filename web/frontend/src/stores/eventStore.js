@@ -48,6 +48,7 @@ export const useEventStore = create((set, get) => ({
   timelineFilter: 'all',
   selectedMacFilter: null,
   reviewedAlerts: new Set(), // Set of alert IDs/keys that have been acknowledged
+  selectedAlertKeys: new Set(), // multi-select for bulk actions
   notesSearchQuery: '',
   notesTagFilter: '',
   panelCollapsed: false,
@@ -278,6 +279,32 @@ export const useEventStore = create((set, get) => ({
       keys.add(key)
     })
     set({ reviewedAlerts: keys })
+  },
+
+  // Multi-select actions
+  toggleSelectAlert: (key) => set((s) => {
+    const next = new Set(s.selectedAlertKeys)
+    next.has(key) ? next.delete(key) : next.add(key)
+    return { selectedAlertKeys: next }
+  }),
+  selectAllAlerts: () => {
+    const { alerts } = get()
+    const keys = new Set()
+    alerts.forEach(a => keys.add(`${a.timestamp}::${a.bssid}::${a.anomaly_type}`))
+    set({ selectedAlertKeys: keys })
+  },
+  selectNoneAlerts: () => set({ selectedAlertKeys: new Set() }),
+  markSelectedReviewed: () => {
+    const { selectedAlertKeys, reviewedAlerts } = get()
+    const keys = new Set(reviewedAlerts)
+    selectedAlertKeys.forEach(k => keys.add(k))
+    set({ reviewedAlerts: keys, selectedAlertKeys: new Set() })
+  },
+  markSelectedUnreviewed: () => {
+    const { selectedAlertKeys, reviewedAlerts } = get()
+    const keys = new Set(reviewedAlerts)
+    selectedAlertKeys.forEach(k => keys.delete(k))
+    set({ reviewedAlerts: keys, selectedAlertKeys: new Set() })
   },
 
   /**

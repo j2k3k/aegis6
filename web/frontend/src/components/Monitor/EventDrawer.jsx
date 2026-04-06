@@ -18,6 +18,8 @@ export function EventDrawer() {
   const toggleSeverityFilter = useEventStore(s => s.toggleSeverityFilter)
   const paused = useEventStore(s => s.paused)
   const setPaused = useEventStore(s => s.setPaused)
+  const selectedMacFilter = useEventStore(s => s.selectedMacFilter)
+  const setSelectedMacFilter = useEventStore(s => s.setSelectedMacFilter)
   const [height, setHeight] = useState(350)
 
   const onDragStart = useCallback((e) => {
@@ -93,6 +95,15 @@ export function EventDrawer() {
               {sevLabels[s]}
             </button>
           ))}
+          {selectedMacFilter && (
+            <button
+              onClick={() => setSelectedMacFilter(null)}
+              className="text-[10px] px-2 py-0.5 rounded flex items-center gap-1"
+              style={{ background: 'var(--aegis-accent)', color: 'var(--aegis-on-color)' }}
+              title="Clear MAC filter">
+              MAC: {selectedMacFilter.slice(-8).toUpperCase()} ✕
+            </button>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <button onClick={() => setPaused(!paused)}

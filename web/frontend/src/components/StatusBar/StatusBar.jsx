@@ -111,35 +111,37 @@ export function StatusBar() {
         className="flex items-center gap-2.5 px-2.5 py-1 rounded border text-[10px] shrink-0"
         style={{ borderColor: 'var(--aegis-border)', background: 'var(--aegis-bg)' }}
       >
+        {isPcapMode && (
+          <span className="font-bold" style={{ color: 'var(--aegis-cyan, var(--aegis-accent-text))' }}>
+            PCAP REPLAY
+          </span>
+        )}
         {isPcapMode ? (
-          <>
-            <span className="font-bold" style={{ color: 'var(--aegis-cyan, var(--aegis-accent-text))' }}>
-              PCAP REPLAY
-            </span>
-            <StatusDot active={connected} label="SSE" />
-          </>
+          <StatusDot active={connected} label="SSE" />
         ) : (
           <>
             <StatusDot active={monitorActive} label="MON" />
             <StatusDot active={bleActive} label="BLE" />
-            <StatusDot
-              active={gpsFix}
-              warn={gpsFixType === 'WiFi'}
-              label="GPS"
-              title={gpsFix
-                ? `GPS: ${gpsFixType} fix${gpsFixType === 'WiFi' ? ' (approximate)' : ''}`
-                : 'GPS: no fix'}
-            />
-            <span
-              className="flex items-center gap-1"
-              style={{
-                color: monitorActive ? 'var(--aegis-text)' : 'var(--aegis-muted)',
-                fontWeight: monitorActive ? 600 : 400,
-              }}
-            >
-              <span style={{ color: 'var(--aegis-accent)', fontFamily: 'monospace' }}>CH</span> {currentChannel}
-            </span>
           </>
+        )}
+        <StatusDot
+          active={gpsFix}
+          warn={gpsFixType === 'WiFi'}
+          label="GPS"
+          title={gpsFix
+            ? `GPS: ${gpsFixType} fix${gpsFixType === 'WiFi' ? ' (approximate)' : ''}`
+            : 'GPS: no fix'}
+        />
+        {!isPcapMode && (
+          <span
+            className="flex items-center gap-1"
+            style={{
+              color: monitorActive ? 'var(--aegis-text)' : 'var(--aegis-muted)',
+              fontWeight: monitorActive ? 600 : 400,
+            }}
+          >
+            <span style={{ color: 'var(--aegis-accent)', fontFamily: 'monospace' }}>CH</span> {currentChannel}
+          </span>
         )}
       </div>
 

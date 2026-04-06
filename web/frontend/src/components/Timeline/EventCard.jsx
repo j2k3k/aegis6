@@ -18,10 +18,13 @@ export function EventCard({ event }) {
   const setSelectedMacFilter = useEventStore(s => s.setSelectedMacFilter)
   const toggleReviewAlert = useEventStore(s => s.toggleReviewAlert)
   const reviewedAlerts = useEventStore(s => s.reviewedAlerts)
+  const selectedAlertKeys = useEventStore(s => s.selectedAlertKeys)
+  const toggleSelectAlert = useEventStore(s => s.toggleSelectAlert)
 
   const alertKey = event.eventType === 'alert'
     ? `${event.timestamp}::${event.bssid}::${event.anomaly_type}` : null
   const isReviewed = alertKey ? reviewedAlerts.has(alertKey) : false
+  const isSelected = alertKey ? selectedAlertKeys.has(alertKey) : false
 
   const [ctxMenu, setCtxMenu] = useState(null)
   const [editing, setEditing] = useState(false)
@@ -111,6 +114,14 @@ export function EventCard({ event }) {
          onContextMenu={handleContextMenu}
          onMouseEnter={() => setHovered(true)}
          onMouseLeave={() => setHovered(false)}>
+      {/* Checkbox for multi-select */}
+      {alertKey && (
+        <div className="shrink-0 w-4 pt-1 flex items-start justify-center">
+          <input type="checkbox" checked={isSelected}
+                 onChange={(e) => { e.stopPropagation(); toggleSelectAlert(alertKey) }}
+                 style={{ accentColor: 'var(--aegis-accent)', width: 12, height: 12, cursor: 'pointer' }} />
+        </div>
+      )}
       {/* Icon / Review toggle */}
       <div className="shrink-0 w-5 pt-0.5 text-center" style={{ color: isReviewed ? 'var(--aegis-success)' : style.border }}>
         {alertKey ? (

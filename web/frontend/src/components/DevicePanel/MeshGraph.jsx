@@ -329,6 +329,7 @@ export function MeshGraph() {
   // Per-node visual state: dimmed or hidden
   const [dimmedNodes, setDimmedNodes] = useState(new Set())
   const [hiddenNodes, setHiddenNodes] = useState(new Set())
+  const [dimmedSsids, setDimmedSsids] = useState(new Set())
 
   // Edge type filtering: chains hidden by default (they clutter the view)
   const [hiddenEdgeTypes, setHiddenEdgeTypes] = useState(new Set(['chain']))
@@ -697,8 +698,9 @@ export function MeshGraph() {
   const isNodeDimmed = useCallback((n) => {
     if (dimmedNodes.has(n.id)) return true
     if (dimAuthorized && n.authorized) return true
+    if (n.ssid && dimmedSsids.has(n.ssid)) return true
     return false
-  }, [dimmedNodes, dimAuthorized])
+  }, [dimmedNodes, dimAuthorized, dimmedSsids])
 
   // Should this node show its label without hover?
   // Show labels for: elevated+ risk, hovered, or has alerts
@@ -788,32 +790,44 @@ export function MeshGraph() {
         </button>
       </div>
 
-      {/* SSID color legend — compact scrollable list */}
+      {/* SSID color legend — clickable to dim SSIDs */}
       {ssidLegendItems.length > 0 && showLegend && (
         <div className="absolute bottom-14 left-2 z-10 rounded overflow-y-auto"
              style={{
                background: 'var(--aegis-bg2)', border: '1px solid var(--aegis-border)',
-               padding: '4px 6px', maxHeight: 160, maxWidth: 180,
+               padding: '6px 8px', maxHeight: 260, maxWidth: 200,
                scrollbarWidth: 'thin',
              }}>
-          <div className="text-[8px] mb-1" style={{ color: 'var(--aegis-muted)', fontWeight: 600 }}>
+          <div className="text-[10px] mb-1" style={{ color: 'var(--aegis-muted)', fontWeight: 600 }}>
             SSID Groups
           </div>
-          {ssidLegendItems.map(item => (
-            <div key={item.ssid} className="flex items-center gap-1.5 py-0.5">
-              <span style={{
-                width: 8, height: 8, borderRadius: '50%',
-                border: `2px solid ${item.color}`,
-                display: 'inline-block', flexShrink: 0,
-              }} />
-              <span className="text-[9px] truncate" style={{ color: 'var(--aegis-text)', maxWidth: 120 }}>
-                {item.ssid}
-              </span>
-              <span className="text-[8px]" style={{ color: 'var(--aegis-muted)', marginLeft: 'auto' }}>
-                {item.count}
-              </span>
-            </div>
-          ))}
+          {ssidLegendItems.map(item => {
+            const isDimmed = dimmedSsids.has(item.ssid)
+            return (
+              <div key={item.ssid}
+                   className="flex items-center gap-2 py-0.5 cursor-pointer"
+                   style={{ opacity: isDimmed ? 0.35 : 1 }}
+                   title={isDimmed ? `Show ${item.ssid}` : `Dim ${item.ssid}`}
+                   onClick={() => setDimmedSsids(prev => {
+                     const next = new Set(prev)
+                     next.has(item.ssid) ? next.delete(item.ssid) : next.add(item.ssid)
+                     return next
+                   })}>
+                <span style={{
+                  width: 10, height: 10, borderRadius: '50%',
+                  border: `2px solid ${item.color}`,
+                  background: isDimmed ? 'transparent' : item.color,
+                  display: 'inline-block', flexShrink: 0,
+                }} />
+                <span className="text-[11px] truncate" style={{ color: 'var(--aegis-text)', maxWidth: 130 }}>
+                  {item.ssid}
+                </span>
+                <span className="text-[10px]" style={{ color: 'var(--aegis-muted)', marginLeft: 'auto' }}>
+                  {item.count}
+                </span>
+              </div>
+            )
+          })}
         </div>
       )}
 

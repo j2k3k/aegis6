@@ -14,6 +14,8 @@ export const DASHBOARD_TABS = Object.freeze({
   ANALYTICS: 'analytics',
   MAP: 'map',
   MESH: 'mesh',
+  HEALTH: 'health',
+  INVENTORY: 'inventory',
   SYSTEM: 'system',
 })
 

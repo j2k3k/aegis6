@@ -65,20 +65,36 @@ export function OfflineMapTiles() {
   const useGPS = async () => {
     setGeolocating(true)
     try {
+      // 1. Try GPS track points first (real GNSS fix)
       const d = await apiFetch('/api/gps_track?limit=1')
       const points = Array.isArray(d) ? d : (d?.data || [])
       if (points.length > 0) {
         setLat(points[0].lat.toFixed(6))
         setLon(points[0].lon.toFixed(6))
-      } else if (navigator.geolocation) {
+        setGeolocating(false)
+        return
+      }
+      // 2. Try GPS status (WiFi-derived position when no track points)
+      try {
+        const gps = await apiFetch('/api/gps_status')
+        if (gps?.lat && gps?.lon && (gps.lat !== 0 || gps.lon !== 0)) {
+          setLat(gps.lat.toFixed(6))
+          setLon(gps.lon.toFixed(6))
+          showTileMessage('Using WiFi-derived GPS position (approximate)', 'info')
+          setGeolocating(false)
+          return
+        }
+      } catch { /* gps_status not available, continue */ }
+      // 3. Fall back to browser geolocation
+      if (navigator.geolocation) {
         navigator.geolocation.getCurrentPosition(
-          pos => { setLat(pos.coords.latitude.toFixed(6)); setLon(pos.coords.longitude.toFixed(6)) },
-          () => showTileMessage('Browser geolocation unavailable', 'error'),
+          pos => { setLat(pos.coords.latitude.toFixed(6)); setLon(pos.coords.longitude.toFixed(6)); setGeolocating(false) },
+          () => { showTileMessage('Browser geolocation unavailable', 'error'); setGeolocating(false) },
           { timeout: 5000 }
         )
-      } else {
-        showTileMessage('No GPS fix or browser geolocation available', 'error')
+        return
       }
+      showTileMessage('No GPS fix or browser geolocation available', 'error')
     } catch (err) {
       showTileMessage('GPS lookup failed: ' + (err.message || 'unknown error'), 'error')
     }

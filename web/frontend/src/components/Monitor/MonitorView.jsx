@@ -52,7 +52,7 @@ export function MonitorView() {
         if (pcapIntervalRef.current) { clearInterval(pcapIntervalRef.current); pcapIntervalRef.current = null }
         showToast(`PCAP saved: ${data.file || 'capture complete'}`)
       } else {
-        const res = await fetch('/api/pcap/start', { method: 'POST' })
+        const res = await fetch('/api/pcap/start', { method: 'POST', headers: { 'X-Confirm': 'yes' } })
         const data = await res.json()
         if (res.ok) {
           setPcapActive(true)
