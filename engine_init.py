@@ -177,7 +177,15 @@ def _init_btrpa_bridge():
             logger.debug(f"btrpa-scan bridge: {irk_count} IRKs loaded")
         else:
             logger.debug("btrpa-scan bridge ready (no IRKs yet)")
-        if bridge.live_scanner._find_script():
+        script = bridge.live_scanner._find_script()
+        # Diagnostic: log what we searched
+        from engines.btrpa_bridge import _get_search_paths
+        search_paths = _get_search_paths()
+        import shutil
+        which_result = shutil.which("btrpa-scan")
+        logger.info(f"btrpa-scan search: available={bridge.available}, script={script}, "
+                    f"which={which_result}, paths={search_paths}")
+        if script:
             state.set_service_status("btrpa-scan", {"status": "running", "reason": f"{irk_count} IRKs loaded"})
         elif bridge.available:
             state.set_service_status("btrpa-scan", {
@@ -186,8 +194,7 @@ def _init_btrpa_bridge():
             })
             logger.debug("btrpa-scan IRK engine loaded but live scanner script not found")
         else:
-            logger.debug("btrpa-scan not installed — "
-                        "Install: git clone https://github.com/HackingDave/btrpa-scan.git")
+            logger.info(f"btrpa-scan not found in: {search_paths}, which={which_result}")
             state.set_service_status("btrpa-scan", {
                 "status": "unavailable",
                 "reason": "Not installed. Provides BLE radar/map, RPA resolution, and proximity alerts.",

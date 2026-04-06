@@ -70,6 +70,7 @@ def _get_search_paths(configured_path: Optional[str] = None) -> List[str]:
         os.path.join(os.path.dirname(__file__), "btrpa-scan"),
         os.path.join(os.path.dirname(__file__), "..", "btrpa-scan"),
         "/opt/btrpa-scan",
+        "/tmp/btrpa-scan",
     ])
     # Also check pip-installed package location
     try:
