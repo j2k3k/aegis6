@@ -517,7 +517,9 @@ def _serial_handle_rmc_sentence(msg, gsa_fix_mode, speed_kt, heading):
         mode = (gsa_fix_mode if gsa_fix_mode >= 2 else 2) if msg.status == "A" else 0
         return lat, lon, speed_kt, heading, mode, True
     elif msg.status == "V":
-        state.set_gps_cache_atomic(mode=0, timestamp=time.time())
+        # Don't overwrite WiFi-derived position with mode=0
+        if state.gps_cache.get("source") != "wifi":
+            state.set_gps_cache_atomic(mode=0, timestamp=time.time())
         return 0.0, 0.0, speed_kt, heading, 0, False
     return 0.0, 0.0, speed_kt, heading, 0, False
 
