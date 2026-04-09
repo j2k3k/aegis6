@@ -1,0 +1,735 @@
+@import "tailwindcss";
+
+:root {
+  /* ── OpenCode-inspired warm dark palette ── */
+  --aegis-bg: #201d1d;             /* warm near-black (OpenCode primary) */
+  --aegis-bg2: #282424;            /* elevated surface */
+  --aegis-bg3: #302c2c;            /* Dark Surface — tertiary */
+  --aegis-border: rgba(15, 0, 0, 0.12); /* warm transparent border */
+  --aegis-border-solid: #756f6f;   /* solid border — 3.4:1 on bg (WCAG UI) */
+  --aegis-text: #fdfcfc;           /* warm off-white */
+  --aegis-muted: #9a9898;          /* Mid Gray */
+  --aegis-accent: #007aff;         /* Apple system blue */
+  --aegis-accent-text: #4ea8ff;    /* brighter blue for text — 6.7:1 on bg */
+  --aegis-accent-bg: #0056b3;      /* darker blue for bg with white text */
+  --aegis-danger: #ff3b30;         /* Apple system red */
+  --aegis-warning: #ff9f0a;        /* Apple system orange */
+  --aegis-success: #30d158;        /* Apple system green */
+  --aegis-info: #007aff;           /* info = accent blue */
+  --aegis-purple: #af52de;         /* Apple system purple (compat alias) */
+  --aegis-cyan: #5ac8fa;           /* Apple system teal (compat alias) */
+
+  /* Typographic scale (+2px bump for field readability) */
+  --aegis-font-xs: 11px;
+  --aegis-font-sm: 12px;
+  --aegis-font-base: 13px;
+  --aegis-font-md: 14px;
+  --aegis-font-lg: 16px;
+
+  /* Risk severity ramp — Apple HIG inspired */
+  --aegis-risk-low: #30d158;
+  --aegis-risk-med-low: #a8d158;
+  --aegis-risk-med: #ff9f0a;
+  --aegis-risk-med-high: #ff6723;
+  --aegis-risk-high: #ff3b30;
+  --aegis-risk-critical: #d70015;
+
+  /* Text on colored backgrounds (badges, buttons, status pills) */
+  --aegis-on-color: #fff;
+
+  /* Card surfaces */
+  --aegis-card: #282424;
+  --aegis-card-hover: #302c2c;
+
+  /* Interactive elements */
+  --aegis-clickable: var(--aegis-accent-text);
+  --aegis-clickable-hover: #339dff;
+
+  /* Breadcrumbs */
+  --aegis-breadcrumb: var(--aegis-muted);
+  --aegis-breadcrumb-current: var(--aegis-text);
+  --aegis-breadcrumb-sep: var(--aegis-border-solid);
+
+  /* Alert ticker */
+  --aegis-ticker-critical: #2a1f1f; /* dark warm red tint */
+  --aegis-ticker-high: #2a2418;     /* dark warm amber tint */
+
+  /* Tabs */
+  --aegis-tab-active: var(--aegis-accent);
+  --aegis-tab-inactive: transparent;
+  --aegis-tab-text: var(--aegis-muted);
+  --aegis-tab-text-active: var(--aegis-text);
+
+  /* Border radius: utilitarian, tight */
+  --aegis-radius-sm: 4px;
+  --aegis-radius-lg: 8px;
+
+  /* Primary button — dark fill, light text (OpenCode style) */
+  --aegis-btn-primary-bg: #fdfcfc;
+  --aegis-btn-primary-text: #201d1d;
+  --aegis-btn-primary-hover: #e8e6e6;
+}
+
+[data-theme="light"] {
+  --aegis-bg: #f1eeee;
+  --aegis-bg2: #fdfcfc;
+  --aegis-bg3: #e8e5e5;
+  --aegis-border: rgba(15, 0, 0, 0.12);
+  --aegis-border-solid: #8a8484;   /* 3.2:1 on bg, 3.6:1 on bg2 (WCAG UI) */
+  --aegis-text: #201d1d;
+  --aegis-muted: #5e5e63;           /* darkened — 5.6:1 on bg (WCAG AA) */
+  --aegis-accent: #007aff;
+  --aegis-accent-text: #0056b3;     /* darker blue for text — 6.1:1 on bg */
+  --aegis-accent-bg: #004494;
+  --aegis-danger: #d70015;          /* Apple accessible red — 4.7:1 on bg */
+  --aegis-warning: #c93400;         /* Apple accessible orange — 4.6:1 on bg */
+  --aegis-success: #1e7a34;         /* accessible green — 4.7:1 on bg */
+  --aegis-info: #0056b3;
+  --aegis-risk-low: #1a7a32;       /* 4.7:1 on bg (WCAG UI) */
+  --aegis-risk-med-low: #4d8a10;   /* 3.7:1 on bg */
+  --aegis-risk-med: #b07000;       /* 3.5:1 on bg */
+  --aegis-risk-med-high: #e05a00;
+  --aegis-risk-high: #e0321e;
+  --aegis-risk-critical: #b91c1c;
+
+  /* Light mode surfaces */
+  --aegis-card: #fdfcfc;
+  --aegis-card-hover: #f5f2f2;
+  --aegis-clickable: #0056b3;
+  --aegis-clickable-hover: #004494;
+  --aegis-breadcrumb: #5e5e63;
+  --aegis-breadcrumb-current: #201d1d;
+  --aegis-breadcrumb-sep: #d0cccc;
+  --aegis-ticker-critical: #fff0f0;
+  --aegis-ticker-high: #fff8eb;
+  --aegis-tab-active: #007aff;
+
+  /* Light mode button (inverted) */
+  --aegis-btn-primary-bg: #201d1d;
+  --aegis-btn-primary-text: #fdfcfc;
+  --aegis-btn-primary-hover: #302c2c;
+}
+
+body {
+  margin: 0;
+  background: var(--aegis-bg);
+  color: var(--aegis-text);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-weight: 450;
+  line-height: 1.50;
+  letter-spacing: -0.005em;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Resizable panel handle */
+.resize-handle {
+  width: 6px;
+  cursor: col-resize;
+  background: transparent;
+  transition: background 0.15s;
+  flex-shrink: 0;
+}
+.resize-handle:hover,
+.resize-handle:active {
+  background: var(--aegis-accent);
+  opacity: 0.5;
+}
+
+/* Scrollbar styling */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: var(--aegis-bg);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--aegis-border-solid);
+  border-radius: var(--aegis-radius-sm);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--aegis-muted);
+}
+
+/* Pulse animation for critical alerts and live indicators */
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}
+
+/* Slide-in animation for toast notifications */
+@keyframes slideIn {
+  from {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+/* Fade-in animation for context menus */
+@keyframes fadeIn {
+  from { opacity: 0; transform: scale(0.95); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+/* Status indicator pulse (subtle, no glow) */
+@keyframes statusPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+/* Skeleton loading shimmer */
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+.skeleton {
+  background: linear-gradient(90deg, var(--aegis-bg3) 25%, var(--aegis-border-solid) 50%, var(--aegis-bg3) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.5s ease-in-out infinite;
+  border-radius: var(--aegis-radius-sm);
+}
+
+/* Focus-visible for keyboard navigation */
+*:focus-visible {
+  outline: 2px solid var(--aegis-accent);
+  outline-offset: 1px;
+}
+
+/* Active row highlight for device list keyboard nav */
+.device-row-active {
+  background: var(--aegis-bg3) !important;
+  outline: 1px solid var(--aegis-accent);
+  outline-offset: -1px;
+}
+
+/* Responsive: stack panels vertically on narrow screens */
+@media (max-width: 768px) {
+  #main-panels {
+    flex-direction: column !important;
+  }
+  #main-panels > div {
+    width: 100% !important;
+    height: 50% !important;
+  }
+  .resize-handle {
+    display: none;
+  }
+}
+
+/* ========================================
+   Mode-Based UI Styles
+   ======================================== */
+
+/* Mode layouts (CSS grid) */
+.monitor-view {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  height: 100%;
+}
+.monitor-main {
+  display: grid;
+  grid-template-columns: 55fr 45fr;
+  gap: 1px;
+  min-height: 0;
+}
+.monitor-bottom {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 1px;
+  max-height: 240px;
+  overflow: hidden;
+  transition: max-height 0.2s;
+}
+.monitor-bottom.collapsed {
+  max-height: 0;
+}
+
+.investigate-view {
+  display: grid;
+  grid-template-rows: auto auto auto auto 1fr;
+  height: 100%;
+}
+
+.hunt-view {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  height: 100%;
+}
+.hunt-body {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  gap: 16px;
+  padding: 16px;
+  min-height: 0;
+}
+
+/* Mode transition animation */
+@keyframes modeFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.monitor-view,
+.investigate-view,
+.hunt-view,
+.dashboard-view {
+  animation: modeFadeIn 0.15s ease-out;
+}
+
+/* Settings drawer */
+.settings-drawer-enter {
+  transform: translateX(100%);
+}
+.settings-drawer-active {
+  transform: translateX(0);
+  transition: transform 0.2s ease-out;
+}
+
+/* Alert Ticker */
+.alert-ticker {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 16px;
+  font-size: var(--aegis-font-xs);
+  border-top: 1px solid var(--aegis-border);
+  background: var(--aegis-bg2);
+  min-height: 24px;
+  transition: background 0.15s;
+}
+.alert-ticker.empty {
+  cursor: default;
+  min-height: 0;
+  padding: 0;
+  border-top: none;
+}
+.alert-ticker.critical {
+  background: var(--aegis-ticker-critical);
+  border-top-color: var(--aegis-danger);
+}
+.alert-ticker.high {
+  background: var(--aegis-ticker-high);
+  border-top-color: var(--aegis-warning);
+}
+.alert-ticker:hover:not(.empty) {
+  background: var(--aegis-bg3);
+}
+.ticker-severity {
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+.alert-ticker.critical .ticker-severity { color: var(--aegis-danger); }
+.alert-ticker.high .ticker-severity { color: var(--aegis-warning); }
+.ticker-type {
+  color: var(--aegis-text);
+  font-weight: 500;
+  text-transform: uppercase;
+  font-size: 10px;
+  letter-spacing: 0.3px;
+}
+.ticker-detail {
+  color: var(--aegis-muted);
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ticker-time {
+  color: var(--aegis-muted);
+  flex-shrink: 0;
+}
+
+/* MAC Address Component */
+.mac-link {
+  cursor: pointer;
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-size: var(--aegis-font-xs);
+  color: var(--aegis-clickable);
+  transition: color 0.1s;
+}
+.mac-link:hover {
+  color: var(--aegis-clickable-hover);
+  text-decoration: underline;
+}
+.mac-static {
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-size: var(--aegis-font-xs);
+  color: var(--aegis-text);
+}
+.mac-hex {
+  font-family: inherit;
+}
+.mac-label {
+  font-family: inherit;
+  font-size: var(--aegis-font-xs);
+  color: var(--aegis-muted);
+}
+.mac-block-link {
+  cursor: pointer;
+}
+.mac-block-link:hover .mac-hex-full {
+  color: var(--aegis-clickable-hover);
+}
+.mac-hex-full {
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-size: var(--aegis-font-sm);
+  color: var(--aegis-text);
+}
+.mac-sublabel {
+  font-size: var(--aegis-font-xs);
+  color: var(--aegis-muted);
+}
+
+/* Breadcrumbs */
+.breadcrumbs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 16px;
+  font-size: var(--aegis-font-xs);
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+}
+.breadcrumb-item {
+  background: none;
+  border: none;
+  padding: 2px 4px;
+  border-radius: var(--aegis-radius-sm);
+  color: var(--aegis-breadcrumb);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: inherit;
+}
+.breadcrumb-item:hover:not(.current) {
+  color: var(--aegis-clickable);
+  background: var(--aegis-bg3);
+}
+.breadcrumb-item.current {
+  color: var(--aegis-breadcrumb-current);
+  font-weight: 600;
+  cursor: default;
+}
+.breadcrumb-sep {
+  color: var(--aegis-breadcrumb-sep);
+}
+
+/* Investigate Cards */
+.card {
+  background: var(--aegis-card);
+  border: 1px solid var(--aegis-border);
+  border-radius: var(--aegis-radius-lg);
+  padding: 16px;
+  margin-bottom: 12px;
+}
+.card:hover {
+  background: var(--aegis-card-hover);
+}
+.card.quiet:hover {
+  background: var(--aegis-card);
+}
+.card-title {
+  font-size: var(--aegis-font-md);
+  font-weight: 600;
+  color: var(--aegis-text);
+  margin: 0 0 12px 0;
+  line-height: 1.20;
+}
+.empty-state {
+  color: var(--aegis-muted);
+  font-size: var(--aegis-font-sm);
+  font-style: italic;
+}
+
+/* ========================================
+   Nav Pill (expand-on-hover, flat)
+   ======================================== */
+.nav-pill {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  padding: 6px;
+  border: none;
+  border-radius: var(--aegis-radius-sm);
+  background: transparent;
+  color: var(--aegis-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  overflow: hidden;
+  white-space: nowrap;
+  transition: gap 0.3s cubic-bezier(.4,0,.2,1),
+              padding 0.3s cubic-bezier(.4,0,.2,1),
+              background 0.3s cubic-bezier(.4,0,.2,1),
+              color 0.3s;
+}
+.nav-pill__label {
+  display: inline-block;
+  max-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  opacity: 0;
+  transition: max-width 0.3s cubic-bezier(.4,0,.2,1),
+              opacity 0.25s;
+}
+.nav-pill__label > span {
+  display: block;
+}
+/* Expand on hover */
+.nav-pill:hover {
+  gap: 5px;
+  padding: 6px 12px 6px 8px;
+  color: var(--aegis-text);
+  background: var(--aegis-bg3);
+}
+.nav-pill:hover .nav-pill__label {
+  max-width: 100px;
+  opacity: 1;
+}
+/* Active state — always expanded, flat emphasis */
+.nav-pill--active {
+  gap: 6px;
+  padding: 6px 14px 6px 10px;
+  background: var(--aegis-accent-bg);
+  color: var(--aegis-on-color);
+}
+.nav-pill--active .nav-pill__label {
+  max-width: 100px;
+  opacity: 1;
+}
+
+/* ========================================
+   Alert Badge Expand-on-Hover
+   ======================================== */
+.alert-badge-expand {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  padding: 6px;
+  border: 1px solid var(--aegis-risk-high);
+  border-radius: var(--aegis-radius-sm);
+  background: var(--aegis-bg);
+  color: var(--aegis-risk-high);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  overflow: hidden;
+  transition: gap 0.3s cubic-bezier(.4,0,.2,1),
+              padding 0.3s cubic-bezier(.4,0,.2,1),
+              background 0.3s;
+}
+.alert-badge-expand__count {
+  display: inline-block;
+  max-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  transition: max-width 0.3s cubic-bezier(.4,0,.2,1),
+              opacity 0.25s;
+  opacity: 0;
+}
+.alert-badge-expand:hover {
+  gap: 4px;
+  padding: 6px 10px 6px 8px;
+  background: var(--aegis-risk-high);
+  color: var(--aegis-on-color);
+}
+.alert-badge-expand:hover .alert-badge-expand__count {
+  max-width: 80px;
+  opacity: 1;
+}
+
+/* ========================================
+   Button Hover Styles (flat, brightness)
+   ======================================== */
+.btn-hover-glow {
+  position: relative;
+  transition: color 0.15s, background 0.15s, filter 0.15s;
+}
+.btn-hover-glow:hover {
+  filter: brightness(1.15);
+}
+
+/* ========================================
+   Underline Tabs (clean, flat)
+   ======================================== */
+.glow-tabs {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  border-bottom: 1px solid var(--aegis-border);
+  padding: 0 8px;
+  background: var(--aegis-bg2);
+}
+.glow-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 16px;
+  background: none;
+  border: none;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--aegis-muted);
+  cursor: pointer;
+  transition: color 0.15s;
+}
+.glow-tab:hover {
+  color: var(--aegis-text);
+}
+.glow-tab::after {
+  content: '';
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 1px;
+  background: transparent;
+  transition: background 0.15s;
+}
+.glow-tab--active {
+  color: var(--aegis-text);
+  font-weight: 600;
+}
+.glow-tab--active::after {
+  background: var(--aegis-accent);
+}
+
+/* ========================================
+   Slide-out Side Panel (flat — no shadow)
+   ======================================== */
+.side-panel-overlay {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 380px;
+  z-index: 50;
+  background: var(--aegis-bg2);
+  border-left: 1px solid var(--aegis-border-solid);
+  display: flex;
+  flex-direction: column;
+  animation: sidePanelIn 0.2s ease-out;
+}
+@keyframes sidePanelIn {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+.side-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--aegis-border);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--aegis-text);
+}
+.side-panel-body {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+/* ========================================
+   Side Panel Toggle Buttons (floating)
+   ======================================== */
+.side-toggle-bar {
+  position: fixed;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.side-toggle-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--aegis-border-solid);
+  border-right: none;
+  border-radius: var(--aegis-radius-sm) 0 0 var(--aegis-radius-sm);
+  background: var(--aegis-bg2);
+  color: var(--aegis-muted);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.side-toggle-btn:hover {
+  background: var(--aegis-bg3);
+  color: var(--aegis-text);
+}
+.side-toggle-btn--active {
+  background: var(--aegis-accent);
+  color: var(--aegis-on-color);
+  border-color: var(--aegis-accent);
+}
+
+/* Investigate Tabs */
+.investigate-tabs {
+  display: flex;
+  gap: 0;
+  border-bottom: 1px solid var(--aegis-border);
+  padding: 0 16px;
+}
+.investigate-tabs button {
+  background: none;
+  border: none;
+  border-bottom: 2px solid var(--aegis-tab-inactive);
+  padding: 8px 16px;
+  color: var(--aegis-tab-text);
+  font-size: var(--aegis-font-sm);
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+.investigate-tabs button:hover {
+  color: var(--aegis-text);
+}
+.investigate-tabs button.active {
+  color: var(--aegis-tab-text-active);
+  border-bottom-color: var(--aegis-tab-active);
+}
+
+/* Investigate Content */
+.investigate-content {
+  overflow-y: auto;
+  padding: 16px;
+  flex: 1;
+}
+
+/* ========================================
+   Primary Button (OpenCode style)
+   ======================================== */
+.btn-primary {
+  background: var(--aegis-btn-primary-bg);
+  color: var(--aegis-btn-primary-text);
+  border: none;
+  border-radius: var(--aegis-radius-sm);
+  padding: 8px 20px;
+  font-weight: 500;
+  font-size: var(--aegis-font-sm);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.btn-primary:hover {
+  background: var(--aegis-btn-primary-hover);
+}
+
+/* ========================================
+   Heading utilities
+   ======================================== */
+h1, h2, h3 {
+  font-weight: 700;
+  line-height: 1.20;
+}
