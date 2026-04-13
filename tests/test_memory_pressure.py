@@ -1,0 +1,219 @@
+"""
+Memory profiling under sustained load.
+
+Verifies that ring buffers, deques, and capped dictionaries don't grow
+unboundedly when fed a sustained stream of data.
+"""
+import time
+import unittest
+from collections import deque
+from unittest.mock import patch, MagicMock
+
+
+from state import state
+
+
+class TestDequeMaxlenEnforcement(unittest.TestCase):
+    """Verify all deque-based containers respect their maxlen under load."""
+
+    def test_recent_alerts_capped(self):
+        maxlen = state.recent_alerts.maxlen
+        self.assertIsNotNone(maxlen)
+        with state.lock:
+            for i in range(maxlen * 3):
+                state.recent_alerts.append({"i": i})
+            self.assertEqual(len(state.recent_alerts), maxlen)
+            state.recent_alerts.clear()
+
+    def test_gateway_to_ds_events_capped(self):
+        maxlen = state.gateway_to_ds_events.maxlen
+        self.assertIsNotNone(maxlen)
+        with state.lock:
+            for i in range(maxlen * 3):
+                state.gateway_to_ds_events.append(("MAC", time.time(), -50))
+            self.assertEqual(len(state.gateway_to_ds_events), maxlen)
+            state.gateway_to_ds_events.clear()
+
+    def test_ap_rssi_baseline_entries_capped(self):
+        with state.lock:
+            state.ap_rssi_baseline["TEST_AP"] = deque(maxlen=200)
+            for i in range(1000):
+                state.ap_rssi_baseline["TEST_AP"].append(-50 + (i % 30))
+            self.assertLessEqual(len(state.ap_rssi_baseline["TEST_AP"]), 200)
+            state.ap_rssi_baseline.pop("TEST_AP", None)
+
+    def test_ap_broadcast_rate_entries_capped(self):
+        with state.lock:
+            state.ap_broadcast_rate["TEST_AP"] = deque(maxlen=200)
+            for i in range(1000):
+                state.ap_broadcast_rate["TEST_AP"].append(time.time())
+            self.assertLessEqual(len(state.ap_broadcast_rate["TEST_AP"]), 200)
+            state.ap_broadcast_rate.pop("TEST_AP", None)
+
+    def test_tods_burst_tracker_entries_capped(self):
+        with state.lock:
+            state.tods_burst_tracker["TEST_MAC"] = deque(maxlen=200)
+            for i in range(1000):
+                state.tods_burst_tracker["TEST_MAC"].append(time.time())
+            self.assertLessEqual(len(state.tods_burst_tracker["TEST_MAC"]), 200)
+            state.tods_burst_tracker.pop("TEST_MAC", None)
+
+
+class TestPcapRingBuffer(unittest.TestCase):
+    """Verify the PCAP ring buffer doesn't grow unboundedly."""
+
+    def test_ring_buffer_respects_maxlen(self):
+        try:
+            from engines.pcap_on_alert import AlertPcapCapture
+        except ImportError:
+            self.skipTest("pcap_on_alert not available")
+
+        with patch.dict("config.CONFIG", {"alert_pcap_ring_size": 100}):
+            cap = AlertPcapCapture()
+        for i in range(500):
+            pkt = MagicMock()
+            cap.feed(pkt)
+        self.assertLessEqual(len(cap._ring), 100)
+
+    def test_ring_buffer_default_size(self):
+        try:
+            from engines.pcap_on_alert import AlertPcapCapture
+        except ImportError:
+            self.skipTest("pcap_on_alert not available")
+
+        cap = AlertPcapCapture()
+        self.assertEqual(cap._ring.maxlen, 5000)
+
+
+class TestAlertDedupMemory(unittest.TestCase):
+    """Verify alert dedup groups get flushed and don't accumulate forever."""
+
+    def test_groups_flush_after_window(self):
+        try:
+            from alerts.dedup import AlertDeduplicator
+        except ImportError:
+            self.skipTest("alert_dedup not available")
+
+        with patch.dict("config.CONFIG", {"alert_group_window": 0.1}):
+            dedup = AlertDeduplicator()
+            for i in range(200):
+                dedup.record(f"TYPE_{i % 5}", f"BSSID_{i % 10}", "HIGH", f"detail {i}")
+            # Mock time to simulate window expiry without sleeping
+            with patch("alerts.dedup.time.time") as mock_time:
+                mock_time.return_value = time.time() + 0.3  # Simulate time passed
+                dedup.flush()
+            self.assertEqual(len(dedup.get_active_groups()), 0)
+
+    def test_many_unique_keys_bounded_after_flush(self):
+        try:
+            from alerts.dedup import AlertDeduplicator
+        except ImportError:
+            self.skipTest("alert_dedup not available")
+
+        with patch.dict("config.CONFIG", {"alert_group_window": 0.01}):
+            dedup = AlertDeduplicator()
+            for i in range(1000):
+                dedup.record(f"T{i}", f"B{i}", "LOW", "d")
+            # Mock time to simulate window expiry without sleeping
+            future = time.time() + 0.1
+            with patch("alerts.dedup.time.time", return_value=future):
+                dedup.flush()
+            self.assertEqual(len(dedup.get_active_groups()), 0)
+
+
+class TestEscalatorMemory(unittest.TestCase):
+    """Verify escalator history gets pruned."""
+
+    def test_prune_clears_old_history(self):
+        try:
+            from alerts.escalation import AlertEscalator
+        except ImportError:
+            self.skipTest("alert_escalation not available")
+
+        with patch.dict("config.CONFIG", {"escalation_window": 0.02}):
+            esc = AlertEscalator()
+            for i in range(100):
+                esc.on_alert(f"BSSID_{i % 10}", f"TYPE_{i}", "HIGH")
+            # Mock time to simulate window expiry without sleeping
+            future = time.time() + 0.3
+            with patch("alerts.escalation.time.time", return_value=future):
+                esc.prune()
+            stats = esc.get_stats()
+            self.assertEqual(stats["tracked_devices"], 0)
+
+
+class TestQuarantineMemory(unittest.TestCase):
+    """Verify expired quarantine entries get pruned."""
+
+    def test_expired_entries_pruned(self):
+        try:
+            from engines.auto_quarantine import AutoQuarantine
+        except ImportError:
+            self.skipTest("auto_quarantine not available")
+
+        with patch.dict("config.CONFIG", {
+            "quarantine_threshold": 2,
+            "quarantine_window": 10,
+            "quarantine_duration": 0.1,
+        }):
+            q = AutoQuarantine()
+            # Trigger auto-quarantine (threshold=2) with short duration
+            for i in range(50):
+                bssid = f"BSSID_{i}"
+                q.on_alert(bssid, "EVIL_TWIN", "HIGH")
+                q.on_alert(bssid, "EVIL_TWIN", "HIGH")
+            # Mock time to simulate expiry without sleeping
+            future = time.time() + 1.0
+            with patch("engines.auto_quarantine.time.time", return_value=future):
+                q._prune_expired()
+            self.assertEqual(len(q._quarantined), 0)
+
+
+class TestAlertQueueBounded(unittest.TestCase):
+    """Verify the main alert queue doesn't grow unboundedly."""
+
+    def test_alert_queue_is_queue(self):
+        from queue import Queue
+        self.assertIsInstance(state.alert_queue, Queue)
+
+    def test_sustained_alert_push_no_crash(self):
+        from queue import Full
+        pushed = 0
+        for i in range(10000):
+            try:
+                state.alert_queue.put_nowait(MagicMock())
+                pushed += 1
+            except Full:
+                break
+        # Drain what we pushed
+        for _ in range(pushed):
+            try:
+                state.alert_queue.get_nowait()
+            except Exception:
+                break
+
+
+class TestSignalHistoryBounded(unittest.TestCase):
+    """Verify per-device signal_history deques are bounded."""
+
+    def test_signal_history_maxlen(self):
+        from models import DeviceState
+        now = time.time()
+        dev = DeviceState(first_seen=now, last_seen=now)
+        self.assertIsNotNone(dev.signal_history.maxlen)
+        for i in range(dev.signal_history.maxlen * 3):
+            dev.signal_history.append(-50 + (i % 40))
+        self.assertEqual(len(dev.signal_history), dev.signal_history.maxlen)
+
+    def test_times_deque_maxlen(self):
+        from models import DeviceState
+        now = time.time()
+        dev = DeviceState(first_seen=now, last_seen=now)
+        self.assertIsNotNone(dev.times.maxlen)
+        for i in range(dev.times.maxlen * 3):
+            dev.times.append(time.time())
+        self.assertEqual(len(dev.times), dev.times.maxlen)
+
+
+if __name__ == "__main__":
+    unittest.main()

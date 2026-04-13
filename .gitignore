@@ -1,0 +1,103 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+/dist/
+/build/
+*.egg
+.eggs/
+*.whl
+
+# Virtual environment
+venv/
+.venv/
+env/
+.env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.project
+.settings/
+
+# Testing / linting caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+*.cover
+.tox/
+/coverage/
+coverage.xml
+junit.xml
+pytest-report.xml
+
+# Aegis-6 runtime data
+*.db
+*.db.wal
+*.duckdb
+*.duckdb.wal
+captures/
+reports/*.html
+reports/*.pdf
+missions/
+uploads/
+baselines/*.json
+!baselines/.gitkeep
+known_irks.json
+
+# PCAP files (can be large)
+*.pcap
+*.pcapng
+
+# Logs
+*.log
+
+# OUI vendor database (downloaded at runtime)
+oui.txt
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Config with local overrides (keep the default)
+aegis6.yaml
+
+# External tools (installed separately)
+btrpa-scan/
+
+# Secrets / keys
+*.pem
+*.key
+*.env
+.env.local
+.env.*.local
+.env.development
+.env.production
+
+# Frontend build artifacts — committed so clone-and-run works
+# web/frontend/dist/ is tracked (not ignored)
+node_modules/
+web/frontend/node_modules/
+web/frontend/.vite/
+
+# Offline map tile cache (downloaded at runtime)
+data/tile_cache/
+
+# Test/runtime temp directories (may contain generated secrets)
+.tmp/
+
+# Claude worktrees
+.claude/
+
+# AI tool caches
+.aider*
+.cursor/
+.windsurf/
+.hypothesis/
