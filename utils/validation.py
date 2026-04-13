@@ -22,6 +22,11 @@ logger = logging.getLogger(__name__)
 _MAC_RE = re.compile(r'^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$')
 
 
+def is_valid_mac(mac: str) -> bool:
+    """Bool-returning MAC format check (no normalization, no exception)."""
+    return bool(mac and _MAC_RE.match(mac))
+
+
 # ── MAC Address Validation ──────────────────────────────────────────
 
 def validate_mac(mac: str) -> str:

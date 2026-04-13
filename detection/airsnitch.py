@@ -265,7 +265,7 @@ def check_sn_continuity(mac: str, seq: int, timestamp: float,
             seq_delta = raw_delta if raw_delta <= 2048 else 4096 - raw_delta
             time_delta = timestamp - cand["last_time"]
             if seq_delta <= 64 and time_delta <= 500:
-                prev_mac = cand["last_mac"]
+                prev_mac = str(cand["last_mac"])
                 cand["last_mac"] = mac
                 cand["last_seq"] = seq
                 cand["last_time"] = timestamp

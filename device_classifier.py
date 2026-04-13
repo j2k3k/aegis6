@@ -311,7 +311,7 @@ def is_randomized_mac(mac: str) -> bool:
         return False
 
 
-def quick_classify(mac: str, *, device_cache: dict = None,
+def quick_classify(mac: str, *, device_cache: dict | None = None,
                     get_vendor_fn=None) -> str:
     """Lightweight device classification for pipeline filtering.
 
@@ -334,7 +334,7 @@ def quick_classify(mac: str, *, device_cache: dict = None,
         if dev is not None:
             cached_class = getattr(dev, "device_class", None)
             if cached_class and cached_class in DEVICE_CLASSES:
-                return cached_class
+                return str(cached_class)
 
     prefix = mac.upper()[:8]
 
@@ -361,7 +361,7 @@ def quick_classify(mac: str, *, device_cache: dict = None,
     return "unknown"
 
 
-def classify_device(mac: str, vendor: str = None, dev=None,
+def classify_device(mac: str, vendor: str | None = None, dev=None,
                     *, get_vendor_fn=None, get_oui_tag_fn=None) -> dict:
     """
     Classify a device by its OUI prefix, vendor name, behavior, and name.

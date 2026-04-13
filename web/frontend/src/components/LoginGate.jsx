@@ -4,15 +4,27 @@ import { checkAuth, login } from '../lib/apiAuth'
 /**
  * LoginGate — wraps the app and shows a login screen when auth is required
  * but the session is not authenticated. Once authenticated, renders children.
+ *
+ * States:
+ *   null      — initial auth check in flight
+ *   'offline' — auth check failed (server unreachable), show retry banner
+ *   'login'   — auth required, not authenticated
+ *   'ok'      — authenticated, render children
+ *
+ * Listens for 'aegis-auth-expired' custom events dispatched by useApi on
+ * 401/403 responses and re-prompts for the key without requiring a page
+ * reload.
  */
 export function LoginGate({ children }) {
-  const [authState, setAuthState] = useState(null) // null = loading, 'ok' = authed, 'login' = need login
+  const [authState, setAuthState] = useState(null)
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [key, setKey] = useState('')
   const inputRef = useRef(null)
 
-  useEffect(() => {
+  const runAuthCheck = () => {
+    setAuthState(null)
+    setError('')
     checkAuth().then(result => {
       if (!result.auth_required || result.authenticated) {
         setAuthState('ok')
@@ -20,9 +32,25 @@ export function LoginGate({ children }) {
         setAuthState('login')
       }
     }).catch(() => {
-      // Can't reach server — show app anyway, it'll show disconnected state
-      setAuthState('ok')
+      // Can't reach server — show an explicit offline banner with retry
+      // instead of silently rendering the app shell.
+      setAuthState('offline')
     })
+  }
+
+  useEffect(() => {
+    runAuthCheck()
+  }, [])
+
+  // Listen for auth expiry from useApi.js (401/403 on any request).
+  // Re-prompt for the key in-place without a full page reload.
+  useEffect(() => {
+    const onExpired = () => {
+      setAuthState('login')
+      setError('Session expired — please re-authenticate')
+    }
+    window.addEventListener('aegis-auth-expired', onExpired)
+    return () => window.removeEventListener('aegis-auth-expired', onExpired)
   }, [])
 
   const handleSubmit = async (e) => {
@@ -47,6 +75,34 @@ export function LoginGate({ children }) {
       <div className="fixed inset-0 flex items-center justify-center"
            style={{ background: 'var(--aegis-bg)' }}>
         <div className="text-xs" style={{ color: 'var(--aegis-muted)' }}>Connecting...</div>
+      </div>
+    )
+  }
+
+  // Offline — server unreachable during auth check. Show an explicit banner
+  // instead of rendering the app shell (which would silently show stale data).
+  if (authState === 'offline') {
+    return (
+      <div className="fixed inset-0 flex items-center justify-center"
+           style={{ background: 'var(--aegis-bg)' }}>
+        <div className="w-[360px] p-6 border text-center"
+             style={{ background: 'var(--aegis-bg2)', borderColor: 'var(--aegis-border-solid)', borderRadius: 8 }}>
+          <div className="text-sm font-bold tracking-wider mb-2"
+               style={{ color: 'var(--aegis-accent)' }}>AEGIS-6</div>
+          <div className="text-[11px] mb-4" style={{ color: 'var(--aegis-muted)' }}>
+            Cannot reach server. Check that Aegis-6 is running.
+          </div>
+          <button type="button" onClick={runAuthCheck}
+                  className="w-full py-2 text-xs font-medium"
+                  style={{
+                    background: 'var(--aegis-btn-primary-bg)',
+                    color: 'var(--aegis-btn-primary-text)',
+                    borderRadius: 4,
+                    border: 'none',
+                  }}>
+            Retry
+          </button>
+        </div>
       </div>
     )
   }

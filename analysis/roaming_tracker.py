@@ -29,6 +29,7 @@ import logging
 import time
 import threading
 from collections import OrderedDict
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -180,7 +181,7 @@ class RoamingTracker:
     def get_stats(self) -> dict:
         """Diagnostic stats for the tracker."""
         with self._lock:
-            states = {}
+            states: dict[str, Any] = {}
             for cs in self._clients.values():
                 states[cs.state] = states.get(cs.state, 0) + 1
             total_roams = sum(cs.roam_count for cs in self._clients.values())

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import time
 import logging
-from typing import Any, Optional
+from typing import Optional
 
 from state import state
 from models import SignalRecord

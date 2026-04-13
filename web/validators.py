@@ -12,9 +12,13 @@ Consolidated validators and regex patterns for:
 import re
 from functools import wraps
 
+# Single source of truth for the MAC address regex lives in utils.validation
+# so that config.py (loaded before web) can validate MACs without pulling web
+# into the import graph.
+from utils.validation import _MAC_RE, is_valid_mac  # noqa: F401 — re-exported for web callers
+
 # ── Regex Patterns ────────────────────────────────────────────────
 
-_MAC_RE = re.compile(r'^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$')
 # Single interface regex: alphanumeric/underscore/hyphen, 1-20 chars, optional 'mon' suffix
 _IFACE_RE = re.compile(r'^[a-zA-Z0-9_-]{1,20}(mon)?$')
 _INTERFACE_RE = _IFACE_RE  # Consolidated: same pattern used everywhere
@@ -24,8 +28,11 @@ _BASELINE_NAME_RE = re.compile(r'^[a-zA-Z0-9_\\-]{1,64}$')
 
 
 def _valid_mac(mac: str) -> bool:
-    """Validate MAC address format (e.g., 'AA:BB:CC:DD:EE:FF')."""
-    return bool(mac and _MAC_RE.match(mac))
+    """Validate MAC address format (e.g., 'AA:BB:CC:DD:EE:FF').
+
+    Delegates to the canonical is_valid_mac() in utils.validation.
+    """
+    return is_valid_mac(mac)
 
 
 def _valid_iface(iface: str) -> bool:
@@ -69,11 +76,19 @@ def _valid_ssid(ssid: str) -> bool:
 
 
 def _clamp_int(val, lo, hi, default=0) -> int:
-    """Clamp an integer value to the range [lo, hi]. Returns default on error."""
+    """Clamp an integer value to the range [lo, hi]. Returns default on error.
+
+    Handles float inputs by rounding to nearest int (avoids silent truncation
+    where e.g. 2.9 would become 2 via int()).
+    """
     try:
-        return max(lo, min(hi, int(val)))
-    except (TypeError, ValueError):
-        return default
+        numeric = float(val)
+        if numeric != numeric or numeric == float('inf') or numeric == float('-inf'):
+            return int(default)  # NaN / ±Inf
+        rounded = round(numeric)
+        return int(max(lo, min(hi, rounded)))
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
 
 
 def _safe_int(val, default=0) -> int:
@@ -81,7 +96,7 @@ def _safe_int(val, default=0) -> int:
     try:
         return int(val)
     except (TypeError, ValueError):
-        return default
+        return int(default)
 
 
 def _sanitize_error(e: Exception) -> str:

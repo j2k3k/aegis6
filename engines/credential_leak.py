@@ -58,7 +58,42 @@ _MAX_BACKOFF = 1800     # 30 minutes
 def _cfg(key: str) -> int | float | bool | str:
     """Read from config with fallback to module defaults."""
     section = CONFIG.get("credential_leak", {})
-    return section.get(key, _DEFAULTS[key])
+    val = section.get(key, _DEFAULTS[key])
+    # Narrow the Any return from the Any-typed CONFIG dict.
+    if isinstance(val, (int, float, bool, str)):
+        return val
+    return _DEFAULTS[key]
+
+
+def _cfg_num(key: str) -> float:
+    """Numeric config read — returns float for use in timeouts, intervals, etc."""
+    val = _cfg(key)
+    if isinstance(val, bool):
+        return float(val)
+    if isinstance(val, (int, float)):
+        return float(val)
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        default = _DEFAULTS[key]
+        return float(default) if isinstance(default, (int, float, bool)) else 0.0
+
+
+def _cfg_int(key: str) -> int:
+    """Integer config read — for slice indices and counts."""
+    return int(_cfg_num(key))
+
+
+def _cfg_bool(key: str) -> bool:
+    """Boolean config read."""
+    val = _cfg(key)
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return bool(val)
+    if isinstance(val, str):
+        return val.lower() in ("true", "1", "yes", "on")
+    return False
 
 
 def _compute_hash(bssid: str, ssid: str) -> str:
@@ -112,7 +147,7 @@ class CredentialLeakEngine:
 
     def record_network(self, bssid: str, ssid: str) -> None:
         """Register an observed AP.  Non-blocking; queues for batch check."""
-        if not ssid or not bssid or not _cfg("enabled"):
+        if not ssid or not bssid or not _cfg_bool("enabled"):
             return
         key = (bssid.upper(), ssid)
         with self._lock:
@@ -146,7 +181,7 @@ class CredentialLeakEngine:
                 "networks_leaked": len(self._leaked),
                 "queries_made": self._queries_made,
                 "networks_checked": self._networks_checked,
-                "enabled": _cfg("enabled"),
+                "enabled": _cfg_bool("enabled"),
                 "online": self._consecutive_failures == 0,
                 "consecutive_failures": self._consecutive_failures,
             }
@@ -168,12 +203,12 @@ class CredentialLeakEngine:
         """Exponential backoff: 60s, 120s, 240s, ... capped at 30min."""
         if self._consecutive_failures == 0:
             return 0
-        return min(_MIN_BACKOFF * (2 ** (self._consecutive_failures - 1)), _MAX_BACKOFF)
+        return float(min(_MIN_BACKOFF * (2 ** (self._consecutive_failures - 1)), _MAX_BACKOFF))
 
     def _loop(self) -> None:
         """Periodically batch-check pending networks against wpa-sec."""
         while not state.shutdown.is_set():
-            interval = _cfg("check_interval")
+            interval = _cfg_num("check_interval")
 
             # If we're in backoff, wait longer than the normal interval
             backoff = self._current_backoff()
@@ -182,7 +217,7 @@ class CredentialLeakEngine:
             state.shutdown.wait(wait_time)
             if state.shutdown.is_set():
                 break
-            if not _cfg("enabled"):
+            if not _cfg_bool("enabled"):
                 continue
 
             with self._lock:
@@ -208,7 +243,7 @@ class CredentialLeakEngine:
             for key in batch:
                 h = self._known_hashes.get(key, "")
                 if h:
-                    prefix = h[:_cfg("prefix_len")]
+                    prefix = h[:_cfg_int("prefix_len")]
                     prefix_map[prefix].append((key, h))
 
         if not prefix_map:
@@ -222,7 +257,7 @@ class CredentialLeakEngine:
                 WPA_SEC_URL,
                 data=json.dumps(prefixes),
                 headers={"Content-Type": "application/json"},
-                timeout=_cfg("api_timeout"),
+                timeout=_cfg_num("api_timeout"),
             )
             resp.raise_for_status()
             result = resp.json()  # {prefix: [suffix, ...], ...}
@@ -258,7 +293,7 @@ class CredentialLeakEngine:
             suffix_set = set(suffixes) if isinstance(suffixes, list) else set()
             for key, full_hash in entries:
                 # The API returns the hash portion after the prefix
-                tail = full_hash[_cfg("prefix_len"):]
+                tail = full_hash[_cfg_int("prefix_len"):]
                 if tail in suffix_set:
                     self._flag_leaked(key, now)
 

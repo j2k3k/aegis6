@@ -273,12 +273,13 @@ class TestSituationTracker(unittest.TestCase):
         self.assertIn("sit_1", tracker._situations)
 
     def test_load_from_db_handles_error(self):
-        """DB not ready yet — should not crash."""
+        """DB not ready yet — should not crash, and should allow retry."""
         from agent_memory import SituationTracker
         tracker = SituationTracker()
         with patch("agent_memory.db_read", side_effect=Exception("no table")):
             tracker._load_from_db()
-        self.assertTrue(tracker._loaded)
+        # _loaded stays False so a retry is possible on next access
+        self.assertFalse(tracker._loaded)
         self.assertEqual(len(tracker._situations), 0)
 
     def test_ensure_table_is_noop(self):

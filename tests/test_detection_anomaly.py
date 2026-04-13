@@ -195,6 +195,7 @@ class TestCrossDetection:
         result = anomaly.check_cross_detection("AA:BB:CC:DD:EE:FF", now)
         assert result is None or ("Cross-detection" in result if result else False)
 
+    @patch.dict("detection.anomaly.CONFIG", {"cross_detection_window": 300, "cross_detection_min_types": 3})
     def test_cross_detection_insufficient_types(self):
         now = time.time()
         anomaly.record_detection_hit("AA:BB:CC:DD:EE:FF", "deauth_flood", now)

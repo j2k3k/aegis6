@@ -12,6 +12,7 @@ import time
 import logging
 from collections import defaultdict
 from datetime import datetime
+from typing import Any
 
 from engines.base import ThreadSafeEngine
 
@@ -31,9 +32,9 @@ class DetectionMetrics(ThreadSafeEngine):
     def __init__(self) -> None:
         super().__init__()
         # Per-rule counters: rule_id -> {"tp": N, "fp": N, "fn": N}
-        self._counters = defaultdict(lambda: {"tp": 0, "fp": 0, "fn": 0})
+        self._counters: dict[str, dict[str, int]] = defaultdict(lambda: {"tp": 0, "fp": 0, "fn": 0})
         # Recent feedback for auditing
-        self._feedback_log = []  # [{timestamp, rule_id, bssid, verdict, operator}]
+        self._feedback_log: list[dict[str, Any]] = []  # [{timestamp, rule_id, bssid, verdict, operator}]
 
     def record_feedback(self, rule_id: str, bssid: str, verdict: str,
                         operator: str = "") -> None:
@@ -74,7 +75,7 @@ class DetectionMetrics(ThreadSafeEngine):
         for entry in self._feedback_log:
             self._counters[entry["rule_id"]][entry["verdict"]] += 1
 
-    def get_rule_metrics(self, rule_id: str) -> dict[str, int | float | None]:
+    def get_rule_metrics(self, rule_id: str) -> dict[str, Any]:
         """Get precision/recall/F1 metrics for a rule."""
         """Get precision/recall/F1 for a specific rule."""
         with self._lock:
@@ -90,7 +91,7 @@ class DetectionMetrics(ThreadSafeEngine):
                if precision is not None and recall is not None and (precision + recall) > 0
                else None)
 
-        return {
+        metrics: dict[str, Any] = {
             "rule_id": rule_id,
             "true_positives": tp,
             "false_positives": fp,
@@ -100,6 +101,7 @@ class DetectionMetrics(ThreadSafeEngine):
             "recall": round(recall, 4) if recall is not None else None,
             "f1_score": round(f1, 4) if f1 is not None else None,
         }
+        return metrics
 
     def get_all_metrics(self) -> dict[str, dict | list]:
         """Get metrics for all rules with feedback."""
@@ -136,14 +138,18 @@ class DetectionMetrics(ThreadSafeEngine):
         }
 
     def get_worst_rules(self, min_feedback: int = 5) -> list[dict[str, int | float | None]]:
-        """Get rules with worst F1 scores."""
         """Get rules with worst F1 scores (for priority tuning)."""
         all_metrics = self.get_all_metrics()
-        scored = []
-        for rid, m in all_metrics["per_rule"].items():
-            if m["total_feedback"] >= min_feedback and m["f1_score"] is not None:
+        per_rule = all_metrics["per_rule"]
+        if not isinstance(per_rule, dict):
+            return []
+        scored: list[dict] = []
+        for rid, m in per_rule.items():
+            total = m.get("total_feedback", 0) if isinstance(m, dict) else 0
+            f1 = m.get("f1_score") if isinstance(m, dict) else None
+            if isinstance(total, (int, float)) and total >= min_feedback and f1 is not None:
                 scored.append(m)
-        return sorted(scored, key=lambda x: x["f1_score"])
+        return sorted(scored, key=lambda x: x.get("f1_score") or 0.0)
 
 
 # Module-level singleton

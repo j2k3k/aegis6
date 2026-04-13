@@ -364,7 +364,7 @@ class AlertLifecycleManager:
     def get_stats(self) -> dict:
         """Return lifecycle statistics."""
         with self._lock:
-            states = defaultdict(int)
+            states: dict[str, int] = defaultdict(int)
             for a in self.live_alerts.values():
                 states[a.state.value] += 1
             return {

@@ -14,6 +14,7 @@ import ast
 import sys
 import os
 import re
+from typing import Any
 
 LOCK_PATTERN = re.compile(r'\bstate\.lock\b')
 LOCKS_DOC_PATTERN = re.compile(r'LOCKS:')
@@ -39,7 +40,7 @@ def _has_locks_doc(node):
 
 def check_file(filepath):
     """Check a single file for undocumented lock acquisitions. Returns list of violations."""
-    violations = []
+    violations: list[Any] = []
     try:
         with open(filepath, 'r') as f:
             source = f.read()

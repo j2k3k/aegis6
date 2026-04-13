@@ -2,9 +2,9 @@
 
 **WiFi 6 + BLE Passive Threat Detection Platform**
 
-Real-time wireless threat detection with a web dashboard, 89-rule detection engine, gated collection with ingestion filters, device identity tracking, behavioral analysis, RF hunt mode, configurable environment profiles, and optional BLE radar/map integration via [btrpa-scan](https://github.com/HackingDave/btrpa-scan).
+Real-time wireless threat detection with a web dashboard, 84-rule detection engine, gated collection with ingestion filters, device identity tracking, behavioral analysis, RF hunt mode, configurable environment profiles, and optional BLE radar/map integration via [btrpa-scan](https://github.com/HackingDave/btrpa-scan).
 
-![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue) ![Tests](https://img.shields.io/badge/tests-127%20files-brightgreen) ![License: Elastic-2.0](https://img.shields.io/badge/license-Elastic--2.0-blue)
+![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue) ![License: Elastic-2.0](https://img.shields.io/badge/license-Elastic--2.0-blue)
 
 ---
 

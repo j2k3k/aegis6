@@ -141,7 +141,7 @@ def agent_chat_stream(agent):
     if not message:
         return json_error("message required", 400)
 
-    client_ip = request.remote_addr
+    client_ip = request.remote_addr or "unknown"
     with _stream_lock:
         current = _agent_stream_counts.get(client_ip, 0)
         if current >= MAX_CONCURRENT_AGENT_STREAMS:
@@ -155,7 +155,7 @@ def agent_chat_stream(agent):
     with agent._lock:
         history = [{"role": m.role, "content": m.content} for m in agent._chat_history]
 
-    final_answer_ref = [None]
+    final_answer_ref: list[str | None] = [None]
 
     def generate():
         try:

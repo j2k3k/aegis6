@@ -4,18 +4,18 @@ from __future__ import annotations
 
 import logging
 import threading
-from typing import Optional, Tuple, Any
+from typing import Any
 
 from scapy.layers.dot11 import Dot11
 
 try:
     from scapy.layers.dot11 import Dot11CCMP
 except ImportError:
-    Dot11CCMP = None
+    Dot11CCMP = None  # type: ignore[misc,assignment]
 try:
     from scapy.layers.dot11 import Dot11WEP
 except ImportError:
-    Dot11WEP = None
+    Dot11WEP = None  # type: ignore[misc,assignment]
 
 from constants import DEFAULT_RSSI_DBM, MIN_RSSI_DBM, MAX_RSSI_DBM, ROGUE_MESH_ALERT_COOLDOWN_SECS, GATEWAY_CANDIDATES_MAX_SIZE
 from state import state
@@ -139,8 +139,8 @@ def _track_data_device(src: str, timestamp: float, signal_dbm: int):
             dev.times.append(timestamp)
         else:
             dev = DeviceState(first_seen=timestamp, last_seen=timestamp)
-            dev.times = [timestamp]
-            dev.signal_history = [signal_dbm]
+            dev.times.append(timestamp)
+            dev.signal_history.append(signal_dbm)
             dev.frame_count = 1
             dev.vendor = get_vendor(src)
             dev.device_type = "WIFI"
@@ -212,7 +212,7 @@ def _run_mesh_data_detection(src: str, dst: str, addr3: str, bssid: str, to_ds: 
     if not validate_mac(src):
         return
 
-    is_broadcast_frame = (
+    is_broadcast_frame = bool(
         (dst and dst.lower() == "ff:ff:ff:ff:ff:ff") or
         (addr3 and addr3.lower() == "ff:ff:ff:ff:ff:ff")
     )
@@ -285,8 +285,7 @@ def handle_data_frame(pkt: Any) -> None:
     nav_result = check_duration_nav_anomaly(pkt)
     if nav_result and bssid:
         with state.lock:
-            if not isinstance(state.nav_anomaly_hits, dict) or bssid not in state.nav_anomaly_hits:
-                state.nav_anomaly_hits.setdefault(bssid, [])
+            # defaultdict auto-creates a deque(maxlen=50) on first access
             state.nav_anomaly_hits[bssid].append(timestamp)
 
     if from_ds and not to_ds and addr3 and dst:

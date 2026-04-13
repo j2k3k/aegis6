@@ -444,7 +444,7 @@ class DeauthBaseline:
             if len(relevant) < 5:
                 continue
 
-            bins = defaultdict(int)
+            bins: dict[int, int] = defaultdict(int)
             for t, c, _b in relevant:
                 bins[int(t / 60)] += c
 

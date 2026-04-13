@@ -28,17 +28,36 @@ NUM_FEATURES = len(FEATURE_NAMES)
 
 
 def extract_features() -> np.ndarray:
-    """Extract 30-second feature vector from wireless environment state."""
+    """Extract 30-second feature vector from wireless environment state.
+
+    LOCKS: Acquires state.lock (read), then state.alert_lock.
+    Both are snapshot reads. The two critical sections are not nested —
+    callers tolerate microsecond-scale inconsistency between the device
+    snapshot and the alert count because the feature vector is smoothed
+    over a 30-second window.
+    """
     now = time.time()
     window = CONFIG.get("autoencoder_window_sec", 30)
     cutoff = now - window
 
-    with state.lock:
+    # Single consolidated snapshot of all state.lock-protected fields.
+    # We compute immutable values (counts, sizes, copies) inside the lock
+    # so processing outside the lock doesn't race on set/dict mutations.
+    with state.lock.read():
         devices = list(state.device_history.values())
         ble = list(state.ble_devices.values())
         deauth_count = sum(count for count, ts in state.deauth_tracker.values() if ts > cutoff)
+        probe_count = sum(len(ssids) for ssids in state.probe_tracker.values())
+        authorized = set(state.authorized_devices)
+        ssid_fanout_sizes = [len(bssids) for bssids in state.ssid_bssid_map.values()]
 
-    rssis = [d.signal_dbm for d in devices if d.signal_dbm and d.signal_dbm < 0]
+    with state.alert_lock:
+        alert_count = sum(1 for a in state.recent_alerts
+                         if hasattr(a, 'timestamp') and a.timestamp > cutoff)
+
+    def _latest_rssi(d: Any) -> int:
+        return d.signal_history[-1] if d.signal_history else -100
+    rssis = [_latest_rssi(d) for d in devices if d.signal_history and _latest_rssi(d) < 0]
     rssi_arr = np.array(rssis) if rssis else np.array([-100.0])
 
     new_count = sum(1 for d in devices if d.first_seen and d.first_seen > cutoff)
@@ -48,13 +67,6 @@ def extract_features() -> np.ndarray:
     open_count = sum(1 for d in devices if getattr(d, 'security', None) == 'OPEN')
     channels = {d.channel for d in devices if hasattr(d, 'channel') and d.channel}
     total_frames = sum(getattr(d, 'frame_count', 0) or 0 for d in devices)
-
-    with state.lock:
-        probe_count = sum(len(ssids) for ssids in state.probe_tracker.values())
-
-    with state.alert_lock:
-        alert_count = sum(1 for a in state.recent_alerts
-                         if hasattr(a, 'timestamp') and a.timestamp > cutoff)
 
     mean_rssi = float(np.mean(rssi_arr))
     std_rssi = float(np.std(rssi_arr))
@@ -69,17 +81,13 @@ def extract_features() -> np.ndarray:
         mgmt_ratio, data_ratio = 0.3, 0.7
 
     # Behavioral profile features
-    with state.lock.read():
-        authorized = state.authorized_devices
-        ssid_map = state.ssid_bssid_map
     n_devices = max(len(devices), 1)
     authorized_count = sum(1 for d in devices if getattr(d, 'mac', '') in authorized)
     authorized_ratio = authorized_count / n_devices
     randomized_count = sum(1 for d in devices
                           if getattr(d, 'mac', '') and
                           int(getattr(d, 'mac', '00')[0:2], 16) & 0x02)
-    multi_ssid_count = sum(1 for ssid, bssids in ssid_map.items()
-                          if len(bssids) > 1)
+    multi_ssid_count = sum(1 for size in ssid_fanout_sizes if size > 1)
     mean_frame_rate = total_frames / max(window, 1)
 
     return np.array([
@@ -91,13 +99,16 @@ def extract_features() -> np.ndarray:
 
 
 def _relu(x: np.ndarray) -> np.ndarray:
-    return np.maximum(0, x)
+    result: np.ndarray = np.maximum(0, x)
+    return result
 
 def _relu_deriv(x: np.ndarray) -> np.ndarray:
-    return (x > 0).astype(np.float64)
+    result: np.ndarray = (x > 0).astype(np.float64)
+    return result
 
 def _sigmoid(x: np.ndarray) -> np.ndarray:
-    return 1.0 / (1.0 + np.exp(-np.clip(x, -500, 500)))
+    result: np.ndarray = 1.0 / (1.0 + np.exp(-np.clip(x, -500, 500)))
+    return result
 
 def _sigmoid_deriv(x: np.ndarray) -> np.ndarray:
     s = _sigmoid(x)
@@ -217,7 +228,7 @@ class Autoencoder:
         self.std = np.std(data, axis=0)
         self.std[self.std < 1e-8] = 1.0
 
-        losses = []
+        losses: list[Any] = []
         for epoch in range(epochs):
             previous_weights = {name: getattr(self, name).copy()
                                for name in ['W1','b1','W2','b2','W3','b3','W4','b4','W5','b5','W6','b6']} if epoch > 0 else None
@@ -262,7 +273,8 @@ class Autoencoder:
         """Per-sample reconstruction error."""
         output, _ = self.forward(X)
         target = _sigmoid(self._normalize(X))
-        return np.mean((output - target) ** 2, axis=1)
+        result: np.ndarray = np.mean((output - target) ** 2, axis=1)
+        return result
 
     def is_anomalous(self, features: np.ndarray) -> tuple[bool, float]:
         """Check if feature vector is anomalous."""
@@ -394,7 +406,7 @@ class AutoencoderEngine:
     def _explain_anomaly(self, features: np.ndarray) -> list[dict[str, Any]]:
         """Identify features deviating most from baseline."""
         normalized = (features - self._model.mean) / (self._model.std + 1e-8)
-        deviations = [
+        deviations: list[dict[str, Any]] = [
             {
                 "name": name,
                 "value": float(features[i]),
@@ -403,7 +415,9 @@ class AutoencoderEngine:
             }
             for i, name in enumerate(FEATURE_NAMES)
         ]
-        deviations.sort(key=lambda d: d["deviation_sigma"], reverse=True)
+        # Cast the sort key to float so mypy sees a Comparable instead of the
+        # dict's widened `object` value type.
+        deviations.sort(key=lambda d: float(d["deviation_sigma"]), reverse=True)
         return deviations[:5]
 
     def get_statistics(self) -> dict[str, Any]:

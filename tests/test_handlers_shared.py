@@ -29,12 +29,13 @@ class TestAirsnitchThrottled:
         assert mock_throttler.record.call_count == 2
 
     @patch("handlers.shared._airsnitch_throttler")
-    def test_key_is_detector_mac_tuple(self, mock_throttler):
+    def test_key_is_detector_mac_string(self, mock_throttler):
+        """Throttler key is 'detector:mac' string — AlertThrottler expects str keys."""
         mock_throttler.should_suppress.return_value = False
         from handlers.shared import airsnitch_throttled
         airsnitch_throttled("ROGUE_AP", "11:22:33:44:55:66", 500.0)
         call_args = mock_throttler.should_suppress.call_args
-        assert call_args[0][0] == ("ROGUE_AP", "11:22:33:44:55:66")
+        assert call_args[0][0] == "ROGUE_AP:11:22:33:44:55:66"
 
 
 class TestPruneAirsnitchThrottleCache:

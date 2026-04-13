@@ -16,7 +16,7 @@ Event protocol:
 import json
 import time
 import logging
-from typing import Iterator, Tuple
+from typing import Generator, Iterator, Optional, Tuple, Any
 
 from config import CONFIG
 from agent_tools import TOOL_SCHEMAS, execute_tool, truncate_result
@@ -137,10 +137,10 @@ def _execute_and_log(tool_name: str, args: dict, tool_log: list) -> str:
     if not isinstance(args, dict):
         args = {}
     try:
-        result = execute_tool(tool_name, args)
+        result: dict = execute_tool(tool_name, args)
     except Exception as e:
         logger.error(f"Tool execution failed for {tool_name}: {e}")
-        result = f"Error: {str(e)}"
+        result = {"error": str(e)}
     result_str = truncate_result(result)
     tool_log.append({
         "tool": tool_name,
@@ -156,13 +156,14 @@ def _parse_tool_args(raw: str) -> dict:
     if not raw:
         return {}
     try:
-        return json.loads(raw)
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else {}
     except json.JSONDecodeError:
         return {}
 
 
 def build_messages(system_prompt: str, user_message: str,
-                   chat_history: list = None) -> list:
+                   chat_history: list | None = None) -> list:
     """Assemble the full message list with ReAct system prompt."""
     cfg = CONFIG.get("agent", {})
     react_system = REACT_TEMPLATE.format(
@@ -194,7 +195,7 @@ Event = Tuple  # (event_type: str, data: dict)
 
 
 def reason(client, model: str, system_prompt: str,
-           user_message: str, chat_history: list = None,
+           user_message: str, chat_history: list | None = None,
            stream_tokens: bool = False) -> Iterator[Event]:
     """
     Single reasoning engine. Yields event tuples as the agent works.
@@ -208,7 +209,7 @@ def reason(client, model: str, system_prompt: str,
     """
     cfg = CONFIG.get("agent", {})
     messages = build_messages(system_prompt, user_message, chat_history)
-    tool_log = []
+    tool_log: list[Any] = []
     use_native = cfg.get("native_tool_calling", True)
 
     if use_native:
@@ -227,7 +228,7 @@ def reason(client, model: str, system_prompt: str,
 
 
 def _reason_native(client, model: str, messages: list, cfg: dict,
-                   tool_log: list, stream_tokens: bool) -> Iterator[Event]:
+                   tool_log: list, stream_tokens: bool) -> Generator[Event, None, Optional[bool]]:
     """
     Native function calling path.
     Returns True when complete, None to signal ReAct fallback.

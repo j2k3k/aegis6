@@ -54,8 +54,8 @@ class AlertPcapCapture:
         self._total_captures = 0
 
     @property
-    def enabled(self) -> bool:  # type: ignore
-        return self._enabled and CONFIG.get("alert_pcap_enabled", False)
+    def enabled(self) -> bool:
+        return bool(self._enabled and CONFIG.get("alert_pcap_enabled", False))
 
     def feed(self, pkt: Any) -> None:
         """Feed a packet into the ring buffer. Called from packet_handler."""

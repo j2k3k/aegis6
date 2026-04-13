@@ -12,6 +12,28 @@ const DEFAULT_TIMEOUT_MS = 10_000
 const MAX_RETRIES = 2
 const RETRY_DELAY_MS = 1000
 
+// Dispatch a single auth-expired event when a request is rejected with 401/403.
+// LoginGate (and any interested component) can listen for 'aegis-auth-expired'
+// to prompt a re-login.
+//
+// Throttle: 2 000 ms. A burst of 401s from concurrent polls (e.g. five SSE
+// reconnects hitting an expired session at the same time) fires the event only
+// once, preventing multiple overlapping re-login prompts. The 2 s window is
+// long enough for the LoginGate to appear and short enough that a genuine
+// second auth failure (e.g. key rotation) is surfaced promptly.
+const AUTH_EXPIRED_THROTTLE_MS = 2000
+let _lastAuthExpiredAt = 0
+function _signalAuthExpired() {
+  const now = Date.now()
+  if (now - _lastAuthExpiredAt < AUTH_EXPIRED_THROTTLE_MS) return
+  _lastAuthExpiredAt = now
+  try {
+    window.dispatchEvent(new CustomEvent('aegis-auth-expired'))
+  } catch {
+    // Older browsers / SSR — ignore
+  }
+}
+
 /**
  * Parse response body as JSON or text.
  * @param {Response} res - Fetch response.
@@ -60,6 +82,11 @@ export async function apiFetch(url, options = {}, {
         const body = await parseResponseBody(res).catch(() => '')
         const bodyText = typeof body === 'string' ? body : JSON.stringify(body)
         if (import.meta.env.DEV && !silent) console.error(`[apiFetch] ${url} returned ${res.status}: ${bodyText.slice(0, 200)}`)
+        // Auth expiry: signal once so LoginGate can re-prompt instead of
+        // leaving the UI silently showing stale data.
+        if (res.status === 401 || res.status === 403) {
+          _signalAuthExpired()
+        }
         if (allowHttpError) {
           if (body && typeof body === 'object') {
             return { status: res.status, ...body }

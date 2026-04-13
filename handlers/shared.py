@@ -28,14 +28,14 @@ def airsnitch_throttled(detector: str, mac: str, timestamp: float) -> bool:
     Thread-safe. Shared across all handler modules for consistent alert throttling.
     Internally uses AlertThrottler for rate limiting.
     """
-    key = (detector, mac)
+    key = f"{detector}:{mac}"
     if _airsnitch_throttler.should_suppress(key, window=_AIRSNITCH_ALERT_COOLDOWN, now=timestamp):
         return True
     _airsnitch_throttler.record(key, now=timestamp)
     return False
 
 
-def prune_airsnitch_throttle_cache(now: float = None):
+def prune_airsnitch_throttle_cache(now: float | None = None):
     """Remove stale entries from AirSnitch throttle cache. Called by memory_pruner."""
     # Prune entries using the configured max_size. Keep the oldest max_size entries.
     _airsnitch_throttler.prune(max_age=_AIRSNITCH_ALERT_COOLDOWN)

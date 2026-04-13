@@ -139,7 +139,7 @@ BRAND_FAMILIES = {
 #  Supported Rates Pattern Signatures (optional refinement)
 # ═══════════════════════════════════════════════════════════════════
 
-RATES_SIGNATURES = {
+RATES_SIGNATURES: dict[tuple[int, ...], str] = {
     # Common 802.11b/g rate sets vary by chipset
     # Format: (rates_tuple) -> chipset_hint
     # Note: rates are in units of 500 kbps, with MSB set for BSS Basic Rate Set
@@ -154,7 +154,7 @@ RATES_SIGNATURES = {
 def classify_brand(
     fingerprint: MACFingerprint,
     vendor_name: str = "",
-    ie_types: list = None,
+    ie_types: list | None = None,
 ) -> Dict[str, Any]:
     """
     Classify WiFi device brand/manufacturer using capability fingerprints.
@@ -298,7 +298,7 @@ def classify_and_store(
     mac: str,
     fingerprint: MACFingerprint,
     vendor_name: str = "",
-    ie_types: list = None,
+    ie_types: list | None = None,
 ) -> Dict[str, Any]:
     """
     Classify device brand and store result in state cache (thread-safe).

@@ -5,14 +5,15 @@ Aegis-6 Configuration — loads from aegis6.yaml if present, else defaults.
 import os
 import logging
 from copy import deepcopy
+from typing import Any
 
-from web.validators import _MAC_RE
+from utils.validation import _MAC_RE  # utils is a lower layer than web — avoids config→web import cycle
 from config_schema import DEFAULTS
 
 logger = logging.getLogger(__name__)
 
 
-def _validate_config(cfg: dict[str, object]) -> dict[str, object]:
+def _validate_config(cfg: dict[str, Any]) -> dict[str, Any]:
     """Validate config values by type inference from DEFAULTS."""
     _SKIP_KEYS = {
         "channels_2g", "channels_5g", "channels_6g", "psc_channels_6g",
@@ -137,7 +138,7 @@ def load_api_key() -> str:
         return ""
 
 
-def _apply_secret_overrides(cfg: dict[str, object]) -> None:
+def _apply_secret_overrides(cfg: dict[str, Any]) -> None:
     """Apply environment variable overrides for secrets. Priority: env > yaml > file > auto-generate."""
     api_key_env = os.environ.get("AEGIS6_API_KEY")
     if api_key_env is not None:
@@ -170,7 +171,13 @@ def _apply_secret_overrides(cfg: dict[str, object]) -> None:
                 print("=" * 60 + "\n")
             except Exception as e:
                 logger.error("Failed to auto-generate API key: %s", e)
-                logger.warning("Security: Running without API key — set AEGIS6_API_KEY or configure in aegis6.yaml")
+                # In production mode (non-loopback), _check_startup_warnings will
+                # raise SystemExit. On localhost this is a dev convenience, but log
+                # loudly so operators notice.
+                logger.warning(
+                    "Security: Running WITHOUT authentication. "
+                    "Set AEGIS6_API_KEY or configure api_key in aegis6.yaml."
+                )
 
     geo_key_env = os.environ.get("AEGIS6_GEO_API_KEY")
     if geo_key_env is not None:
@@ -184,7 +191,7 @@ def _apply_secret_overrides(cfg: dict[str, object]) -> None:
         logger.warning("Security: wifi_geo_api_key loaded from aegis6.yaml instead of AEGIS6_GEO_API_KEY environment variable")
 
 
-def _check_startup_warnings(cfg: dict[str, object]) -> None:
+def _check_startup_warnings(cfg: dict[str, Any]) -> None:
     """Check for security/configuration warnings at startup."""
     api_key = cfg.get("api_key", "")
     web_host = cfg.get("web_host", "")
@@ -217,7 +224,7 @@ def get_user_overrides() -> set[str]:
     return set(_user_overrides)
 
 
-def restore_config_state(snapshot: dict[str, object], user_overrides: set[str]) -> None:
+def restore_config_state(snapshot: dict[str, Any], user_overrides: set[str]) -> None:
     """Restore CONFIG and override tracking after a failed persistence attempt."""
     global _user_overrides
     CONFIG.clear()
@@ -235,9 +242,9 @@ def clear_user_override(key: str) -> None:
     _user_overrides.discard(key)
 
 
-def load_config() -> dict[str, object]:
+def load_config() -> dict[str, Any]:
     global _user_overrides
-    cfg: dict[str, object] = deepcopy(DEFAULTS)
+    cfg: dict[str, Any] = deepcopy(DEFAULTS)
     yaml_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aegis6.yaml")
 
     if os.path.exists(yaml_path):
@@ -339,7 +346,8 @@ def config_update(key: str, value, persist: bool = False, is_user: bool = False)
     if is_user:
         _user_overrides.add(key)
     if persist:
-        save_config(CONFIG)
+        if not save_config(CONFIG):
+            logger.warning(f"Config key '{key}' updated in memory but YAML persistence failed")
 
 
 def resolve_thresholds(baseline=None) -> dict:

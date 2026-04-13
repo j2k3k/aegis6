@@ -106,7 +106,7 @@ def _build_device_detail(mac, device_data):
         }
 
         baseline = state.active_baseline
-        if baseline and mac in getattr(baseline, 'device_profiles', {}):
+        if baseline and mac in (baseline.get('device_profiles', {}) if isinstance(baseline, dict) else getattr(baseline, 'device_profiles', {})):
             result["baseline_match"] = True
         elif baseline:
             result["baseline_match"] = False
@@ -299,7 +299,7 @@ def api_detection_metrics():
 def api_detection_feedback():
     """Record operator feedback on alert accuracy."""
     from engines.detection_metrics import detection_metrics
-    data = request.get_json(force=True)
+    data = request.get_json(silent=True) or {}
     rule_id = data.get("rule_id", "")
     bssid = data.get("bssid", "")
     verdict = data.get("verdict", "")

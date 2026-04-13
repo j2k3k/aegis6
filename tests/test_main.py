@@ -189,11 +189,13 @@ class TestStartDeferredServices:
         already_set = threading.Event()
         already_set.set()
         with patch("main._deferred_started", already_set):
-            result = main.start_deferred_services()
-            assert result == {"status": "already_started"}
+            with patch("main.CONFIG", {"collection_armed": True}):
+                result = main.start_deferred_services()
+                assert result == {"status": "already_started"}
 
     def test_start_deferred_services_first_call_unix(self, mock_state, mock_config):
         import main
+        mock_config["collection_armed"] = True
         with patch("main._deferred_started", threading.Event()):
             with patch("main._tracked_threads", []):
                 with patch("main.state", mock_state):
@@ -219,7 +221,7 @@ class TestStartDeferredServices:
         with patch("main._deferred_started", threading.Event()):
             with patch("main._tracked_threads", []):
                 with patch("main.state", mock_state):
-                    with patch("main.CONFIG", {}):
+                    with patch("main.CONFIG", {"collection_armed": True}):
                         with patch("main.IS_WINDOWS", True):
                             with patch("main.logger"):
                                 result = main.start_deferred_services()
@@ -232,7 +234,7 @@ class TestStartDeferredServices:
         with patch("main._deferred_started", threading.Event()):
             with patch("main._tracked_threads", [("GPS", existing_thread, lambda: None)]):
                 with patch("main.state", mock_state):
-                    with patch("main.CONFIG", {"ble_enabled": False}):
+                    with patch("main.CONFIG", {"ble_enabled": False, "collection_armed": True}):
                         with patch("main.IS_WINDOWS", False):
                             with patch("main.IS_ROOT", True):
                                 with patch("main.logger"):
@@ -366,7 +368,7 @@ class TestIntegration:
         with patch("main._deferred_started", threading.Event()):
             with patch("main._tracked_threads", []):
                 with patch("main.state", mock_state):
-                    with patch("main.CONFIG", {"ble_enabled": True}):
+                    with patch("main.CONFIG", {"ble_enabled": True, "collection_armed": True}):
                         with patch("main.IS_WINDOWS", False):
                             with patch("main.IS_ROOT", True):
                                 with patch("main.logger"):

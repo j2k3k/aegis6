@@ -52,6 +52,7 @@ MAX_SERVICES_DISPLAY = 5
 
 # ── OUI ──────────────────────────────────────────────────────────────────
 MIN_OUI_SEARCH_LENGTH = 2
+MAX_OUI_SEARCH_LENGTH = 64   # DoS guard: cap query length before full-table scan
 MAX_OUI_SEARCH_RESULTS = 25
 OUI_PREFIX_MIN_LENGTH = 6
 

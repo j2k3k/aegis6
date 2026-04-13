@@ -41,7 +41,7 @@ class APITestBase(unittest.TestCase):
             state._alert_cooldowns.clear()
             state.probe_tracker.clear()
             state.ssid_bssid_map.clear()
-            state._operator.muted_ssid_authorized_bssids.clear()
+            state.muted_ssid_authorized_bssids.clear()
             state.rules_engine = None
             state.correlation_engine = None
 

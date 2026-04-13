@@ -25,7 +25,7 @@ from database import db_read
 logger = logging.getLogger(__name__)
 
 
-def _safe_export_path(filepath: str, _caller_validated: bool = False) -> str:  # type: ignore
+def _safe_export_path(filepath: str, _caller_validated: bool = False) -> str:
     """Canonicalize export path. When auto-generated (default filepath),
     enforce containment within reports_dir. Explicit caller paths are
     trusted (internal API — not exposed to HTTP routes)."""
@@ -33,11 +33,11 @@ def _safe_export_path(filepath: str, _caller_validated: bool = False) -> str:  #
 
 
 def _query_signal_data(bssid: str | None = None, min_signal: int = -100,
-                       limit: int = 50000, since: float | None = None) -> List[dict[str, Any]]:  # type: ignore
+                       limit: int = 50000, since: float | None = None) -> List[dict[str, Any]]:
     """Query signal records with GPS data from the database."""
     conditions = ["lat != 0", "lon != 0", "lat >= -90", "lat <= 90",
                   "lon >= -180", "lon <= 180", "signal_dbm >= ?"]
-    params = [min_signal]
+    params: list[Any] = [min_signal]
 
     if bssid:
         conditions.append("bssid = ?")
@@ -75,7 +75,7 @@ def _query_signal_data(bssid: str | None = None, min_signal: int = -100,
 
 
 def export_heatmap_csv(filepath: str | None = None, bssid: str | None = None,
-                       min_signal: int = -100, since: float | None = None) -> str:  # type: ignore
+                       min_signal: int = -100, since: float | None = None) -> str:
     """
     Export signal heatmap data as CSV.
     Compatible with QGIS, Excel, Wigle CSV import.
@@ -107,7 +107,7 @@ def export_heatmap_csv(filepath: str | None = None, bssid: str | None = None,
 
 
 def export_heatmap_geojson(filepath: str | None = None, bssid: str | None = None,
-                           min_signal: int = -100, since: float | None = None) -> str:  # type: ignore
+                           min_signal: int = -100, since: float | None = None) -> str:
     """
     Export signal heatmap as GeoJSON FeatureCollection.
     Compatible with QGIS, Leaflet, Mapbox, kepler.gl.
@@ -163,7 +163,7 @@ def export_heatmap_geojson(filepath: str | None = None, bssid: str | None = None
 
 
 def export_heatmap_kml(filepath: str | None = None, bssid: str | None = None,
-                       min_signal: int = -100, since: float | None = None) -> str:  # type: ignore
+                       min_signal: int = -100, since: float | None = None) -> str:
     """
     Export signal heatmap as KML (Google Earth compatible).
     Color-codes placemarks by signal strength.
@@ -218,7 +218,7 @@ def export_heatmap_kml(filepath: str | None = None, bssid: str | None = None,
     return filepath
 
 
-def get_signal_summary(bssid: str | None = None, since: float | None = None) -> dict[str, Any]:  # type: ignore
+def get_signal_summary(bssid: str | None = None, since: float | None = None) -> dict[str, Any]:
     """Return aggregate signal stats for heatmap preview."""
     data = _query_signal_data(bssid=bssid, since=since, limit=10000)
     if not data:
@@ -240,7 +240,7 @@ def get_signal_summary(bssid: str | None = None, since: float | None = None) -> 
     }
 
 
-def _signal_to_kml_color(signal_dbm: int) -> str:  # type: ignore
+def _signal_to_kml_color(signal_dbm: int) -> str:
     """Convert signal strength to KML ABGR color (green=strong, red=weak)."""
     # KML uses AABBGGRR format
     if signal_dbm >= -50:
@@ -255,7 +255,7 @@ def _signal_to_kml_color(signal_dbm: int) -> str:  # type: ignore
         return "ff000080"   # Dark red — very weak
 
 
-def _xml_escape(s: str) -> str:  # type: ignore
+def _xml_escape(s: str) -> str:
     """Basic XML escaping."""
     return (s.replace("&", "&amp;").replace("<", "&lt;")
              .replace(">", "&gt;").replace('"', "&quot;"))

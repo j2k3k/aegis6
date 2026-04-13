@@ -17,6 +17,15 @@ from unittest.mock import MagicMock, patch
 from collections import deque
 from dataclasses import dataclass
 
+# Windows-local workaround: ~/.cache/scapy has broken ACLs that cannot be
+# cleared by this user. Redirect scapy to a writable cache dir via XDG_CACHE_HOME,
+# which scapy.main._probe_cache_folder honors before falling back to ~/.cache.
+# No effect on Linux/Pi since XDG_CACHE_HOME is already set there.
+if sys.platform == "win32":
+    _alt_cache = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "scapy_cache")
+    os.makedirs(_alt_cache, exist_ok=True)
+    os.environ["XDG_CACHE_HOME"] = _alt_cache
+
 
 # ═══════════════════════════════════════════════════════════════════
 #  Session-level: sys.path setup + OrderedLock enforcement
@@ -59,44 +68,28 @@ def _do_state_reset():
     """
     Full reset of global state singleton.
 
-    Replaces all six domain instances with fresh objects, clears shadow
-    attributes, drains queues, and resets start_time to 5 minutes ago
-    (so startup grace period never suppresses alerts in tests).
+    Calls the domain reset_* methods (devices/engines/sensor/alerts/detection/
+    operator) on the flattened GlobalState, drains queues, and resets
+    start_time to 5 minutes ago (so startup grace period never suppresses
+    alerts in tests).
+
+    Note: GlobalState uses __slots__ after the v1.0.1 flatten — there is no
+    instance __dict__ to walk for shadow keys, which is the desired behavior
+    (typos become AttributeError instead of silent new fields).
     """
     from state import state
-    from state_domains import (
-        _DeviceTracking, _EngineRegistry, _SensorHardware,
-        _AlertState, _DetectionState, _OperatorConfig,
-    )
 
-    # Replace all domain instances with fresh objects
     with state.lock:
-        state._devices = _DeviceTracking()
-        state._engines = _EngineRegistry()
-        state._sensor = _SensorHardware()
-        state._detection = _DetectionState()
-        state._operator = _OperatorConfig()
+        state.reset_devices()
+        state.reset_engines()
+        state.reset_sensor()
+        state.reset_detection()
+        state.reset_operator()
 
     with state.alert_lock:
-        state._alerts = _AlertState()
-
-    # Update domain tuple
-    state._domain_instances = (
-        state._devices, state._engines, state._sensor,
-        state._alerts, state._detection, state._operator,
-    )
-
-    # Clear any instance-dict shadows (e.g. state.foo = val bypassing domains)
-    _KEEP_KEYS = frozenset({
-        'lock', 'alert_lock', 'rw_lock', 'shutdown', 'start_time',
-        'write_queue', 'signal_queue', 'alert_queue',
-        'replay_packet_time',
-        '_devices', '_engines', '_sensor', '_alerts',
-        '_detection', '_operator', '_domain_instances',
-    })
-    shadow_keys = [k for k in list(state.__dict__.keys()) if k not in _KEEP_KEYS]
-    for k in shadow_keys:
-        del state.__dict__[k]
+        # Tests may have registered callbacks via state._alert_callbacks.append;
+        # drop them here for a truly fresh start.
+        state.reset_alerts(preserve_callbacks=False)
 
     # Drain queues
     import queue as _q
@@ -327,12 +320,36 @@ def mock_config():
                 self.patches = []
 
             def __enter__(self):
-                # Create patches for each module that imports CONFIG
+                # Create patches for each module that imports CONFIG at module scope.
+                # This list must include every module that does `from config import CONFIG`
+                # to avoid tests seeing unpatched CONFIG values.
                 modules_to_patch = [
-                    "risk_scoring",
-                    "hunt_mode",
-                    "countermeasures",
-                    "rules_engine",
+                    "engines.risk_scoring",
+                    "engines.zone_engine",
+                    "engines.spectrum_anomaly",
+                    "engines.rsn_compare",
+                    "engines.privacy",
+                    "engines.pcap_replay",
+                    "engines.pcap_on_alert",
+                    "engines.pcap_indexer",
+                    "engines.ml_profiler",
+                    "handlers.beacon",
+                    "handlers.pipeline",
+                    "handlers.mgmt",
+                    "handlers.shared",
+                    "wifi_handler",
+                    "gps_handler",
+                    "engine_init",
+                    "web.routes_hardware",
+                    "web.routes_system",
+                    "web.routes_sensor",
+                    "web.routes_oui",
+                    "web.routes_ops_reports",
+                    "web.routes_ops_irk",
+                    "web.routes_ops_auth",
+                    "web.routes_ops_airsnitch",
+                    "web.routes_engines.spatial",
+                    "config",
                 ]
                 for module in modules_to_patch:
                     try:
@@ -354,6 +371,25 @@ def mock_config():
 
 
 # ═══════════════════════════════════════════════════════════════════
+#  Polling waiters (re-export from helpers.py for fixture availability)
+# ═══════════════════════════════════════════════════════════════════
+
+from tests.helpers import wait_for, wait_until_equal  # noqa: F401 — re-export
+
+@pytest.fixture
+def poll_wait():
+    """Fixture exposing wait_for/wait_until_equal helpers.
+
+    Usage:
+        def test_something(poll_wait):
+            poll_wait.wait_for(lambda: state.ble_active)
+            poll_wait.wait_until_equal(lambda: q.qsize(), 0)
+    """
+    from tests import helpers
+    return helpers
+
+
+# ═══════════════════════════════════════════════════════════════════
 #  CONFIG Fixture: frozen_config — prevents config bleed between tests
 # ═══════════════════════════════════════════════════════════════════
 
@@ -361,27 +397,8 @@ def mock_config():
 #  Singleton Reset Fixture: cleanup module-level singletons — Finding #25
 # ═══════════════════════════════════════════════════════════════════
 
-@pytest.fixture
-def reset_singletons():
-    """
-    Fixture that resets module-level singletons to fresh state.
-
-    Singletons that accumulate state between tests:
-      • detection_metrics (engines.detection_metrics.DetectionMetrics)
-      • coverage_analyzer (engines.coverage_analysis.CoverageAnalyzer)
-      • spectrum_analyzer (engines.spectrum_anomaly.SpectrumAnalyzer)
-
-    Use this in tests that interact with these engines to prevent
-    test pollution from one test affecting the next.
-
-    Usage (request explicitly, not autouse):
-        def test_with_fresh_engines(reset_singletons):
-            from engines.detection_metrics import detection_metrics
-            # detection_metrics has been reset to fresh state
-    """
-    yield  # Test runs here with existing singletons
-
-    # After test: reset singletons by re-initializing them
+def _reset_module_singletons():
+    """Re-init module-level singletons that accumulate state between tests."""
     try:
         from engines.detection_metrics import DetectionMetrics
         import engines.detection_metrics as dm_module
@@ -402,6 +419,33 @@ def reset_singletons():
         sa_module.spectrum_analyzer = SpectrumAnalyzer()
     except Exception:
         pass
+
+
+@pytest.fixture
+def reset_singletons():
+    """
+    Fixture that guarantees fresh module-level singletons for this test AND
+    cleans up after so the next test is not polluted by our mutations.
+
+    Singletons that accumulate state between tests:
+      • detection_metrics (engines.detection_metrics.DetectionMetrics)
+      • coverage_analyzer (engines.coverage_analysis.CoverageAnalyzer)
+      • spectrum_analyzer (engines.spectrum_anomaly.SpectrumAnalyzer)
+
+    Reset happens BEFORE yield (so this test starts clean, regardless of
+    what the previous test did) and AFTER yield (so a crash mid-test
+    does not leak state into the next one).
+
+    Usage (request explicitly, not autouse):
+        def test_with_fresh_engines(reset_singletons):
+            from engines.detection_metrics import detection_metrics
+            # detection_metrics has been reset to fresh state
+    """
+    _reset_module_singletons()
+    try:
+        yield
+    finally:
+        _reset_module_singletons()
 
 
 @pytest.fixture

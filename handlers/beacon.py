@@ -6,7 +6,6 @@ import logging
 from scapy.layers.dot11 import Dot11Elt
 from typing import Any
 
-from config import CONFIG, typed_config
 from constants import DEFAULT_RSSI_DBM
 from state import state
 from models import SignalRecord, DeviceState, TransmitEvent
@@ -133,8 +132,8 @@ def _update_device_state(bssid, meta, timestamp, skip_authorized=False):
         else:
             dev = DeviceState(first_seen=timestamp, last_seen=timestamp)
             dev.beacon_seen = True
-            dev.times = [timestamp]
-            dev.signal_history = [signal_dbm]
+            dev.times.append(timestamp)
+            dev.signal_history.append(signal_dbm)
             dev.channels_seen = {channel}
             dev.frame_count = 1
             dev.ssids_probed = {ssid} if ssid and ssid != "<HIDDEN>" else set()
@@ -309,10 +308,7 @@ def handle_beacon(pkt: Any) -> None:
     if not validate_mac(bssid):
         return
 
-    try:
-        meta = _extract_beacon_metadata(pkt)
-    except Exception as e:
-        raise
+    meta = _extract_beacon_metadata(pkt)
 
     timestamp = meta["timestamp"]
     bssid = meta["bssid"]

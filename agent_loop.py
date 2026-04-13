@@ -31,7 +31,7 @@ def run_agent_loop(
     model: str,
     system_prompt: str,
     user_message: str,
-    chat_history: list = None,
+    chat_history: list | None = None,
     mode: str = "chat",
 ) -> Tuple[str, List[dict]]:
     """
@@ -68,7 +68,7 @@ def run_patrol_hypothesis(
     """
     cfg = CONFIG.get("agent", {})
     prompt = hypothesis["prompt"].format(
-        interval=cfg.get("review_interval", 60) // 60,
+        interval=cfg.get("review_interval", 300) // 60,
     )
 
     user_msg = (

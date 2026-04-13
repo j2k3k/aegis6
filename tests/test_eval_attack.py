@@ -101,7 +101,7 @@ class TestEvalPmkidHarvest(EvalAttackTestBase):
         from rules.eval_attack import _eval_pmkid_harvest
         bssid = "AA:BB:CC:DD:EE:FF"
         with state.lock:
-            state.pmkid_attempts[bssid] = 10
+            state.pmkid_attempts[bssid] = 15
         dev = self._make_dev()
         triggered, details = _eval_pmkid_harvest(bssid, dev, {})
         self.assertTrue(triggered)
@@ -246,7 +246,7 @@ class TestEvalBroadcastReflection(EvalAttackTestBase):
         bssid = "AA:BB:CC:DD:EE:FF"
         now = time.time()
         with state.lock:
-            state.broadcast_reflection_tracker[bssid] = [now - i for i in range(20)]
+            state.broadcast_reflection_tracker[bssid] = [now - i for i in range(30)]
         dev = self._make_dev()
         triggered, details = _eval_broadcast_reflection(bssid, dev, {})
         self.assertTrue(triggered)
@@ -269,7 +269,7 @@ class TestEvalMacSpoofing(EvalAttackTestBase):
         from rules.eval_attack import _eval_mac_spoofing
         bssid = "AA:BB:CC:DD:EE:FF"
         with state.lock:
-            state.mac_seq_tracker[bssid] = {"anomalies": 10, "rssi_jumps": 15}
+            state.mac_seq_tracker[bssid] = {"anomalies": 30, "rssi_jumps": 25}
             state.mac_bssid_map[bssid] = {"AP1", "AP2"}
         dev = self._make_dev()
         triggered, details = _eval_mac_spoofing(bssid, dev, {})

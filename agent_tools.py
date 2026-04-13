@@ -199,7 +199,7 @@ TOOL_SCHEMAS: List[Dict[str, Any]] = [
 def _get_ssid(dev) -> str:
     """Extract SSID from device, preferring last_ssid."""
     if hasattr(dev, 'last_ssid') and dev.last_ssid:
-        return dev.last_ssid
+        return str(dev.last_ssid)
     return next(iter(dev.ssids_probed), "") if dev.ssids_probed else ""
 
 
@@ -236,7 +236,7 @@ def _exec_query_devices(params: dict) -> dict:
     cutoff = now - (last_minutes * 60) if last_minutes else 0
 
     snapshots = []
-    with state.rw_lock.read():
+    with state.lock.read():
         auth_set = set(state.authorized_devices)
         for bssid, dev in state.device_history.items():
             if bssid.startswith("deauth_"):
@@ -313,7 +313,7 @@ def _exec_query_device_detail(params: dict) -> dict:
     result = {"bssid": bssid}
     now = time.time()
 
-    with state.rw_lock.read():
+    with state.lock.read():
         dev = state.device_history.get(bssid)
         if not dev:
             return {"error": f"Device {bssid} not found"}
@@ -388,7 +388,7 @@ def _exec_query_ble_devices(params: dict) -> dict:
     now = time.time()
 
     snapshots = []
-    with state.rw_lock.read():
+    with state.lock.read():
         for mac, d in state.ble_devices.items():
             if name_filter and name_filter not in (d.name or "").lower():
                 continue
@@ -423,7 +423,7 @@ def _exec_query_airsnitch(params: dict) -> dict:
         return {"error": "bssid is required"}
 
     now = time.time()
-    with state.rw_lock.read():
+    with state.lock.read():
         tracker = state.mac_seq_tracker.get(bssid, {})
         multi_bssid = list(state.mac_bssid_map.get(bssid, set()))
         broadcast_60s = sum(1 for t in state.ap_broadcast_rate.get(bssid, []) if now - t < 60)
@@ -459,7 +459,7 @@ def _exec_query_airsnitch(params: dict) -> dict:
 def _exec_query_mesh_clusters(params: dict) -> dict:
     cluster_id = params.get("cluster_id")
 
-    with state.rw_lock.read():
+    with state.lock.read():
         clusters_raw = getattr(state, 'mesh_clusters', {})
         clusters = {cluster_id: clusters_raw.get(cluster_id)} if cluster_id else dict(clusters_raw)
 
@@ -468,6 +468,8 @@ def _exec_query_mesh_clusters(params: dict) -> dict:
 
     result = []
     for cid, cluster in clusters.items():
+        if cluster is None:
+            continue
         bssids = list(cluster.get("bssids", set()))
         entry = {"cluster_id": cid, "bssids": bssids, "node_count": len(bssids)}
         try:
@@ -683,7 +685,7 @@ def _exec_query_hunt_telemetry(params: dict) -> dict:
     telem = hm.get_telemetry_dict()
 
     target_mac = (telem.get("target") or {}).get("mac", "")
-    enrichment = {}
+    enrichment: dict[str, Any] = {}
     if target_mac:
         rows = db_read(
             "SELECT timestamp, anomaly_type, severity, details "
@@ -775,7 +777,7 @@ def truncate_result(result: dict) -> str:
         return result_str
 
     if isinstance(result, dict):
-        truncated = {}
+        truncated: dict[str, Any] = {}
         for k, v in result.items():
             if isinstance(v, list) and len(v) > 5:
                 truncated[k] = v[:5]

@@ -105,14 +105,14 @@ def _discover_hardware_siblings(bssid: str) -> list:
         verification = "unverified"
         evidence = []
 
-        skew_sim = compare_clock_skew(bssid, c["bssid"])
+        skew_sim = compare_clock_skew(bssid, str(c["bssid"]))
         if skew_sim >= CLOCK_SKEW_MATCH_THRESHOLD:
             verification = "confirmed"
             evidence.append(f"clock skew match ({skew_sim:.2f})")
         elif skew_sim > 0:
             evidence.append(f"clock skew partial ({skew_sim:.2f})")
 
-        rssi_corr = _rssi_correlation(target_rssi_samples, c["rssi_samples"])
+        rssi_corr = _rssi_correlation(target_rssi_samples, list(c["rssi_samples"]) if isinstance(c["rssi_samples"], list) else [])
         if rssi_corr is not None:
             if rssi_corr >= RSSI_CORRELATION_THRESHOLD and verification != "confirmed":
                 verification = "likely"
@@ -296,8 +296,8 @@ def system_reset():
 @require_live_mode
 def toggle_countermeasures():
     with state.lock:
-        state._operator.countermeasures_active = not state._operator.countermeasures_active
-        active = state._operator.countermeasures_active
+        state.countermeasures_active = not state.countermeasures_active
+        active = state.countermeasures_active
     return jsonify({"active": active})
 
 

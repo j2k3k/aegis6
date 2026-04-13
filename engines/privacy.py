@@ -43,7 +43,7 @@ class PrivacyManager:
             "audit_log": 8760,   # 365 days
         })
 
-    def hash_mac(self, mac: str) -> str:  # type: ignore
+    def hash_mac(self, mac: str) -> str:
         """One-way hash a MAC address. Returns original if hashing disabled."""
         if not self._mac_hashing:
             return mac
@@ -61,10 +61,10 @@ class PrivacyManager:
     def enforce_retention(self) -> dict[str, int]:
         """Delete data older than configured retention periods."""
         try:
-            from database import get_write_connection
-            con = get_write_connection()
+            import duckdb
+            con = duckdb.connect(str(CONFIG["db_path"]))
 
-            deleted_counts = {}
+            deleted_counts: dict[str, int] = {}
             for table, hours in self._retention_policies.items():
                 if hours <= 0:
                     continue
@@ -73,14 +73,18 @@ class PrivacyManager:
                     continue
                 cutoff = datetime.now() - timedelta(hours=hours)
                 try:
-                    result = con.execute(
+                    count_row = con.execute(
+                        f"SELECT COUNT(*) FROM {table} WHERE timestamp < ?", [cutoff]
+                    ).fetchone()
+                    count = int(count_row[0]) if count_row else 0
+                    con.execute(
                         f"DELETE FROM {table} WHERE timestamp < ?", [cutoff]
                     )
-                    count = result.fetchone()[0] if result.description else 0
                     if count:
                         deleted_counts[table] = count
                 except Exception as e:
                     logger.debug(f"Retention enforcement for {table}: {e}")
+            con.close()
 
             if deleted_counts:
                 logger.info(f"Retention enforcement: {deleted_counts}")

@@ -16,7 +16,7 @@ class EvalDowngradeTestBase(unittest.TestCase):
     def setUp(self):
         with state.lock:
             state.device_history.clear()
-            state._operator.active_baseline = None
+            state.active_baseline = None
 
     def _make_dev(self, **kwargs):
         now = time.time()
@@ -61,7 +61,7 @@ class TestEvalWpa3Downgrade(EvalDowngradeTestBase):
     def test_baseline_not_wpa3(self):
         from rules.eval_downgrade import _eval_wpa3_downgrade
         bssid = "AA:BB:CC:DD:EE:FF"
-        state._operator.active_baseline = self._make_baseline({
+        state.active_baseline = self._make_baseline({
             bssid: {"security": "WPA2", "ssid": "TestNet", "mfp_capable": False}
         })
         dev = self._make_dev(security="WPA2")
@@ -71,7 +71,7 @@ class TestEvalWpa3Downgrade(EvalDowngradeTestBase):
     def test_still_wpa3_no_trigger(self):
         from rules.eval_downgrade import _eval_wpa3_downgrade
         bssid = "AA:BB:CC:DD:EE:FF"
-        state._operator.active_baseline = self._make_baseline({
+        state.active_baseline = self._make_baseline({
             bssid: {"security": "WPA3-SAE", "ssid": "SecureNet", "mfp_capable": True}
         })
         dev = self._make_dev(security="WPA3-SAE")
@@ -81,7 +81,7 @@ class TestEvalWpa3Downgrade(EvalDowngradeTestBase):
     def test_wpa3_to_wpa2_triggers(self):
         from rules.eval_downgrade import _eval_wpa3_downgrade
         bssid = "AA:BB:CC:DD:EE:FF"
-        state._operator.active_baseline = self._make_baseline({
+        state.active_baseline = self._make_baseline({
             bssid: {"security": "WPA3-SAE", "ssid": "SecureNet", "mfp_capable": True}
         })
         dev = self._make_dev(security="WPA2", mfp_capable=False)
@@ -93,7 +93,7 @@ class TestEvalWpa3Downgrade(EvalDowngradeTestBase):
     def test_wpa3_to_open_triggers(self):
         from rules.eval_downgrade import _eval_wpa3_downgrade
         bssid = "AA:BB:CC:DD:EE:FF"
-        state._operator.active_baseline = self._make_baseline({
+        state.active_baseline = self._make_baseline({
             bssid: {"security": "WPA3-SAE", "ssid": "SecureNet", "mfp_capable": True}
         })
         dev = self._make_dev(security="OPEN", mfp_capable=False)
@@ -105,7 +105,7 @@ class TestEvalWpa3Downgrade(EvalDowngradeTestBase):
         """SAE alone in baseline should be treated as WPA3."""
         from rules.eval_downgrade import _eval_wpa3_downgrade
         bssid = "AA:BB:CC:DD:EE:FF"
-        state._operator.active_baseline = self._make_baseline({
+        state.active_baseline = self._make_baseline({
             bssid: {"security": "SAE", "ssid": "Net", "mfp_capable": True}
         })
         dev = self._make_dev(security="WPA2")
@@ -133,7 +133,7 @@ class TestEvalSSIDConfusion(EvalDowngradeTestBase):
     def test_same_ssid_no_trigger(self):
         from rules.eval_downgrade import _eval_ssid_confusion
         bssid = "AA:BB:CC:DD:EE:FF"
-        state._operator.active_baseline = self._make_baseline({
+        state.active_baseline = self._make_baseline({
             bssid: {"ssid": "CorpNet", "security": "WPA2"}
         })
         dev = self._make_dev(last_ssid="CorpNet", security="WPA2")
@@ -143,7 +143,7 @@ class TestEvalSSIDConfusion(EvalDowngradeTestBase):
     def test_ssid_change_same_security_triggers(self):
         from rules.eval_downgrade import _eval_ssid_confusion
         bssid = "AA:BB:CC:DD:EE:FF"
-        state._operator.active_baseline = self._make_baseline({
+        state.active_baseline = self._make_baseline({
             bssid: {"ssid": "CorpNet", "security": "WPA2"}
         })
         dev = self._make_dev(last_ssid="GuestNet", security="WPA2")
@@ -156,7 +156,7 @@ class TestEvalSSIDConfusion(EvalDowngradeTestBase):
     def test_ssid_change_different_security(self):
         from rules.eval_downgrade import _eval_ssid_confusion
         bssid = "AA:BB:CC:DD:EE:FF"
-        state._operator.active_baseline = self._make_baseline({
+        state.active_baseline = self._make_baseline({
             bssid: {"ssid": "CorpNet", "security": "WPA2"}
         })
         dev = self._make_dev(last_ssid="GuestNet", security="WPA3-SAE")
@@ -168,7 +168,7 @@ class TestEvalSSIDConfusion(EvalDowngradeTestBase):
         """Multi-SSID AP (>3 SSIDs) is probably legitimate — suppress."""
         from rules.eval_downgrade import _eval_ssid_confusion
         bssid = "AA:BB:CC:DD:EE:FF"
-        state._operator.active_baseline = self._make_baseline({
+        state.active_baseline = self._make_baseline({
             bssid: {"ssid": "CorpNet", "security": "WPA2"}
         })
         dev = self._make_dev(last_ssid="GuestNet", security="WPA2",

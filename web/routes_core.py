@@ -65,8 +65,9 @@ def api_diagnostics():
 
 def api_devices():
     now = time.time()
-    devices = []
-    muted_ouis, muted_ssids = getattr(state, 'muted_ouis', set()), getattr(state, 'muted_ssids', set())
+    devices: list[dict] = []
+    muted_ouis: set[str] = getattr(state, 'muted_ouis', set())
+    muted_ssids: set[str] = getattr(state, 'muted_ssids', set())
     with state.lock.read():
         for bssid, dev in state.device_history.items():
             if bssid.startswith("deauth_") or normalize_oui_prefix(bssid) in muted_ouis: continue
@@ -88,11 +89,13 @@ def api_alerts():
     total = (c := db_read("SELECT COUNT(*) FROM alerts")) and c[0][0] or 0
     rows = db_read("SELECT timestamp, bssid, anomaly_type, severity, details FROM alerts ORDER BY timestamp DESC LIMIT ? OFFSET ?", [limit, offset])
     data = [{"timestamp": str(r[0]), "bssid": r[1], "vendor": get_vendor(r[1]) if r[1] else "Unknown", "anomaly_type": r[2], "severity": r[3], "details": r[4]} for r in rows]
-    if not data and hasattr(state, 'recent_alerts') and state.recent_alerts:
-        mem_alerts = list(state.recent_alerts)
-        total, mem_alerts = len(mem_alerts), mem_alerts[::-1]
-        page = mem_alerts[offset:offset + limit]
-        data = [{"timestamp": str(datetime.fromtimestamp(a.timestamp)), "bssid": a.bssid, "vendor": get_vendor(a.bssid) if a.bssid else "Unknown", "anomaly_type": a.anomaly_type, "severity": a.severity, "details": a.details} for a in page]
+    if not data and hasattr(state, 'recent_alerts'):
+        with state.alert_lock:
+            mem_alerts = list(state.recent_alerts)
+        if mem_alerts:
+            total, mem_alerts = len(mem_alerts), mem_alerts[::-1]
+            page = mem_alerts[offset:offset + limit]
+            data = [{"timestamp": str(datetime.fromtimestamp(a.timestamp)), "bssid": a.bssid, "vendor": get_vendor(a.bssid) if a.bssid else "Unknown", "anomaly_type": a.anomaly_type, "severity": a.severity, "details": a.details} for a in page]
     return json_page(data, limit, offset, total)
 
 def api_probes():
@@ -221,7 +224,7 @@ def api_unified_search():
     if len(results) < limit:
         remaining, ql_escaped = limit - len(results), ql.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         like_pat = f"%{ql_escaped}%"
-        rows = db_read("SELECT timestamp, bssid, anomaly_type, severity, details FROM alerts WHERE anomaly_type LIKE ? ESCAPE '\\' ORDER BY timestamp DESC LIMIT ?" if is_alert_code else "SELECT timestamp, bssid, anomaly_type, severity, details FROM alerts WHERE bssid LIKE ? ESCAPE '\\' OR anomaly_type LIKE ? ESCAPE '\\' OR details LIKE ? ESCAPE '\\' ORDER BY timestamp DESC LIMIT ?", (like_pat, remaining) if is_alert_code else (like_pat, like_pat, like_pat, remaining))
+        rows = db_read("SELECT timestamp, bssid, anomaly_type, severity, details FROM alerts WHERE anomaly_type LIKE ? ESCAPE '\\' ORDER BY timestamp DESC LIMIT ?" if is_alert_code else "SELECT timestamp, bssid, anomaly_type, severity, details FROM alerts WHERE bssid LIKE ? ESCAPE '\\' OR anomaly_type LIKE ? ESCAPE '\\' OR details LIKE ? ESCAPE '\\' ORDER BY timestamp DESC LIMIT ?", [like_pat, remaining] if is_alert_code else [like_pat, like_pat, like_pat, remaining])
         for r in rows:
             ts, bssid, atype, sev, details = r
             results.append({"type": "alert", "id": bssid, "label": atype, "sub": ' · '.join(filter(None, [sev, (details or '')[:60], bssid]))})
@@ -231,7 +234,11 @@ def api_unified_search():
 
 def api_audit_log():
     from engines.audit_log import audit_log
-    entries = audit_log.query(category=request.args.get("category", ""), action=request.args.get("action", ""), operator=request.args.get("operator", ""), target=request.args.get("target", ""), limit=min(int(request.args.get("limit", 100)), 1000))
+    try:
+        limit = min(int(request.args.get("limit", 100)), 1000)
+    except (TypeError, ValueError):
+        limit = 100
+    entries = audit_log.query(category=request.args.get("category", ""), action=request.args.get("action", ""), operator=request.args.get("operator", ""), target=request.args.get("target", ""), limit=limit)
     return jsonify({"entries": entries, "count": len(entries)})
 
 def api_audit_verify():
@@ -251,7 +258,7 @@ def api_privacy_config():
     if "mac_hashing" in data:
         config_update("privacy_mac_hashing", data["mac_hashing"], persist=True)
     if "retention" in data:
-        config_update("privacy_retention_hours", data["retention"], persist=True)
+        config_update("privacy_retention", data["retention"], persist=True)
     try:
         from engines.audit_log import audit_log
         from web.routes_ops_auth import _current_operator
@@ -355,7 +362,7 @@ def api_device_search():
             match = q in vendor
         elif mode == 'ssid':
             ssid = getattr(dev, 'last_ssid', '') or ''
-            probed = getattr(dev, 'ssids_probed', set()) or set()
+            probed: set[str] = getattr(dev, 'ssids_probed', set()) or set()
             match = q in ssid.lower() or any(q in s.lower() for s in probed)
         else:  # fuzzy
             d_ssid = (getattr(dev, 'last_ssid', '') or '').lower()

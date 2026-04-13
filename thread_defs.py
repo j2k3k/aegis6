@@ -10,13 +10,14 @@ import time
 
 from config import CONFIG
 from state import state
+from engines.pcap_replay import should_engines_run
 
 import platform
 IS_WINDOWS = platform.system() == "Windows"
 
 try:
     import os
-    IS_ROOT = os.geteuid() == 0
+    IS_ROOT = os.geteuid() == 0  # type: ignore[attr-defined]
 except AttributeError:
     IS_ROOT = True  # Windows or missing geteuid
 
@@ -164,7 +165,6 @@ def build_engine_threads():
                 if state.shutdown.is_set():
                     break
                 try:
-                    from engines.pcap_replay import should_engines_run
                     if not should_engines_run():
                         continue
                     new_links = state.cross_protocol_engine.analyze()
@@ -184,7 +184,6 @@ def build_engine_threads():
                 if state.shutdown.is_set():
                     break
                 try:
-                    from engines.pcap_replay import should_engines_run
                     if not should_engines_run():
                         continue
                     findings = state.probe_intel_engine.analyze()
@@ -205,7 +204,6 @@ def build_engine_threads():
                 if state.shutdown.is_set():
                     break
                 try:
-                    from engines.pcap_replay import should_engines_run
                     if not should_engines_run():
                         continue
                     events = state.ble_cluster_engine.analyze()
@@ -223,10 +221,9 @@ def build_engine_threads():
                 if state.shutdown.is_set():
                     break
                 try:
-                    from engines.pcap_replay import should_engines_run
                     if not should_engines_run():
                         continue
-                    if state._operator.learning_mode:
+                    if state.learning_mode:
                         state.autoencoder_engine.collect_sample()
                     else:
                         result = state.autoencoder_engine.check()
@@ -243,7 +240,6 @@ def build_engine_threads():
                 if state.shutdown.is_set():
                     break
                 try:
-                    from engines.pcap_replay import should_engines_run
                     if not should_engines_run():
                         continue
                     detections = state.adversarial_detector.analyze()
@@ -261,7 +257,6 @@ def build_engine_threads():
                 if state.shutdown.is_set():
                     break
                 try:
-                    from engines.pcap_replay import should_engines_run
                     if not should_engines_run():
                         continue
                     state.deauth_baseline.compute_baselines()
@@ -305,14 +300,15 @@ def build_utility_threads():
                 logger.debug(f"Engine state save error: {e}")
     thread_defs.append(("EngineStateSaver", _engine_state_saver))
 
-    if getattr(state, 'agent', None) and state.agent.available:
-        agent_cfg = CONFIG.get("agent", {})
-        if agent_cfg.get("auto_review"):
-            try:
-                from agent import agent_reviewer
-                thread_defs.append(("AgentReviewer", agent_reviewer))
-            except ImportError:
-                logger.warning("Agent reviewer import failed")
+    # Always register AgentReviewer — the function itself checks config
+    # and re-reads state.agent each cycle, so it handles late-binding
+    agent_cfg = CONFIG.get("agent", {})
+    if agent_cfg.get("auto_review"):
+        try:
+            from agent import agent_reviewer
+            thread_defs.append(("AgentReviewer", agent_reviewer))
+        except ImportError:
+            logger.warning("Agent reviewer import failed")
 
     return thread_defs
 

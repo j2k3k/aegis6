@@ -98,7 +98,8 @@ def _channel_hopper_mab(iface: str):
     """
     scheduler = state.channel_scheduler
     prev_channel, prev_dwell_start = 0, time.time()
-    prev_device_snapshot, prev_alert_count = set(), 0
+    prev_device_snapshot: set[str] = set()
+    prev_alert_count = 0
 
     while not state.shutdown.is_set():
         ch, dwell_ms = scheduler.select_next_channel()
@@ -195,9 +196,9 @@ def _ensure_monitor_mode(iface: str, is_6g: bool = False) -> tuple:
 
         with state.lock:
             if is_6g:
-                state._sensor.monitor_mode_6g_active = True
+                state.monitor_mode_6g_active = True
             else:
-                state._sensor.monitor_mode_active = True
+                state.monitor_mode_active = True
         return True, f"{iface} already in monitor mode", diagnostics
 
     try:
@@ -401,7 +402,7 @@ def channel_hopper_6g():
         idx += 1
 
 
-def run_discovery_scan(interface: str = None, band: str = "all", dwell_ms: int = 150):
+def run_discovery_scan(interface: str | None = None, band: str = "all", dwell_ms: int = 150):
     """Full-spectrum discovery sweep across all channels."""
     if not interface:
         interface = CONFIG.get("wifi_interface", "wlan0")

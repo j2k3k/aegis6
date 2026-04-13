@@ -9,6 +9,7 @@ Engine init uses three categories:
 import logging
 import os
 import threading
+from typing import Any
 
 from config import CONFIG, typed_config
 from state import state
@@ -116,6 +117,12 @@ def _init_engine(import_path, class_name, state_attr, service_name, post_init=No
 #  All simple class-instantiation engines live here.
 # ══════════════════════════════════════════════════════════════════
 
+def _start_and_log(inst: Any, msg: str) -> None:
+    """Helper: start an engine and log a message. Used by ENGINE_MANIFEST post_init hooks."""
+    inst.start()
+    logger.info(msg)
+
+
 ENGINE_MANIFEST = [
     # --- Core detection engines ---
     ("engines.correlation",        "CorrelationEngine",        "correlation_engine",          "Correlation",          None),
@@ -143,7 +150,7 @@ ENGINE_MANIFEST = [
     ("engines.rules_engine",       "RulesEngine",              "rules_engine",                "RulesEngine",
      lambda inst: logger.debug(f"Rules engine: {len(inst.rules)} rules loaded")),
     ("engines.ml_profiler",        "MLProfilerEngine",         "ml_profiler_engine",          "MLProfiler",
-     lambda inst: (inst.start(), logger.info("ML Profiler engine started"))),
+     lambda inst: _start_and_log(inst, "ML Profiler engine started")),
     ("analysis.temporal_correlation", "TemporalAnomalyDetector", "temporal_correlation_engine", "TemporalCorrelation", None),
     ("detection.c2_detect",        "C2ChannelDetector",        "c2_detector",                 "C2Detector",          None),
 ]
@@ -319,6 +326,11 @@ SIMPLE_INITS = [
      "Monitored Networks"),
     (lambda: __import__("analysis.device_brand", fromlist=["init_device_brands_cache"]).init_device_brands_cache(),
      "Device Brands"),
+    # Wires state.bayesian_scorer to the module-level _bayesian_scorer singleton
+    # in engines.risk_scoring so the /api/bayesian endpoint can surface stats.
+    # Without this, state.bayesian_scorer stays None and the API returns 503.
+    (lambda: __import__("engines.risk_scoring", fromlist=["init_risk_scoring"]).init_risk_scoring(),
+     "Risk Scoring / Bayesian"),
 ]
 
 
@@ -422,12 +434,18 @@ def init_all_engines():
     # Phase 6: Post-init
     try:
         from engines.audit_log import audit_log
-        running = sum(1 for attr in [state.correlation_engine, state.behavioral_engine,
-                                      state.alert_lifecycle, state.hunt_mode, state.cross_protocol_engine,
-                                      state.probe_intel_engine, state.ble_cluster_engine, state.adversarial_detector,
-                                      state.attack_chain_engine, state.autoencoder_engine, state.channel_analyzer,
-                                      state.credential_leak_engine] if attr is not None)
-        audit_log.log("SYSTEM", "ENGINE_STARTUP", details=f"{running}/12 engines running")
+        # Core engines whose status is surfaced in the startup audit entry.
+        # Derived from ENGINE_MANIFEST so the count stays in sync when new
+        # engines are added.
+        _core_engine_attrs = [
+            "correlation_engine", "behavioral_engine", "alert_lifecycle",
+            "hunt_mode", "cross_protocol_engine", "probe_intel_engine",
+            "ble_cluster_engine", "adversarial_detector", "attack_chain_engine",
+            "autoencoder_engine", "channel_analyzer", "credential_leak_engine",
+        ]
+        total = len(_core_engine_attrs)
+        running = sum(1 for attr in _core_engine_attrs if getattr(state, attr, None) is not None)
+        audit_log.log("SYSTEM", "ENGINE_STARTUP", details=f"{running}/{total} engines running")
     except Exception as e:
         logger.warning(f"Audit log write failed: {e}")
 
@@ -506,4 +524,4 @@ def init_replay_environment():
     start_rules_engine_thread()
 
     with state.lock:
-        state._sensor.monitor_mode_active = True
+        state.monitor_mode_active = True

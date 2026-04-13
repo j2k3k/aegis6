@@ -10,7 +10,7 @@ Provides DuckDB-backed queries for frontend visualization of:
 import logging
 import time
 from datetime import datetime, timedelta
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional, cast
 
 from flask import jsonify, request
 import duckdb
@@ -28,19 +28,20 @@ ANALYTICS_LIST_DEFAULT = 100
 ANALYTICS_LIST_MAX = 1000
 
 
-def _get_db_connection() -> duckdb.DuckDBPyConnection:
+def _get_db_connection() -> Optional[duckdb.DuckDBPyConnection]:
     """Get or create a DuckDB connection for analytics queries."""
     try:
-        if hasattr(state, 'db_connection') and state.db_connection:
+        existing = getattr(state, 'db_connection', None)
+        if existing is not None:
             # Verify connection is alive
-            state.db_connection.execute("SELECT 1 LIMIT 1")
-            return state.db_connection
+            existing.execute("SELECT 1 LIMIT 1")
+            return cast(duckdb.DuckDBPyConnection, existing)
     except Exception:
         pass
 
     # Fallback: open new connection
     try:
-        return duckdb.connect(CONFIG.get("db_path", "aegis6.db"))
+        return duckdb.connect(str(CONFIG.get("db_path", "aegis6.db")))
     except Exception as e:
         logger.error(f"Failed to connect to database: {e}")
         return None

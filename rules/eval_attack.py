@@ -2,7 +2,7 @@
 
 import time
 import logging
-from typing import Tuple
+from typing import Tuple, Any
 
 from state import state
 from config import CONFIG
@@ -115,7 +115,9 @@ def _eval_pmkid_harvest(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, 
 def _has_recent_realtime_alert(anomaly_type: str, bssid: str, window: float = 60) -> bool:
     """Check if a real-time alert already fired recently for this type+bssid."""
     now = time.time()
-    for alert in state.recent_alerts:
+    with state.alert_lock:
+        alerts_snapshot = list(state.recent_alerts)
+    for alert in alerts_snapshot:
         if (alert.anomaly_type == anomaly_type and
                 alert.bssid == bssid and
                 now - alert.timestamp < window):
@@ -298,7 +300,7 @@ def _eval_mac_spoofing(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, s
 
 
 import threading as _threading
-_mesh_cluster_hashes = {}
+_mesh_cluster_hashes: dict[str, Any] = {}
 _mesh_cluster_lock = _threading.Lock()
 
 

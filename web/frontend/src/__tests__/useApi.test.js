@@ -99,15 +99,21 @@ describe('apiFetch', () => {
     expect(opts.signal).toBeDefined()
   })
 
-  it('adds X-API-Key header from session storage', async () => {
-    global.sessionStorage.setItem('aegis6.apiKey', 'secret-key')
+  it('adds X-API-Key header from in-memory key (XSS hardened)', async () => {
+    // setApiKey() stores in memory only — sessionStorage is no longer used.
+    const { setApiKey } = await import('../lib/apiAuth')
+    setApiKey('secret-key')
     fetchSpy.mockResolvedValue({
       ok: true,
       headers: { get: () => 'application/json' },
       json: () => Promise.resolve({}),
     })
-    await apiFetch('/api/test', {}, { retries: 0 })
-    const [, opts] = fetchSpy.mock.calls[0]
-    expect(opts.headers['x-api-key']).toBe('secret-key')
+    try {
+      await apiFetch('/api/test', {}, { retries: 0 })
+      const [, opts] = fetchSpy.mock.calls[0]
+      expect(opts.headers['x-api-key']).toBe('secret-key')
+    } finally {
+      setApiKey('')
+    }
   })
 })

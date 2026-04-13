@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from typing import Any, TypedDict, cast
 from scapy.layers.dot11 import Dot11, Dot11Beacon, Dot11ProbeReq, Dot11ProbeResp, Dot11Deauth, Dot11Disas
 from scapy.layers.eap import EAPOL
 
@@ -29,7 +30,21 @@ _pcap_pkt_count = 0
 _pcap_pkt_lock = threading.Lock()
 IGNORE_AUTHORIZED = False
 
-_PACKET_DIAGNOSTICS = {
+
+class _PacketDiagnostics(TypedDict):
+    total: int
+    beacon: int
+    probe_req: int
+    probe_resp: int
+    deauth: int
+    data: int
+    other: int
+    no_dot11: int
+    filtered: int
+    last_non_dot11: str
+
+
+_PACKET_DIAGNOSTICS: _PacketDiagnostics = {
     "total": 0, "beacon": 0, "probe_req": 0, "probe_resp": 0,
     "deauth": 0, "data": 0, "other": 0, "no_dot11": 0, "filtered": 0,
     "last_non_dot11": "",
@@ -40,7 +55,8 @@ _PACKET_DIAGNOSTICS = {
 
 def _get_filters() -> dict:
     """Read current ingestion filter config. Called per-packet but dict lookup is cheap."""
-    return CONFIG.get("ingestion_filters", {})
+    val = CONFIG.get("ingestion_filters", {})
+    return val if isinstance(val, dict) else {}
 
 
 def _frame_type_allowed(pkt) -> bool:
@@ -60,16 +76,16 @@ def _frame_type_allowed(pkt) -> bool:
     d = pkt[Dot11]
     if d.type == 0:  # Management
         if d.subtype == 8 or pkt.haslayer(Dot11Beacon):
-            return filters.get("beacons", True)
+            return bool(filters.get("beacons", True))
         if d.subtype in (4, 5) or pkt.haslayer(Dot11ProbeReq) or pkt.haslayer(Dot11ProbeResp):
-            return filters.get("probes", True)
+            return bool(filters.get("probes", True))
         if d.subtype in (10, 12) or pkt.haslayer(Dot11Deauth) or pkt.haslayer(Dot11Disas):
-            return filters.get("deauth", True)
-        return filters.get("management", True)
+            return bool(filters.get("deauth", True))
+        return bool(filters.get("management", True))
     if d.type == 1:
-        return filters.get("control", True)
+        return bool(filters.get("control", True))
     if d.type == 2:
-        return filters.get("data", True)
+        return bool(filters.get("data", True))
     return True
 
 
@@ -89,15 +105,16 @@ def _device_class_allowed(pkt) -> bool:
         device_cache=state.devices if hasattr(state, "devices") else None,
         get_vendor_fn=get_vendor,
     )
-    return filters.get(dev_class, True)
+    return bool(filters.get(dev_class, True))
 
 
 def get_packet_diagnostics() -> dict[str, int | str]:
     """Return snapshot of packet dispatcher diagnostics."""
-    return dict(_PACKET_DIAGNOSTICS)
+    # TypedDict values are erased to object in .items() — cast through dict()
+    return cast(dict[str, int | str], dict(_PACKET_DIAGNOSTICS))
 
 
-def packet_handler(pkt: any) -> None:
+def packet_handler(pkt: Any) -> None:
     global _pcap_pkt_count
     _PACKET_DIAGNOSTICS["total"] += 1
     try:
@@ -142,12 +159,17 @@ def packet_handler(pkt: any) -> None:
         # ── Ingestion filter gate ──────────────────────────────────
         # Everything below touches handlers → emit_signal() → DB.
         # Dropping here means zero DB writes for filtered packets.
+        # Bypass filters during learning mode (wizard scan) — the scan
+        # relies on beacons to discover infrastructure regardless of focus.
+        _learning = state.learning_mode  # cache once to avoid TOCTOU
         if not _frame_type_allowed(pkt):
             _PACKET_DIAGNOSTICS["filtered"] += 1
-            return
+            if not _learning:
+                return
         if not _device_class_allowed(pkt):
             _PACKET_DIAGNOSTICS["filtered"] += 1
-            return
+            if not _learning:
+                return
 
         if pkt.haslayer(Dot11Beacon):
             _PACKET_DIAGNOSTICS["beacon"] += 1

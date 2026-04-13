@@ -33,10 +33,10 @@ class AlertThrottler:
                            per call to should_suppress().
         """
         self._default_window = default_window
-        self._last_fired = {}  # key → timestamp of last fire
+        self._last_fired: dict[str, float] = {}  # key → timestamp of last fire
         self._lock = threading.Lock()
 
-    def should_suppress(self, key: str, window: float = None, now: float = None) -> bool:
+    def should_suppress(self, key: str, window: float | None = None, now: float | None = None) -> bool:
         """Check if this key should be suppressed (fired recently).
 
         Args:
@@ -59,7 +59,7 @@ class AlertThrottler:
                 return True
         return False
 
-    def record(self, key: str, now: float = None):
+    def record(self, key: str, now: float | None = None):
         """Record that this key fired now.
 
         Args:

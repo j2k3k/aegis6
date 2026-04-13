@@ -176,9 +176,9 @@ class TestMissionActivation:
         save_mission(profile)
         activate_mission("StateTest")
 
-        assert mock_state._devices.authorized_devices == {"aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"}
-        assert mock_state._operator.active_mission is not None
-        assert mock_state._operator.active_mission.name == "StateTest"
+        assert mock_state.authorized_devices == {"aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66"}
+        assert mock_state.active_mission is not None
+        assert mock_state.active_mission.name == "StateTest"
 
     def test_activate_empty_devices(self, mock_config, mock_state, temp_missions_dir):
         from missions import save_mission, activate_mission

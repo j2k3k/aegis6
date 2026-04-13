@@ -125,8 +125,8 @@ class ESSGroupManager:
             for other_bssid in self._ess_groups[ess_id]:
                 if other_bssid == bssid:
                     continue
-                key = tuple(sorted([bssid, other_bssid]))
-                self._bssid_client_overlap[key] += 1
+                lo, hi = sorted([bssid, other_bssid])
+                self._bssid_client_overlap[(lo, hi)] += 1
 
     def same_ess(self, bssid_a: str, bssid_b: str) -> bool:
         """Check if two BSSIDs belong to the same ESS.
@@ -199,8 +199,8 @@ class ESSGroupManager:
             # Client overlap match: check if this BSSID shares clients with any
             # BSSID in the group (indicates roaming infrastructure)
             for existing_bssid in group_bssids:
-                key = tuple(sorted([bssid, existing_bssid]))
-                overlap_count = self._bssid_client_overlap.get(key, 0)
+                lo, hi = sorted([bssid, existing_bssid])
+                overlap_count = self._bssid_client_overlap.get((lo, hi), 0)
 
                 # Threshold: 3+ shared clients suggests roaming infrastructure
                 threshold = CONFIG.get("ess_grouping_client_overlap_threshold", 3)

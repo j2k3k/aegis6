@@ -2,6 +2,7 @@
 from __future__ import annotations
 from collections import OrderedDict
 from typing import Dict, Any
+import threading
 import logging
 from state import state
 from utils.distance import estimate_distance_ft
@@ -11,6 +12,8 @@ logger = logging.getLogger(__name__)
 
 _CLASSIFY_CACHE_MAX = 2000
 _CLASSIFY_CACHE_EVICT = 200  # evict oldest N when full
+_classify_cache: "OrderedDict[tuple, dict]" = OrderedDict()
+_classify_cache_lock = threading.Lock()
 
 
 def _classify_cached(bssid: str, dev) -> dict:
@@ -23,22 +26,22 @@ def _classify_cached(bssid: str, dev) -> dict:
     vendor = getattr(dev, "vendor", "") or ""
     name = getattr(dev, "last_ssid", "") or getattr(dev, "name", "") or ""
     key = (bssid, vendor, name)
-    cached = _classify_cached._cache.get(key)
-    if cached is not None:
-        return cached
+    with _classify_cache_lock:
+        cached = _classify_cache.get(key)
+        if cached is not None:
+            return dict(cached)
     from oui import classify_device
     result = classify_device(bssid, vendor, dev)
     # FIFO eviction: drop oldest entries instead of clearing entire cache
-    if len(_classify_cached._cache) >= _CLASSIFY_CACHE_MAX:
-        for _ in range(_CLASSIFY_CACHE_EVICT):
-            try:
-                _classify_cached._cache.popitem(last=False)
-            except KeyError:
-                break
-    _classify_cached._cache[key] = result
-    return result
-
-_classify_cached._cache = OrderedDict()
+    with _classify_cache_lock:
+        if len(_classify_cache) >= _CLASSIFY_CACHE_MAX:
+            for _ in range(_CLASSIFY_CACHE_EVICT):
+                try:
+                    _classify_cache.popitem(last=False)
+                except KeyError:
+                    break
+        _classify_cache[key] = dict(result)
+    return dict(result)
 
 
 def _get_device_brand(bssid: str) -> dict | None:
@@ -139,11 +142,11 @@ def _check_credential_leaked(bssid: str, ssid: str) -> bool:
     """Check if a network's credentials are known-compromised."""
     eng = state.credential_leak_engine  # guaranteed by _EngineRegistry.__slots__
     if eng and ssid:
-        return eng.is_leaked(bssid, ssid)
+        return bool(eng.is_leaked(bssid, ssid))
     return False
 
 
-def _get_signal_tracks(dev) -> dict:
+def _get_signal_tracks(dev) -> dict | None:
     """Lazy signal track analysis for device serialization."""
     try:
         from signal_analysis.signal_tracks import analyze_signal_tracks

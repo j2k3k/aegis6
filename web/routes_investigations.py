@@ -1,6 +1,7 @@
 """Aegis-6 Investigation Routes — case-file CRUD with correlation gathering."""
 import json, uuid, logging, threading
 from datetime import datetime
+from typing import Any, cast
 from flask import request, jsonify
 from state import state
 from database import db_read, db_read_dict, db_write_sync
@@ -146,8 +147,9 @@ def api_investigation_detail(inv_id):
     try:
         inv['notes'] = db_read_dict("SELECT id, timestamp, operator, title, note, tag FROM mission_notes WHERE investigation_id = ? AND deleted = false ORDER BY timestamp DESC", [inv_id])
     except Exception as e:
-        logger.debug(f"Notes query for investigation {inv_id}: {e}")
+        logger.warning(f"Notes query failed for investigation {inv_id}: {e}")
         inv['notes'] = []
+        inv['notes_error'] = "Notes temporarily unavailable"
     inv['timeline'] = db_read_dict("SELECT id, investigation_id, timestamp, action, operator, details FROM investigation_timeline WHERE investigation_id = ? ORDER BY timestamp DESC LIMIT ?", [inv_id, INVESTIGATION_TIMELINE_QUERY_LIMIT])
     return json_ok(inv)
 
@@ -251,7 +253,7 @@ def api_investigation_generate_report(inv_id):
     sev_counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
     for a in inv_alerts:
         sev_counts[a["severity"]] = sev_counts.get(a["severity"], 0) + 1
-    items_by_type = {}
+    items_by_type: dict[str, Any] = {}
     for it in items:
         items_by_type.setdefault(it['item_type'], []).append(it)
     now = datetime.now()
@@ -329,7 +331,7 @@ td{{padding:6px 8px;border-bottom:1px solid #f1f5f9}}tr:hover td{{background:#f8
 
 # Auto-investigation
 _auto_config = {"enabled": False, "min_alerts": AUTO_INVESTIGATION_MIN_ALERTS, "min_severity": AUTO_INVESTIGATION_MIN_SEVERITY, "lookback_minutes": AUTO_INVESTIGATION_LOOKBACK_MINUTES, "cooldown_minutes": AUTO_INVESTIGATION_COOLDOWN_MINUTES}
-_auto_cooldowns = {}
+_auto_cooldowns: dict[str, Any] = {}
 _auto_config_lock = threading.Lock()
 
 def api_investigation_auto_config():
@@ -360,7 +362,10 @@ def api_investigation_auto_config():
 def check_auto_investigations():
     with _auto_config_lock:
         if not _auto_config["enabled"]: return
-        cfg_min_alerts, cfg_min_severity, cfg_lookback, cfg_cooldown = _auto_config["min_alerts"], _auto_config["min_severity"], _auto_config["lookback_minutes"], _auto_config["cooldown_minutes"]
+        cfg_min_alerts = int(cast(int, _auto_config["min_alerts"]))
+        cfg_min_severity = str(_auto_config["min_severity"])
+        cfg_lookback = int(cast(int, _auto_config["lookback_minutes"]))
+        cfg_cooldown = int(cast(int, _auto_config["cooldown_minutes"]))
     import time as _time
     now, lookback, cooldown, min_sev_rank = _time.time(), cfg_lookback * 60, cfg_cooldown * 60, SEVERITY_RANK.get(cfg_min_severity, 2)
     try:

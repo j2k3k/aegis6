@@ -549,18 +549,19 @@ class TestStartMonitorMode:
     def test_start_monitor_mode_via_iw_success(self):
         """Test successful monitor mode via iw — verify return and state."""
         from state import state
-        state._sensor.monitor_mode_active = False
+        state.monitor_mode_active = False
 
         def fake_run(cmd, **kw):
             m = MagicMock(returncode=0, stdout="type managed\n", stderr="")
             return m
 
-        with patch("hardware_detect.time.sleep"):
-            with patch("hardware_detect.subprocess.run", side_effect=fake_run):
-                ok, msg = start_monitor_mode(iface="wlan0", phy="phy0")
-                assert ok is True
-                assert "Monitor mode active" in msg
-                assert state._sensor.monitor_mode_active is True
+        with patch("hardware_detect.IS_WINDOWS", False):
+            with patch("hardware_detect.time.sleep"):
+                with patch("hardware_detect.subprocess.run", side_effect=fake_run):
+                    ok, msg = start_monitor_mode(iface="wlan0", phy="phy0")
+                    assert ok is True
+                    assert "Monitor mode active" in msg
+                    assert state.monitor_mode_active is True
 
     def test_start_monitor_mode_no_interface_configured(self):
         """Test when no interface is configured."""
@@ -585,14 +586,15 @@ class TestStartBle:
 
     def test_start_ble_via_btmgmt(self):
         """Test successful BLE start via btmgmt."""
-        with patch("hardware_detect.state") as mock_state:
-            with patch(
-                "hardware_detect.subprocess.run",
-                return_value=MagicMock(returncode=0),
-            ):
-                with patch("hardware_detect.CONFIG", {"primary_ble": "hci0"}):
-                    start_ble()
-                    assert mock_state.ble_active is True
+        with patch("hardware_detect.IS_WINDOWS", False):
+            with patch("hardware_detect.state") as mock_state:
+                with patch(
+                    "hardware_detect.subprocess.run",
+                    return_value=MagicMock(returncode=0),
+                ):
+                    with patch("hardware_detect.CONFIG", {"primary_ble": "hci0"}):
+                        start_ble()
+                        assert mock_state.ble_active is True
 
     def test_start_ble_windows_unsupported(self):
         """BLE not supported on Windows."""
@@ -671,7 +673,16 @@ class TestRunAutoSetup:
 
     def test_run_auto_setup_full(self):
         """Test full auto-setup with all hardware."""
-        with patch("hardware_detect.state") as mock_state:
+        with patch("hardware_detect.IS_WINDOWS", False), \
+             patch("hardware_detect.detect_wifi_adapters", return_value=[
+                 {"interface": "wlan0", "phy": "phy0", "wifi6e": True,
+                  "supports_monitor": True, "chipset_name": "ax200", "mode": "managed"},
+                 {"interface": "wlan1", "phy": "phy1", "wifi6e": False,
+                  "supports_monitor": True, "chipset_name": "rt2800", "mode": "managed"},
+             ]), \
+             patch("hardware_detect.detect_gps_device", return_value={"found": True, "port": "/dev/ttyUSB0", "name": "GPS", "backend": "serial"}), \
+             patch("hardware_detect.detect_ble_interfaces", return_value=[{"name": "hci0", "status": "up"}]):
+          with patch("hardware_detect.state") as mock_state:
             with patch("hardware_detect.save_config") as mock_save:
                 with patch("hardware_detect.get_hardware_status") as mock_hw_status:
                     mock_hw_status.return_value = {
@@ -691,8 +702,9 @@ class TestRunAutoSetup:
                         "gps": {"found": True},
                     }
 
-                    with patch("hardware_detect.start_monitor_mode", return_value=True):
-                        with patch("hardware_detect.start_ble", return_value=True):
+                    with patch("hardware_detect.start_monitor_mode", return_value=(True, "OK")):
+                        with patch("hardware_detect.start_ble", return_value=(True, "OK")):
+                            mock_save.return_value = True
                             run_auto_setup()
                             # Should set config for primary and secondary adapters
                             mock_save.assert_called()

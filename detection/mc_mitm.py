@@ -82,7 +82,7 @@ def _eval_mc_mitm_channel_anomaly(bssid: str, dev: DeviceState, ctx: dict) -> Tu
     if baseline_channel and current_channel and baseline_channel != current_channel:
         # Check if we also have recent CSA (legitimate channel switch)
         with state.lock:
-            csa_entries = state.chan_switch_tracker.get(bssid_upper, [])
+            csa_entries: list = list(state.chan_switch_tracker.get(bssid_upper) or [])
             recent_csa = [t for t in csa_entries if now - t < mc_mitm_window]
 
         if not recent_csa:
@@ -176,7 +176,7 @@ def _eval_mc_mitm_bridge(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool,
     attack_indicators = []
     with state.lock:
         # CSA activity
-        csa_entries = state.chan_switch_tracker.get(bssid_upper, [])
+        csa_entries: list = list(state.chan_switch_tracker.get(bssid_upper) or [])
         if any(now - t < 60 for t in csa_entries):
             attack_indicators.append("CSA activity")
 

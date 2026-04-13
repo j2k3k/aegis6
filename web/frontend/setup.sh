@@ -40,7 +40,11 @@ fi
 
 echo "Node.js $(node -v) / npm $(npm -v)"
 echo "Installing dependencies..."
-npm install
+if [ -f "package-lock.json" ]; then
+    npm ci
+else
+    npm install
+fi
 
 echo "Building frontend..."
 npm run build

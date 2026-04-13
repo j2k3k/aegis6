@@ -38,33 +38,45 @@ _PRUNE_INTERVAL = 60        # seconds between memory pruner cycles
 
 
 def _flush_signals(con, batch: list) -> None:
-    """Flush pending signal records to DuckDB."""
+    """Flush pending signal records to DuckDB atomically."""
     if not batch:
         return
-    con.executemany(
-        "INSERT INTO signals VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        [(
-            datetime.fromtimestamp(s.timestamp), s.bssid, s.ssid, s.vendor,
-            s.signal_dbm, s.dist_ft, s.jitter_ms, s.entropy, s.anomaly_type,
-            s.lat, s.lon, s.channel, s.frequency, s.frame_type,
-            s.he_capable, s.security, s.device_type,
-            getattr(s, 'mfp_capable', False),
-            getattr(s, 'is_randomized_mac', False),
-        ) for s in batch]
-    )
+    con.begin()
+    try:
+        con.executemany(
+            "INSERT INTO signals VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [(
+                datetime.fromtimestamp(s.timestamp), s.bssid, s.ssid, s.vendor,
+                s.signal_dbm, s.dist_ft, s.jitter_ms, s.entropy, s.anomaly_type,
+                s.lat, s.lon, s.channel, s.frequency, s.frame_type,
+                s.he_capable, s.security, s.device_type,
+                getattr(s, 'mfp_capable', False),
+                getattr(s, 'is_randomized_mac', False),
+            ) for s in batch]
+        )
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
 
 
 def _flush_alerts(con, batch: list) -> None:
-    """Flush pending alert records to DuckDB."""
+    """Flush pending alert records to DuckDB atomically."""
     if not batch:
         return
-    con.executemany(
-        "INSERT INTO alerts (timestamp, bssid, anomaly_type, severity, details) VALUES (?,?,?,?,?)",
-        [(
-            datetime.fromtimestamp(a.timestamp), a.bssid,
-            a.anomaly_type, a.severity, a.details
-        ) for a in batch]
-    )
+    con.begin()
+    try:
+        con.executemany(
+            "INSERT INTO alerts (timestamp, bssid, anomaly_type, severity, details) VALUES (?,?,?,?,?)",
+            [(
+                datetime.fromtimestamp(a.timestamp), a.bssid,
+                a.anomaly_type, a.severity, a.details
+            ) for a in batch]
+        )
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
 
 
 def db_batch_writer():
@@ -295,7 +307,10 @@ def _handle_note_purge(con, data):
 
 
 def _handle_identity_save(con, data):
-    """Save or update a device identity record (DELETE+INSERT for DuckDB compatibility)."""
+    """Save or update a device identity record (DELETE+INSERT for DuckDB compatibility).
+
+    Wrapped in a transaction to prevent orphaned state if INSERT fails after DELETE.
+    """
     params = [data["identity_id"], data["primary_mac"],
               data["known_macs"], data["confidence"],
               data["fingerprint_hash"], data["clock_skew_ppm"],
@@ -306,6 +321,7 @@ def _handle_identity_save(con, data):
               datetime.fromtimestamp(data["last_seen"]) if data["last_seen"] else None,
               data["observation_count"], data["alert_history"],
               data["risk_score"], data["tags"], data["notes"]]
+    con.begin()
     try:
         con.execute(
             "DELETE FROM device_identities WHERE identity_id = ?",
@@ -319,7 +335,9 @@ def _handle_identity_save(con, data):
                 alert_history, risk_score, tags, notes)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             params)
+        con.commit()
     except Exception as e:
+        con.rollback()
         logger.warning(f"identity_save failed for {data['identity_id']}: {e}")
 
 
@@ -439,15 +457,21 @@ def _handle_investigation_update(con, data):
 
 
 def _handle_investigation_delete(con, data):
-    """Delete an investigation and all its items/timeline."""
+    """Delete an investigation and all its items/timeline atomically."""
     inv_id = data["id"]
-    con.execute("DELETE FROM investigation_timeline WHERE investigation_id = ?", [inv_id])
-    con.execute("DELETE FROM investigation_items WHERE investigation_id = ?", [inv_id])
-    con.execute("DELETE FROM investigations WHERE id = ?", [inv_id])
-    con.execute(
-        "UPDATE mission_notes SET investigation_id = '' WHERE investigation_id = ?",
-        [inv_id]
-    )
+    con.begin()
+    try:
+        con.execute("DELETE FROM investigation_timeline WHERE investigation_id = ?", [inv_id])
+        con.execute("DELETE FROM investigation_items WHERE investigation_id = ?", [inv_id])
+        con.execute("DELETE FROM investigations WHERE id = ?", [inv_id])
+        con.execute(
+            "UPDATE mission_notes SET investigation_id = '' WHERE investigation_id = ?",
+            [inv_id]
+        )
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
 
 
 def _handle_investigation_add_item(con, data):
@@ -656,8 +680,22 @@ def _prune_external(now):
     return pruned
 
 
+_ENGINE_CHECKPOINT_INTERVAL = 900   # 15 minutes between engine state saves
+_DB_BACKUP_INTERVAL = 3600          # 1 hour between database backups
+
+
 def memory_pruner():
-    """Background thread periodically pruning in-memory data structures to prevent unbounded growth."""
+    """Background thread periodically pruning in-memory data structures to prevent unbounded growth.
+
+    Also:
+    - Checkpoints engine state (autoencoder, RSN, deauth baselines) every 15 minutes
+      to protect against data loss on ungraceful shutdown (power loss, kill -9).
+    - Backs up the database file every hour to enable recovery from corruption
+      without losing all data.
+    """
+    last_engine_checkpoint = time.time()
+    last_db_backup = time.time()
+
     while not state.shutdown.is_set():
         try:
             state.shutdown.wait(_PRUNE_INTERVAL)
@@ -675,5 +713,24 @@ def memory_pruner():
             pruned += _prune_external(now)
             if pruned:
                 logger.debug(f"Memory pruner: removed {pruned} stale entries")
+
+            # Periodic engine state checkpoint — protects against power loss
+            if now - last_engine_checkpoint >= _ENGINE_CHECKPOINT_INTERVAL:
+                try:
+                    from .persistence import save_all_engine_state
+                    save_all_engine_state()
+                    last_engine_checkpoint = now
+                    logger.debug("Engine state checkpoint saved")
+                except Exception as e:
+                    logger.warning(f"Engine state checkpoint failed: {e}")
+
+            # Periodic database backup — enables recovery without data loss
+            if now - last_db_backup >= _DB_BACKUP_INTERVAL:
+                try:
+                    from .schema import backup_database
+                    backup_database()
+                    last_db_backup = now
+                except Exception as e:
+                    logger.debug(f"Database backup failed: {e}")
         except Exception as e:
             logger.error(f"Memory pruner error: {e}")

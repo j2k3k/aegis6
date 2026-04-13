@@ -22,8 +22,6 @@ import threading
 from datetime import datetime
 from typing import Optional, Any
 
-from config import CONFIG
-
 logger = logging.getLogger(__name__)
 
 
@@ -74,7 +72,7 @@ class AuditLog:
         except Exception as e:
             logger.warning(f"Audit log init failed: {e}")
 
-    def _compute_hash(self, prev_hash: str, data: str) -> str:  # type: ignore
+    def _compute_hash(self, prev_hash: str, data: str) -> str:
         """Compute SHA-256 hash for chain integrity."""
         payload = f"{prev_hash}|{data}"
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
@@ -203,8 +201,8 @@ class AuditLog:
             from database import get_read_connection
             con = get_read_connection()
 
-            conditions = []
-            params = []
+            conditions: list[str] = []
+            params: list[Any] = []
 
             if category:
                 conditions.append("category = ?")

@@ -18,6 +18,13 @@ from web.route_constants import (LEARNING_DURATION_DEFAULT, LEARNING_DURATION_MI
 logger = logging.getLogger(__name__)
 
 def _ensure_scan_services():
+    """Ensure WiFi/BLE sniffers are running for the infrastructure scan.
+
+    The wizard triggers this *before* setup is marked complete, but
+    start_deferred_services() requires collection_armed=True.  We
+    temporarily arm collection so the sniffers start, then let the
+    wizard's final 'complete' step persist it properly.
+    """
     import platform
     IS_WINDOWS, IS_ROOT = platform.system() == "Windows", not (platform.system() == "Windows") and (os.getuid() == 0 if hasattr(os, 'getuid') else False)
     if IS_WINDOWS or not IS_ROOT: return "skipped (not root or Windows)"
@@ -33,6 +40,12 @@ def _ensure_scan_services():
             mon_msg = f"error: {e}"
             logger.warning(f"Could not enable monitor mode: {e}", exc_info=True)
     try:
+        from config import config_update
+        # Temporarily arm collection so start_deferred_services() proceeds.
+        # The wizard's complete step will persist this properly afterward.
+        if not CONFIG.get("collection_armed", False):
+            config_update("collection_armed", True)
+            logger.info("Collection temporarily armed for infrastructure scan")
         from main import start_deferred_services
         svc = start_deferred_services()
         if svc.get("started"): logger.info(f"Started scan services: {svc['started']}")
@@ -47,7 +60,7 @@ def api_infra_learn_start():
     data = request.get_json(silent=True) or {}
     duration = _clamp_int(data.get("duration", LEARNING_DURATION_DEFAULT), LEARNING_DURATION_MIN, LEARNING_DURATION_MAX, LEARNING_DURATION_DEFAULT)
     with state.lock.read():
-        if state._operator.learning_mode: return json_error("Learning already in progress", 409)
+        if state.learning_mode: return json_error("Learning already in progress", 409)
     mon_msg = _ensure_scan_services()
     start_learning_mode(float(duration))
     return json_status("learning", duration=duration, monitor=mon_msg)
@@ -55,26 +68,26 @@ def api_infra_learn_start():
 @require_confirmation
 def api_infra_learn_stop():
     with state.lock:
-        if not state._operator.learning_mode: return json_error("Not in learning mode", 409)
-        state._operator.learning_mode = False
+        if not state.learning_mode: return json_error("Not in learning mode", 409)
+        state.learning_mode = False
     return json_status("stopped")
 
 def api_infra_learn_status():
     stable_threshold = CONFIG.get("learning_stable_beacons", 10)
     with state.lock.read():
-        active = state._operator.learning_mode
-        start_t = state._operator.learning_start
-        duration = state._operator.learning_duration
-        total_seen = len(state._operator.learned_devices)
+        active = state.learning_mode
+        start_t = state.learning_start
+        duration = state.learning_duration
+        total_seen = len(state.learned_devices)
         # During active scan: count anything with 2+ beacons (confirmed real, not single-frame noise)
         # After scan: count only devices meeting the full stable threshold for results
         min_beacons = 2 if active else stable_threshold
-        confirmed_count = sum(1 for d in state._operator.learned_devices.values()
+        confirmed_count = sum(1 for d in state.learned_devices.values()
                               if d["beacon_count"] >= min_beacons)
     elapsed = time.time() - start_t if start_t else 0
     if active and elapsed >= duration:
         with state.lock:
-            state._operator.learning_mode = False
+            state.learning_mode = False
         active = False
         logger.info(f"Learning auto-stopped after {duration}s ({confirmed_count} confirmed / {total_seen} total)")
     return json_ok({"active": active, "elapsed": round(min(elapsed, duration), 1), "duration": duration, "devices_found": confirmed_count, "total_seen": total_seen, "authorized_count": len(state.authorized_devices)})
@@ -119,7 +132,8 @@ def _compile_infra_results(devices):
         g["security_types"] = sorted(sec_set)
         g["wpa3_count"] = wpa3
         g["distance_estimate"] = round(sum(dist_estimates) / len(dist_estimates), 1) if dist_estimates else None
-    sec_counts, he_count, total_devices = {}, 0, 0
+    sec_counts: dict[str, int] = {}
+    he_count, total_devices = 0, 0
     for g in result:
         for d in g["devices"]:
             total_devices += 1
@@ -130,8 +144,8 @@ def _compile_infra_results(devices):
 
 def api_infra_learn_results():
     with state.lock:
-        if state._operator.learning_mode: state._operator.learning_mode = False
-        devices = dict(state._operator.learned_devices)
+        if state.learning_mode: state.learning_mode = False
+        devices = dict(state.learned_devices)
     return json_ok(_compile_infra_results(devices))
 
 @require_confirmation
@@ -141,7 +155,7 @@ def api_infra_approve():
     if not bssids or not isinstance(bssids, list): return json_error("bssids list required", 400)
     approved, skipped = 0, 0
     with state.lock:
-        learned = {k.upper(): v for k, v in state._operator.learned_devices.items()}
+        learned = {k.upper(): v for k, v in state.learned_devices.items()}
     for bssid in bssids:
         bssid = bssid.strip().upper()
         if bssid not in learned or bssid in state.authorized_devices: skipped += 1; continue
@@ -264,9 +278,17 @@ def api_thresholds_snapshot():
 # ── Security Posture ───────────────────────────────────────
 
 def _compute_security_posture(devices):
-    sec_counts, mfp_count, he_count, open_aps, wep_aps, hidden_ssid_aps = {}, 0, 0, [], [], []
-    channel_usage, band_counts, total_aps, seen_authorized_count = {}, {"2.4GHz": 0, "5GHz": 0, "6GHz": 0}, 0, 0
-    vendor_counts, distance_data, threat_devices = {}, [], []
+    sec_counts: dict[str, int] = {}
+    mfp_count, he_count = 0, 0
+    open_aps: list[dict] = []
+    wep_aps: list[dict] = []
+    hidden_ssid_aps: list[dict] = []
+    channel_usage: dict[int, int] = {}
+    band_counts = {"2.4GHz": 0, "5GHz": 0, "6GHz": 0}
+    total_aps, seen_authorized_count = 0, 0
+    vendor_counts: dict[str, int] = {}
+    distance_data: list[dict] = []
+    threat_devices: list[dict] = []
     unclassified_count = 0
 
     def _channel_to_band(ch: int) -> str:

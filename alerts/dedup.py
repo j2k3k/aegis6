@@ -96,7 +96,7 @@ class AlertDeduplicator:
         self._total_flushed = 0
 
     def record(self, anomaly_type: str, bssid: str, severity: str,
-               details: str = "", timestamp: float = None) -> bool:
+               details: str = "", timestamp: float | None = None) -> bool:
         """
         Record an alert occurrence. Returns True if this is a new (ungrouped)
         alert, False if it was absorbed into an existing group.
@@ -126,7 +126,7 @@ class AlertDeduplicator:
                     anomaly_type, bssid, severity, details, timestamp)
                 return True
 
-    def flush(self, min_count: int = None) -> List[dict]:
+    def flush(self, min_count: int | None = None) -> List[dict]:
         """
         Return all groups with count >= min_count, then clear them.
         Groups below min_count are kept for further accumulation.

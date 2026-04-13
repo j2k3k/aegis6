@@ -3,7 +3,7 @@
 import struct
 import unittest
 from unittest.mock import patch, MagicMock
-from collections import defaultdict
+from collections import defaultdict, deque
 
 
 from parsers.wifi6 import (
@@ -296,9 +296,13 @@ class TestTrackTriggerPatterns(unittest.TestCase):
 
     @patch('parsers.wifi6.state')
     def test_caps_200(self, mock_state):
+        """trigger_frame_stats is a deque(maxlen=200) in real state; cap is enforced
+        by the deque itself. Here we verify the function writes one entry."""
         bssid = "AA:BB:CC:DD:EE:FF"
-        trigger_stats = defaultdict(list)
-        trigger_stats[bssid] = [{"timestamp": i, "trigger_type": 0} for i in range(200)]
+        trigger_stats = defaultdict(lambda: deque(maxlen=200))
+        # Pre-fill to the cap
+        for i in range(200):
+            trigger_stats[bssid].append({"timestamp": i, "trigger_type": 0})
         mock_state.trigger_frame_stats = trigger_stats
         mock_state.lock = MagicMock()
         mock_state.lock.__enter__ = MagicMock(return_value=None)

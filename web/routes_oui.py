@@ -16,7 +16,12 @@ from analysis import normalize_oui_prefix
 from web.responses import json_error, json_status
 from web.middleware import require_confirmation
 from web.validators import _valid_ssid
-from web.route_constants import MIN_OUI_SEARCH_LENGTH, MAX_OUI_SEARCH_RESULTS, OUI_PREFIX_MIN_LENGTH
+from web.route_constants import (
+    MIN_OUI_SEARCH_LENGTH,
+    MAX_OUI_SEARCH_LENGTH,
+    MAX_OUI_SEARCH_RESULTS,
+    OUI_PREFIX_MIN_LENGTH,
+)
 
 
 # ── OUI Database Management ────────────────────────────────────
@@ -58,6 +63,8 @@ def api_oui_search():
     q = request.args.get('q', '').strip().upper()
     if len(q) < MIN_OUI_SEARCH_LENGTH:
         return jsonify([])
+    if len(q) > MAX_OUI_SEARCH_LENGTH:
+        return json_error(f"Search query too long (max {MAX_OUI_SEARCH_LENGTH} chars)", 400)
     with state.lock.read():
         snapshot = list(state.oui_db.items())
     results = []
@@ -73,7 +80,7 @@ def api_oui_search():
 
 def api_oui_muted():
     with state.lock.read():
-        return jsonify(sorted(state._operator.muted_ouis))
+        return jsonify(sorted(state.muted_ouis))
 
 
 @require_confirmation
@@ -83,8 +90,8 @@ def api_oui_mute():
     if len(prefix) < OUI_PREFIX_MIN_LENGTH:
         return json_error("OUI prefix must be 6 hex chars", 400)
     with state.lock:
-        state._operator.muted_ouis.add(prefix)
-        count = len(state._operator.muted_ouis)
+        state.muted_ouis.add(prefix)
+        count = len(state.muted_ouis)
     return json_status("muted", prefix=prefix, count=count)
 
 
@@ -93,7 +100,7 @@ def api_oui_unmute():
     data = request.get_json(silent=True) or {}
     prefix = normalize_oui_prefix(data.get('prefix', ''))
     with state.lock:
-        state._operator.muted_ouis.discard(prefix)
+        state.muted_ouis.discard(prefix)
     return json_status("unmuted", prefix=prefix)
 
 
@@ -156,7 +163,7 @@ def api_oui_tag_remove():
 
 def api_ssid_muted():
     with state.lock.read():
-        return jsonify(sorted(state._operator.muted_ssids))
+        return jsonify(sorted(state.muted_ssids))
 
 
 @require_confirmation
@@ -169,15 +176,15 @@ def api_ssid_mute():
         return json_error("Invalid SSID (1-32 UTF-8 chars, no control chars)", 400)
     authorized_count = 0
     with state.lock:
-        state._operator.muted_ssids.add(ssid)
-        tracked_bssids = state._operator.muted_ssid_authorized_bssids.setdefault(ssid, set())
+        state.muted_ssids.add(ssid)
+        tracked_bssids = state.muted_ssid_authorized_bssids.setdefault(ssid, set())
         bssid_set = state.ssid_bssid_map.get(ssid, set())
         for bssid, _sec in bssid_set:
             if bssid not in state.authorized_devices:
                 state.authorized_devices.add(bssid)
                 tracked_bssids.add(bssid)
                 authorized_count += 1
-        muted_count = len(state._operator.muted_ssids)
+        muted_count = len(state.muted_ssids)
     return json_status("muted", ssid=ssid, muted_count=muted_count, authorized_bssids=authorized_count)
 
 
@@ -190,10 +197,10 @@ def api_ssid_unmute():
     if not _valid_ssid(ssid):
         return json_error("Invalid SSID (1-32 UTF-8 chars, no control chars)", 400)
     with state.lock:
-        tracked_bssids = state._operator.muted_ssid_authorized_bssids.pop(ssid, set())
-        state._operator.muted_ssids.discard(ssid)
+        tracked_bssids = state.muted_ssid_authorized_bssids.pop(ssid, set())
+        state.muted_ssids.discard(ssid)
         still_muted = set()
-        for bssids in state._operator.muted_ssid_authorized_bssids.values():
+        for bssids in state.muted_ssid_authorized_bssids.values():
             still_muted.update(bssids)
         removed_bssids = 0
         for bssid in tracked_bssids:

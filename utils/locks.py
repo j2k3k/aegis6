@@ -64,6 +64,7 @@ class RWLock:
         self._readers = 0
         self._writers_waiting = 0
         self._name = name
+        self._tls = threading.local()  # per-instance thread-local for __enter__/acquire
         self._metrics = None
         if name:
             try:
@@ -121,37 +122,36 @@ class RWLock:
                 self._read_ready.notify_all()
 
     # --- Backward compatibility with threading.Lock ---
-    # Bare `with state.lock:` acquires write (exclusive) lock.
-
-    # Thread-local storage for __enter__/__exit__ timing (avoids race on self._enter_t0
-    # when two threads compete for the write lock concurrently).
-    _tls = threading.local()
+    # Bare `with state.lock:` acquires write (exclusive) lock, delegating
+    # to write() so starvation prevention and metrics are consistent.
+    # The context manager generator is stored in per-instance thread-local
+    # storage (stack) so concurrent threads on the same lock don't clobber
+    # each other, and multiple RWLock instances don't share state.
 
     def __enter__(self):
-        """Context manager entry: acquire exclusive (write) lock."""
-        t0 = time.monotonic() if self._metrics else 0
-        self._read_ready.acquire()
-        self._writers_waiting += 1
-        while self._readers > 0:
-            self._read_ready.wait()
-        self._writers_waiting -= 1
-        if self._metrics:
-            self._metrics["write_wait"].observe(time.monotonic() - t0)
-            self._tls.hold_start = time.monotonic()
+        """Context manager entry: acquire exclusive (write) lock via write()."""
+        cm = self.write()
+        cm.__enter__()
+        # Per-instance, per-thread stack so __exit__ retrieves the correct gen.
+        tls = self._tls
+        if not hasattr(tls, 'write_cms'):
+            tls.write_cms = {}
+        stack = tls.write_cms.setdefault(id(self), [])
+        stack.append(cm)
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
-        """Context manager exit: release exclusive (write) lock."""
-        if self._metrics:
-            hold_start = getattr(self._tls, 'hold_start', None)
-            if hold_start is not None:
-                self._metrics["write_hold"].observe(time.monotonic() - hold_start)
-        self._read_ready.notify_all()
-        self._read_ready.release()
-        return False
+        """Context manager exit: release exclusive (write) lock via write()."""
+        cm = self._tls.write_cms[id(self)].pop()
+        return cm.__exit__(exc_type, exc_val, exc_tb)
 
     def acquire(self, blocking=True, timeout=-1):
-        """Acquire exclusive (write) lock. Compatible with threading.Lock API."""
+        """Acquire exclusive (write) lock. Compatible with threading.Lock API.
+
+        Unlike __enter__, this implements the full blocking/timeout protocol
+        directly (write() doesn't support non-blocking acquire).
+        """
+        t0 = time.monotonic() if self._metrics else 0
         acquired = self._read_ready.acquire(timeout=timeout if timeout >= 0 else -1)
         if not acquired:
             return False
@@ -163,10 +163,21 @@ class RWLock:
                 return False
             self._read_ready.wait()
         self._writers_waiting -= 1
+        if self._metrics:
+            self._metrics["write_wait"].observe(time.monotonic() - t0)
+            tls = self._tls
+            if not hasattr(tls, 'hold_start'):
+                tls.hold_start = {}
+            tls.hold_start[id(self)] = time.monotonic()
         return True
 
     def release(self):
         """Release exclusive (write) lock. Compatible with threading.Lock API."""
+        if self._metrics:
+            tls = self._tls
+            hold_start = getattr(tls, 'hold_start', {}).pop(id(self), None)
+            if hold_start is not None:
+                self._metrics["write_hold"].observe(time.monotonic() - hold_start)
         self._read_ready.notify_all()
         self._read_ready.release()
 
@@ -179,19 +190,30 @@ class OrderedLock:
     Attempting to acquire a lock with lower priority while holding one with
     higher priority raises an AssertionError.
 
-    Lock priority is determined by the 'order' parameter (lower number = higher priority).
-    Always acquire locks in ascending order by priority number.
+    Lock priority is determined by the 'order' parameter (lower number = higher
+    priority). Always acquire locks in ascending order by priority number.
+
+    Semantic equivalence with RWLock
+    --------------------------------
+    OrderedLock delegates its actual locking to an internal RWLock, so
+    ``.read()`` really is a shared read and ``.write()`` is an exclusive
+    write. This matters for tests: if OrderedLock serialized reads (as a
+    previous revision did via plain ``threading.Lock``), any race that
+    requires two concurrent readers could never surface in debug mode but
+    could still fire in production. By wrapping RWLock, debug runs exercise
+    the same concurrency model production uses, while still catching
+    ordering violations.
 
     Examples of correct and incorrect usage:
 
-    CORRECT: Acquire in priority order (1 before 2 before 3)
-        with state.lock:              # Priority 1
-            with state.alert_lock:    # Priority 2
+    CORRECT: Acquire in priority order (1 before 2)
+        with state.lock:              # order=1
+            with state.alert_lock:    # order=2
                 pass
 
     INCORRECT: Violates lock order (would deadlock)
-        with state.alert_lock:        # Priority 2 acquired first
-            with state.lock:          # Priority 1 — WRONG! Lower priority acquired after higher
+        with state.alert_lock:        # order=2 acquired first
+            with state.lock:          # order=1 — WRONG! Lower order must come first
                 pass
 
     Usage:
@@ -212,21 +234,52 @@ class OrderedLock:
 
         Args:
             name: Human-readable lock name (e.g., "state.lock")
-            order: Priority level (0 = highest priority, must be acquired first).
-                   If acquiring multiple locks, always acquire in ascending order.
+            order: Priority level (lower number = higher priority, must be
+                   acquired first). If acquiring multiple locks, always
+                   acquire in ascending order.
         """
-        self._lock = threading.Lock()
+        # Underlying lock is a real RWLock so read()/write() preserve their
+        # concurrency semantics even when debug ordering is enabled.
+        self._rwlock = RWLock(name=name)
         self.name = name
         self.order = order
 
-    def _get_held_locks(self) -> dict:
+    def _get_held_locks(self) -> dict[str, int]:
         """Get dict of locks held by current thread."""
         if not hasattr(self._thread_locks, 'locks'):
             self._thread_locks.locks = {}
-        return self._thread_locks.locks
+        held: dict[str, int] = self._thread_locks.locks
+        return held
+
+    def _check_order(self) -> None:
+        """Raise AssertionError if acquiring self would violate the lock hierarchy."""
+        if not DEBUG_LOCK_ORDERING:
+            return
+        held = self._get_held_locks()
+        # Cannot acquire a lower-order (higher-priority) lock while holding a
+        # higher-order (lower-priority) one.
+        for held_name, held_order in held.items():
+            if held_order > self.order:
+                raise AssertionError(
+                    f"Lock ordering violation: attempting to acquire {self.name} "
+                    f"(order={self.order}) while holding {held_name} (order={held_order}). "
+                    f"Always acquire locks in descending order by priority (ascending by order number)."
+                )
+
+    def _track(self) -> None:
+        """Record that the current thread holds this lock."""
+        if DEBUG_LOCK_ORDERING:
+            self._get_held_locks()[self.name] = self.order
+
+    def _untrack(self) -> None:
+        """Record that the current thread has released this lock."""
+        if DEBUG_LOCK_ORDERING:
+            held = self._get_held_locks()
+            if self.name in held:
+                del held[self.name]
 
     def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
-        """Acquire the lock, enforcing lock ordering in debug mode.
+        """Acquire the lock (exclusive / write), enforcing lock ordering in debug mode.
 
         Args:
             blocking: If True, block until lock is acquired.
@@ -238,75 +291,55 @@ class OrderedLock:
         Raises:
             AssertionError: In debug mode, if this would violate lock ordering.
         """
-        if DEBUG_LOCK_ORDERING:
-            held = self._get_held_locks()
-
-            # Check that we don't hold any lock with lower priority (higher order number)
-            # Lower order = higher priority, so we should only acquire lower order (higher priority) locks
-            # while holding no locks, or while holding only higher order (lower priority) locks.
-            for held_name, held_order in held.items():
-                if held_order > self.order:
-                    raise AssertionError(
-                        f"Lock ordering violation: attempting to acquire {self.name} "
-                        f"(order={self.order}) while holding {held_name} (order={held_order}). "
-                        f"Always acquire locks in descending order by priority (ascending by order number)."
-                    )
-
-        # Perform actual lock acquisition
-        acquired = self._lock.acquire(blocking=blocking, timeout=timeout)
-
-        if acquired and DEBUG_LOCK_ORDERING:
-            held = self._get_held_locks()
-            held[self.name] = self.order
-
+        self._check_order()
+        acquired: bool = self._rwlock.acquire(blocking=blocking, timeout=timeout)
+        if acquired:
+            self._track()
         return acquired
 
     def release(self):
-        """Release the lock."""
-        self._lock.release()
-
-        if DEBUG_LOCK_ORDERING:
-            held = self._get_held_locks()
-            if self.name in held:
-                del held[self.name]
+        """Release the lock (exclusive / write)."""
+        self._rwlock.release()
+        self._untrack()
 
     def __enter__(self):
-        """Context manager entry: acquire lock."""
+        """Context manager entry: acquire exclusive lock."""
         self.acquire()
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
-        """Context manager exit: release lock."""
+        """Context manager exit: release exclusive lock."""
         self.release()
         return False
 
     @contextmanager
     def read(self):
-        """Acquire lock in shared (read) mode.
+        """Acquire the lock in shared (read) mode.
 
-        OrderedLock doesn't distinguish read/write — this acquires exclusive
-        access just like write(). Exists for API compatibility with RWLock
-        so code using ``with state.lock.read():`` works in both debug and
-        production modes.
+        Unlike the previous revision of OrderedLock (which treated read as
+        exclusive), this now delegates to an underlying RWLock so multiple
+        threads can hold the read lock simultaneously even in debug mode —
+        matching production semantics so concurrent-read races can surface
+        under test.
         """
-        self.acquire()
-        try:
-            yield
-        finally:
-            self.release()
+        self._check_order()
+        with self._rwlock.read():
+            self._track()
+            try:
+                yield
+            finally:
+                self._untrack()
 
     @contextmanager
     def write(self):
-        """Acquire lock in exclusive (write) mode.
-
-        Identical to regular acquire for OrderedLock. Exists for API
-        compatibility with RWLock.
-        """
-        self.acquire()
-        try:
-            yield
-        finally:
-            self.release()
+        """Acquire the lock in exclusive (write) mode."""
+        self._check_order()
+        with self._rwlock.write():
+            self._track()
+            try:
+                yield
+            finally:
+                self._untrack()
 
 
 def enable_debug_lock_ordering(enabled: bool = True):

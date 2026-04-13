@@ -12,13 +12,19 @@ license = {text = "Elastic-2.0"}
 authors = [{name = "Jake Knowlton"}]
 
 dependencies = [
-    "flask>=3.0,<4.0",
+    # Mature libs — drop major-version upper bound so security patches in
+    # future majors aren't blocked by pip resolver.
+    "flask>=3.0",
+    "pyyaml>=6.0.1",
+    "requests>=2.28",
+    "waitress>=3.0.1",
+    # Young / breaking-change-prone libs — keep upper bound.
     "duckdb>=1.0,<2.0",
     "numpy>=1.26,<3.0",
     "scikit-learn>=1.5,<2.0",
-    "pyyaml>=6.0.1,<7.0",
-    "waitress>=3.0.1",
-    "requests>=2.28,<3.0",
+    # Transitive pin for CVE-2024-56326 / CVE-2024-56201 / CVE-2025-27516.
+    # Flask pulls jinja2 transitively; this forces a non-vulnerable version.
+    "jinja2>=3.1.6",
 ]
 
 [project.optional-dependencies]
@@ -36,6 +42,7 @@ audio = ["simpleaudio>=1.0"]
 # Testing — includes scapy + flask so hardware-dependent tests aren't skipped
 test = [
     "pytest>=7.0",
+    "hypothesis>=6.0",
     "scapy>=2.5,<3.0",
 ]
 # Full development install
@@ -43,6 +50,8 @@ dev = [
     "aegis6[hardware]",
     "aegis6[agent]",
     "aegis6[test]",
+    # Type-check stubs for mypy
+    "types-requests",
 ]
 
 [project.scripts]
@@ -56,9 +65,12 @@ py-modules = [
     "config", "config_schema", "database",
     "engine_init", "gps_handler", "hardware_detect", "main", "missions", "models",
     "monitored_networks", "notifications", "oui", "oui_updater",
-    "reports", "state", "state_domains", "system_control", "thread_defs",
+    "reports", "state", "system_control", "thread_defs",
     "tile_cache", "wifi_handler",
 ]
+
+[tool.setuptools.package-data]
+"web" = ["frontend/dist/**/*"]
 
 [tool.setuptools.packages.find]
 where = ["."]
@@ -68,6 +80,42 @@ exclude = ["tests*", "venv*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
+markers = [
+    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
+    "load: marks load/throughput tests (run with '-m load')",
+    "chaos: marks chaos / failure-injection tests (run with '-m chaos')",
+]
+
+[tool.coverage.run]
+source = ["."]
+omit = [
+    "tests/*",
+    "tools/*",
+    "*/site-packages/*",
+    "*/__pycache__/*",
+    "web/frontend/*",
+    ".claude/*",
+    "venv/*",
+    "_*.py",
+]
+branch = false
+
+[tool.coverage.report]
+# Coverage floor: do not let overall coverage regress below this number.
+# Current measured baseline: ~71% (whole-tree, excluding tests/tools/frontend).
+# The floor sits 3 points below current so day-to-day refactors and test
+# removals don't trip CI, but any meaningful regression breaks the build.
+fail_under = 68
+exclude_lines = [
+    "pragma: no cover",
+    "raise NotImplementedError",
+    "if __name__ == .__main__.:",
+    "if TYPE_CHECKING:",
+    "\\.\\.\\.",
+]
+show_missing = false
+skip_covered = true
+precision = 1
 
 [tool.mypy]
 python_version = "3.10"
@@ -79,6 +127,14 @@ warn_unused_ignores = true
 no_implicit_optional = true
 strict_equality = true
 check_untyped_defs = true
+
+# Tests use extensive mocking and fixture patterns that mypy can't usefully
+# type-check (MagicMock attribute chains, state._alert_callbacks mutation,
+# etc.). Pytest already exercises these; skip them in the type pass so the
+# signal-to-noise ratio on src/ errors stays useful.
+[[tool.mypy.overrides]]
+module = "tests.*"
+ignore_errors = true
 
 [tool.ruff]
 target-version = "py310"

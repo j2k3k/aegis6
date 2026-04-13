@@ -268,6 +268,7 @@ def resolve_threshold(
         _, density_mult = classify_density(density_ap_count)
 
     raw = float(default_val) * env_mult * baseline_mult * density_mult
+    effective: int | float
     if dtype == int:
         effective = max(1, int(round(raw)))
     elif dtype == float:
@@ -390,7 +391,7 @@ def resolution_snapshot(
     """Produce a structured snapshot of current threshold state for field validation."""
     import time
 
-    snapshot = {
+    snapshot: dict[str, Any] = {
         "timestamp": time.time(),
         "environment": environment,
         "baseline_active": baseline_ctx is not None,

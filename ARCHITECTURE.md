@@ -198,17 +198,14 @@ Filter configuration lives in `aegis6.yaml` under `ingestion_filters` with two s
 
 ### State Management (`state.py`)
 
-Central shared state with thread-safe access via 4-level lock hierarchy (acquire in ascending order):
+Central shared state with thread-safe access via 2-level lock hierarchy (acquire in ascending order):
 
 ```
-state.lock (L1) → state.alert_lock (L2) → state.service_lock (L3) → state.gps_cache_lock (L4)
+state.lock (order=1) → state.alert_lock (order=2)
 ```
 
-- `state.lock` — Protects device_history, probe_tracker, mac_fingerprints, mac_clusters, ble_devices, ssid_bssid_map, and all tracker dicts
+- `state.lock` — RWLock. Protects device_history, probe_tracker, mac_fingerprints, mac_clusters, ble_devices, ssid_bssid_map, and all tracker dicts. Read-heavy paths use `state.lock.read()` for shared concurrent reads; writers use `with state.lock:` or `state.lock.write()` for exclusive access.
 - `state.alert_lock` — Protects alert cooldowns, recent_alerts
-- `state.service_lock` — Protects service status dict
-- `state.gps_cache_lock` — GPS position cache
-- `state.rw_lock` — RWLock for read-heavy query paths (concurrent readers, exclusive writers)
 
 Key pattern: **Snapshot-read-release** — acquire lock to snapshot state (O(1)), release immediately, process outside lock. See `THREADING.md` for full lock hierarchy and domains.
 
@@ -388,26 +385,44 @@ Each entry contains `prev_hash` — the SHA-256 of the previous entry's `(ts_us,
 | `rules/eval_rogue_classify.py` | Rogue AP classification (NEIGHBOR, ON_WIRE, EVIL_TWIN, MISCONFIGURED) |
 | `rules/eval_attack.py` | Association/disassociation flood detection via shared `_eval_flood()` helper |
 
-All rule functions use the `@rule_evaluator` decorator (`rules/__init__.py`) for consistent error handling across 89 rules.
+The `rule_evaluator` wrapper in `rules/__init__.py` provides consistent error handling for rule evaluation functions — it catches exceptions and returns `(False, "")` so a buggy rule can't crash the evaluation loop. Not every rule uses it: it is applied selectively in `engines/rules_engine.py` to functions that handle complex state (e.g., `_eval_assoc_flood`, `_eval_disassoc_flood`, `_eval_rogue_classification`, `_eval_spectrum_anomaly`). New rules added via the `@rule(...)` decorator automatically get equivalent wrapping.
 
 ## Concurrency & Memory Architecture
 
-### Lock Hierarchy (4 levels, acquire in order)
+### Lock Hierarchy
+
+Only `state.lock` and `state.alert_lock` are in the `OrderedLock` graph.
+`state.service_lock` and `state.gps_cache_lock` are independent plain
+`threading.Lock` instances and must NOT be held while acquiring the
+ordered locks.
 
 ```
-Level 1: state.lock          — device_history, detection state, all trackers
-Level 2: state.alert_lock    — alert emission, cooldowns, recent_alerts
-Level 3: state.service_lock  — service status dict
-Level 4: state.gps_cache_lock — GPS position cache
+Ordered (acquire in ascending order, enforced in debug mode):
+  state.lock       (order=1) — device_history, detection state, all trackers
+  state.alert_lock (order=2) — alert emission, cooldowns, recent_alerts
+
+Independent (not in the OrderedLock graph):
+  state.service_lock   — service status dict
+  state.gps_cache_lock — GPS position cache
 ```
 
-**RWLock** (`utils/locks.py`): Read-heavy paths (`agent_tools.py` query functions) use `state.rw_lock.read()` for concurrent readers. Writers use `state.rw_lock.write()` for exclusive access.
+Correct nesting rule: `with state.lock: with state.alert_lock: ...`. The
+reverse (holding `alert_lock` then acquiring `lock`) is a deadlock.
 
-**OrderedLock** (`utils/locks.py`): Debug-mode wrapper that validates lock acquisition order via thread-local tracking. Enable with `enable_debug_lock_ordering(True)`.
+**RWLock** (`utils/locks.py`): `state.lock` is an `RWLock` in production.
+Read-heavy paths (`agent_tools.py` query functions) use `state.lock.read()`
+for concurrent readers. Writers use bare `with state.lock:` or
+`state.lock.write()` for exclusive access.
+
+**OrderedLock** (`utils/locks.py`): Debug-mode wrapper that validates lock
+acquisition order via thread-local tracking. Enable with
+`enable_debug_lock_ordering(True)`. `OrderedLock.read()` delegates to the
+underlying `RWLock.read()` for shared concurrent reads, and `OrderedLock.write()`
+(or bare `with lock:`) acquires exclusive access — matching production semantics.
 
 ### Memory Bounding
 
-`state_domains.py → _DetectionState.TRACKER_LIMITS` defines size caps for 23 tracker types:
+`state.py → GlobalState.TRACKER_LIMITS` defines size caps for 23 tracker types:
 
 ```
 suspicion_tracker: 10,000    detection_hits: 50,000

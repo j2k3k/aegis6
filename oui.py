@@ -9,6 +9,7 @@ so existing `from oui import classify_device` still works.
 import os
 import json
 import logging
+from typing import Any
 from config import CONFIG
 from state import state
 
@@ -89,7 +90,8 @@ def remove_oui_tag(oui_prefix: str):
 
 def get_oui_tag(oui_prefix: str) -> dict:
     """Get custom tag for an OUI prefix. Returns {} if untagged."""
-    return _custom_oui_tags.get(oui_prefix.upper()[:8], {})
+    result = _custom_oui_tags.get(oui_prefix.upper()[:8], {})
+    return result if isinstance(result, dict) else {}
 
 
 def get_all_oui_tags() -> dict:
@@ -155,7 +157,7 @@ def resolve_vendor(dev_vendor: str, bssid: str) -> str:
 #  Device Classification (delegates to device_classifier.py)
 # ═══════════════════════════════════════════════════════════════════
 
-def classify_device(mac: str, vendor: str = None, dev=None) -> dict:
+def classify_device(mac: str, vendor: str | None = None, dev=None) -> dict:
     """Classify a device — delegates to device_classifier with OUI bindings."""
     return _classify_device_raw(
         mac, vendor, dev,
@@ -179,8 +181,8 @@ def get_oui_stats() -> dict:
     import time
 
     vendor_counts = {}     # vendor_name → {count, oui_set, device_class}
-    class_counts = {}      # device_class → count
-    subtype_counts = {}    # device_subtype → count
+    class_counts: dict[str, Any] = {}      # device_class → count
+    subtype_counts: dict[str, Any] = {}    # device_subtype → count
     new_vendors = []       # OUIs first seen recently
     total = 0
     randomized = 0

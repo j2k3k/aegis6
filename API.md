@@ -2,7 +2,7 @@
 
 All endpoints return JSON. Authentication via `X-API-Key` header or session cookie when `api_key` is configured. Rate limited per-IP (configurable via `api_rate_limit`/`api_rate_burst`).
 
-216 routes across 10 route modules.
+178 routes across 12 route modules plus infrastructure.
 
 ## Core (`routes_core.py`)
 
@@ -105,7 +105,23 @@ All endpoints return JSON. Authentication via `X-API-Key` header or session cook
 
 ## System (`routes_system.py`)
 
-Additional system endpoints not covered by routes_hardware.py or routes_oui.py.
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/api/infrastructure/learn/start` | Start infrastructure learning phase |
+| POST | `/api/infrastructure/learn/stop` | Stop infrastructure learning |
+| GET | `/api/infrastructure/learn/status` | Learning progress and state |
+| GET | `/api/infrastructure/learn/results` | Learned infrastructure summary |
+| POST | `/api/infrastructure/approve` | Approve learned infrastructure as baseline |
+| GET | `/api/infrastructure/needs-setup` | Check if infrastructure setup is required |
+| POST | `/api/infrastructure/complete-setup` | Mark infrastructure setup complete |
+| POST | `/api/infrastructure/environment` | Apply environment-specific rules `{"environment":"..."}` |
+| POST | `/api/infrastructure/save-mission` | Save mission configuration |
+| GET | `/api/thresholds` | All detection thresholds (resolved values) |
+| GET | `/api/thresholds/<key>` | Single threshold detail |
+| PUT | `/api/thresholds/<key>` | Override threshold value |
+| DELETE | `/api/thresholds/<key>/reset` | Reset threshold to default |
+| GET | `/api/thresholds/snapshot` | Full threshold resolution snapshot |
+| GET | `/api/security/posture` | Overall security posture assessment |
 
 ## Engines (`routes_engines/`)
 
@@ -270,10 +286,15 @@ Engine-specific endpoints are organized into 7 domain modules under `web/routes_
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | POST | `/api/authorize` | Authorize device `{"bssid":"..."}` |
-| GET | `/api/device/<bssid>/detail` | Extended device detail |
+| POST | `/api/authorize/bulk` | Bulk authorize devices `{"bssids":["..."]}` |
+| GET | `/api/device/<bssid>/detail` | Extended device detail (baseline match, signal history, airsnitch) |
 | GET | `/api/device_names` | Custom device name mappings |
 | POST | `/api/device_names` | Set device name `{"mac","name"}` |
 | POST | `/api/countermeasures/toggle` | Toggle countermeasures |
+| POST | `/api/scan/discovery` | Trigger active discovery scan |
+| GET | `/api/scan/discovery/status` | Discovery scan progress |
+| GET | `/api/detection/metrics` | Detection accuracy metrics (precision/recall/F1) |
+| POST | `/api/detection/feedback` | Record operator feedback `{"rule_id","bssid","verdict":"tp|fp|fn"}` |
 
 ### BLE RPA (Bluetooth Resolvable Private Address)
 
@@ -367,6 +388,18 @@ The frontend polls `/api/live/all` every 2.5s. Response includes all event types
 | GET | `/api/mesh/viz/scores` | Mesh scoring data |
 | GET | `/api/mesh/viz/status` | Viz engine availability |
 | POST | `/api/mesh/viz/enable` | Enable/disable mesh visualization |
+
+## Map Tile Cache (`web/__init__.py`)
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/tiles/<z>/<x>/<y>.png` | Serve cached map tile |
+| POST | `/api/tiles/download` | Start downloading map tiles for offline use |
+| DELETE | `/api/tiles/download` | Cancel tile download |
+| POST | `/api/tiles/estimate` | Estimate download size for a bounding box |
+| GET | `/api/tiles/progress` | Tile download progress |
+| GET | `/api/tiles/stats` | Cache statistics (tile count, disk usage) |
+| DELETE | `/api/tiles/cache` | Clear tile cache |
 
 ## Authentication
 

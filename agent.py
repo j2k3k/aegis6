@@ -331,22 +331,27 @@ class AegisAgent:
 
 
 def agent_reviewer():
-    """Background thread — periodic patrol via tool-augmented LLM."""
+    """Background thread — periodic patrol via tool-augmented LLM.
+
+    Re-reads state.agent each iteration so that enabling/replacing the
+    agent at runtime is picked up without a process restart.
+    """
     cfg = CONFIG.get("agent", {})
     if not cfg.get("enabled") or not cfg.get("auto_review"):
         return
 
-    agent = state.agent
-    if not agent or not agent.available:
-        return
-
     logger.info("Agent patrol started")
-    interval = cfg.get("review_interval", 120)
+    interval = cfg.get("review_interval", 300)
 
     while not state.shutdown.is_set():
         state.shutdown.wait(interval)
         if state.shutdown.is_set():
             break
+
+        # Re-read agent each cycle — it may have been enabled/replaced at runtime
+        agent = state.agent
+        if not agent or not agent.available:
+            continue
 
         try:
             findings = agent.background_review()

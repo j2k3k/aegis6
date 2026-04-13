@@ -15,6 +15,7 @@ import uuid
 import logging
 import threading
 from datetime import datetime
+from typing import Any
 
 from config import CONFIG
 
@@ -82,8 +83,8 @@ class PcapIndexer:
             from database import get_read_connection
             con = get_read_connection()
 
-            conditions = []
-            params = []
+            conditions: list[str] = []
+            params: list[Any] = []
 
             if bssid:
                 conditions.append("bssids_seen LIKE ?")
@@ -129,13 +130,15 @@ class PcapIndexer:
             from database import get_read_connection
             con = get_read_connection()
 
-            total = con.execute("SELECT COUNT(*) FROM pcap_metadata").fetchone()[0]
+            total_row = con.execute("SELECT COUNT(*) FROM pcap_metadata").fetchone()
+            total = total_row[0] if total_row else 0
             by_type = con.execute(
                 "SELECT capture_type, COUNT(*) FROM pcap_metadata GROUP BY capture_type"
             ).fetchall()
-            total_size = con.execute(
+            size_row = con.execute(
                 "SELECT COALESCE(SUM(file_size_bytes), 0) FROM pcap_metadata"
-            ).fetchone()[0]
+            ).fetchone()
+            total_size = size_row[0] if size_row else 0
 
             return {
                 "total_captures": total,

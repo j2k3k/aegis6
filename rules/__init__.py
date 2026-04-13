@@ -52,7 +52,11 @@ def rule(rule_id: str, name: str, description: str, *,
             if ctx is None:
                 ctx = {}
             try:
-                return func(bssid, dev, ctx)
+                result = func(bssid, dev, ctx)
+                # Normalize: accept (fired, details) tuple; anything else = no fire.
+                if isinstance(result, tuple) and len(result) == 2:
+                    return bool(result[0]), str(result[1])
+                return False, ""
             except Exception as e:
                 logger.debug(f"Rule {rule_id} ({func.__name__}) exception for {bssid}: {e}")
                 return False, ""
@@ -68,8 +72,8 @@ def rule(rule_id: str, name: str, description: str, *,
             "evaluate": wrapper,
         }
         # Preserve the original function for direct calls / testing
-        wrapper._rule_id = rule_id
-        wrapper._rule_meta = RULE_REGISTRY[rule_id]
+        wrapper._rule_id = rule_id  # type: ignore[attr-defined]
+        wrapper._rule_meta = RULE_REGISTRY[rule_id]  # type: ignore[attr-defined]
         return wrapper
 
     return decorator
@@ -87,7 +91,10 @@ def rule_evaluator(func):
         if ctx is None:
             ctx = {}
         try:
-            return func(bssid, dev, ctx)
+            result = func(bssid, dev, ctx)
+            if isinstance(result, tuple) and len(result) == 2:
+                return bool(result[0]), str(result[1])
+            return False, ""
         except (KeyError, AttributeError, Exception) as e:
             logger.debug(f"Rule {func.__name__} exception for {bssid}: {e}")
             return False, ""

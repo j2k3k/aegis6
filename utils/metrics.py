@@ -55,7 +55,7 @@ class _Histogram:
     __slots__ = ("_samples", "_lock", "_count", "_total", "_max")
 
     def __init__(self, maxlen=_SAMPLE_WINDOW):
-        self._samples = deque(maxlen=maxlen)
+        self._samples: deque[float] = deque(maxlen=maxlen)
         self._lock = threading.Lock()
         self._count = 0
         self._total = 0.0

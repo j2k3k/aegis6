@@ -30,7 +30,7 @@ import os
 import json
 import time
 import argparse
-from typing import List, Tuple
+from typing import Any, List, Tuple
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -45,8 +45,8 @@ def _seed_state():
     now = time.time()
 
     with state.lock:
-        # Add some WiFi devices
-        state.device_history = {
+        # Add some WiFi devices (demo fixture — bypasses DeviceState for simplicity)
+        fixture_devices: Any = {
             "aa:bb:cc:dd:ee:01": {
                 "bssid": "aa:bb:cc:dd:ee:01",
                 "ssid": "CorpNet-5G",
@@ -96,6 +96,7 @@ def _seed_state():
                 "packet_count": 800,
             },
         }
+        state.device_history = fixture_devices
 
         state.authorized_devices = {"AA:BB:CC:DD:EE:01"}
 
@@ -115,7 +116,7 @@ def _seed_state():
 
     # Seed some alerts into the database
     try:
-        from database import db_write
+        from database import db_write_sync
         alerts = [
             (now - 120, "aa:bb:cc:dd:ee:02", "EVIL_TWIN_CANDIDATE", "HIGH",
              json.dumps({"reason": "SSID 'CorpNet-5G' clone on channel 6, open security"})),
@@ -125,10 +126,11 @@ def _seed_state():
              json.dumps({"vendor": "Netgear", "ssid": "CorpNet-5G"})),
         ]
         for ts, bssid, atype, sev, details in alerts:
-            db_write("alert", {
-                "timestamp": ts, "bssid": bssid,
-                "anomaly_type": atype, "severity": sev, "details": details,
-            })
+            db_write_sync(
+                "INSERT INTO alerts (timestamp, bssid, anomaly_type, severity, details) "
+                "VALUES (?, ?, ?, ?, ?)",
+                [ts, bssid, atype, sev, details],
+            )
     except Exception:
         pass  # alerts table may not exist in test context
 
@@ -186,11 +188,11 @@ class ModelTestResult:
         self.description = description
         self.passed = False
         self.answer = ""
-        self.tools_used = []
-        self.tool_log = []
+        self.tools_used: list[str] = []
+        self.tool_log: list[dict] = []
         self.duration = 0.0
-        self.error = None
-        self.warnings = []
+        self.error: str | None = None
+        self.warnings: list[str] = []
 
     def __str__(self):
         status = "\033[32mPASS\033[0m" if self.passed else "\033[31mFAIL\033[0m"
@@ -271,7 +273,7 @@ def run_stream_test(client, model: str, system_prompt: str) -> ModelTestResult:
     try:
         from agent_stream import stream_chat
 
-        final_answer = [None]
+        final_answer: list[str | None] = [None]
         events = []
         for event_str in stream_chat(
             client=client,

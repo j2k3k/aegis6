@@ -71,7 +71,7 @@ class ChannelScheduler:
 
     # ── Core API ──────────────────────────────────────────────────
 
-    def select_next_channel(self) -> Tuple[int, int]:  # type: ignore
+    def select_next_channel(self) -> Tuple[int, int]:
         """
         Select the next channel to dwell on and a recommended dwell time.
         Returns (channel, recommended_dwell_ms).

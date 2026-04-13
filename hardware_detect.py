@@ -6,7 +6,7 @@ import os
 import re
 import subprocess
 import time
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Any
 
 from config import CONFIG, typed_config, save_config
 from state import state
@@ -261,7 +261,7 @@ def _get_iface_mode(iface_name: str) -> str:
         if r:
             for line in r.stdout.splitlines():
                 if "type" in line:
-                    return line.strip().split()[-1]
+                    return str(line.strip().split()[-1])
     except Exception as e:
         logger.error(f"Failed to get mode for {iface_name}: {e}")
     return "unknown"
@@ -276,7 +276,7 @@ def _get_iface_mac(iface_name: str) -> str:
         if r:
             for line in r.stdout.splitlines():
                 if "addr" in line:
-                    return line.strip().split()[-1]
+                    return str(line.strip().split()[-1])
     except Exception as e:
         logger.error(f"Failed to get MAC for {iface_name}: {e}")
     return ""
@@ -445,7 +445,7 @@ def detect_ble_interfaces() -> List[Dict]:
                     current["status_color"] = "green"
         if current:
             interfaces.append(current)
-        seen = {}
+        seen: dict[str, Any] = {}
         for iface in interfaces:
             name = iface["name"]
             if name not in seen or (not seen[name].get("mac") and iface.get("mac")):
@@ -569,9 +569,9 @@ def start_monitor_mode(iface=None, phy=None, is_6g=False) -> tuple:
                 logger.debug(f"Link up: {e}")
         with state.lock:
             if is_6g:
-                state._sensor.monitor_mode_6g_active = True
+                state.monitor_mode_6g_active = True
             else:
-                state._sensor.monitor_mode_active = True
+                state.monitor_mode_active = True
         msg = f"{iface} already in monitor mode (flags refreshed)"
         if rfkill_was_blocked:
             msg += " (rfkill unblocked)"
@@ -590,9 +590,9 @@ def start_monitor_mode(iface=None, phy=None, is_6g=False) -> tuple:
             raise RuntimeError("ip link set up failed")
         with state.lock:
             if is_6g:
-                state._sensor.monitor_mode_6g_active = True
+                state.monitor_mode_6g_active = True
             else:
-                state._sensor.monitor_mode_active = True
+                state.monitor_mode_active = True
         return True, f"Monitor mode active on {iface} (iw)"
     except Exception as iw_err:
         logger.debug(f"iw monitor failed: {iw_err}, trying airmon-ng")
@@ -605,17 +605,17 @@ def start_monitor_mode(iface=None, phy=None, is_6g=False) -> tuple:
                 with state.lock:
                     if is_6g:
                         CONFIG["wifi_interface_6g"] = new_iface
-                        state._sensor.monitor_mode_6g_active = True
+                        state.monitor_mode_6g_active = True
                     else:
                         CONFIG["wifi_interface"] = new_iface
-                        state._sensor.monitor_mode_active = True
+                        state.monitor_mode_active = True
                 return True, f"Monitor mode active on {new_iface} (airmon-ng)"
             else:
                 with state.lock:
                     if is_6g:
-                        state._sensor.monitor_mode_6g_active = True
+                        state.monitor_mode_6g_active = True
                     else:
-                        state._sensor.monitor_mode_active = True
+                        state.monitor_mode_active = True
                 return True, f"Monitor mode active on {iface} (airmon-ng)"
         return False, f"airmon-ng failed"
     except FileNotFoundError:
@@ -648,16 +648,20 @@ def start_ble(iface=None) -> tuple:
         r = subprocess.run(
             ["bluetoothctl"], input=script, capture_output=True, text=True, timeout=8
         )
-        state.ble_active = True
-        logger.info(f"BLE: {iface} activated via bluetoothctl")
-        return True, f"BLE active on {iface}"
+        if r.returncode == 0:
+            state.ble_active = True
+            logger.info(f"BLE: {iface} activated via bluetoothctl")
+            return True, f"BLE active on {iface}"
+        else:
+            logger.warning(f"BLE: bluetoothctl failed (rc={r.returncode}): {r.stderr.strip()}")
+            return False, f"bluetoothctl failed (rc={r.returncode})"
     except Exception as e:
         return False, str(e)
 
 
 # Antenna Management
 
-def set_antenna_profile(profile_id: str, custom_gain: float = None) -> dict:
+def set_antenna_profile(profile_id: str, custom_gain: float | None = None) -> dict:
     """Switch antenna profile and update config."""
     profile = ANTENNA_PROFILES.get(profile_id)
     if not profile:
@@ -755,7 +759,7 @@ def run_auto_setup() -> Dict:
         "wifi_interface_6g",
         "wifi_phy_6g",
         "enable_6g",
-        "gps_port",
+        "gps_serial_port",
         "ble_interface",
         "antenna_gain_dbi",
         "jitter_threshold",

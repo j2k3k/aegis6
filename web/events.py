@@ -15,6 +15,7 @@ from oui import get_vendor, resolve_vendor
 from oui_country import get_oui_country
 from analysis import normalize_oui_prefix, serialize_device
 from engines.risk_scoring import get_top_risks
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +81,7 @@ def _init_emission_timers():
 
 def _should_emit(event_type: str, now: float, last: dict) -> bool:
     """Check if enough time has passed to emit an event type."""
-    return now - last[event_type] >= INTERVALS[event_type]
+    return bool(now - last[event_type] >= INTERVALS[event_type])
 
 
 def _emit_all_events(now: float, last: dict):
@@ -148,10 +149,10 @@ def _emit_devices():
     """
     try:
         now = time.time()
-        devices = []
-        muted_ouis = getattr(state, 'muted_ouis', set())
-        muted_ssids = getattr(state, 'muted_ssids', set())
-        custom_names = getattr(state, 'custom_device_names', {})
+        devices: list[dict] = []
+        muted_ouis: set[str] = getattr(state, 'muted_ouis', set())
+        muted_ssids: set[str] = getattr(state, 'muted_ssids', set())
+        custom_names: dict[str, str] = getattr(state, 'custom_device_names', {})
         with state.lock.read():
             for bssid, dev in state.device_history.items():
                 if bssid.startswith("deauth_"):
@@ -160,7 +161,7 @@ def _emit_devices():
                     continue
                 if muted_ssids:
                     dev_ssid = getattr(dev, 'last_ssid', '')
-                    dev_ssids = getattr(dev, 'ssids', set())
+                    dev_ssids: set[str] = getattr(dev, 'ssids', set())
                     if dev_ssid and dev_ssid in muted_ssids:
                         continue
                     if dev_ssids and dev_ssids & muted_ssids:
@@ -183,8 +184,8 @@ def _emit_ble():
     """
     try:
         now = time.time()
-        devs = []
-        muted_ouis = getattr(state, 'muted_ouis', set())
+        devs: list[dict] = []
+        muted_ouis: set[str] = getattr(state, 'muted_ouis', set())
         with state.lock.read():
             for mac, d in state.ble_devices.items():
                 if normalize_oui_prefix(mac) in muted_ouis:
@@ -219,9 +220,10 @@ def _emit_alerts():
             "anomaly_type": r[2], "severity": r[3], "details": r[4],
         } for r in rows]
 
-        if not alerts and hasattr(state, 'recent_alerts') and state.recent_alerts:
+        if not alerts and hasattr(state, 'recent_alerts'):
             from datetime import datetime
-            mem_alerts = list(state.recent_alerts)[-30:]
+            with state.alert_lock:
+                mem_alerts = list(state.recent_alerts)[-30:]
             mem_alerts.reverse()
             alerts = [{
                 "timestamp": str(datetime.fromtimestamp(a.timestamp)),
@@ -248,9 +250,12 @@ def _emit_alerts():
         sev_rows = db_read("SELECT severity, COUNT(*) FROM alerts GROUP BY severity")
         sev_counts = {r[0]: r[1] for r in (sev_rows or [])}
 
-        if not sev_counts and hasattr(state, 'recent_alerts') and state.recent_alerts:
+        if not sev_counts and hasattr(state, 'recent_alerts'):
             from collections import Counter
-            sev_counts = dict(Counter(a.severity for a in state.recent_alerts))
+            with state.alert_lock:
+                snapshot = list(state.recent_alerts)
+            if snapshot:
+                sev_counts = dict(Counter(a.severity for a in snapshot))
 
         _broadcast("alerts", {"items": alerts, "severity_counts": sev_counts})
     except Exception as e:
@@ -444,7 +449,7 @@ def _emit_mesh_status():
             # (signal strength, AP status, channel diversity). This is intentionally
             # simpler to keep SSE emission cheap on the Pi.
             gateway_scores = {}
-            peer_count = {}
+            peer_count: dict[str, Any] = {}
             chain_macs = set()
             for chain in chains:
                 devs = chain.get("devices", [])

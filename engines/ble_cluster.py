@@ -56,9 +56,9 @@ class BLEFingerprint:
     def avg_rssi(self) -> float:
         if not self.rssi_samples:
             return -100
-        return sum(self.rssi_samples) / len(self.rssi_samples)
+        return float(sum(self.rssi_samples) / len(self.rssi_samples))
 
-    def payload_hash(self) -> str:  # type: ignore
+    def payload_hash(self) -> str:
         """Stable hash of the advertising payload features."""
         parts = [
             ",".join(sorted(self.service_uuids)),
@@ -239,7 +239,7 @@ class BLEClusterEngine:
 
         return events
 
-    def _similarity(self, fp1: BLEFingerprint, fp2: BLEFingerprint) -> float:  # type: ignore
+    def _similarity(self, fp1: BLEFingerprint, fp2: BLEFingerprint) -> float:
         """
         Compute similarity score between two BLE fingerprints.
 

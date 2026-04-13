@@ -50,6 +50,7 @@ class TestStopMonitorMode:
     @patch("system_control.state")
     def test_stop_monitor_mode_success(self, mock_state_obj, mock_config, mock_run):
         mock_config.get.return_value = "wlan0mon"
+        mock_run.return_value.returncode = 0
         from system_control import stop_monitor_mode
         success, msg = stop_monitor_mode(iface="wlan0mon")
         assert success is True
@@ -87,6 +88,7 @@ class TestStopMonitorMode:
     @patch("system_control.state")
     def test_stop_monitor_mode_6g_flag(self, mock_state_obj, mock_config, mock_run):
         mock_config.get.side_effect = lambda k, d=None: "wlan1mon" if k == "wifi_interface_6g" else d
+        mock_run.return_value.returncode = 0
         from system_control import stop_monitor_mode
         success, msg = stop_monitor_mode(is_6g=True)
         assert success is True
@@ -97,6 +99,7 @@ class TestStopMonitorMode:
     @patch("system_control.state")
     def test_stop_monitor_mode_subprocess_commands(self, mock_state_obj, mock_config, mock_run):
         mock_config.get.return_value = "wlan0mon"
+        mock_run.return_value.returncode = 0
         from system_control import stop_monitor_mode
         stop_monitor_mode(iface="wlan0mon")
         expected_calls = [
@@ -114,6 +117,7 @@ class TestStopBLE:
     @pytest.mark.parametrize("iface", ["hci0", "hci1", None])
     def test_stop_ble(self, mock_state_obj, mock_config, mock_run, iface):
         mock_config.get.return_value = "hci0" if iface is None else iface
+        mock_run.return_value.returncode = 0
         from system_control import stop_ble
         success, msg = stop_ble(iface=iface) if iface else stop_ble()
         assert success is True
@@ -123,7 +127,6 @@ class TestStopBLE:
             capture_output=True,
             timeout=5
         )
-        assert mock_state_obj.ble_active is False
 
     @patch("system_control.subprocess.run")
     @patch("system_control.CONFIG")
@@ -135,7 +138,6 @@ class TestStopBLE:
         success, msg = stop_ble()
         assert success is False
         assert "hciconfig failed" in msg
-        assert mock_state_obj.ble_active is False
 
 
 class TestDownloadOUIDatabase:

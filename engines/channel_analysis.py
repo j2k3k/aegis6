@@ -50,7 +50,7 @@ for ch in _6G_PSC:
 DFS_CHANNELS = set(range(52, 69)) | set(range(100, 145))
 
 # Band classification
-def channel_band(ch: int) -> str:  # type: ignore
+def channel_band(ch: int) -> str:
     if ch <= 14:
         return "2.4GHz"
     if ch <= 177:
@@ -58,7 +58,7 @@ def channel_band(ch: int) -> str:  # type: ignore
     return "6GHz"
 
 
-def is_dfs(ch: int) -> bool:  # type: ignore
+def is_dfs(ch: int) -> bool:
     return ch in DFS_CHANNELS
 
 
@@ -107,7 +107,7 @@ class ChannelAnalyzer:
             self._expected_channels = dict(ssid_channels)
             logger.info(f"Learned expected channels for {len(ssid_channels)} SSIDs from baseline")
 
-    def get_expected_channels(self) -> Dict[str, List[int]]:  # type: ignore
+    def get_expected_channels(self) -> Dict[str, List[int]]:
         with self._lock:
             return {ssid: sorted(chs) for ssid, chs in self._expected_channels.items()}
 
@@ -138,7 +138,7 @@ class ChannelAnalyzer:
 
     # ── Check Unexpected Channel ──────────────────────────────────
 
-    def check_unexpected_channel(self, ssid: str, channel: int) -> Optional[dict]:  # type: ignore
+    def check_unexpected_channel(self, ssid: str, channel: int) -> Optional[dict]:
         """
         Check if an SSID is seen on an unexpected channel.
         Returns anomaly dict if unexpected, None if OK.
@@ -157,7 +157,7 @@ class ChannelAnalyzer:
 
     # ── Full Channel State Computation ────────────────────────────
 
-    def compute_state(self, force: bool = False) -> dict[str, Any]:  # type: ignore
+    def compute_state(self, force: bool = False) -> dict[str, Any]:
         """
         Compute comprehensive channel state from all tracked devices.
         Cached for 5 seconds to avoid repeated computation.
@@ -228,9 +228,9 @@ class ChannelAnalyzer:
         channel_alerts: Dict[int, int] = defaultdict(int)
         with state.lock:
             for alert in state.recent_alerts:
-                dev = state.device_history.get(alert.bssid)
-                if dev and dev.channels_seen:
-                    ch_list = list(dev.channels_seen)
+                alert_dev = state.device_history.get(alert.bssid)
+                if alert_dev and alert_dev.channels_seen:
+                    ch_list = list(alert_dev.channels_seen)
                     if ch_list:
                         channel_alerts[ch_list[-1]] += 1
 
@@ -256,8 +256,8 @@ class ChannelAnalyzer:
             congestion = self._compute_congestion(dev_count, ap_count, beacon_dens, noise_floor, ch)
             congestion_map[ch] = congestion
 
-            # MAB data
-            mab = mab_stats.get(ch, mab_stats.get(str(ch), {}))
+            # MAB data — guarantee dict via explicit fallback chain
+            mab: dict = mab_stats.get(ch) or mab_stats.get(str(ch)) or {}
 
             channels.append({
                 "channel": ch,
@@ -278,7 +278,7 @@ class ChannelAnalyzer:
             })
 
         # Band summary
-        band_summary = {}
+        band_summary: dict[str, dict[str, float]] = {}
         for ch_info in channels:
             band = ch_info["band"]
             if band not in band_summary:
@@ -307,7 +307,7 @@ class ChannelAnalyzer:
         return result
 
     def _compute_congestion(self, dev_count: int, ap_count: int,
-                            beacon_dens: int, noise_floor: float, ch: int) -> int:  # type: ignore
+                            beacon_dens: int, noise_floor: float, ch: int) -> int:
         """
         Compute congestion score (0-100) for a channel.
         Higher = more congested.
@@ -345,7 +345,7 @@ class ChannelAnalyzer:
 
     # ── Channel Hopping Timeline ──────────────────────────────────
 
-    def get_device_channel_timeline(self, bssid: str, max_entries: int = 50) -> list[dict[str, Any]]:  # type: ignore
+    def get_device_channel_timeline(self, bssid: str, max_entries: int = 50) -> list[dict[str, Any]]:
         """
         Get channel hopping timeline for a specific device.
         Returns: [{timestamp, channel, band}]

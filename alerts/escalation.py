@@ -88,7 +88,7 @@ class AlertEscalator:
                 )
                 logger.debug(f"Alert escalation: {bssid} — {details_str}")
 
-    def prune(self, max_age: float = None):
+    def prune(self, max_age: float | None = None):
         """Remove stale history entries."""
         if max_age is None:
             max_age = CONFIG.get("escalation_window", DEFAULT_ESCALATION_WINDOW) * 5

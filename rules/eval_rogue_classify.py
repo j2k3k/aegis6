@@ -2,7 +2,7 @@
 
 import logging
 import time
-from typing import Tuple
+from typing import Tuple, Any
 
 from state import state
 from config import CONFIG
@@ -23,17 +23,17 @@ def classify_rogue_ap(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[str, str
     security = ctx.get("security", "OPEN")
     vendor = ctx.get("vendor", "Unknown")
 
-    our_ssids = set()
+    our_ssids: set[Any] = set()
     with state.lock:
         for auth_bssid in state.authorized_devices:
             auth_dev = state.device_history.get(auth_bssid)
             if auth_dev:
                 our_ssids.update(auth_dev.ssids_probed if hasattr(auth_dev, 'ssids_probed') else set())
 
-    monitored_ssids = set()
+    monitored_ssids: set = set()
     try:
-        from monitored_networks import get_monitored_ssids
-        monitored_ssids = get_monitored_ssids()
+        from monitored_networks import get_all_networks
+        monitored_ssids = {n.get("ssid") for n in get_all_networks() if n.get("ssid")}
     except (ImportError, AttributeError):
         pass
 
@@ -79,8 +79,8 @@ def classify_rogue_ap(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[str, str
 def _get_expected_security(bssid: str, ssid: str) -> str:
     """Get expected security for monitored network."""
     try:
-        from monitored_networks import get_network_config
-        cfg = get_network_config(ssid)
+        from monitored_networks import get_network
+        cfg = get_network(ssid)
         return cfg.get("expected_security", "") if cfg else ""
     except (ImportError, AttributeError):
         return ""
@@ -89,8 +89,8 @@ def _get_expected_security(bssid: str, ssid: str) -> str:
 def _get_expected_channels(ssid: str) -> set:
     """Get expected channels for monitored network."""
     try:
-        from monitored_networks import get_network_config
-        cfg = get_network_config(ssid)
+        from monitored_networks import get_network
+        cfg = get_network(ssid)
         return set(cfg.get("expected_channels", [])) if cfg else set()
     except (ImportError, AttributeError):
         return set()

@@ -72,7 +72,7 @@ def hash_ie_order(ie_types: List[int]) -> str:
 def extract_ie_type_order(pkt: Any) -> Optional[List[int]]:
     """Extract ordered list of IE type IDs from a management frame."""
     try:
-        from scapy.all import Dot11Elt
+        from scapy.all import Dot11Elt  # type: ignore[attr-defined]
     except ImportError:
         return None
 
@@ -474,10 +474,15 @@ class IdentityEngine:
                 self._mac_to_id[mac] = a_id
 
             del self._identities[b_id]
-            for idx_dict in [self._fp_hash_to_id, self._ie_hash_to_id, self._uuid_to_id]:
-                for k, v in list(idx_dict.items()):
-                    if v == b_id:
-                        idx_dict[k] = a_id
+            for k_int, v in list(self._fp_hash_to_id.items()):
+                if v == b_id:
+                    self._fp_hash_to_id[k_int] = a_id
+            for k_str, v in list(self._ie_hash_to_id.items()):
+                if v == b_id:
+                    self._ie_hash_to_id[k_str] = a_id
+            for k_bytes, v in list(self._uuid_to_id.items()):
+                if v == b_id:
+                    self._uuid_to_id[k_bytes] = a_id
 
             if b.wps_uuid and not a.wps_uuid:
                 a.wps_uuid = b.wps_uuid

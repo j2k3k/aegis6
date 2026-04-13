@@ -200,7 +200,7 @@ class TestEnforceMemoryBounds:
             state.enforce_memory_bounds()
 
         with state.lock:
-            limit = state._detection.TRACKER_LIMITS.get("suspicion_tracker", 10000)
+            limit = state.TRACKER_LIMITS.get("suspicion_tracker", 10000)
             assert len(state.suspicion_tracker) <= limit
 
         # Test detection_hits
@@ -211,7 +211,7 @@ class TestEnforceMemoryBounds:
             state.enforce_memory_bounds()
 
         with state.lock:
-            limit = state._detection.TRACKER_LIMITS.get("detection_hits", 50000)
+            limit = state.TRACKER_LIMITS.get("detection_hits", 50000)
             assert len(state.detection_hits) <= limit
 
     def test_enforce_memory_bounds_returns_evicted_and_preserves(self):

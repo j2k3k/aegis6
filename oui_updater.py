@@ -40,7 +40,7 @@ def needs_update() -> bool:
     age = get_oui_age_days()
     if age < 0:
         return True  # File doesn't exist
-    return age > max_age
+    return bool(age > max_age)
 
 
 def update_oui() -> bool:
@@ -92,7 +92,7 @@ def _updater_loop():
     logger.info("OUI auto-updater stopped")
 
 
-def start_oui_updater() -> threading.Thread:
+def start_oui_updater() -> threading.Thread | None:
     """Start the OUI auto-updater background thread."""
     if not CONFIG.get("oui_auto_update", True):
         logger.info("OUI auto-update disabled in config")

@@ -133,8 +133,8 @@ def track_smoke_signals_beacon(bssid: str, ssid: str, channel: int,
             pairs = state.smoke_signals_mac_pairs
             for existing_mac in tracker:
                 if existing_mac != bssid_upper and _mac_bytes_differ_by_one(bssid_upper, existing_mac):
-                    pair = tuple(sorted((bssid_upper, existing_mac)))
-                    pairs.add(pair)
+                    lo, hi = sorted((bssid_upper, existing_mac))
+                    pairs.add((lo, hi))
 
 
 def _rebuild_caches(timestamp: float) -> None:
@@ -281,7 +281,7 @@ def get_smoke_signals_summary() -> dict[str, Any]:
     if not nodes:
         return {"detected": False, "node_count": 0}
 
-    channels = defaultdict(int)
+    channels: dict[str, int] = defaultdict(int)
     hex_ssid_count = 0
     for _bssid, node in nodes.items():
         channels[node.get("channel", 0)] += 1

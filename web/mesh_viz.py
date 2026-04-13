@@ -9,6 +9,7 @@ from config import CONFIG
 from web.middleware import require_confirmation
 from web.responses import json_error
 from analysis import _get_oui_prefix
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +67,7 @@ def _compute_gateway_scores(nodes: dict, edges: list) -> dict:
         return {}
 
     # Count peers per node from edges
-    peer_count = {}
+    peer_count: dict[str, Any] = {}
     for edge in edges:
         for mac in (edge["source"], edge["target"]):
             peer_count[mac] = peer_count.get(mac, 0) + 1
@@ -80,7 +81,7 @@ def _compute_gateway_scores(nodes: dict, edges: list) -> dict:
     n_nodes = len(nodes) or 1
 
     # Channel diversity from edges
-    node_channels = {}
+    node_channels: dict[str, Any] = {}
     for edge in edges:
         etype = edge.get("type", "")
         for mac in (edge["source"], edge["target"]):
@@ -205,12 +206,12 @@ def mesh_viz_topology():
     # Sustained flow edges
     for (src, dst), frames in snap_flow.items():
         if len(frames) >= 20:
-            recent = [(t, sz) for t, sz in frames if now - t < 60]
-            if len(recent) >= 10:
-                dur = recent[-1][0] - recent[0][0]
+            recent_flow = [(t, sz) for t, sz in frames if now - t < 60]
+            if len(recent_flow) >= 10:
+                dur = recent_flow[-1][0] - recent_flow[0][0]
                 if dur > 5:
-                    rate = len(recent) / dur
-                    conf = min(1.0, len(recent) / 50)
+                    rate = len(recent_flow) / dur
+                    conf = min(1.0, len(recent_flow) / 50)
                     _ensure_node(src)
                     _ensure_node(dst)
                     edges.append({
@@ -318,7 +319,7 @@ def mesh_viz_scores():
     devices = []
 
     with state.lock.read():
-        candidates = set()
+        candidates: set = set()
         candidates.update(state.suspicion_tracker.keys())
         candidates.update(state.dual_role_tracker.keys())
         candidates.update(mac for _, cl in state.vendor_cluster_tracker.items() if len(cl["macs"]) >= 2 for mac in cl["macs"])

@@ -20,7 +20,7 @@ def _missions_dir() -> str:
     tc = typed_config()
     d = tc.storage.missions_dir
     os.makedirs(d, exist_ok=True)
-    return d
+    return str(d)
 
 
 def _sanitize_filename(name: str, max_length: int = 255) -> str:
@@ -164,9 +164,9 @@ def activate_mission(name: str) -> bool:
         # proxy shadowing (state.X = val writes to instance __dict__,
         # diverging from domain reads via __getattr__)
         with state.lock:
-            state._devices.authorized_devices.clear()
-            state._devices.authorized_devices.update(profile.authorized_devices)
-            state._operator.active_mission = profile
+            state.authorized_devices.clear()
+            state.authorized_devices.update(profile.authorized_devices)
+            state.active_mission = profile
             state.mission_start_time = time.time()
 
         logger.info(f"Mission activated: {profile.name}")

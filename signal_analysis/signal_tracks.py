@@ -15,7 +15,7 @@ Algorithm:
 """
 
 import logging
-from typing import List
+from typing import List, Any
 from collections import defaultdict
 
 logger = logging.getLogger(__name__)
@@ -175,7 +175,7 @@ def _build_histogram(values: List[float], bin_width: float = 2.0) -> list:
         return []
     lo = int(min(values) // bin_width) * bin_width
     hi = int(max(values) // bin_width + 1) * bin_width
-    bins = {}
+    bins: dict[float, int] = {}
     for v in values:
         b = int(v // bin_width) * bin_width + bin_width / 2
         bins[b] = bins.get(b, 0) + 1

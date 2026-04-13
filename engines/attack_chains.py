@@ -7,7 +7,7 @@ import threading
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Any
 
 logger = logging.getLogger(__name__)
 
@@ -155,7 +155,7 @@ class AttackChainEngine:
         self._cooldowns: Dict[str, float] = {}
         self.completed_chains: deque = deque(maxlen=200)
 
-    def push_event(self, event: ChainEvent) -> list[dict[str, any]]:
+    def push_event(self, event: ChainEvent) -> list[dict[str, Any]]:
         """Push event and check for chain completions. Returns list of completed chain dicts."""
         with self._lock:
             self._events_by_mac[event.mac].append(event)
@@ -167,7 +167,7 @@ class AttackChainEngine:
             self._prune_active(event.timestamp)
             return results
 
-    def _advance_chains(self, event: ChainEvent) -> list[dict[str, any]]:
+    def _advance_chains(self, event: ChainEvent) -> list[dict[str, Any]]:
         """Try to advance all active chains with this event."""
         results = []
         completed_indices = []
@@ -251,7 +251,7 @@ class AttackChainEngine:
 
             self._active.append(chain)
 
-    def _complete_chain(self, chain: _ActiveChain) -> dict[str, any] | None:
+    def _complete_chain(self, chain: _ActiveChain) -> dict[str, Any] | None:
         """Mark a chain as completed and return result dict."""
         tmpl = chain.template
         last_fired = self._cooldowns.get(tmpl.id, 0)
@@ -297,12 +297,12 @@ class AttackChainEngine:
         cutoff = now - self.EVENT_TTL
         self._active = [c for c in self._active if c.started > cutoff]
 
-    def get_recent_chains(self, n: int = 20) -> list[dict[str, any]]:
+    def get_recent_chains(self, n: int = 20) -> list[dict[str, Any]]:
         """Return the N most recent completed chains."""
         with self._lock:
             return list(self.completed_chains)[-n:]
 
-    def get_active_chains(self, n: int = 30) -> list[dict[str, any]]:
+    def get_active_chains(self, n: int = 30) -> list[dict[str, Any]]:
         """Return active + recently completed chains for SSE emission."""
         with self._lock:
             active = []
@@ -330,7 +330,7 @@ class AttackChainEngine:
         with self._lock:
             return len(self._active)
 
-    def get_statistics(self) -> dict[str, any]:
+    def get_statistics(self) -> dict[str, Any]:
         """Return engine statistics."""
         with self._lock:
             return {

@@ -84,13 +84,13 @@ class IEProfile:
         """Return the most frequently observed IE ordering."""
         if not self.ie_orders:
             return None
-        return max(self.ie_orders, key=self.ie_orders.get)
+        return max(self.ie_orders, key=lambda k: self.ie_orders[k])
 
     def get_dominant_fingerprint(self) -> Optional[str]:
         """Return the most common IE fingerprint."""
         if not self.ie_fingerprints:
             return None
-        return max(self.ie_fingerprints, key=self.ie_fingerprints.get)
+        return max(self.ie_fingerprints, key=lambda k: self.ie_fingerprints[k])
 
     def stability_ratio(self) -> float:
         """Ratio of beacons with dominant fingerprint (0.0-1.0)."""

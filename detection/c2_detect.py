@@ -40,7 +40,7 @@ class C2ChannelDetector:
         self._last_analysis: float = 0.0
         self._analysis_interval: float = CONFIG.get("c2_analysis_interval", 120.0)
 
-    def record_frame(self, bssid: str, frame_type: str, size_bytes: int = 0, timestamp: float = None) -> None:
+    def record_frame(self, bssid: str, frame_type: str, size_bytes: int = 0, timestamp: float | None = None) -> None:
         """Record frame from device for C2 analysis.
 
         Args:

@@ -72,7 +72,7 @@ def _mesh_standard_indicators(bssid: str, dev: DeviceState,
         score += 20
         evidence.append("unassociated data relay")
 
-    wds_peers = getattr(dev, 'wds_peers', set()) if dev else set()
+    wds_peers: set[str] = getattr(dev, 'wds_peers', set()) if dev else set()
     if wds_peers:
         score += 30
         evidence.append(f"WDS/4-addr frames to {len(wds_peers)} peers")
@@ -169,9 +169,9 @@ def _mesh_proprietary_indicators(bssid: str, oui: str) -> Tuple[int, list]:
         for mac, frames in state.periodic_frame_tracker.items():
             from analysis import _get_oui_prefix
             if _get_oui_prefix(mac) == oui and len(frames) >= 5:
-                recent = [t for t, _ in frames][-10:]
-                if len(recent) >= 4:
-                    deltas = [recent[i+1] - recent[i] for i in range(len(recent)-1)]
+                recent_ts = [t for t, _ in frames][-10:]
+                if len(recent_ts) >= 4:
+                    deltas = [recent_ts[i+1] - recent_ts[i] for i in range(len(recent_ts)-1)]
                     mean_d = sum(deltas) / len(deltas) if deltas else 0
                     if 1.0 < mean_d < 30.0:
                         var = sum((d - mean_d)**2 for d in deltas) / len(deltas)

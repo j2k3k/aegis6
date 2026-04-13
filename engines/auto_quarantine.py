@@ -21,7 +21,7 @@ import time
 import logging
 import threading
 from collections import defaultdict, deque
-from typing import Dict, List, Set
+from typing import Dict, List, Set, Any
 
 from config import CONFIG
 from state import state
@@ -59,7 +59,7 @@ class QuarantineEntry:
             return float("inf")
         return max(0, self.expires_at - time.time())
 
-    def to_dict(self) -> dict[str, any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "bssid": self.bssid,
             "quarantined_at": self.quarantined_at,
@@ -170,11 +170,11 @@ class AutoQuarantine:
         1.0 = normal, <1.0 = stricter (quarantined).
         """
         if self.is_quarantined(bssid):
-            return CONFIG.get("quarantine_threshold_multiplier",
-                              DEFAULT_THRESHOLD_MULTIPLIER)
+            return float(CONFIG.get("quarantine_threshold_multiplier",
+                                    DEFAULT_THRESHOLD_MULTIPLIER))
         return 1.0
 
-    def get_quarantined(self) -> list[dict[str, any]]:
+    def get_quarantined(self) -> list[dict[str, Any]]:
         """Return all currently quarantined devices."""
         self._prune_expired()
         with self._lock:
@@ -204,7 +204,7 @@ class AutoQuarantine:
             for b in stale:
                 del self._alert_history[b]
 
-    def get_stats(self) -> dict[str, any]:
+    def get_stats(self) -> dict[str, Any]:
         self._prune_expired()
         with self._lock:
             return {

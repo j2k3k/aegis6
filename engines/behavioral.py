@@ -6,14 +6,14 @@ import math
 import logging
 import statistics
 from collections import defaultdict, deque
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Any
 from config import CONFIG
 from engines.base import ThreadSafeEngine
 
 logger = logging.getLogger(__name__)
 
 
-def _make_tracking_state() -> dict[str, any]:
+def _make_tracking_state() -> dict[str, Any]:
     return {
         "probe_times": deque(maxlen=500),
         "rssi_history": deque(maxlen=200),
@@ -59,9 +59,9 @@ class BehavioralEngine(ThreadSafeEngine):
             if frame_type in ("DATA", "ASSOC"):
                 ts["associated"] = True
 
-    def evaluate(self, identity_id: str) -> list[dict[str, any]]:
+    def evaluate(self, identity_id: str) -> list[dict[str, Any]]:
         """Evaluate all behavioral signatures for an identity."""
-        results = []
+        results: list[Any] = []
         with self._lock:
             ts = self._tracking.get(identity_id)
             if not ts:
@@ -76,24 +76,26 @@ class BehavioralEngine(ThreadSafeEngine):
             established_cadence = ts["established_cadence_ms"]
             cadence_count = ts["cadence_observation_count"]
 
-        for check_func, config_keys in [
-            (self._check_casing, ("behavioral_casing_min_windows", 3)),
-            (self._check_loitering, ("behavioral_loiter_min_minutes", 30)),
-            (self._check_cadence_anomaly, ("behavioral_cadence_change_factor", 3.0)),
-            (self._check_erratic_rssi, ("behavioral_rssi_erratic_threshold", 15)),
-        ]:
-            config_key, default = config_keys if isinstance(config_keys, tuple) else (config_keys, None)
-            param = CONFIG.get(config_key, default) if default is not None else CONFIG.get(config_key)
-            if config_key == "behavioral_casing_min_windows":
-                sig = check_func(windows, daily, param)
-            elif config_key == "behavioral_loiter_min_minutes":
-                sig = check_func(probe_times, associated, param)
-            elif config_key == "behavioral_cadence_change_factor":
-                sig = check_func(probe_times, established_cadence, cadence_count, param)
-            elif config_key == "behavioral_rssi_erratic_threshold":
-                sig = check_func(rssi_history, param)
-            if sig:
-                results.append(sig)
+        # Run each check with its specific args (checks have different signatures)
+        casing_param = CONFIG.get("behavioral_casing_min_windows", 3)
+        sig = self._check_casing(windows, daily, casing_param)
+        if sig:
+            results.append(sig)
+
+        loiter_param = CONFIG.get("behavioral_loiter_min_minutes", 30)
+        sig = self._check_loitering(probe_times, associated, loiter_param)
+        if sig:
+            results.append(sig)
+
+        cadence_param = CONFIG.get("behavioral_cadence_change_factor", 3.0)
+        sig = self._check_cadence_anomaly(probe_times, established_cadence, cadence_count, cadence_param)
+        if sig:
+            results.append(sig)
+
+        erratic_param = CONFIG.get("behavioral_rssi_erratic_threshold", 15)
+        sig = self._check_erratic_rssi(rssi_history, erratic_param)
+        if sig:
+            results.append(sig)
 
         shadow = self._check_shadow_network(identity_id, frame_types)
         if shadow:
@@ -117,7 +119,7 @@ class BehavioralEngine(ThreadSafeEngine):
                 logger.debug(f"Behavioral pruned {len(stale)} stale identities")
 
     @staticmethod
-    def _check_casing(windows: list[tuple[float, float]], daily: dict[int, int], min_windows: int) -> dict[str, any] | None:
+    def _check_casing(windows: list[tuple[float, float]], daily: dict[int, int], min_windows: int) -> dict[str, Any] | None:
         """CASING: Detects repeated temporal patterns at predictable hours."""
         if len(windows) < min_windows:
             return None
@@ -132,7 +134,7 @@ class BehavioralEngine(ThreadSafeEngine):
 
         if not hour_counts:
             return None
-        peak_hour = max(hour_counts, key=hour_counts.get)
+        peak_hour = max(hour_counts, key=lambda h: hour_counts[h])
         adjacent_count = sum(hour_counts.get((peak_hour + o) % 24, 0) for o in (-1, 0, 1))
 
         if adjacent_count >= min_windows:
@@ -145,7 +147,7 @@ class BehavioralEngine(ThreadSafeEngine):
         return None
 
     @staticmethod
-    def _check_loitering(probe_times: list[float], associated: bool, min_minutes: int) -> dict[str, any] | None:
+    def _check_loitering(probe_times: list[float], associated: bool, min_minutes: int) -> dict[str, Any] | None:
         """LOITERING: Detects sustained, unassociated scanning behavior."""
         if associated or len(probe_times) < 10:
             return None
@@ -173,7 +175,7 @@ class BehavioralEngine(ThreadSafeEngine):
         return None
 
     @staticmethod
-    def _check_cadence_anomaly(probe_times: list[float], established_cadence: float | None, cadence_count: int, change_factor: float) -> dict[str, any] | None:
+    def _check_cadence_anomaly(probe_times: list[float], established_cadence: float | None, cadence_count: int, change_factor: float) -> dict[str, Any] | None:
         """PROBE_CADENCE_ANOMALY: Detects sudden shifts in device probe intervals."""
         if established_cadence is None or cadence_count < 20 or len(probe_times) < 5:
             return None
@@ -198,7 +200,7 @@ class BehavioralEngine(ThreadSafeEngine):
         return None
 
     @staticmethod
-    def _check_erratic_rssi(rssi_history: list[tuple[float, int]], threshold: float) -> dict[str, any] | None:
+    def _check_erratic_rssi(rssi_history: list[tuple[float, int]], threshold: float) -> dict[str, Any] | None:
         """ERRATIC_RSSI: Detects rapid, erratic signal strength changes."""
         if len(rssi_history) < 10:
             return None
@@ -220,7 +222,7 @@ class BehavioralEngine(ThreadSafeEngine):
         return None
 
     @staticmethod
-    def _check_shadow_network(identity_id: str, frame_types: set[str]) -> dict[str, any] | None:
+    def _check_shadow_network(identity_id: str, frame_types: set[str]) -> dict[str, Any] | None:
         """SHADOW_NETWORK: Detects dual-role devices (AP and client simultaneously)."""
         is_client = "PROBE_REQ" in frame_types or "DATA" in frame_types
         is_ap = "BEACON" in frame_types
@@ -250,13 +252,13 @@ class BehavioralEngine(ThreadSafeEngine):
             }
         return None
 
-    def _get_or_create(self, identity_id: str) -> dict[str, any]:
+    def _get_or_create(self, identity_id: str) -> dict[str, Any]:
         """Get or create tracking state (must hold _lock)."""
         if identity_id not in self._tracking:
             self._tracking[identity_id] = _make_tracking_state()
         return self._tracking[identity_id]
 
-    def _update_appearance(self, ts: dict[str, any], timestamp: float) -> None:
+    def _update_appearance(self, ts: dict[str, Any], timestamp: float) -> None:
         """Update appearance windows and daily pattern (must hold _lock)."""
         import datetime
         try:
@@ -279,7 +281,7 @@ class BehavioralEngine(ThreadSafeEngine):
         if len(windows) > 100:
             ts["appearance_windows"] = windows[-100:]
 
-    def _update_cadence(self, ts: dict[str, any]) -> None:
+    def _update_cadence(self, ts: dict[str, Any]) -> None:
         """Update established probe cadence from observations (must hold _lock)."""
         probes = ts["probe_times"]
         if len(probes) < 5:

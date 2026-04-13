@@ -391,7 +391,7 @@ def check_multi_channel_mesh(bssid: str, timestamp: float) -> Optional[str]:
         if not entry:
             return None
 
-        peer_channels = {}
+        peer_channels: dict[str, Any] = {}
         for other_bssid, other in state.new_ap_tracker.items():
             if other_bssid == bssid:
                 continue

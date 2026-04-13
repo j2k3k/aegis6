@@ -14,6 +14,7 @@ from collections import defaultdict
 from models import AlertRecord
 from state import state
 from alerts.dedup import alert_dedup
+from engines.pcap_replay import should_engines_run
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +48,7 @@ class Rule:
     enabled: bool = True
     cooldown_sec: float = 30.0
     score_points: int = 0
-    evaluate: Callable[..., Tuple[bool, str]] = field(default=None, repr=False)
+    evaluate: Optional[Callable[..., Tuple[bool, str]]] = field(default=None, repr=False)
     _last_fired: Dict[str, float] = field(default_factory=dict, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
@@ -55,6 +56,20 @@ class Rule:
         with self._lock:
             last = self._last_fired.get(bssid, 0)
         return (time.time() - last) >= self.cooldown_sec
+
+    def try_fire(self, bssid: str) -> bool:
+        """Atomically check cooldown AND mark fired. Returns True if allowed."""
+        now = time.time()
+        with self._lock:
+            last = self._last_fired.get(bssid, 0)
+            if (now - last) < self.cooldown_sec:
+                return False
+            self._last_fired[bssid] = now
+            if len(self._last_fired) > 1000:
+                stale = [k for k, t in self._last_fired.items() if now - t > self.cooldown_sec * 10]
+                for k in stale:
+                    del self._last_fired[k]
+        return True
 
     def mark_fired(self, bssid: str) -> None:
         with self._lock:
@@ -214,7 +229,7 @@ def _eval_gradient_masking(bssid: str, dev: Any, ctx: dict) -> Tuple[bool, str]:
 
 
 def _rule(rule_id: str, name: str, desc: str, cat: RuleCategory, sev: Severity,
-          cooldown: float = 30.0, points: int = 0, eval_fn: Callable = None,
+          cooldown: float = 30.0, points: int = 0, eval_fn: Callable | None = None,
           enabled: bool = True) -> Rule:
     """Helper to create rules concisely."""
     return Rule(id=rule_id, name=name, description=desc, category=cat, severity=sev,
@@ -496,7 +511,7 @@ class RulesEngine:
             self.rules = {r.id: r for r in DEFAULT_RULES}
             # Merge @rule()-decorated functions from the registry
             self._merge_registry_rules()
-        self._stats = defaultdict(int)
+        self._stats: dict[str, int] = defaultdict(int)
         enabled_count = sum(1 for r in self.rules.values() if r.enabled)
         registry_count = len(RULE_REGISTRY)
         if registry_count:
@@ -544,7 +559,10 @@ class RulesEngine:
             if not fired:
                 continue
 
-            rule.mark_fired(bssid)
+            # Atomic cooldown gate: re-check + mark in one lock acquisition
+            # to prevent double-fire from concurrent workers
+            if not rule.try_fire(bssid):
+                continue
             self._stats[rule.id] += 1
             triggered.append({
                 "rule_id": rule.id, "rule_name": rule.name,
@@ -580,9 +598,10 @@ class RulesEngine:
         return triggered
 
     def evaluate_all_devices(self) -> List[dict]:
-        """Run rules against all tracked devices."""
+        """Run rules against all tracked devices (WiFi + BLE)."""
         all_triggered = []
 
+        # WiFi devices
         with state.lock:
             snapshot = [(bssid, dev) for bssid, dev in state.device_history.items()
                         if not bssid.startswith("deauth_")]
@@ -590,15 +609,19 @@ class RulesEngine:
         for bssid, dev in snapshot:
             ssid = ""
             if hasattr(dev, 'ssids_probed') and dev.ssids_probed:
-                ssid = next(iter(dev.ssids_probed))
+                ssid = min(dev.ssids_probed)  # deterministic: lexicographic first
             elif hasattr(dev, 'ssids') and dev.ssids:
-                ssid = next(iter(dev.ssids))
+                ssid = min(dev.ssids)
 
             ctx = {
                 "ssid": ssid,
                 "security": getattr(dev, 'security', 'OPEN'),
                 "vendor": getattr(dev, 'vendor', 'Unknown'),
                 "device_type": getattr(dev, 'device_type', 'WIFI'),
+                # Populate fields that tool-signature rules read from ctx
+                "frame_count": getattr(dev, 'frame_count', 0),
+                "beacon_count": getattr(dev, 'beacon_count', 0),
+                "vendor_ie_count": getattr(dev, 'vendor_ie_count', 0),
             }
 
             with state.lock:
@@ -609,6 +632,23 @@ class RulesEngine:
             results = self.evaluate_device(bssid, ctx)
             all_triggered.extend(results)
 
+        # BLE devices — enables _eval_ble_* rules to fire
+        with state.lock:
+            ble_snapshot = [(mac, dev) for mac, dev in state.ble_devices.items()]
+
+        for mac, dev in ble_snapshot:
+            ctx = {
+                "ssid": "",
+                "security": "",
+                "vendor": getattr(dev, 'vendor', 'Unknown'),
+                "device_type": "BLE",
+                "ble_name": getattr(dev, 'name', ''),
+                "ble_rssi": getattr(dev, 'rssi', 0),
+                "is_rpa": getattr(dev, 'is_rpa', False),
+            }
+            results = self.evaluate_device(mac, ctx)
+            all_triggered.extend(results)
+
         return all_triggered
 
     def evaluation_loop(self, interval: float = 5.0):
@@ -616,7 +656,6 @@ class RulesEngine:
         logger.debug(f"Rules evaluation loop started (interval={interval}s)")
         while not state.shutdown.is_set():
             try:
-                from engines.pcap_replay import should_engines_run
                 if should_engines_run():
                     triggered = self.evaluate_all_devices()
                     if triggered:

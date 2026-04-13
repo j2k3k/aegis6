@@ -39,7 +39,7 @@ def execute_countermeasure(target_bssid: str, attack_type: str) -> None:
     try:
         for _ in range(CONFIG["deauth_response_count"]):
             pkt = (
-                scapy.RadioTap()
+                scapy.RadioTap()  # type: ignore[attr-defined]
                 / Dot11(addr1="ff:ff:ff:ff:ff:ff", addr2=target_bssid, addr3=target_bssid)
                 / Dot11Deauth(reason=7)
             )
@@ -66,7 +66,7 @@ def send_csa_announcement(bssid: str, target_channel: int = 1) -> None:
     try:
         csa_ie = bytes([37, 3, 1, target_channel, 1])
         pkt = (
-            scapy.RadioTap()
+            scapy.RadioTap()  # type: ignore[attr-defined]
             / Dot11(addr1="ff:ff:ff:ff:ff:ff", addr2=bssid, addr3=bssid)
             / Dot11Beacon(cap=0x1111)
             / Dot11Elt(ID=0, info=b"")

@@ -230,9 +230,9 @@ def test_already_authorized_not_recommended():
 
 def test_finish_disables_learning():
     start_learning_mode(300)
-    assert state._operator.learning_mode is True
+    assert state.learning_mode is True
     finish_learning()
-    assert state._operator.learning_mode is False
+    assert state.learning_mode is False
 
 
 def test_channel_tracking_during_learning():

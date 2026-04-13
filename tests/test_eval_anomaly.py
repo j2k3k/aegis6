@@ -266,6 +266,7 @@ class TestEvalUnassociatedData(EvalAnomalyTestBase):
 
 
 class TestEvalCovertChannel(EvalAnomalyTestBase):
+    @patch.dict("rules.eval_anomaly.CONFIG", {"covert_channel_min_indicators": 3})
     @patch("analysis.check_sn_gap_pattern", return_value="SN gap pattern detected")
     @patch("analysis.check_beacon_timing_anomaly", return_value="timing jitter +2σ")
     def test_all_three_indicators_triggers(self, mock_timing, mock_sn):

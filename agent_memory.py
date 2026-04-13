@@ -82,7 +82,7 @@ class SituationTracker:
                 "SELECT id, hypothesis_id, summary, severity, devices, "
                 "observations, created_at, updated_at, escalated, resolved, "
                 "resolve_reason FROM situations WHERE resolved = false "
-                "ORDER BY updated_at DESC LIMIT 100"
+                "ORDER BY updated_at DESC LIMIT 10000"
             )
             with self._lock:
                 for r in rows:
@@ -106,12 +106,12 @@ class SituationTracker:
                 self._loaded = True
                 logger.info(f"Loaded {len(self._situations)} open situations from DB")
         except Exception as e:
-            logger.debug(f"Could not load situations (table may not exist yet): {e}")
-            self._loaded = True
+            # Do NOT set _loaded on failure — allow retry on next access
+            logger.warning(f"Could not load situations (table may not exist yet): {e}")
 
     def create(self, hypothesis_id: str, summary: str, severity: str,
                devices: List[str], observation_text: str,
-               tools_used: List[str] = None) -> Situation:
+               tools_used: List[str] | None = None) -> Situation:
         """Create a new situation from a patrol finding."""
         self._load_from_db()
 
@@ -144,9 +144,9 @@ class SituationTracker:
         return sit
 
     def update(self, sit_id: str, observation_text: str,
-               tools_used: List[str] = None,
-               new_severity: str = None,
-               additional_devices: List[str] = None) -> Optional[Situation]:
+               tools_used: List[str] | None = None,
+               new_severity: str | None = None,
+               additional_devices: List[str] | None = None) -> Optional[Situation]:
         """Add evidence to an existing situation."""
         self._load_from_db()
 
@@ -210,7 +210,7 @@ class SituationTracker:
         return sit
 
     def find_matching(self, hypothesis_id: str,
-                      devices: List[str] = None) -> Optional[Situation]:
+                      devices: List[str] | None = None) -> Optional[Situation]:
         """
         Find an open situation that matches this hypothesis + device set.
         Used to decide whether to create a new situation or update existing.

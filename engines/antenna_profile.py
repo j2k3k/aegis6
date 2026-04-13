@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import math
 import logging
-from typing import List, Tuple, Optional, Dict
+from typing import List, Tuple, Optional, Dict, Any
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +67,7 @@ DEFAULT_PROFILE = "omni"
 def estimate_bearing(
     samples: List[Tuple[float, float]],
     profile: str = "omni",
-) -> dict[str, any]:
+) -> dict[str, Any]:
     """Estimate bearing from a set of (angle_deg, rssi_dbm) samples.
 
     For directional antennas (yagi/panel/cantenna): bearing = angle of peak RSSI.
@@ -185,14 +185,14 @@ def rssi_to_distance_m(
     if effective_rssi >= tx_power:
         return 0.3  # closer than reference distance
     exponent = (tx_power - effective_rssi) / (10 * path_loss_exp)
-    return round(10 ** exponent, 1)
+    return float(round(10 ** exponent, 1))
 
 
 # ── Multi-sample bearing refinement ──────────────────────────────────────
 
 def refine_bearing_multi_scan(
-    scans: list[dict[str, any]],
-) -> dict[str, any]:
+    scans: list[dict[str, Any]],
+) -> dict[str, Any]:
     """Combine multiple bearing scans for improved accuracy.
 
     Takes a list of scan results (from estimate_bearing) and produces
@@ -240,7 +240,7 @@ def refine_bearing_multi_scan(
 
 def triangulate_from_bearings(
     observations: list[tuple[float, float, float, float]],
-) -> dict[str, any] | None:
+) -> dict[str, Any] | None:
     """Estimate target position from multiple sensor bearing observations.
 
     Args:
@@ -307,6 +307,6 @@ def triangulate_from_bearings(
     }
 
 
-def get_antenna_profiles() -> dict[str, dict[str, any]]:
+def get_antenna_profiles() -> dict[str, dict[str, Any]]:
     """Return all available antenna profiles for API/UI."""
     return ANTENNA_PROFILES

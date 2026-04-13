@@ -14,7 +14,7 @@ import json
 import time
 import logging
 import threading
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, cast
 from pathlib import Path
 
 from config import CONFIG
@@ -203,7 +203,7 @@ def discover_networks() -> List[dict]:
             "already_monitored": already_monitored,
         })
 
-    proposals.sort(key=lambda x: x["bssid_count"], reverse=True)
+    proposals.sort(key=lambda x: int(cast(int, x["bssid_count"])), reverse=True)
     return proposals
 
 

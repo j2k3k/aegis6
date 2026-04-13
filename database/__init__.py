@@ -8,6 +8,7 @@ Reads use read_only=True connections (safe from any thread).
 from .schema import (  # noqa: E402
     init_db,
     recover_database,
+    backup_database,
     _SCHEMA_VERSION,
     _SCHEMA_MIGRATIONS,
     _TABLE_REBUILDS,

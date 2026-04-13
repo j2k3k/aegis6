@@ -53,12 +53,16 @@ def stop_monitor_mode(iface=None, phy=None, is_6g=False):
         for cmd in [["ip", "link", "set", iface, "down"],
                     ["iw", iface, "set", "type", "managed"],
                     ["ip", "link", "set", iface, "up"]]:
-            subprocess.run(cmd, capture_output=True, timeout=5)
+            r = subprocess.run(cmd, capture_output=True, timeout=5)
+            if r.returncode != 0:
+                err = r.stderr.decode(errors="replace").strip()
+                logger.warning(f"Monitor stop command failed: {' '.join(cmd)} (rc={r.returncode}): {err}")
+                return False, f"Command failed: {' '.join(cmd)} — {err}"
         with state.lock:
             if is_6g:
-                state._sensor.monitor_mode_6g_active = False
+                state.monitor_mode_6g_active = False
             else:
-                state._sensor.monitor_mode_active = False
+                state.monitor_mode_active = False
         return True, f"Managed mode restored on {iface}"
     except subprocess.TimeoutExpired:
         return False, "Command timed out"
@@ -73,11 +77,15 @@ def stop_monitor_mode(iface=None, phy=None, is_6g=False):
 def stop_ble(iface=None):
     """Deactivate BLE interface."""
     iface = iface or CONFIG.get("ble_interface", "hci0")
-    with state.lock:
-        state.ble_active = False
     try:
-        subprocess.run(["hciconfig", iface, "down"],
-                       capture_output=True, timeout=5)
+        r = subprocess.run(["hciconfig", iface, "down"],
+                           capture_output=True, timeout=5)
+        if r.returncode != 0:
+            err = r.stderr.decode(errors="replace").strip()
+            logger.warning(f"BLE stop failed: hciconfig {iface} down (rc={r.returncode}): {err}")
+            return False, f"hciconfig failed (rc={r.returncode})"
+        with state.lock:
+            state.ble_active = False
         return True, f"BLE stopped on {iface}"
     except Exception as e:
         return False, str(e)
@@ -229,14 +237,14 @@ class ThreadSafePcapWriter:
         ts_usec = int((ts - ts_sec) * 1_000_000)
         pkt_hdr = struct.pack('<IIII', ts_sec, ts_usec, len(raw), len(raw))
         with self._lock:
-            if self._closed:
+            if self._closed or self._f is None:
                 return
             self._f.write(pkt_hdr + raw)
             self._f.flush()
 
     def close(self):
         with self._lock:
-            if not self._closed:
+            if not self._closed and self._f is not None:
                 self._closed = True
                 self._f.flush()
                 self._f.close()

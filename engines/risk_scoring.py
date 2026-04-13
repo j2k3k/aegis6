@@ -8,7 +8,7 @@ import time
 import threading
 import logging
 import numpy as np
-from typing import Any, Dict, List, Tuple
+from typing import Any, Callable, Dict, List, Tuple
 from collections import defaultdict
 
 from state import state
@@ -240,7 +240,7 @@ def _score_security(bssid: str, dev: Any) -> Tuple[int, str]:
     return 0, ""
 
 
-def _score_alerts(bssid: str, alerts_by_device: Dict[str, list] = None) -> Tuple[int, str]:
+def _score_alerts(bssid: str, alerts_by_device: Dict[str, list] | None = None) -> Tuple[int, str]:
     """Recent alerts against this device.
 
     Alert types listed in EXCLUDED_ALERT_TYPES are filtered out before scoring.
@@ -289,7 +289,7 @@ def _score_signal_anomaly(bssid: str, dev: Any) -> Tuple[int, str]:
 
 def _score_ssid_count(bssid: str, dev: Any) -> Tuple[int, str]:
     """Multiple SSIDs from one BSSID = Karma/MANA attack."""
-    ssids = getattr(dev, 'ssids', set())
+    ssids: set[str] = getattr(dev, 'ssids', set())
     count = len(ssids) if ssids else 0
     if count > 5:
         return 25, f"Responding to {count} different SSIDs — likely Karma/MANA"
@@ -1066,7 +1066,7 @@ def _score_beacon_hash(bssid: str, dev: Any) -> Tuple[int, str]:
     try:
         with state.lock:
             baseline_hash = state.beacon_hash_baseline.get(bssid)
-            hash_history = state._beacon_hash_history.get(bssid, [])
+            hash_history: list = list(state._beacon_hash_history.get(bssid) or [])
     except (TypeError, AttributeError):
         return 0, ""
 
@@ -1216,7 +1216,7 @@ SCORE_FUNCTIONS = [
     _score_longevity,
 ]
 
-SCORE_FUNCTIONS_NO_DEV = [
+SCORE_FUNCTIONS_NO_DEV: list[Callable[..., tuple[int, str]]] = [
     _score_alerts,
     _score_chain_involvement,
     _score_p2p,
@@ -1231,7 +1231,7 @@ SCORE_FUNCTIONS_NO_DEV = [
 ]
 
 
-def score_device(bssid: str, alerts_by_device: Dict[str, list] = None) -> Dict[str, any]:
+def score_device(bssid: str, alerts_by_device: Dict[str, list] | None = None) -> Dict[str, Any]:
     """Calculate composite risk score for a device with Bayesian base-rate adjustment.
 
     LOCKS: Acquires state.lock (reads device_history); snapshot-release pattern.
@@ -1286,7 +1286,7 @@ def score_device(bssid: str, alerts_by_device: Dict[str, list] = None) -> Dict[s
     else:
         level = "normal"
 
-    factors.sort(key=lambda f: abs(f["points"]), reverse=True)
+    factors.sort(key=lambda f: abs(float(f["points"])), reverse=True)  # type: ignore[arg-type]
 
     return {
         "bssid": bssid,

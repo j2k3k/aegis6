@@ -2,6 +2,7 @@
 Engine routes: autoencoder, adversarial detection, RSN deep comparison, deauth baseline.
 """
 import logging
+from typing import Any
 from flask import jsonify, request
 
 from state import state
@@ -131,7 +132,7 @@ def api_deauth_top_sources():
 def api_disconnect_stats():
     """Combined disconnect analytics: baselines, reason codes, top sources."""
     engine = getattr(state, 'deauth_baseline', None)
-    data = {
+    data: dict[str, Any] = {
         "baselines": {},
         "reason_codes": {"per_source": {}, "global_distribution": {}, "suspicious_codes": SUSPICIOUS_DEAUTH_CODES, "code_names": {}},
         "top_sources": [],

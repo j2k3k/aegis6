@@ -288,6 +288,9 @@ class HuntModeEngine:
         with self._lock:
             if self._state == HuntState.IDLE or not self._target or mac.lower() != self._target.mac.lower():
                 return
+            if self._kalman is None:
+                # Kalman filter not initialized — hunt wasn't armed properly
+                return
             self._raw_buffer.append(rssi)
             median_rssi = float(statistics.median(self._raw_buffer)) if len(self._raw_buffer) >= 3 else float(rssi)
             filtered, velocity = self._kalman.process(median_rssi)

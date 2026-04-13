@@ -70,8 +70,50 @@ def save_autoencoder_weights():
         con.close()
 
 
+_AUTOENCODER_REQUIRED_KEYS = frozenset({
+    'W1', 'b1', 'W2', 'b2', 'W3', 'b3', 'W4', 'b4', 'W5', 'b5', 'W6', 'b6',
+    'mean', 'std', 'threshold', 'trained',
+})
+
+
+def _validate_autoencoder_weights(weights: dict) -> bool:
+    """Validate autoencoder weight dict structure before loading.
+
+    Checks: required keys present, array values are lists of numbers,
+    threshold is numeric, trained is boolean.
+    """
+    if not isinstance(weights, dict):
+        return False
+    missing = _AUTOENCODER_REQUIRED_KEYS - set(weights.keys())
+    if missing:
+        logger.warning(f"[persistence] Autoencoder weights missing keys: {missing}")
+        return False
+    # Validate array fields are lists
+    for key in ('W1', 'b1', 'W2', 'b2', 'W3', 'b3', 'W4', 'b4', 'W5', 'b5', 'W6', 'b6',
+                'mean', 'std'):
+        val = weights[key]
+        if not isinstance(val, list):
+            logger.warning(f"[persistence] Autoencoder weight '{key}' is not a list")
+            return False
+        if len(val) == 0:
+            logger.warning(f"[persistence] Autoencoder weight '{key}' is empty")
+            return False
+    # Validate scalar fields
+    if not isinstance(weights['threshold'], (int, float)):
+        logger.warning("[persistence] Autoencoder threshold is not numeric")
+        return False
+    if not isinstance(weights['trained'], bool):
+        logger.warning("[persistence] Autoencoder 'trained' is not boolean")
+        return False
+    return True
+
+
 def load_autoencoder_weights():
-    """Restore autoencoder model weights from database."""
+    """Restore autoencoder model weights from database.
+
+    Validates weight structure before loading to prevent silent model corruption
+    from truncated or corrupted JSON data.
+    """
     import json
     engine = getattr(state, 'autoencoder_engine', None)
     if not engine:
@@ -80,10 +122,15 @@ def load_autoencoder_weights():
         rows = db_read("SELECT weights, trained FROM autoencoder_state WHERE id = 1")
         if rows and rows[0][1]:  # trained = True
             weights = json.loads(rows[0][0])
+            if not _validate_autoencoder_weights(weights):
+                logger.warning("[persistence] Autoencoder weights failed validation — starting untrained")
+                return False
             engine._model.load_weights_dict(weights)
             logger.info("[persistence] Autoencoder weights restored")
             state.set_service_status("Autoencoder", {"status": "running", "reason": "Restored from DB"})
             return True
+    except (json.JSONDecodeError, ValueError) as e:
+        logger.warning(f"[persistence] Corrupt autoencoder weights in DB: {e}")
     except Exception as e:
         logger.debug(f"Failed to load autoencoder weights: {e}")
     return False

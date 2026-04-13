@@ -15,7 +15,7 @@ Events:
 
 import json
 import logging
-from typing import Iterator
+from typing import Any, Callable, Iterator
 
 from agent_core import reason
 
@@ -26,7 +26,7 @@ def _sse_event(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, default=str)}\n\n"
 
 
-def _emit_done(answer: str, tool_log: list, on_done: callable = None) -> str:
+def _emit_done(answer: str, tool_log: list, on_done: Callable[[str], Any] | None = None) -> str:
     """Build a done SSE event and fire the on_done callback if provided."""
     if on_done:
         on_done(answer)
@@ -37,8 +37,8 @@ def _emit_done(answer: str, tool_log: list, on_done: callable = None) -> str:
 
 
 def stream_chat(client, model: str, system_prompt: str,
-                user_message: str, chat_history: list = None,
-                on_done: callable = None) -> Iterator[str]:
+                user_message: str, chat_history: list | None = None,
+                on_done: Callable[[str], Any] | None = None) -> Iterator[str]:
     """
     Generator that yields SSE-formatted strings as the agent reasons.
     on_done: optional callback invoked with the final answer string.

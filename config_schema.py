@@ -3,10 +3,402 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from typing import Any, TypedDict
 
 logger = logging.getLogger(__name__)
 
-DEFAULTS = {
+class ConfigDict(TypedDict, total=False):
+    """Typed shape of the Aegis-6 CONFIG dict loaded from aegis6.yaml.
+
+    total=False because aegis6.yaml may supply only a subset of keys.
+    Generated from DEFAULTS at v1.0.1 — when adding a new CONFIG key,
+    add it to BOTH this class and DEFAULTS (and to the TypedConfig
+    dataclass in the typed_config() path if appropriate).
+    """
+    wifi_interface: str
+    wifi_phy: str
+    wifi_interface_6g: str | None
+    wifi_phy_6g: str | None
+    hop_interval: float
+    channels_2g: tuple[int, ...]
+    channels_5g: tuple[int, ...]
+    channels_6g: tuple[int, ...]
+    enable_6g: bool
+    adaptive_dwell: bool
+    min_dwell: float
+    max_dwell: float
+    dwell_decay: float
+    ble_interface: str
+    ble_enabled: bool
+    ble_scan_duration: float
+    ble_rpa_enabled: bool
+    irk_resolve_on_scan: bool
+    btrpa_scan_path: str
+    btrpa_scan_primary: bool
+    btrpa_gui_port: int
+    btrpa_gui_host: str
+    btrpa_environment: str
+    btrpa_rssi_window: int
+    btrpa_alert_within: float
+    btrpa_active_scan: bool
+    btrpa_extra_args: tuple[str, ...]
+    deauth_threshold: int
+    deauth_window: int
+    deauth_ewma_alpha: float
+    deauth_ewma_baseline_min: int
+    deauth_ewma_threshold_mult: float
+    deauth_ewma_min_baseline: float
+    deauth_slow_cooldown: int
+    assoc_flood_threshold: int
+    assoc_flood_window: int
+    disassoc_flood_threshold: int
+    disassoc_flood_window: int
+    burst_threshold: int
+    jitter_threshold: float
+    exfil_volume_threshold: int
+    exfil_volume_window: int
+    exfil_timing_burst_count: int
+    exfil_timing_burst_window: float
+    correlation_window: int
+    correlation_threshold: float
+    distributed_burst_window: float
+    distributed_burst_threshold: int
+    p2p_session_timeout: int
+    alert_cooldown: int
+    audio_alerts: bool
+    deauth_response_count: int
+    db_path: str
+    oui_path: str
+    pcap_dir: str
+    db_batch_interval: float
+    db_batch_size: int
+    signal_retention_hours: int
+    pcap_max_size_mb: int
+    pcap_max_duration_sec: int
+    gps_enabled: bool
+    gps_track_interval: float
+    gps_serial_port: str
+    gps_serial_baud: int
+    gpsd_no_fix_timeout: int
+    wifi_geo_enabled: bool
+    wifi_geo_provider: str
+    wifi_geo_api_key: str
+    wifi_geo_interval: int
+    missions_dir: str
+    reports_dir: str
+    active_mission: Any | None
+    baseline_dir: str
+    map_tile_url: str
+    map_tile_attribution: str
+    map_default_zoom: int
+    web_host: str
+    web_port: int
+    api_key: str
+    log_json: bool
+    api_rate_limit: int
+    api_rate_burst: int
+    csrf_trusted_origins: list[str]
+    credential_leak: dict[str, Any]
+    setup_complete: bool
+    collection_armed: bool
+    deployment_environment: str
+    ingestion_filters: dict[str, Any]
+    ingest_mode: str
+    pcap_replay_speed: int
+    pcap_replay_loop: bool
+    pcap_upload_dir: str
+    pcap_max_upload_mb: int
+    pcap_upload_quota_gb: int
+    reports_max_count: int
+    reports_max_age_days: int
+    alert_webhook: str | None
+    antenna_gain_dbi: float
+    discovery_scan_interval: int
+    discovery_scan_dwell_ms: int
+    mesh_viz_enabled: bool
+    rogue_mesh_score_threshold: int
+    shared_probe_min_devices: int
+    unassociated_data_min_age: int
+    startup_grace_period: int
+    broadcast_reflection_threshold: int
+    mac_spoof_sn_threshold: int
+    mac_spoof_rssi_threshold: int
+    mac_spoof_rssi_jump_dbm: int
+    gtk_abuse_rate_multiplier: float
+    gtk_abuse_floor: int
+    port_steal_burst_threshold: int
+    port_steal_sn_threshold: int
+    reassoc_flood_threshold: int
+    pmkid_attempt_threshold: int
+    karma_ssid_threshold: int
+    hidden_ssid_cluster_min: int
+    beacon_hash_change_threshold: int
+    ie_fingerprint_mutation_threshold: int
+    ie_fingerprint_stability_threshold: float
+    ie_fingerprint_analysis_interval: int
+    ie_fingerprint_mutation_window: int
+    signal_variance_threshold: int
+    signal_history_window: int
+    hidden_ssid_rssi_proximity_dbm: int
+    hidden_ssid_timing_window: int
+    broadcast_rate_history_min: int
+    sn_gap_modulo: int
+    sn_gap_backward_threshold: int
+    sn_transition_min: int
+    mesh_frame_size_small: int
+    mesh_frame_size_large: int
+    rogue_adapter_rssi_threshold: int
+    covert_channel_min_indicators: int
+    rapid_hop_min_channels: int
+    rapid_hop_min_window: int
+    rapid_hop_max_window: int
+    gateway_bounce_correlation_window: float
+    known_gateway_macs: tuple[str, ...]
+    sdr_clock_skew_threshold: float
+    pwnagotchi_deauth_interval_min: float
+    pwnagotchi_deauth_interval_max: float
+    pwnagotchi_deauth_jitter_max: float
+    marauder_rapid_ssid_count: int
+    marauder_rapid_ssid_window: int
+    marauder_deauth_beacon_combo: int
+    hostapd_sn_reset_threshold: int
+    hostapd_beacon_jitter_min_ms: float
+    clock_skew_min_samples: int
+    clock_skew_similarity_ppm: float
+    clock_skew_confidence_threshold: float
+    clock_skew_swap_threshold_ppm: float
+    clock_skew_interval: int
+    clock_skew_jitter_threshold_us: float
+    covert_beacon_jitter_threshold: float
+    covert_sn_gap_min_pattern: int
+    chan_switch_detection_window: int
+    chan_switch_detection_threshold: int
+    csa_signal_drop_threshold: int
+    csa_rssi_variance_spike: int
+    csa_mc_mitm_window: int
+    csa_deauth_combo_window: int
+    auth_flood_window: int
+    auth_flood_threshold: int
+    wps_bruteforce_window: int
+    wps_bruteforce_threshold: int
+    krack_detection_window: int
+    krack_msg3_threshold: int
+    eap_downgrade_detection_window: int
+    mc_mitm_channel_window: int
+    mc_mitm_bridge_window: int
+    mc_mitm_rssi_variance_threshold: float
+    beacon_spoof_rssi_variance: int
+    psc_channels_6g: tuple[int, ...]
+    scan_phase1_dwell: int
+    scan_phase2_dwell: int
+    scan_phase3_dwell: int
+    behavioral_casing_min_windows: int
+    behavioral_loiter_min_minutes: int
+    behavioral_cadence_change_factor: float
+    behavioral_rssi_erratic_threshold: int
+    mab_enabled: bool
+    mab_exploration_weight: float
+    mab_base_dwell_ms: int
+    mab_min_dwell_ms: int
+    mab_max_dwell_ms: int
+    zone_tx_power: int
+    zone_path_loss_exp: float
+    zone_rssi_alpha: float
+    zone_suppress_distant: bool
+    hunt_kalman_q_rssi: float
+    hunt_kalman_q_vel: float
+    hunt_kalman_r: float
+    hunt_hysteresis_db_per_sec: float
+    hunt_convergence_rssi: int
+    hunt_convergence_stable_sec: float
+    hunt_lost_timeout_sec: float
+    hunt_audio_enabled: bool
+    spectrum_noise_sigma: float
+    spectrum_rssi_drop_threshold: int
+    spectrum_rate_drop_threshold: float
+    spectrum_beacon_loss_threshold: float
+    ui_frontend: str
+    alert_pcap_enabled: bool
+    alert_pcap_dir: str
+    alert_pcap_ring_size: int
+    alert_pcap_pre_sec: int
+    alert_pcap_post_sec: int
+    alert_pcap_cooldown: int
+    alert_pcap_max_mb: int
+    alert_group_window: int
+    alert_group_min_size: int
+    escalation_threshold: int
+    escalation_window: int
+    escalation_cooldown: int
+    quarantine_threshold: int
+    quarantine_threshold_multiplier: float
+    quarantine_window: int
+    quarantine_duration: int
+    airsnitch_seq_anomaly_window_sec: int
+    airsnitch_rssi_jump_threshold_dbm: int
+    airsnitch_broadcast_rate_multiplier: int
+    airsnitch_rssi_mismatch_threshold_dbm: int
+    mac_spoof_min_indicators: int
+    cross_proto_link_threshold: float
+    cross_proto_rssi_corr_threshold: float
+    cross_proto_cooccurrence_window_sec: float
+    cross_proto_prune_inactive_sec: int
+    cross_proto_missing_ble_grace_period_sec: int
+    identity_fp_similarity_threshold: float
+    identity_fp_scan_cap: int
+    identity_cadence_max_interval_ms: int
+    cross_detection_window: int
+    cross_detection_min_types: int
+    heartbeat_window: int
+    heartbeat_tolerance: float
+    heartbeat_min_devices: int
+    sustained_flow_window: int
+    sustained_flow_min_rate: int
+    sustained_flow_min_frames: int
+    slow_burn_window: int
+    slow_burn_min_hits: int
+    broadcast_relay_window: int
+    broadcast_relay_bc_threshold: int
+    broadcast_relay_uc_threshold: int
+    multi_channel_window: int
+    rogue_mesh_threshold: int
+    commercial_mesh_reduction_enabled: bool
+    chain_confidence_decay: float
+    vendor_cluster_window: int
+    bimodal_min_frames: int
+    smoke_signals_threshold: int
+    smoke_signals_cache_interval: float
+    smoke_signals_vie_cohort_min: int
+    smoke_signals_channel_cluster_min: int
+    smoke_signals_phy_group_min: int
+    smoke_signals_cluster_window: float
+    eviction_device_ttl: int
+    eviction_mac_bssid_ttl: int
+    eviction_burst_ttl: int
+    eviction_ble_ttl: int
+    eviction_seq_tracker_ttl: int
+    oui_auto_update: bool
+    oui_check_interval: int
+    oui_max_age_days: int
+    learning_stable_beacons: int
+    webhook_batch_interval: int
+    webhook_format: str
+    webhook_max_batch: int
+    auth_provider: str
+    agent: dict[str, Any]
+    antenna_profile: str
+    auto_monitor: bool
+    channel_dwell_6g: float
+    viz_timeline_window: int
+    zone_boundary_immediate: int
+    zone_boundary_near: int
+    zone_boundary_medium: int
+    zone_boundary_far: int
+    adversarial_analysis_interval: int
+    adversarial_threshold: int
+    adversarial_min_observation_sec: int
+    adversarial_min_channels: int
+    adversarial_channel_window_sec: int
+    adversarial_no_assoc_min_frames: int
+    adversarial_no_assoc_min_duration: int
+    adversarial_ack_leak_threshold: int
+    adversarial_min_total_frames: int
+    adversarial_rssi_min_samples: int
+    adversarial_rssi_max_std: float
+    adversarial_rssi_min_mean: int
+    adversarial_min_hop_samples: int
+    adversarial_min_hop_intervals: int
+    adversarial_hop_cv_threshold: float
+    adversarial_severity_critical: int
+    adversarial_severity_high: int
+    airsnitch_alert_cooldown: int
+    airsnitch_cache_max_size: int
+    privacy_mac_hashing: bool
+    privacy_mac_salt: str
+    privacy_retention: dict[str, int]
+    alert_lifecycle_check_interval: int
+    alert_lifecycle_resolved_prune_age: int
+    alert_lifecycle_confidence_enrichment: float
+    alert_lifecycle_corroboration_escalation: int
+    alert_lifecycle_auto_resolve_deauth_flood: int
+    alert_lifecycle_auto_resolve_burst_exfil: int
+    alert_lifecycle_auto_resolve_regular_timing_exfil: int
+    alert_lifecycle_auto_resolve_volume_exfil: int
+    alert_lifecycle_auto_resolve_signal_anomaly: int
+    alert_lifecycle_auto_resolve_bss_color_collision: int
+    alert_lifecycle_auto_resolve_twt_anomaly: int
+    alert_lifecycle_auto_resolve_broadcast_reflection: int
+    alert_lifecycle_auto_resolve_gtk_abuse: int
+    alert_lifecycle_auto_resolve_port_stealing: int
+    alert_lifecycle_auto_resolve_gateway_bounce: int
+    alert_lifecycle_auto_resolve_mac_spoofing: int
+    alert_lifecycle_auto_resolve_behavioral_anomaly: int
+    alert_lifecycle_auto_resolve_evil_twin: int
+    alert_lifecycle_auto_resolve_karma_attack: int
+    alert_lifecycle_auto_resolve_pmkid_harvest: int
+    alert_lifecycle_auto_resolve_rogue_mesh: int
+    alert_lifecycle_auto_resolve_mesh_beacon: int
+    alert_lifecycle_auto_resolve_chain_exfil_multi_hop: int
+    unauthorized_device_age_threshold: int
+    burst_exfil_window: int
+    open_network_longevity_threshold: int
+    unassociated_data_frame_threshold: int
+    distributed_burst_min_devices: int
+    covert_channel_nav_hits_threshold: int
+    covert_channel_window: int
+    trigger_frame_stats_min: int
+    trigger_frame_window: int
+    trigger_frame_count_variance_threshold: float
+    mac_cluster_min_size: int
+    ie_fingerprint_min_macs: int
+    signal_track_min_samples: int
+    channel_hop_min_recent: int
+    ble_signal_variance_threshold: int
+    ble_scan_count_rpa_threshold: int
+    ble_confidence_threshold: float
+    ble_adv_flood_cooldown: int
+    ble_flood_ewma_alpha: float
+    ble_adv_flood_baseline_multiplier: float
+    ble_adv_flood_absolute_threshold: float
+    ble_rssi_close_threshold_dbm: int
+    ble_rssi_anomaly_jump_threshold: int
+    ble_rssi_proximity_cooldown_sec: int
+    mesh_hidden_in_cluster_threshold: int
+    mesh_relay_frame_threshold: int
+    mesh_relay_recent_window: int
+    mesh_broadcast_threshold: int
+    mesh_unicast_threshold: int
+    mesh_dr_ap_threshold: int
+    mesh_dr_client_threshold: int
+    mesh_periodic_min_duration: int
+    mesh_periodic_min_rate: int
+    mesh_periodic_distance_min: float
+    mesh_periodic_distance_max: float
+    mesh_periodic_cv_threshold: float
+    mesh_periodic_peers_threshold: int
+    mesh_frame_size_small_threshold: int
+    mesh_frame_size_large_threshold: int
+    downgrade_ssid_count_threshold: int
+    disconnect_anomaly_reason_count: int
+    pmkid_sweep_bssid_threshold: int
+    pmkid_sweep_window: int
+    gateway_bounce_min_alerts: int
+    mac_spoof_multi_bssid_threshold: int
+    post_filter_enabled: bool
+    post_filter_pass_threshold: float
+    post_filter_suppress_threshold: float
+    post_filter_weight_haf: float
+    post_filter_weight_nra: float
+    post_filter_weight_corr: float
+    post_filter_history_window_sec: int
+
+
+# ConfigDict is kept above as documentation of the CONFIG schema (what keys
+# exist and their types). DEFAULTS itself is untyped as `dict[str, Any]`
+# because config.py's validator uses dynamic key access, which TypedDict
+# rejects. Call sites that want real types use typed_config() which returns
+# the domain-specific dataclasses defined later in this module.
+DEFAULTS: dict[str, Any] = {
     # ── WiFi Interface ──────────────────────────────────────────────
     "wifi_interface": "wlan1mon",
     "wifi_phy": "wlan1",
@@ -1081,7 +1473,7 @@ class TypedConfig:
             kalman_q_rssi=g("hunt_kalman_q_rssi", 0.01),
             kalman_q_vel=g("hunt_kalman_q_vel", 0.1),
             kalman_r=g("hunt_kalman_r", 4.0),
-            hysteresis_db_per_sec=g("hunt_kalman_q_vel", 0.5),
+            hysteresis_db_per_sec=g("hunt_hysteresis_db_per_sec", 0.5),
             convergence_rssi=g("hunt_convergence_rssi", -40),
             convergence_stable_sec=g("hunt_convergence_stable_sec", 5.0),
             lost_timeout_sec=g("hunt_lost_timeout_sec", 10.0),

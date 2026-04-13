@@ -1,5 +1,6 @@
 """Aegis-6 Hardware Routes — monitor mode, BLE, antenna, service status, diagnostics."""
 import logging, subprocess as _sp, time, uuid
+from typing import Any
 from flask import jsonify, request
 from config import CONFIG, typed_config
 from web.middleware import require_confirmation
@@ -127,7 +128,13 @@ def api_setup_complete():
         except Exception as e:
             logger.error(f"Failed to start deferred services: {e}", exc_info=True)
             svc_result = {"status": "error", "message": _sanitize_error(e), "mode": "live"}
-    return json_ok({"status": "ok", "message": "Setup complete — " + ("PCAP replay mode" if ingest_mode == "pcap" else "services starting"), "services": svc_result})
+
+    svc_ok = svc_result.get("status") not in ("error",)
+    overall_status = "ok" if svc_ok else "partial"
+    msg = "Setup complete — " + ("PCAP replay mode" if ingest_mode == "pcap" else "services starting")
+    if not svc_ok:
+        msg = "Setup saved but service startup failed — check hardware and retry"
+    return json_ok({"status": overall_status, "message": msg, "services": svc_result})
 
 @require_confirmation
 def api_ingest_mode_set():
@@ -369,11 +376,11 @@ def api_system_install():
 
 # ── Diagnostics ────────────────────────────────────────
 
-_diag_cache = {"data": None, "ts": 0}
+_diag_cache: dict[str, Any] = {"data": None, "ts": 0.0}
 
 def api_system_diagnostics():
     now = time.time()
-    if _diag_cache["data"] and (now - _diag_cache["ts"]) < DIAG_CACHE_TTL:
+    if _diag_cache["data"] and (now - float(_diag_cache["ts"])) < DIAG_CACHE_TTL:
         return json_ok(_diag_cache["data"])
     diag = _build_diagnostics(_sp, now)
     _diag_cache["data"], _diag_cache["ts"] = diag, now
@@ -452,7 +459,7 @@ def _diag_gps(_sp, now):
 def _diag_subsystems():
     with state.lock:
         chains_detected, chain_candidates, identity_count = len(state.reported_chains), len(state.chain_candidates), len(state.mac_to_identity)
-    subsystems = {"database": {"active": True, "write_queue_size": state.write_queue.qsize(), "write_queue_max": state.write_queue.maxsize}, "correlation": {"active": state.correlation_engine is not None, "chains_detected": chains_detected, "chain_candidates": chain_candidates}, "rules_engine": {"active": state.rules_engine is not None}, "agent": {"active": state.agent is not None}, "identity_engine": {"active": state.identity_engine is not None, "identities": identity_count}, "pcap": {"active": state.pcap_active, "file": state.pcap_file}}
+    subsystems: dict[str, dict[str, Any]] = {"database": {"active": True, "write_queue_size": state.write_queue.qsize(), "write_queue_max": state.write_queue.maxsize}, "correlation": {"active": state.correlation_engine is not None, "chains_detected": chains_detected, "chain_candidates": chain_candidates}, "rules_engine": {"active": state.rules_engine is not None}, "agent": {"active": state.agent is not None}, "identity_engine": {"active": state.identity_engine is not None, "identities": identity_count}, "pcap": {"active": state.pcap_active, "file": state.pcap_file}}
     if state.rules_engine:
         try:
             rs = state.rules_engine.get_rules_status()

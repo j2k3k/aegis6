@@ -250,6 +250,9 @@ class TestIE(T):
 
 
 class TestHB(T):
+    @patch.dict("detection.mesh.CONFIG", {
+        "heartbeat_min_devices": 2, "heartbeat_window": 120, "heartbeat_tolerance": 0.3,
+    })
     def test_hb_multi(self):
         now = time.time()
         for j in range(2):

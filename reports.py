@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 def _reports_dir() -> str:
     d = CONFIG["reports_dir"]
     os.makedirs(d, exist_ok=True)
-    return d
+    return str(d)
 
 
 def _ascii_safe_html(html: str) -> str:
@@ -34,7 +34,7 @@ def _ascii_safe_html(html: str) -> str:
     return html.encode("ascii", "xmlcharrefreplace").decode("ascii")
 
 
-def generate_report(title: str = None, notes: str = "") -> str:
+def generate_report(title: str | None = None, notes: str = "") -> str:
     """
     Generate a full HTML mission report.
     Returns the path to the saved HTML file.

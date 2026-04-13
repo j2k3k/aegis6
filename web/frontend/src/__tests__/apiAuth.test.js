@@ -28,7 +28,16 @@ describe('apiAuth', () => {
   it('stores and retrieves key via setApiKey/getApiKey', () => {
     setApiKey('abc123')
     expect(getApiKey()).toBe('abc123')
-    expect(sessionStorage.getItem('aegis6.apiKey')).toBe('abc123')
+    // Security hardening: API key is held in memory only, NOT persisted to
+    // sessionStorage (limits XSS blast radius). The test now asserts the
+    // opposite of the original behavior.
+    expect(sessionStorage.getItem('aegis6.apiKey')).toBeNull()
+  })
+
+  it('clears any legacy sessionStorage entry on setApiKey', () => {
+    sessionStorage.setItem('aegis6.apiKey', 'legacy-value')
+    setApiKey('new-key')
+    expect(sessionStorage.getItem('aegis6.apiKey')).toBeNull()
   })
 
   it('clears key when setApiKey called with empty string', () => {

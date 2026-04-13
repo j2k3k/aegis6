@@ -289,7 +289,7 @@ def _set_progress(**kwargs) -> None:
 def _get_progress_status() -> str:
     """Read current download status atomically."""
     with _progress_lock:
-        return _download_progress["status"]
+        return str(_download_progress["status"])
 
 
 def _download_worker(lat: float, lon: float, radius_km: float):

@@ -22,6 +22,7 @@ from typing import Dict
 from state import state
 from config import CONFIG
 from analysis import compute_clock_skew
+from engines.pcap_replay import should_engines_run
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +39,7 @@ def _get_bssid_channel(bssid: str) -> int:
             if channels:
                 ch_list = list(channels)
                 if ch_list:
-                    return ch_list[-1]
+                    return int(ch_list[-1])
     return 0
 
 
@@ -110,7 +111,6 @@ def clock_skew_loop() -> None:
         if state.shutdown.is_set():
             break
         try:
-            from engines.pcap_replay import should_engines_run
             if should_engines_run():
                 _analyze_all()
         except Exception as e:

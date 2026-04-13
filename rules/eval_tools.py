@@ -93,7 +93,7 @@ def _eval_flipper(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
 
         now = time.time()
         with state.lock:
-            deauth_entries = state.deauth_source_tracker.get(bssid, [])
+            deauth_entries: list = list(state.deauth_source_tracker.get(bssid) or [])
             recent_deauths = sum(1 for ts, _ in deauth_entries if now - ts < 60)
             if recent_deauths > 5:
                 indicators.append(f"{recent_deauths} deauths/min")
@@ -122,7 +122,7 @@ def _eval_flipper(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str]:
 
     # For generic ESP32: require both OUI match AND attack behavioral indicators
     with state.lock:
-        deauth_entries = state.deauth_source_tracker.get(bssid, [])
+        deauth_entries = list(state.deauth_source_tracker.get(bssid) or [])
         recent_deauths = sum(1 for ts, _ in deauth_entries if now - ts < 60)
         if recent_deauths > 5:
             indicators.append(f"{recent_deauths} deauths/min")
@@ -173,7 +173,7 @@ def _eval_evil_twin_tool(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool,
             for known_bssid, _ in known_pairs:
                 if known_bssid == bssid:
                     continue
-                deauth_entries = state.deauth_source_tracker.get(known_bssid, [])
+                deauth_entries: list = list(state.deauth_source_tracker.get(known_bssid) or [])
                 now = time.time()
                 recent = sum(1 for ts, _ in deauth_entries if now - ts < 30)
                 if recent > 10:
@@ -226,7 +226,7 @@ def _eval_deauth_tool(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, st
 
     now = time.time()
     with state.lock:
-        entries = state.deauth_source_tracker.get(bssid, [])
+        entries: list = list(state.deauth_source_tracker.get(bssid) or [])
         recent = [(ts, target) for ts, target in entries if now - ts < 60]
 
     if not recent:
@@ -287,7 +287,7 @@ def _eval_pwnagotchi(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str
 
     now = time.time()
     with state.lock:
-        deauth_entries = state.deauth_source_tracker.get(bssid, [])
+        deauth_entries: list = list(state.deauth_source_tracker.get(bssid) or [])
         recent_deauths = [(ts, target) for ts, target in deauth_entries if now - ts < 300]
 
     # Analyze deauth timing pattern for regularity (AI characteristic)
@@ -363,7 +363,7 @@ def _eval_esp32_marauder_enhanced(bssid: str, dev: DeviceState, ctx: dict) -> Tu
 
     # Signature 2: Concurrent deauth + beacon spam combo (Marauder hallmark)
     with state.lock:
-        deauth_entries = state.deauth_source_tracker.get(bssid, [])
+        deauth_entries: list = list(state.deauth_source_tracker.get(bssid) or [])
         recent_deauths = sum(1 for ts, _ in deauth_entries if now - ts < 60)
 
     if recent_deauths > 20 and ssid_count > 5:
@@ -478,23 +478,32 @@ def _eval_hostapd_fingerprint(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[
         return False, ""
 
     with state.lock:
-        sn_candidates = state.sn_continuity_candidates.get(bssid, [])
+        # Check mac_seq_tracker for SN anomaly count (reset pattern proxy).
+        # mac_seq_tracker tracks per-MAC anomalies: each anomaly is a SN
+        # discontinuity that could indicate a hostapd restart.
+        seq_info = state.mac_seq_tracker.get(bssid, {})
+        sn_anomaly_count = seq_info.get("anomalies", 0) if seq_info else 0
+        sn_anomaly_times = list(seq_info.get("sn_anomaly_times", [])) if seq_info else []
 
     indicators = []
     score = 0
 
-    # Signature 1: Sequence number patterns suggest software AP
+    # Signature 1: Sequence number anomalies suggest software AP
     # (hostapd resets SN on restart; hardware APs maintain state)
-    if isinstance(sn_candidates, list) and len(sn_candidates) >= 5:
-        # Check for SN reset pattern (jump from high to low)
-        sn_list = sorted(sn_candidates)
-        reset_count = 0
-        for i in range(len(sn_list) - 1):
-            if sn_list[i+1] < sn_list[i] - 100:  # Large gap indicates reset
-                reset_count += 1
+    # Multiple SN discontinuities in a short window = likely restart pattern
+    if sn_anomaly_count >= 3:
+        # Check if anomalies are clustered (multiple resets in short time)
+        if len(sn_anomaly_times) >= 3:
+            import bisect
+            now = time.time()
+            window = 600  # 10-minute window
+            idx = bisect.bisect_left(sn_anomaly_times, now - window)
+            recent_anomalies = len(sn_anomaly_times) - idx
+        else:
+            recent_anomalies = sn_anomaly_count
 
-        if reset_count >= 2:
-            indicators.append(f"{reset_count} sequence number resets (hostapd pattern)")
+        if recent_anomalies >= 3:
+            indicators.append(f"{recent_anomalies} SN discontinuities (hostapd restart pattern)")
             score += 30
 
     # Signature 2: Missing vendor-specific IEs

@@ -182,7 +182,7 @@ def check_deauth_flood(bssid: str, timestamp: float) -> bool:
     # Update EWMA tracker (rules engine handles DEAUTH_SLOW emission via _eval_deauth_slow)
     _deauth_ewma.update(bssid, timestamp)
 
-    return flood_detected
+    return bool(flood_detected)
 
 
 def get_deauth_ewma_stats(bssid: str) -> Dict[str, Any]:

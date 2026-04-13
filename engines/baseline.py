@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 
 def _baselines_dir() -> str:
-    d = CONFIG["baseline_dir"]
+    d = str(CONFIG["baseline_dir"])
     os.makedirs(d, exist_ok=True)
     return d
 
@@ -57,9 +57,9 @@ def list_baselines() -> List[dict[str, Any]]:
 def _get_device_ssid(dev: Any) -> str:
     """Get best SSID from a device using canonical fields."""
     if hasattr(dev, "last_ssid") and dev.last_ssid:
-        return dev.last_ssid
+        return str(dev.last_ssid)
     if dev.ssids_probed:
-        return next(iter(dev.ssids_probed))
+        return str(next(iter(dev.ssids_probed)))
     return ""
 
 
@@ -84,7 +84,7 @@ def _snapshot_device(bssid: str, dev: Any) -> dict[str, Any]:
     }
 
 
-def capture_baseline(name: str) -> bool:  # type: ignore
+def capture_baseline(name: str) -> bool:
     """Snapshot current devices as a baseline."""
     devices = {}
     with state.lock:
@@ -123,18 +123,24 @@ def load_baseline(name: str) -> Optional[Dict[str, Any]]:
         return None
     try:
         with open(path, "r") as f:
-            return json.load(f)
+            loaded: dict[str, Any] = json.load(f)
+            return loaded
     except Exception as e:
         logger.error(f"Failed to load baseline: {e}")
         return None
 
 
-def activate_baseline(name: str) -> bool:  # type: ignore
-    """Load a baseline for active comparison and recompute thresholds."""
+def activate_baseline(name: str) -> bool:
+    """Load a baseline for active comparison and recompute thresholds.
+
+    Returns True only if baseline loaded AND thresholds recomputed.
+    On threshold failure, the baseline is still set (detection works)
+    but the caller is informed via False return.
+    """
     data = load_baseline(name)
     if not data:
         return False
-    state._operator.active_baseline = data
+    state.active_baseline = data
     logger.info(f"Baseline activated: {name}")
 
     # Recompute detection thresholds with baseline context
@@ -149,14 +155,18 @@ def activate_baseline(name: str) -> bool:  # type: ignore
         env = CONFIG.get("deployment_environment", "corporate")
         log_resolution_snapshot(CONFIG, DEFAULTS, env, ctx, trigger="baseline_activate")
     except Exception as e:
-        logger.warning(f"Threshold resolution after baseline activate failed: {e}")
+        logger.error(f"Threshold resolution after baseline activate failed: {e}")
+        return False
 
     return True
 
 
-def deactivate_baseline() -> None:
-    """Stop baseline comparison and recompute thresholds without baseline."""
-    state._operator.active_baseline = None
+def deactivate_baseline() -> bool:
+    """Stop baseline comparison and recompute thresholds without baseline.
+
+    Returns True if thresholds were successfully recomputed.
+    """
+    state.active_baseline = None
     logger.info("Baseline deactivated")
 
     # Recompute thresholds without baseline context
@@ -167,8 +177,10 @@ def deactivate_baseline() -> None:
         from engines.threshold_resolver import log_resolution_snapshot
         env = CONFIG.get("deployment_environment", "corporate")
         log_resolution_snapshot(CONFIG, DEFAULTS, env, None, trigger="baseline_deactivate")
+        return True
     except Exception as e:
-        logger.warning(f"Threshold resolution after baseline deactivate failed: {e}")
+        logger.error(f"Threshold resolution after baseline deactivate failed: {e}")
+        return False
 
 
 def compare_to_baseline() -> Dict[str, Any]:
@@ -190,16 +202,16 @@ def compare_to_baseline() -> Dict[str, Any]:
             current_devs[bssid] = _snapshot_device(bssid, dev)
 
     # New devices (in current, not in baseline)
-    new_devices = []
-    for bssid, dev in current_devs.items():
+    new_devices: list[dict[str, Any]] = []
+    for bssid, cur_dev in current_devs.items():
         if bssid not in baseline_devs:
-            new_devices.append(dev)
+            new_devices.append(cur_dev)
 
     # Missing devices (in baseline, not in current)
-    missing_devices = []
-    for bssid, dev in baseline_devs.items():
+    missing_devices: list[dict[str, Any]] = []
+    for bssid, base_dev in baseline_devs.items():
         if bssid not in current_devs:
-            missing_devices.append(dev)
+            missing_devices.append(base_dev)
 
     # Changed devices (in both, but different)
     changed_devices = []
@@ -226,15 +238,15 @@ def compare_to_baseline() -> Dict[str, Any]:
             changed_devices.append({**new, "changes": changes})
 
     # Emit alerts for significant changes
-    for dev in new_devices:
-        state.emit_alert("BASELINE_NEW_DEVICE", dev["bssid"], "MEDIUM",
-                         f"New: {dev.get('ssid', '?')} ({dev.get('vendor', '?')})",
+    for new_dev in new_devices:
+        state.emit_alert("BASELINE_NEW_DEVICE", new_dev["bssid"], "MEDIUM",
+                         f"New: {new_dev.get('ssid', '?')} ({new_dev.get('vendor', '?')})",
                          cooldown=120.0)
 
-    for dev in changed_devices:
-        for change in dev.get("changes", []):
+    for chg_dev in changed_devices:
+        for change in chg_dev.get("changes", []):
             if "Security" in change:
-                state.emit_alert("BASELINE_CHANGED_SECURITY", dev["bssid"],
+                state.emit_alert("BASELINE_CHANGED_SECURITY", chg_dev["bssid"],
                                  "HIGH", change, cooldown=120.0)
 
     return {
@@ -249,7 +261,7 @@ def compare_to_baseline() -> Dict[str, Any]:
     }
 
 
-def delete_baseline(name: str) -> bool:  # type: ignore
+def delete_baseline(name: str) -> bool:
     """Delete a saved baseline."""
     path = _baseline_path(name)
     try:

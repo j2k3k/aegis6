@@ -93,7 +93,7 @@ def _detect_mc_mitm_pattern(bssid: str, dev: DeviceState) -> Tuple[bool, str]:
 
     # Step 1: Verify this BSSID has recent CSA activity
     with state.lock:
-        entries = state.chan_switch_tracker.get(bssid, [])
+        entries: list = list(state.chan_switch_tracker.get(bssid) or [])
         recent_csa = [t for t in entries if now - t < csa_window]
 
     if not recent_csa:
@@ -173,7 +173,7 @@ def _detect_csa_deauth_combo(bssid: str, dev: DeviceState) -> Tuple[bool, str]:
 
     # Check CSA activity
     with state.lock:
-        csa_entries = state.chan_switch_tracker.get(bssid, [])
+        csa_entries: list = list(state.chan_switch_tracker.get(bssid) or [])
         recent_csa = [t for t in csa_entries if now - t < combo_window]
 
     if not recent_csa:
@@ -181,7 +181,7 @@ def _detect_csa_deauth_combo(bssid: str, dev: DeviceState) -> Tuple[bool, str]:
 
     # Check deauth activity from same source or spoofed sources
     # Deauth is tracked by source MAC in deauth_source_tracker
-    deauth_info = []
+    deauth_info: list[tuple[str, float]] = []
 
     with state.lock:
         # Check if this BSSID itself sent deauths (unlikely but possible)
@@ -252,7 +252,7 @@ def _eval_chan_switch_abuse(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bo
     threshold = CONFIG.get("chan_switch_detection_threshold", 3)
 
     with state.lock:
-        entries = state.chan_switch_tracker.get(bssid, [])
+        entries: list = list(state.chan_switch_tracker.get(bssid) or [])
         recent = [t for t in entries if now - t < window]
 
     if len(recent) < threshold:
@@ -312,7 +312,7 @@ def _eval_auth_flood(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool, str
     threshold = CONFIG.get("auth_flood_threshold", 100)
 
     with state.lock:
-        entries = state.auth_flood_tracker.get(bssid, [])
+        entries: list = list(state.auth_flood_tracker.get(bssid) or [])
         recent = [t for t in entries if now - t < window]
 
     count = len(recent)
@@ -352,7 +352,7 @@ def _eval_wps_bruteforce(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool,
     threshold = CONFIG.get("wps_bruteforce_threshold", 10)
 
     with state.lock:
-        entries = state.wps_auth_tracker.get(bssid, [])
+        entries: list = list(state.wps_auth_tracker.get(bssid) or [])
         recent = [t for t in entries if now - t < window]
 
     count = len(recent)

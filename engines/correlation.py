@@ -106,10 +106,12 @@ class CorrelationEngine:
 
         for i in range(len(bssids)):
             for j in range(i + 1, len(bssids)):
-                a, b = vectors[bssids[i]], vectors[bssids[j]]
-                norm = np.linalg.norm(a) * np.linalg.norm(b)
+                # Use distinct names from the (a, b) str-tuple loop below
+                # so mypy doesn't see a type-reuse conflict.
+                v_a, v_b = vectors[bssids[i]], vectors[bssids[j]]
+                norm = np.linalg.norm(v_a) * np.linalg.norm(v_b)
                 if norm > 1e-10:
-                    corr = float(np.dot(a, b) / norm)
+                    corr = float(np.dot(v_a, v_b) / norm)
                     if corr >= threshold:
                         correlations[(bssids[i], bssids[j])] = corr
 
@@ -157,12 +159,14 @@ class CorrelationEngine:
     def _compute_relay_score(self, a_or_events: list | str, b_or_events: list | str,
                               base_corr: float) -> float:
         """Multi-factor relay likelihood score (0.0–1.0) for cross-channel device pairs."""
-        if isinstance(a_or_events, str):
+        if isinstance(a_or_events, str) and isinstance(b_or_events, str):
             with self._lock:
                 events_a = list(self.tx_events.get(a_or_events, []))
                 events_b = list(self.tx_events.get(b_or_events, []))
-        else:
+        elif isinstance(a_or_events, list) and isinstance(b_or_events, list):
             events_a, events_b = a_or_events, b_or_events
+        else:
+            return base_corr * 0.5
 
         if len(events_a) < 10 or len(events_b) < 10:
             return base_corr * 0.5
@@ -374,7 +378,8 @@ class P2PChainDetector:
 
     def track_p2p(self, device_a: str, device_b: str, timestamp: float,
                   frame_size: int = 0) -> None:
-        key = tuple(sorted([device_a, device_b]))
+        lo, hi = sorted([device_a, device_b])
+        key: tuple[str, str] = (lo, hi)
         with state.lock:
             if key in state.p2p_sessions:
                 sess = state.p2p_sessions[key]

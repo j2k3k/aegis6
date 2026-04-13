@@ -43,28 +43,28 @@ class TemporalAnomalyDetector:
         self._analysis_interval: float = CONFIG.get("temporal_analysis_interval", 60.0)
         self._detections: deque = deque(maxlen=100)
 
-    def record_probe(self, bssid: str, timestamp: float = None) -> None:
+    def record_probe(self, bssid: str, timestamp: float | None = None) -> None:
         """Record probe request from device."""
         ts = timestamp or time.time()
         with self._lock:
             self._probe_times[bssid].append(ts)
             self._frame_times[bssid].append(ts)
 
-    def record_deauth(self, bssid: str, timestamp: float = None) -> None:
+    def record_deauth(self, bssid: str, timestamp: float | None = None) -> None:
         """Record deauth/disassoc frame."""
         ts = timestamp or time.time()
         with self._lock:
             self._deauth_times[bssid].append(ts)
             self._frame_times[bssid].append(ts)
 
-    def record_beacon(self, bssid: str, timestamp: float = None) -> None:
+    def record_beacon(self, bssid: str, timestamp: float | None = None) -> None:
         """Record beacon transmission."""
         ts = timestamp or time.time()
         with self._lock:
             self._beacon_times[bssid].append(ts)
             self._frame_times[bssid].append(ts)
 
-    def record_data_frame(self, bssid: str, timestamp: float = None) -> None:
+    def record_data_frame(self, bssid: str, timestamp: float | None = None) -> None:
         """Record data frame transmission."""
         ts = timestamp or time.time()
         with self._lock:
@@ -159,7 +159,7 @@ class TemporalAnomalyDetector:
                 "groups": groups,
             }
             state.emit_alert(
-                "SYNCHRONIZED_PROBING", groups[0]["device_a"], "HIGH",
+                "SYNCHRONIZED_PROBING", str(groups[0]["device_a"]), "HIGH",
                 f"Synchronized probing detected: {len(groups)} device pair(s) "
                 f"with correlation >= {sync_threshold}",
                 cooldown=300,

@@ -11,7 +11,7 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python-version: ["3.10", "3.11"]
+        python-version: ["3.10", "3.11", "3.12"]
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -26,7 +26,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
-          pip install ruff mypy
+          pip install ruff mypy coverage hypothesis
 
       - name: Lint (ruff)
         if: matrix.os == 'ubuntu-latest'
@@ -34,16 +34,29 @@ jobs:
 
       - name: Type check (mypy)
         if: matrix.os == 'ubuntu-latest'
-        run: mypy --config-file pyproject.toml . || true  # advisory for now
+        # NO LONGER ADVISORY. After the GlobalState flatten + 4-round cleanup
+        # (debt item A2), mypy reports 0 errors on the src/ tree. Failures
+        # here block the merge. To re-add a regression: fix it before pushing.
+        run: mypy --config-file pyproject.toml .
 
       - name: Security audit (pip-audit)
         if: matrix.os == 'ubuntu-latest'
+        # Advisory because pip-audit scans the entire installed environment,
+        # including pip itself. Aegis-6's declared deps are clean
+        # (jinja2 pinned to >=3.1.6 to close CVE-2024-56326 /
+        # CVE-2024-56201 / CVE-2025-27516). Any remaining hits are in pip
+        # or Python-shipped packages and are dev-environment concerns.
         run: |
           pip install pip-audit
-          pip-audit --strict --desc on 2>&1 || true  # advisory for now, upgrade to failure after triage
+          pip-audit --desc on 2>&1 || true
 
-      - name: Run tests
-        run: python -m pytest tests/ -q --tb=short
+      - name: Run tests with coverage floor
+        # coverage run + coverage report; fail_under is configured in pyproject.toml.
+        # The fail_under threshold is the regression guard — drops below 68%
+        # block the merge. Excludes load/chaos tests (gated by their own marker).
+        run: |
+          python -m coverage run -m pytest tests/ -q --tb=short -m "not slow and not load and not chaos"
+          python -m coverage report
 
   frontend:
     runs-on: ubuntu-latest
@@ -59,6 +72,10 @@ jobs:
       - name: Install frontend dependencies
         working-directory: web/frontend
         run: npm ci
+
+      - name: Run frontend tests
+        working-directory: web/frontend
+        run: npm test -- --watchAll=false
 
       - name: Build frontend
         working-directory: web/frontend

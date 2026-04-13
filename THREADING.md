@@ -82,22 +82,45 @@ Non-restartable threads that die are logged and marked as "dead" in `state.servi
 
 ## Lock Hierarchy
 
-Acquire locks in this order to prevent deadlocks:
+Order is enforced at runtime by `OrderedLock` (see `utils/locks.py`) when
+debug mode is enabled. Lower `order` = higher priority, acquired first.
 
 ```
-service_lock  (lowest contention — service status updates)
+state.lock          (order=1)  — primary shared state (device_history, trackers, …)
     ↓
-alert_lock    (alert queue, cooldowns, recent_alerts)
-    ↓
-lock          (primary — all other shared state)
+state.alert_lock    (order=2)  — alert queue, cooldowns, recent_alerts
 ```
+
+Independent locks — NOT in the `OrderedLock` graph. Do not hold these while
+acquiring `state.lock` or `state.alert_lock` unless specifically called out:
+
+- `state.service_lock`       — service_status dict
+- `state.gps_cache_lock`     — GPS position cache
+- `CorrelationEngine._lock`  — tx_events (never held while acquiring `state.lock`)
+- `_clients_lock` (events.py)— SSE client queue list (held very briefly)
+- `Rule._lock` (rules_engine.py) — per-rule `_last_fired` cooldown
+
+**OrderedLock read/write semantics:**
+
+OrderedLock wraps a real `RWLock`, so `with lock.read():` provides shared
+access (multiple concurrent readers allowed) while `with lock:` or
+`with lock.write():` acquires exclusive access. Debug mode validates lock
+ordering for both read and write acquisitions. This ensures debug/test runs
+exercise the same concurrency model as production — concurrent-reader races
+can surface under test rather than being masked by serialized reads.
 
 **Rules:**
 
-1. Never hold `lock` then acquire `alert_lock` — reverse order causes deadlock.
-2. `emit_alert()` uses `alert_lock` only. It may read `lock` earlier (for SSID suppression) but releases it before acquiring `alert_lock`.
-3. `service_lock` is independent — safe to acquire in any order, but prefer acquiring it first if you also need `lock`.
-4. Correlation engine has its own `CorrelationEngine._lock` for `tx_events` — never hold it while acquiring `state.lock`.
+1. Never hold `alert_lock` then acquire `lock` — reverse order causes deadlock.
+   The correct nesting is `with state.lock: with state.alert_lock:`.
+2. `emit_alert()` uses `alert_lock` only. It may read `lock` earlier (for SSID
+   suppression) but releases it before acquiring `alert_lock` — both patterns
+   (nested inside `lock`, or acquired independently) are valid under the
+   hierarchy.
+3. `service_lock` is independent — safe to acquire in any order, but prefer
+   acquiring it first if you also need `lock`.
+4. Correlation engine has its own `CorrelationEngine._lock` for `tx_events` —
+   never hold it while acquiring `state.lock`.
 
 ## Lock Domains
 

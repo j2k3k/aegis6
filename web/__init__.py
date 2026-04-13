@@ -17,7 +17,7 @@ class _RateLimiter:
     def __init__(self, rate: float = 10.0, burst: int = 30):
         self._rate = rate
         self._burst = burst
-        self._buckets = {}
+        self._buckets: dict[str, list[float]] = {}
         self._lock = threading.Lock()
 
     def allow(self, key: str) -> bool:
@@ -46,20 +46,30 @@ def create_app() -> Flask:
     app = Flask(__name__)
     app.config["JSON_SORT_KEYS"] = False
 
-    # Session secret key (persistent across restarts)
+    # Session secret key (persistent across restarts). If the existing file is
+    # unreadable (e.g. broken ACL), fall back to an ephemeral in-memory secret
+    # so the app still boots — this is the same behavior as first-run.
     secret_path = os.path.join(os.path.dirname(_get_key_file_path()), "session_secret")
+    app.config["SECRET_KEY"] = None  # placeholder until resolved below
     if os.path.exists(secret_path):
-        with open(secret_path, "r") as f:
-            app.config["SECRET_KEY"] = f.read().strip()
-    else:
-        sk = secrets.token_hex(32)
-        os.makedirs(os.path.dirname(secret_path), exist_ok=True)
-        with open(secret_path, "w") as f:
-            f.write(sk)
         try:
-            os.chmod(secret_path, 0o600)
-        except OSError:
-            pass
+            with open(secret_path, "r") as f:
+                app.config["SECRET_KEY"] = f.read().strip()
+        except (OSError, PermissionError) as e:
+            logger.warning(f"Cannot read session_secret at {secret_path}: {e}; using ephemeral key")
+            app.config["SECRET_KEY"] = secrets.token_hex(32)
+    if not app.config["SECRET_KEY"]:
+        sk = secrets.token_hex(32)
+        try:
+            os.makedirs(os.path.dirname(secret_path), exist_ok=True)
+            with open(secret_path, "w") as f:
+                f.write(sk)
+            try:
+                os.chmod(secret_path, 0o600)
+            except OSError:
+                pass
+        except (OSError, PermissionError) as e:
+            logger.warning(f"Cannot write session_secret at {secret_path}: {e}; using ephemeral key")
         app.config["SECRET_KEY"] = sk
 
     app.config.update({
@@ -82,10 +92,16 @@ def create_app() -> Flask:
     }
 
     if _bind_host in ("0.0.0.0", "::"):
+        _origins_before = len(_csrf_trusted_origins)
         try:
             import socket
             for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_UNSPEC, socket.SOCK_STREAM):
-                ip = info[4][0]
+                # info[4] is sockaddr tuple; [0] is always the host address string
+                # (getaddrinfo returns str for AF_INET and AF_INET6 addresses)
+                raw_ip = info[4][0]
+                if not isinstance(raw_ip, str):
+                    continue
+                ip: str = raw_ip
                 if ip not in ("127.0.0.1", "::1") and not ip.startswith(("fe80:", "169.254.")):
                     _csrf_trusted_origins.add(f"http://{ip}:{_bind_port}")
         except Exception as e:
@@ -97,6 +113,31 @@ def create_app() -> Flask:
                 _csrf_trusted_origins.update(f"http://{ip}:{_bind_port}" for ip in result.stdout.strip().split())
         except Exception as e:
             logger.debug(f"Failed to resolve local IPs for CSRF origins: {e}")
+        # Fallback: enumerate IPs from all network interfaces via ip(8)
+        try:
+            import subprocess as _sp_csrf
+            result = _sp_csrf.run(
+                ["ip", "-4", "-o", "addr", "show"], capture_output=True, text=True, timeout=2
+            )
+            if result.returncode == 0:
+                import re as _re_csrf
+                for match in _re_csrf.finditer(r'inet\s+(\d+\.\d+\.\d+\.\d+)', result.stdout):
+                    ip = match.group(1)
+                    if ip != "127.0.0.1":
+                        _csrf_trusted_origins.add(f"http://{ip}:{_bind_port}")
+        except Exception as e:
+            logger.debug(f"Failed to enumerate interface IPs for CSRF origins: {e}")
+
+        # If every enumeration path failed, all LAN POSTs will 403 on the
+        # CSRF origin check. Warn loudly so the operator can diagnose instead
+        # of staring at a silent dashboard.
+        if len(_csrf_trusted_origins) == _origins_before:
+            logger.warning(
+                "CSRF: Bound to %s but could not enumerate any LAN IPs. "
+                "State-changing requests from other hosts will be rejected. "
+                "Set web_host to a specific IP or add origins manually if needed.",
+                _bind_host,
+            )
 
     logger.debug(f"CSRF trusted origins: {_csrf_trusted_origins}")
 
@@ -105,13 +146,14 @@ def create_app() -> Flask:
         """Check Origin/Referer for state-changing requests against trusted origins."""
         if flask_request.method not in ('POST', 'PUT', 'DELETE', 'PATCH'):
             return None
-        if flask_request.path == "/api/live/all":
+        if flask_request.path in ("/api/live/all", "/api/auth/login", "/api/auth/check"):
             return None
         header_key = flask_request.headers.get("X-API-Key", "")
-        if header_key and CONFIG.get("api_key", "") and hmac.compare_digest(header_key, CONFIG.get("api_key")):
+        configured_key = str(CONFIG.get("api_key", ""))
+        if header_key and configured_key and hmac.compare_digest(header_key, configured_key):
             return None
 
-        origin = flask_request.headers.get('Origin', '')
+        origin: str | None = flask_request.headers.get('Origin', '')
         if not origin:
             referer = flask_request.headers.get('Referer', '')
             if referer:
@@ -138,7 +180,7 @@ def create_app() -> Flask:
 
     @app.before_request
     def attach_request_id():
-        flask_request.request_id = _uuid.uuid4().hex[:8]
+        flask_request.request_id = _uuid.uuid4().hex[:8]  # type: ignore[attr-defined]
 
     @app.after_request
     def add_request_id_header(response):

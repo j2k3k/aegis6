@@ -4,9 +4,7 @@ import struct
 import logging
 import time
 import hashlib
-from typing import Optional, Dict, Generator
-
-from scapy.layers.dot11 import Dot11Elt
+from typing import Optional, Dict, Generator, Any
 
 from state import state
 
@@ -72,7 +70,7 @@ def parse_he_capabilities(pkt) -> bool:
     return False
 
 
-def parse_he_operation(pkt) -> Dict[str, any]:
+def parse_he_operation(pkt) -> Dict[str, Any]:
     """Parse HE Operation IE (Extension 36). Returns empty dict if not found."""
     for ext_id, info in _iter_ext_ies(pkt):
         if ext_id == 36 and len(info) >= 7:
@@ -103,7 +101,7 @@ def check_twt_anomaly(twt_info: Optional[dict]) -> bool:
     """Flag suspicious TWT configurations."""
     if not twt_info:
         return False
-    return twt_info.get("negotiation_type", 0) == 3
+    return bool(twt_info.get("negotiation_type", 0) == 3)
 
 
 def track_bss_color(bssid: str, color: int):
@@ -284,7 +282,7 @@ def parse_trigger_frame(pkt) -> dict:
     Parse WiFi 6 Trigger frames (Control frame, subtype 2).
     Extracts trigger type, per-user RU allocations, and client count.
     """
-    result = {}
+    result: dict[str, Any] = {}
     try:
         raw = bytes(pkt)
         if len(raw) < 24:
@@ -307,7 +305,7 @@ def parse_trigger_frame(pkt) -> dict:
                 result["ul_length"] = ul_length
 
         # User Info fields (5 bytes each) after Common Info (8 bytes)
-        users = []
+        users: list[Any] = []
         idx = common_start + 8
         while idx + 5 <= len(raw) and len(users) < 64:
             user_word = int.from_bytes(raw[idx:idx + 5], 'little')
@@ -337,12 +335,9 @@ def track_trigger_patterns(bssid: str, trigger_info: dict):
     if not trigger_info:
         return
     with state.lock:
-        stats = state.trigger_frame_stats[bssid]
-        stats.append({
+        # defaultdict auto-creates deque(maxlen=200) which self-caps.
+        state.trigger_frame_stats[bssid].append({
             "timestamp": time.time(),
             "trigger_type": trigger_info.get("trigger_type", -1),
             "user_count": trigger_info.get("user_count", 0),
         })
-        # Cap at 200 entries
-        if len(stats) > 200:
-            state.trigger_frame_stats[bssid] = stats[-200:]

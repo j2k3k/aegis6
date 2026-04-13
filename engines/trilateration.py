@@ -60,7 +60,7 @@ class BearingObs:
 # ═══════════════════════════════════════════════════════════════════
 
 def register_sensor(adapter_id: str, lat: float, lon: float,
-                    alt: float = 0.0, label: str = "") -> None:  # type: ignore
+                    alt: float = 0.0, label: str = "") -> None:
     """Register or update a sensor adapter's known position."""
     state.sensor_positions[adapter_id] = {
         "lat": lat, "lon": lon, "alt": alt,
@@ -70,17 +70,17 @@ def register_sensor(adapter_id: str, lat: float, lon: float,
     logger.info(f"Sensor registered: {adapter_id} at ({lat:.6f}, {lon:.6f})")
 
 
-def remove_sensor(adapter_id: str) -> None:  # type: ignore
+def remove_sensor(adapter_id: str) -> None:
     """Remove a sensor position."""
     state.sensor_positions.pop(adapter_id, None)
 
 
-def get_sensors() -> Dict[str, dict[str, Any]]:  # type: ignore
+def get_sensors() -> Dict[str, dict[str, Any]]:
     """Return all registered sensor positions."""
     return dict(state.sensor_positions)
 
 
-def get_sensor_position(adapter_id: str = "default") -> Optional[Tuple[float, float]]:  # type: ignore
+def get_sensor_position(adapter_id: str = "default") -> Optional[Tuple[float, float]]:
     """Get a sensor's (lat, lon) or fall back to GPS cache."""
     pos = state.sensor_positions.get(adapter_id)
     if pos and pos["lat"] != 0:
@@ -97,7 +97,7 @@ def get_sensor_position(adapter_id: str = "default") -> Optional[Tuple[float, fl
 # ═══════════════════════════════════════════════════════════════════
 
 def record_bearing(bssid: str, bearing_deg: float, confidence: float,
-                   sensor_id: str = "default") -> None:  # type: ignore
+                   sensor_id: str = "default") -> None:
     """
     Record a bearing observation for a device.
 
@@ -125,7 +125,7 @@ def record_bearing(bssid: str, bearing_deg: float, confidence: float,
     _try_trilaterate(bssid.upper())
 
 
-def get_observations(bssid: str) -> List[dict[str, Any]]:  # type: ignore
+def get_observations(bssid: str) -> List[dict[str, Any]]:
     """Return bearing observations for a device."""
     now = time.time()
     with _lock:
@@ -146,7 +146,7 @@ def get_observations(bssid: str) -> List[dict[str, Any]]:  # type: ignore
 #  Trilateration Computation
 # ═══════════════════════════════════════════════════════════════════
 
-def _try_trilaterate(bssid: str) -> None:  # type: ignore
+def _try_trilaterate(bssid: str) -> None:
     """
     Attempt trilateration for a device if sufficient observations exist.
 
@@ -189,12 +189,12 @@ def _try_trilaterate(bssid: str) -> None:  # type: ignore
         )
 
 
-def _filter_distinct_positions(obs_list: list[BearingObs], min_dist_m: float = 5.0) -> list[BearingObs]:  # type: ignore
+def _filter_distinct_positions(obs_list: list[BearingObs], min_dist_m: float = 5.0) -> list[BearingObs]:
     """
     Keep only the best (highest confidence) observation per distinct sensor position.
     Two positions are distinct if they're > min_dist_m apart.
     """
-    groups = []
+    groups: list[Any] = []
     for obs in obs_list:
         placed = False
         for group in groups:
@@ -217,7 +217,7 @@ def _filter_distinct_positions(obs_list: list[BearingObs], min_dist_m: float = 5
     return best
 
 
-def _haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:  # type: ignore
+def _haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     """Haversine distance in meters."""
     R = 6371000
     dlat = math.radians(lat2 - lat1)
@@ -229,7 +229,7 @@ def _haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:  
     return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 
-def compute_trilateration(bssid: str) -> Optional[dict[str, Any]]:  # type: ignore
+def compute_trilateration(bssid: str) -> Optional[dict[str, Any]]:
     """
     On-demand trilateration for a specific device.
     Returns position dict or None.
@@ -248,7 +248,7 @@ def compute_trilateration(bssid: str) -> Optional[dict[str, Any]]:  # type: igno
     return None
 
 
-def get_trilaterated_devices() -> List[dict[str, Any]]:  # type: ignore
+def get_trilaterated_devices() -> List[dict[str, Any]]:
     """Return all devices with estimated positions."""
     result = []
     with state.lock:

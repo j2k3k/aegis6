@@ -10,8 +10,8 @@ from scapy.layers.eap import EAPOL
 
 from config import CONFIG, typed_config
 from constants import (
-    DEFAULT_RSSI_DBM, FLOOD_DETECTION_WINDOW_SECS,
-    KRACK_DETECTION_WINDOW_SECS, KROOK_TRACKER_MAX_SIZE, KROOK_TRACKER_TRIM_SIZE,
+    DEFAULT_RSSI_DBM,
+    KRACK_DETECTION_WINDOW_SECS,
 )
 from state import state
 from models import AlertRecord, TransmitEvent

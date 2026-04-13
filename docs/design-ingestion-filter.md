@@ -1,6 +1,6 @@
 # Design: Gated Collection & Ingestion Filters
 
-**Status:** Proposal  
+**Status:** Shipped  
 **Problem:** At KernelCon, Aegis-6 is maxing out because it ingests every frame from every device class. There's no way to say "I only care about rogue APs" or "ignore all client probes" before collection starts. Additionally, collection starts immediately on restart if `setup_complete=True`, bypassing any opportunity to reconfigure. The DB is getting hammered because every processed packet writes signal records.
 
 ---

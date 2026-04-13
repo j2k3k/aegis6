@@ -108,6 +108,9 @@ def _load_btrpa_module() -> bool:
                         sys.path.insert(0, path)
                     import importlib.util
                     spec = importlib.util.spec_from_file_location("btrpa_scan", script)
+                    if spec is None or spec.loader is None:
+                        logger.debug(f"btrpa-scan at {script} has no loader")
+                        continue
                     mod = importlib.util.module_from_spec(spec)
                     spec.loader.exec_module(mod)
                     _btrpa_module = mod
@@ -140,7 +143,7 @@ def resolve_rpa(mac: str, irk_hex: str) -> bool:
     try:
         irk_bytes = bytes.fromhex(irk_hex)
         if hasattr(_btrpa_module, 'resolve_rpa'):
-            return _btrpa_module.resolve_rpa(mac, irk_bytes)
+            return bool(_btrpa_module.resolve_rpa(mac, irk_bytes))
 
         if hasattr(_btrpa_module, '_ah'):
             parts = mac.upper().replace("-", ":").split(":")
@@ -148,7 +151,7 @@ def resolve_rpa(mac: str, irk_hex: str) -> bool:
             prand = addr_bytes[0:3]
             expected_hash = addr_bytes[3:6]
             computed_hash = _btrpa_module._ah(irk_bytes, prand)
-            return computed_hash == expected_hash
+            return bool(computed_hash == expected_hash)
 
         logger.debug("btrpa-scan module loaded but no resolve function found")
         return False
@@ -288,7 +291,7 @@ class BtrpaLiveScanner:
         if self._proc and self._proc.poll() is None:
             try:
                 if hasattr(os, 'killpg'):
-                    os.killpg(os.getpgid(self._proc.pid), signal.SIGINT)
+                    os.killpg(os.getpgid(self._proc.pid), signal.SIGINT)  # type: ignore[attr-defined]
                 else:
                     self._proc.send_signal(signal.SIGINT)
                 self._proc.wait(timeout=5)
@@ -593,7 +596,8 @@ class BtrpaBridge:
                 timeout=timeout + 10,
             )
             if output_format == "json" and result.stdout:
-                return json.loads(result.stdout)
+                parsed = json.loads(result.stdout)
+                return parsed if isinstance(parsed, dict) else {"result": parsed}
             return {"stdout": result.stdout, "stderr": result.stderr}
         except subprocess.TimeoutExpired:
             logger.warning("btrpa-scan subprocess timed out")

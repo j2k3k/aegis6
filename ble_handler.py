@@ -142,12 +142,14 @@ def _try_bleak_scanner():
                     services = [str(s) for s in (adv.service_uuids or [])]
                     mfr_data = dict(adv.manufacturer_data) if adv.manufacturer_data else None
                     with state.lock:
-                        ble_dev = state.ble_devices.get(mac)
-                        if ble_dev and mfr_data:
-                            ble_dev.services, ble_dev.mfr_data = services, mfr_data
+                        latest = state.ble_devices.get(mac)
+                        if latest:
+                            ble_dev = latest
+                        if latest and mfr_data:
+                            latest.services, latest.mfr_data = services, mfr_data
                             apple_data = mfr_data.get(0x004C) or mfr_data.get(76)
                             if apple_data and len(apple_data) >= 2 and apple_data[0] == 0x12 and apple_data[1] == 0x19:
-                                ble_dev.findmy_detected = True
+                                latest.findmy_detected = True
 
                     _feed_hunt_mode(mac, rssi, now)
                     queue_ble(ble_dev, gps["lat"], gps["lon"])
@@ -201,6 +203,10 @@ def _fallback_hci_scanner():
 
         buffer = b""
         while not state.shutdown.is_set() and state.ble_active:
+            if dump_proc.stdout is None:
+                # subprocess closed stdout — can't read; back off briefly
+                time.sleep(0.1)
+                continue
             data = dump_proc.stdout.read(256)
             if not data:
                 time.sleep(0.1)

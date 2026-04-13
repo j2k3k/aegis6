@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 def parse_phy_capabilities(pkt: Any) -> dict[str, Any]:
     """Extract HT/VHT/HE capabilities from beacon."""
-    result = {
+    result: dict[str, Any] = {
         "has_ht": False, "has_vht": False, "has_he": False,
         "ht_cap": 0, "ht_info": b"", "channel_width_set": 0,
     }
@@ -450,7 +450,7 @@ def get_mesh_lite_summary() -> dict[str, Any]:
     if not nodes:
         return {"detected": False, "node_count": 0}
 
-    roles = defaultdict(int)
+    roles: dict[str, int] = defaultdict(int)
     for bssid, _node in nodes.items():
         if topology and bssid in topology.get("nodes", {}):
             roles[topology["nodes"][bssid]["role"]] += 1

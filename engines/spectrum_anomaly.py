@@ -18,6 +18,7 @@ import logging
 import threading
 import numpy as np
 from collections import defaultdict, deque
+from typing import Any
 from typing import Tuple
 
 from state import state
@@ -34,25 +35,25 @@ class SpectrumAnalyzer:
         self._lock = threading.Lock()
 
         # Per-channel noise floor tracking: channel -> deque of (timestamp, noise_dbm)
-        self._noise_floor = defaultdict(lambda: deque(maxlen=500))
+        self._noise_floor: dict[int, deque[tuple[float, int]]] = defaultdict(lambda: deque(maxlen=500))
 
-        # Per-channel packet rates: channel -> deque of (timestamp,)
-        self._channel_rates = defaultdict(lambda: deque(maxlen=2000))
+        # Per-channel packet rates: channel -> deque of (timestamp,) single-element tuples
+        self._channel_rates: dict[int, deque[tuple[float, ...]]] = defaultdict(lambda: deque(maxlen=2000))
 
         # Per-channel beacon tracking: channel -> {bssid: deque of timestamps}
-        self._beacon_times = defaultdict(lambda: defaultdict(lambda: deque(maxlen=100)))
+        self._beacon_times: dict[int, dict[str, deque[float]]] = defaultdict(lambda: defaultdict(lambda: deque(maxlen=100)))
 
         # Per-channel RSSI tracking (all devices): channel -> deque of (timestamp, rssi)
-        self._channel_rssi = defaultdict(lambda: deque(maxlen=1000))
+        self._channel_rssi: dict[int, deque[tuple[float, int]]] = defaultdict(lambda: deque(maxlen=1000))
 
         # Baseline noise floor per channel
-        self._noise_baseline = {}  # channel -> (mean, std)
+        self._noise_baseline: dict[int, tuple[float, float]] = {}  # channel -> (mean, std)
 
         # Alert state
-        self._last_alert = {}  # channel -> timestamp
+        self._last_alert: dict[int, float] = {}  # channel -> timestamp
 
         # Cached anomaly results (avoids redundant per-device scans)
-        self._anomaly_cache = []        # list of anomaly dicts
+        self._anomaly_cache: list[dict[str, Any]] = []   # list of anomaly dicts
         self._anomaly_cache_time = 0.0  # timestamp of last scan
         self._anomaly_cache_ttl = 5.0   # seconds
 
@@ -264,7 +265,7 @@ class SpectrumAnalyzer:
             }
         return None
 
-    def get_spectrum_report(self) -> dict[str, dict | list]:
+    def get_spectrum_report(self) -> dict[str, Any]:
         """Get current spectrum health report."""
         now = time.time()
         channels = {}
@@ -316,6 +317,6 @@ def _eval_spectrum_anomaly(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[boo
 
     # Report the most severe anomaly
     severity_rank = {"CRITICAL": 4, "HIGH": 3, "MEDIUM": 2, "LOW": 1}
-    worst = max(anomalies, key=lambda a: severity_rank.get(a.get("severity", "LOW"), 0))
+    worst = max(anomalies, key=lambda a: severity_rank.get(str(a.get("severity", "LOW")), 0))
 
-    return True, worst["details"]
+    return True, str(worst["details"])

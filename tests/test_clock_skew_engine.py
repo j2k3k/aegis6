@@ -31,7 +31,7 @@ class TestDeviceSwapDetection(unittest.TestCase):
         """First observation seeds _previous_skew, no alert."""
         self._set_skew("aa:bb:cc:dd:ee:01", 5.0)
 
-        with patch.object(state, "emit_alert") as mock:
+        with patch.object(type(state), "emit_alert") as mock:
             self.mod._analyze_all()
             mock.assert_not_called()
         self.assertEqual(self.mod._previous_skew["aa:bb:cc:dd:ee:01"], 5.0)
@@ -42,7 +42,7 @@ class TestDeviceSwapDetection(unittest.TestCase):
         self.mod._previous_skew[bssid] = 5.0
         self._set_skew(bssid, 20.0)
 
-        with patch.object(state, "emit_alert") as mock:
+        with patch.object(type(state), "emit_alert") as mock:
             self.mod._analyze_all()
             mock.assert_called_once()
             self.assertEqual(mock.call_args[0][0], "DEVICE_SWAP")
@@ -55,7 +55,7 @@ class TestDeviceSwapDetection(unittest.TestCase):
         self.mod._previous_skew[bssid] = 5.0
         self._set_skew(bssid, 5.5)
 
-        with patch.object(state, "emit_alert") as mock:
+        with patch.object(type(state), "emit_alert") as mock:
             self.mod._analyze_all()
             mock.assert_not_called()
 
@@ -65,7 +65,7 @@ class TestDeviceSwapDetection(unittest.TestCase):
         self.mod._previous_skew[bssid] = 5.0
         self._set_skew(bssid, 50.0, r_sq=0.5)
 
-        with patch.object(state, "emit_alert") as mock:
+        with patch.object(type(state), "emit_alert") as mock:
             self.mod._analyze_all()
             mock.assert_not_called()
 

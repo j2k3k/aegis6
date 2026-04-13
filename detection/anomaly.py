@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, Optional
 from state import state
-from config import CONFIG, typed_config
+from config import CONFIG
 from utils.validation import validate_mac, sanitize_ssid, validate_timestamp
 
 import numpy as np
@@ -80,7 +80,7 @@ def check_signal_anomaly(bssid: str, signal_dbm: int) -> bool:
         if not dev or len(dev.signal_history) < 5:
             return False
         avg = np.mean(list(dev.signal_history)[-20:])
-        return abs(signal_dbm - avg) > 20
+        return bool(abs(signal_dbm - avg) > 20)
 
 
 def record_near_miss(bssid: str, score: int, threshold: int, timestamp: float) -> None:

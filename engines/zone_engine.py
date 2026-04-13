@@ -256,7 +256,7 @@ class ZoneEngine:
     def get_zone_summary(self) -> dict[str, int | dict[str, int]]:
         """Return device count per zone."""
         with self._lock:
-            counts = defaultdict(int)
+            counts: dict[str, int] = defaultdict(int)
             for zone in self.device_zones.values():
                 counts[zone.value] += 1
             return {

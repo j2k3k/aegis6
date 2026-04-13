@@ -224,7 +224,7 @@ class CrossProtocolEngine:
 
     def _analyze_locked(self, now: float) -> List[CrossLink]:
         """Core analysis under lock."""
-        results = []
+        results: list[Any] = []
 
         cutoff = now - 300
         self._wifi = {k: v for k, v in self._wifi.items() if v.last_seen > cutoff}
@@ -291,7 +291,7 @@ class CrossProtocolEngine:
                 continue
 
             # Find which cluster MACs already have WiFi links
-            linked_wifi = {}  # wifi_mac -> (old_ble_mac, confidence)
+            linked_wifi: dict[str, Any] = {}  # wifi_mac -> (old_ble_mac, confidence)
             for bmac in cluster_macs:
                 for (wmac, lbmac), link in self.links.items():
                     if lbmac == bmac:
@@ -438,8 +438,8 @@ class CrossProtocolEngine:
         if r < self.RSSI_CORR_THRESHOLD:
             return 0.0
 
-        return min(1.0, (r - self.RSSI_CORR_THRESHOLD) /
-                   (1.0 - self.RSSI_CORR_THRESHOLD))
+        return float(min(1.0, (r - self.RSSI_CORR_THRESHOLD) /
+                         (1.0 - self.RSSI_CORR_THRESHOLD)))
 
     def _mac_correlation(self, wmac: str, bmac: str) -> float:
         """Score based on MAC address OUI (Organizationally Unique Identifier) correlation.
@@ -500,8 +500,8 @@ class CrossProtocolEngine:
         if r < self.RSSI_CORR_THRESHOLD:
             return 0.0
 
-        return min(1.0, (r - self.RSSI_CORR_THRESHOLD) /
-                   (1.0 - self.RSSI_CORR_THRESHOLD))
+        return float(min(1.0, (r - self.RSSI_CORR_THRESHOLD) /
+                         (1.0 - self.RSSI_CORR_THRESHOLD)))
 
     def _vendor_match(self, wmac: str, bmac: str) -> float:
         """Score based on vendor/manufacturer correlation + MAC OUI matching."""
@@ -534,7 +534,7 @@ class CrossProtocolEngine:
 
     def detect_anomalies(self, state: Any) -> List[dict[str, Any]]:
         """Detect cross-protocol anomalies."""
-        anomalies = []
+        anomalies: list[dict[str, Any]] = []
         now = time.time()
 
         # Snapshot threat devices for proximity correlation
@@ -619,7 +619,7 @@ class CrossProtocolEngine:
         w_trend = w_second - w_first
         b_trend = b_second - b_first
 
-        return (w_trend > 5 and b_trend < -5) or (w_trend < -5 and b_trend > 5)
+        return bool((w_trend > 5 and b_trend < -5) or (w_trend < -5 and b_trend > 5))
 
     def _is_expected_ble_emitter(self, wmac: str) -> bool:
         """Check if WiFi device vendor should also emit BLE."""

@@ -20,7 +20,7 @@ import glob
 import logging
 import urllib.request
 import urllib.error
-from typing import Any
+from typing import Any, cast
 from config import CONFIG
 from state import state
 from models import GPSTrackPoint
@@ -58,7 +58,7 @@ def _find_gps_port() -> str | None:
     configured = CONFIG.get("gps_serial_port", "")
     if configured:
         logger.debug(f"GPS: using configured port: {configured}")
-        return configured
+        return str(configured)
 
     if sys.platform == "win32":
         candidates = []
@@ -108,7 +108,7 @@ def _auto_add_device_to_gpsd() -> bool:
         logger.debug(f"GPS: gpsdctl error: {e}")
 
     try:
-        ctrl = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        ctrl = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)  # type: ignore[attr-defined]
         ctrl.settimeout(3)
         ctrl.connect(GPSD_CONTROL_SOCK)
         ctrl.sendall(f"+{port}\n".encode())
@@ -455,12 +455,17 @@ def _serial_check_port_accessible(serial, port):
                     test = _open_serial_safe(serial, port, 4800, timeout=0.5)
                     test.close()
                     return True
-                except Exception as e:
-                    logger.debug(f"GPS: PL2303 release failed: {e}")
+                except Exception as inner_e:
+                    logger.debug(f"GPS: PL2303 release failed: {inner_e}")
             else:
                 logger.info(f"GPS: {port} busy (likely held by gpsd)")
                 return False
-        if "Permission denied" in str(e):
+        # Use the already-lowered err_str so this check still works after
+        # the inner try/except may have deleted its own local `e` binding.
+        # Previous revision referenced `e` here, which is a runtime bug: the
+        # inner `except Exception as e` clears `e` at block exit in Python 3,
+        # leaving this line raising NameError on the PL2303 failure path.
+        if "permission denied" in err_str:
             logger.error(f"GPS: Permission denied on {port}. Run: sudo usermod -aG dialout $USER")
             return False
         return False
@@ -676,7 +681,7 @@ def _gather_wifi_aps(min_aps: int = WIFI_GEOLOC_MIN_APS) -> list:
                 "signalStrength": int(rssi),
                 "channel": int(channel),
             })
-    aps.sort(key=lambda a: a["signalStrength"], reverse=True)
+    aps.sort(key=lambda a: int(cast(int, a["signalStrength"])), reverse=True)
     return aps[:WIFI_GEOLOC_MAX_APS] if len(aps) >= min_aps else []
 
 

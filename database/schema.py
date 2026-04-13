@@ -4,7 +4,9 @@ Database schema creation, versioning, and migrations.
 import glob as _glob
 import logging
 import os
+import shutil
 import threading
+import time
 import duckdb
 from config import CONFIG
 
@@ -339,7 +341,7 @@ def _get_schema_version(con) -> int:
     try:
         result = con.execute("SELECT version FROM schema_version WHERE id = 1").fetchone()
         if result:
-            return result[0]
+            return int(result[0])
     except Exception as e:
         logger.debug(f"Database cleanup operation failed: {e}")
     return 0
@@ -357,7 +359,13 @@ def _set_schema_version(con, version: int):
 
 
 def _apply_schema_migrations(con):
-    """Apply pending schema migrations (add missing columns) and track version."""
+    """Apply pending schema migrations atomically.
+
+    Wraps all migration steps in a transaction so a partial failure
+    rolls back cleanly and does NOT advance the version number.
+    This prevents the DB from being left in a half-migrated state
+    that silently passes future version checks.
+    """
     current_version = _get_schema_version(con)
 
     if current_version >= _SCHEMA_VERSION:
@@ -366,9 +374,11 @@ def _apply_schema_migrations(con):
 
     logger.info(f"Applying schema migrations: v{current_version} → v{_SCHEMA_VERSION}")
 
-    # Phase 1: ADD COLUMN migrations
-    for table, column, col_type in _SCHEMA_MIGRATIONS:
-        try:
+    try:
+        con.begin()
+
+        # Phase 1: ADD COLUMN migrations
+        for table, column, col_type in _SCHEMA_MIGRATIONS:
             cols = [r[0] for r in con.execute(
                 "SELECT column_name FROM information_schema.columns "
                 "WHERE table_name = ?", [table]
@@ -376,45 +386,138 @@ def _apply_schema_migrations(con):
             if cols and column not in cols:
                 con.execute(f"ALTER TABLE {_safe_table(table)} ADD COLUMN {column} {col_type}")
                 logger.debug(f"Migrated {table}: added {column} column")
-        except Exception as e:
-            logger.warning(f"Schema migration failed for {table}.{column}: {e}")
 
-    # Phase 2: Table rebuilds (DROP + recreate for incompatible schema changes)
-    rebuild_needed = False
-    for ver in range(current_version + 1, _SCHEMA_VERSION + 1):
-        for (table,) in _TABLE_REBUILDS.get(ver, []):
-            try:
+        # Phase 2: Table rebuilds (DROP + recreate for incompatible schema changes)
+        # Preserve data in _old backup tables before dropping
+        rebuild_needed = False
+        for ver in range(current_version + 1, _SCHEMA_VERSION + 1):
+            for (table,) in _TABLE_REBUILDS.get(ver, []):
+                backup_name = f"{table}_v{current_version}_bak"
+                try:
+                    con.execute(f"DROP TABLE IF EXISTS {_safe_table(backup_name)}")
+                    con.execute(
+                        f"CREATE TABLE {_safe_table(backup_name)} AS "
+                        f"SELECT * FROM {_safe_table(table)}"
+                    )
+                    row_count = con.execute(
+                        f"SELECT count(*) FROM {_safe_table(backup_name)}"
+                    ).fetchone()[0]
+                    logger.info(
+                        f"Preserved {row_count} rows from {table} → {backup_name} "
+                        f"before v{ver} rebuild"
+                    )
+                except Exception:
+                    pass  # table may not exist yet
                 con.execute(f"DROP TABLE IF EXISTS {_safe_table(table)}")
                 logger.info(f"Dropped table {table} for v{ver} schema rebuild")
                 rebuild_needed = True
-            except Exception as e:
-                logger.warning(f"Table rebuild failed for {table}: {e}")
-    # Recreate dropped tables with current schema
-    if rebuild_needed:
-        _create_core_tables(con)
-        _create_metadata_tables(con)
-        _create_analysis_tables(con)
-        _create_engine_tables(con)
-        _create_ml_tables(con)
-        _create_investigation_tables(con)
-        _create_pcap_tables(con)
 
-    _set_schema_version(con, _SCHEMA_VERSION)
-    logger.info(f"Schema migration completed: v{_SCHEMA_VERSION}")
+        # Recreate dropped tables with current schema
+        if rebuild_needed:
+            _create_core_tables(con)
+            _create_metadata_tables(con)
+            _create_analysis_tables(con)
+            _create_engine_tables(con)
+            _create_ml_tables(con)
+            _create_investigation_tables(con)
+            _create_pcap_tables(con)
+
+        _set_schema_version(con, _SCHEMA_VERSION)
+        con.commit()
+        logger.info(f"Schema migration completed: v{_SCHEMA_VERSION}")
+
+    except Exception as e:
+        try:
+            con.rollback()
+        except Exception:
+            pass
+        logger.error(
+            f"Schema migration FAILED (v{current_version} → v{_SCHEMA_VERSION}): {e} — "
+            f"rolled back, version stays at v{current_version}"
+        )
+        raise
+
+
+def backup_database() -> bool:
+    """Create a backup copy of the database file.
+
+    Called periodically by the memory pruner to ensure we can restore
+    from a known-good state instead of nuking all data on corruption.
+    Returns True on success, False on failure.
+    """
+    db_path = CONFIG["db_path"]
+    backup_path = db_path + ".bak"
+
+    if not os.path.exists(db_path):
+        return False
+
+    try:
+        # Verify the DB is healthy before backing up (don't back up corrupt data)
+        test_con = duckdb.connect(db_path, read_only=True)
+        try:
+            test_con.execute("SELECT version FROM schema_version LIMIT 1").fetchone()
+            test_con.execute("SELECT count(*) FROM signals LIMIT 1")
+        finally:
+            test_con.close()
+
+        # Atomic copy: write to .bak.tmp then rename (prevents partial backup)
+        tmp_path = backup_path + ".tmp"
+        shutil.copy2(db_path, tmp_path)
+        os.replace(tmp_path, backup_path)  # atomic on POSIX
+        logger.debug(f"Database backup created: {backup_path}")
+        return True
+    except Exception as e:
+        logger.debug(f"Database backup skipped: {e}")
+        # Clean up partial temp file
+        try:
+            tmp_path = backup_path + ".tmp"
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+        except OSError:
+            pass
+        return False
+
+
+def _try_restore_backup(db_path: str) -> bool:
+    """Attempt to restore from backup file. Returns True if successful."""
+    backup_path = db_path + ".bak"
+    if not os.path.exists(backup_path):
+        return False
+
+    try:
+        # Verify backup is healthy
+        test_con = duckdb.connect(backup_path, read_only=True)
+        try:
+            ver = test_con.execute(
+                "SELECT version FROM schema_version LIMIT 1"
+            ).fetchone()
+            test_con.execute("SELECT count(*) FROM signals LIMIT 1")
+        finally:
+            test_con.close()
+
+        if ver:
+            shutil.copy2(backup_path, db_path)
+            logger.warning(f"DuckDB recovery: restored from backup {backup_path}")
+            return True
+    except Exception as e:
+        logger.debug(f"Backup restore failed ({e}), will create fresh DB")
+    return False
 
 
 def recover_database() -> duckdb.DuckDBPyConnection:
-    """Nuke a fatally-corrupted DuckDB file and recreate from scratch.
+    """Recover from a fatally-corrupted DuckDB file.
 
-    Called by reader/writer when DuckDB reports a fatal index corruption.
-    Returns a fresh connection. Signal/alert history is lost but the
-    system keeps running. Thread-safe via _recovery_lock.
+    Strategy:
+    1. If another thread already recovered, reuse the fresh DB.
+    2. Try restoring from the .bak backup file.
+    3. If no backup or backup is also corrupt, nuke and recreate from scratch.
+
+    Returns a fresh connection. Thread-safe via _recovery_lock.
     """
     with _recovery_lock:
         db_path = CONFIG["db_path"]
 
         # If another thread already recovered, the file will be fresh — just connect.
-        # Verify by checking schema_version table exists (empty DB wouldn't have it).
         if os.path.exists(db_path):
             test_con = None
             try:
@@ -423,23 +526,25 @@ def recover_database() -> duckdb.DuckDBPyConnection:
                     "SELECT version FROM schema_version LIMIT 1"
                 ).fetchone()
                 if ver:
-                    # Also verify an indexed table is readable (catches index corruption)
                     test_con.execute("SELECT count(*) FROM signals LIMIT 1")
                     logger.info("DuckDB recovery: another thread already recovered — reusing")
                     return test_con
                 test_con.close()
                 test_con = None
             except Exception as e:
-                logger.debug(f"DuckDB recovery: health check failed ({e}), proceeding with nuke")
+                logger.debug(f"DuckDB recovery: health check failed ({e}), proceeding with recovery")
                 if test_con is not None:
                     try:
                         test_con.close()
                     except Exception:
                         pass
 
-        logger.warning(f"DuckDB recovery: deleting corrupt database {db_path}")
-        # Remove DB file and all DuckDB sidecar files (.wal, .tmp, lock, etc.)
+        logger.warning(f"DuckDB recovery: corrupt database detected at {db_path}")
+
+        # Remove corrupt DB file and all sidecar files (.wal, .tmp, lock, etc.)
         for path in [db_path] + _glob.glob(db_path + ".*"):
+            if path.endswith(".bak") or path.endswith(".bak.tmp"):
+                continue  # preserve backup
             try:
                 if os.path.exists(path):
                     os.remove(path)
@@ -447,6 +552,14 @@ def recover_database() -> duckdb.DuckDBPyConnection:
             except OSError as e:
                 logger.error(f"  failed to remove {path}: {e}")
 
+        # Try restoring from backup before creating a fresh DB
+        if _try_restore_backup(db_path):
+            con = duckdb.connect(db_path)
+            _apply_schema_migrations(con)
+            logger.warning("DuckDB recovery: restored from backup — recent data may be missing")
+            return con
+
+        # No usable backup — create fresh
         con = duckdb.connect(db_path)
         _create_core_tables(con)
         _create_metadata_tables(con)
@@ -457,7 +570,7 @@ def recover_database() -> duckdb.DuckDBPyConnection:
         _create_pcap_tables(con)
         _create_indexes(con)
         _set_schema_version(con, _SCHEMA_VERSION)
-        logger.warning("DuckDB recovery: fresh database created — signal/alert history was reset")
+        logger.warning("DuckDB recovery: fresh database created — all history was reset")
         return con
 
 
@@ -516,9 +629,9 @@ def init_db():
 
     # Use domain object directly to avoid proxy shadowing
     with state.lock:
-        state._devices.authorized_devices.clear()
-        state._devices.authorized_devices.update(r[0].upper() for r in rows)
-    logger.debug(f"Loaded {len(state._devices.authorized_devices)} authorized devices")
+        state.authorized_devices.clear()
+        state.authorized_devices.update(r[0].upper() for r in rows)
+    logger.debug(f"Loaded {len(state.authorized_devices)} authorized devices")
 
     con.close()
     logger.debug("Database initialized")

@@ -94,11 +94,17 @@ class TestRWLockContention:
         assert reader_saw_empty and reader_saw_empty[0] is True
 
     def test_mixed_rw_no_corruption(self):
-        """Mixed read/write workload should not corrupt state."""
+        """Mixed read/write workload should not corrupt state.
+
+        Iteration count is intentionally high (10x the original) so that
+        real races — e.g. a regression that replaces RWLock with a bare
+        threading.Lock — surface as either deadlock, corruption, or a
+        detectable slowdown rather than getting hidden by luck.
+        """
         errors = []
         N_WRITERS = 5
         N_READERS = 10
-        N_OPS = 50
+        N_OPS = 500
 
         def writer(wid):
             for i in range(N_OPS):
@@ -144,7 +150,7 @@ class TestEngineInternalLockStress:
         errors = []
 
         def updater(tid):
-            for i in range(100):
+            for i in range(1000):
                 bssid = f"aa:bb:cc:{tid:02x}:{i % 10:02x}:00"
                 try:
                     engine.update(bssid, f"hash_{tid}_{i}", ie_order=(1, 2, 3, tid, i % 5))
@@ -166,7 +172,7 @@ class TestEngineInternalLockStress:
         errors = []
 
         def recorder(tid):
-            for i in range(100):
+            for i in range(1000):
                 mac = f"aa:bb:{tid:02x}:00:00:00"
                 try:
                     engine.record_probe(mac, f"SSID_{i}", -50 + (i % 30))
@@ -189,7 +195,7 @@ class TestEngineInternalLockStress:
 
         def worker(tid):
             now = time.time()
-            for i in range(50):
+            for i in range(500):
                 try:
                     engine.record_probe(f"id_{tid}", now + i, -50, 6)
                     if i % 10 == 0:

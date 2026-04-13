@@ -46,7 +46,11 @@ if ([int]$nodeVersion -lt 18) {
 Write-Host "Node.js $(node -v) / npm $(npm -v)" -ForegroundColor Cyan
 
 Write-Host "Installing dependencies..."
-npm install
+if (Test-Path "package-lock.json") {
+    npm ci
+} else {
+    npm install
+}
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "Building frontend..."

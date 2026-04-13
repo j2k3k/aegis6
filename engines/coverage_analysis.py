@@ -15,6 +15,7 @@ import time
 import logging
 from collections import defaultdict
 from datetime import datetime
+from typing import cast
 
 from config import CONFIG
 from analysis import CHANNELS_2G, CHANNELS_5GHZ, CHANNELS_6GHZ
@@ -32,11 +33,11 @@ class CoverageAnalyzer(ThreadSafeEngine):
     def __init__(self) -> None:
         super().__init__()
         # channel -> [timestamps of observations]
-        self._channel_visits = defaultdict(list)
+        self._channel_visits: dict[int, list[float]] = defaultdict(list)
         # channel -> total packet count
-        self._channel_packets = defaultdict(int)
+        self._channel_packets: dict[int, int] = defaultdict(int)
         # channel -> last visit timestamp
-        self._channel_last_seen = {}
+        self._channel_last_seen: dict[int, float] = {}
         self._start_time = time.time()
         # Track configured channels
         self._configured_2g = set(CONFIG.get("channels_2g", CHANNELS_2G))
@@ -151,7 +152,7 @@ class CoverageAnalyzer(ThreadSafeEngine):
                 return {"coverage_pct": 0, "active": 0, "total": 0, "gaps": []}
             active = sum(1 for ch in channels if not channel_details.get(ch, {}).get("stale", True))
             gaps = [ch for ch in sorted(channels) if channel_details.get(ch, {}).get("stale", True)]
-            pcts = [channel_details.get(ch, {}).get("coverage_pct", 0) for ch in channels]
+            pcts = [float(cast(float, channel_details.get(ch, {}).get("coverage_pct", 0) or 0)) for ch in channels]
             avg = sum(pcts) / len(pcts) if pcts else 0
             return {
                 "coverage_pct": round(avg, 1),
@@ -165,7 +166,7 @@ class CoverageAnalyzer(ThreadSafeEngine):
         band_6g = band_coverage(self._configured_6g)
 
         # Overall coverage score (0-100)
-        all_pcts = [d["coverage_pct"] for d in channel_details.values()]
+        all_pcts: list[float] = [float(cast(float, d["coverage_pct"] or 0)) for d in channel_details.values()]
         overall = sum(all_pcts) / len(all_pcts) if all_pcts else 0
 
         # Active channels (seen in last 60s)

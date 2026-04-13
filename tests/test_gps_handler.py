@@ -121,6 +121,7 @@ def test_track_logging():
     with patch.object(gps_handler, 'state', st), \
          patch.object(gps_handler, 'CONFIG', _make_config(gps_track_interval=0)), \
          patch.object(gps_handler.socket, 'socket', return_value=mock_sock), \
+         patch.object(gps_handler.time, 'sleep', return_value=None), \
          patch.object(gps_handler, 'queue_track') as mock_qt:
         gps_handler._try_gpsd()
         mock_qt.assert_called_once()
@@ -134,6 +135,7 @@ def test_no_track_without_fix():
     with patch.object(gps_handler, 'state', st), \
          patch.object(gps_handler, 'CONFIG', _make_config(gps_track_interval=0)), \
          patch.object(gps_handler.socket, 'socket', return_value=mock_sock), \
+         patch.object(gps_handler.time, 'sleep', return_value=None), \
          patch.object(gps_handler, 'queue_track') as mock_qt:
         gps_handler._try_gpsd()
         mock_qt.assert_not_called()

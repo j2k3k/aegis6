@@ -121,7 +121,7 @@ def _thread_monitor():
             try:
                 with state.lock:
                     active = set(state.device_history.keys())
-                    removed = state._detection.sweep_stale_entries(active)
+                    removed = state.sweep_stale_entries(active)
                 if removed > 0:
                     logger.info(f"Detection state sweep: removed {removed} stale entries")
             except Exception as e:
@@ -170,7 +170,6 @@ def start_deferred_services():
         return {"status": "error", "message": "Collection not armed — run setup wizard or re-arm"}
     if _deferred_started.is_set():
         return {"status": "already_started"}
-    _deferred_started.set()
 
     from thread_defs import (
         build_gps_threads, build_wifi_threads, build_ble_threads,
@@ -186,18 +185,24 @@ def start_deferred_services():
         thread_defs.append(("DiscoveryScan", _discovery_scan_loop))
 
     started = []
-    with _tracked_threads_lock:
-        running_names = {n for n, t, _ in _tracked_threads if t.is_alive()}
-        for name, target in thread_defs:
-            if name in running_names:
-                logger.debug(f"  {name} already running — skipping")
-                continue
-            wrapped = _safe_thread_target(name, target)
-            t = threading.Thread(target=wrapped, daemon=True, name=name)
-            t.start()
-            _tracked_threads.append((name, t, target))
-            started.append(name)
-            logger.info(f"  ▸ {name} (post-setup)")
+    try:
+        with _tracked_threads_lock:
+            running_names = {n for n, t, _ in _tracked_threads if t.is_alive()}
+            for name, target in thread_defs:
+                if name in running_names:
+                    logger.debug(f"  {name} already running — skipping")
+                    continue
+                wrapped = _safe_thread_target(name, target)
+                t = threading.Thread(target=wrapped, daemon=True, name=name)
+                t.start()
+                _tracked_threads.append((name, t, target))
+                started.append(name)
+                logger.info(f"  ▸ {name} (post-setup)")
+        # Only latch after all threads launched successfully
+        _deferred_started.set()
+    except Exception as e:
+        logger.error(f"Deferred service startup failed after launching {started}: {e}")
+        return {"status": "error", "message": f"Partial startup failure: {e}", "started": started}
 
     return {"status": "ok", "started": started}
 
@@ -321,7 +326,7 @@ def _init_platform():
         })
     else:
         try:
-            IS_ROOT = os.geteuid() == 0
+            IS_ROOT = os.geteuid() == 0  # type: ignore[attr-defined]
         except AttributeError:
             IS_ROOT = False
 
@@ -469,7 +474,7 @@ def _run_erase():
     db_path = CONFIG.get("db_path", "aegis6_recon.db")
     if not os.path.isabs(db_path):
         db_path = os.path.join(base_dir, db_path)
-    for p in (db_path, db_path + ".wal"):
+    for p in (db_path, db_path + ".wal", db_path + ".bak"):
         if os.path.exists(p):
             os.remove(p)
             logger.info(f"--erase: deleted {p}")
@@ -573,14 +578,29 @@ def main():
 
     if args.erase:
         if not args.yes:
-            confirm = input(
-                "\n\u26a0  --erase will permanently delete ALL data, config, and credentials.\n"
-                "   This cannot be undone. Continue? [y/N] "
-            )
+            # Fail fast in non-interactive environments (systemd, docker, CI).
+            # input() on a closed stdin returns EOFError or an empty string,
+            # either of which would otherwise abort silently — be explicit.
+            if not sys.stdin.isatty():
+                print(
+                    "Error: --erase requires interactive confirmation. "
+                    "Re-run with --yes to skip the prompt in non-interactive environments."
+                )
+                raise SystemExit(1)
+            try:
+                confirm = input(
+                    "\n\u26a0  --erase will permanently delete ALL data, config, and credentials.\n"
+                    "   This cannot be undone. Continue? [y/N] "
+                )
+            except EOFError:
+                print("Aborted (no input).")
+                raise SystemExit(1)
             if confirm.strip().lower() not in ("y", "yes"):
                 print("Aborted.")
                 raise SystemExit(0)
         _run_erase()
+        logger.info("Erase complete. Exiting — restart for a fresh instance.")
+        raise SystemExit(0)
 
     # ── Always reset collection_armed on boot ──
     # Operator must explicitly re-arm collection via wizard or resume screen.

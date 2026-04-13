@@ -273,7 +273,7 @@ def _eval_trigger_anomaly(bssid: str, dev: DeviceState, ctx: dict) -> Tuple[bool
     Types 0,1,2,3,4 are common; others may indicate fuzzing or injection.
     """
     with state.lock:
-        stats = state.trigger_frame_stats.get(bssid, [])
+        stats: list = list(state.trigger_frame_stats.get(bssid) or [])
         if len(stats) < 10:
             return False, ""
         recent = [s for s in stats if time.time() - s["timestamp"] < 60]

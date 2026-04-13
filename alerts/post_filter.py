@@ -24,7 +24,7 @@ import time
 import logging
 import threading
 from collections import defaultdict, deque
-from typing import Dict, Tuple, Optional
+from typing import Dict, Tuple, Optional, Any
 
 from config import CONFIG
 
@@ -205,7 +205,7 @@ class AlertPostFilter:
             alpha * rate_per_min + (1 - alpha) * baseline
         )
 
-        return nra
+        return float(nra)
 
     def _haf_score(self, anomaly_type: str, bssid: str) -> float:
         """
@@ -323,7 +323,7 @@ class AlertPostFilter:
 
         ufp = (w_haf * haf_score + w_nra * nra_score
                + w_corr * corr_score + w_cov * coverage)
-        return max(0.0, min(1.0, ufp))
+        return float(max(0.0, min(1.0, ufp)))
 
     def update_feedback(
         self, anomaly_type: str, is_true_positive: bool, confidence: float = 1.0
@@ -355,7 +355,7 @@ class AlertPostFilter:
                 f"prior {current_prior:.2f} -> {new_prior:.2f}"
             )
 
-    def get_stats(self) -> Dict[str, any]:
+    def get_stats(self) -> Dict[str, Any]:
         """Return filter statistics for health/status dashboard."""
         with self._lock:
             return {

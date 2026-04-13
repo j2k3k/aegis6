@@ -9,6 +9,7 @@ from web.responses import json_ok, json_error, json_status
 from web.validators import _clamp_int
 from web.middleware import require_confirmation
 from web.route_constants import (PCAP_LIST_MAX_FILES, PCAP_SNIFF_THRESHOLD, PCAP_SNIFF_MAX_PACKETS, DEFAULT_EXPORT_LIMIT, MAX_EXPORT_LIMIT, WIFI_2G_CHANNEL_MAX, WIFI_5G_CHANNEL_MAX)
+from typing import Any
 
 logger = logging.getLogger(__name__)
 _pcap_upload_lock = threading.Lock()
@@ -70,7 +71,7 @@ def api_pcap_list():
     upload_dir = os.path.abspath(tc.storage.pcap_upload_dir)
     if not os.path.isdir(upload_dir): return jsonify({"files": []})
     VALID_EXT = ('.pcap', '.pcapng', '.cap')
-    files = []
+    files: list[Any] = []
     for name in sorted(os.listdir(upload_dir)):
         if not name.lower().endswith(VALID_EXT): continue
         path = os.path.join(upload_dir, name)
@@ -119,7 +120,7 @@ def api_pcap_delete():
 
 def _sniff_pcap_traffic_type(path: str, max_packets: int = PCAP_SNIFF_MAX_PACKETS) -> dict:
     try:
-        from scapy.all import PcapReader, Dot11
+        from scapy.all import PcapReader, Dot11  # type: ignore[attr-defined]
     except ImportError:
         return {"has_wifi": None, "has_ethernet": None, "warning": None, "packets_sampled": 0, "wifi_frames": 0}
     wifi_count, eth_count, sampled = 0, 0, 0
@@ -346,7 +347,7 @@ def _channel_to_band(ch: int) -> str:
     return "2.4GHz" if ch <= WIFI_2G_CHANNEL_MAX else "5GHz" if ch <= WIFI_5G_CHANNEL_MAX else "6GHz"
 
 def api_infra_channel_survey():
-    channel_data = {}
+    channel_data: dict[int, dict[str, Any]] = {}
     with state.lock.read():
         devices = dict(state.device_history)
     for _bssid, dev in devices.items():

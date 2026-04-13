@@ -38,7 +38,7 @@ def replay_pcap_file(filepath: str) -> dict:
     from handlers.pipeline import packet_handler
 
     filename = os.path.basename(filepath)
-    alerts_before = len(state.alerts)
+    alerts_before = len(state.recent_alerts)
 
     try:
         packets = rdpcap(filepath)
@@ -52,7 +52,7 @@ def replay_pcap_file(filepath: str) -> dict:
             except Exception as e:
                 logger.debug(f"  Packet processing error in {filename}: {e}")
 
-        alerts_after = len(state.alerts)
+        alerts_after = len(state.recent_alerts)
         alert_count = alerts_after - alerts_before
 
         logger.info(f"  {filename}: {packet_count} packets → {alert_count} new alerts")

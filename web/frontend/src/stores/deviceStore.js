@@ -428,7 +428,7 @@ export const useDeviceStore = create((set, get) => ({
 
   // --- History view ---
   getHistoryDevices: () => {
-    const { deviceHistory, historySearchQuery, riskScores, historySortField, historySortDesc, authorizedBssids, mutedSsids, activeHistoryFilters } = get()
+    const { deviceHistory, historySearchQuery, riskScores, historySortField, historySortDesc, authorizedBssids, mutedSsids, activeHistoryFilters, classVisibility } = get()
     const riskMap = {}
     riskScores.forEach(r => { riskMap[r.bssid?.toUpperCase()] = r })
 
@@ -483,6 +483,15 @@ export const useDeviceStore = create((set, get) => ({
       if (cmp === 0) cmp = (a.bssid || '').localeCompare(b.bssid || '')
       return historySortDesc ? -cmp : cmp
     })
+
+    // Apply device-class visibility (dim/hide) — matches live view behavior
+    devices = devices.reduce((acc, d) => {
+      const dc = _inferDC(d)
+      const vis = classVisibility[dc] || 'show'
+      if (vis === 'hide') return acc
+      acc.push(vis === 'dim' ? { ...d, _dimmed: true } : d)
+      return acc
+    }, [])
 
     return devices
   },

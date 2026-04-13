@@ -6,7 +6,7 @@ import time
 import logging
 import numpy as np
 from collections import defaultdict, deque
-from typing import Dict, List, Optional, Tuple, Any
+from typing import Dict, List, Optional, Tuple, Any, cast
 
 from state import state
 from config import CONFIG
@@ -34,7 +34,7 @@ class AdversarialDetector(ThreadSafeEngine):
 
     def record_frame(self, mac: str, channel: int, frame_type: str,
                      rssi: int = 0, has_association: bool = False,
-                     has_probes: bool = False, timestamp: float = None) -> None:
+                     has_probes: bool = False, timestamp: float | None = None) -> None:
         """Record observed frame for adversarial analysis."""
         ts = timestamp or time.time()
         mac = mac.upper()
@@ -64,7 +64,7 @@ class AdversarialDetector(ThreadSafeEngine):
             if channel not in obs["last_channel_time"]:
                 obs["last_channel_time"][channel] = ts
 
-    def record_ack_leak(self, mac: str, timestamp: float = None) -> None:
+    def record_ack_leak(self, mac: str, timestamp: float | None = None) -> None:
         """Record ACK from device sending when not addressed (monitor-mode leak)."""
         ts = timestamp or time.time()
         with self._lock:
@@ -298,10 +298,12 @@ class AdversarialDetector(ThreadSafeEngine):
 
         if groups:
             for g in groups:
-                devs = ", ".join(g["devices"])
+                g_devices = g["devices"] if isinstance(g["devices"], list) else []
+                devs = ", ".join(str(d) for d in g_devices)
+                sync_ratio = float(cast(float, g['sync_ratio']))
                 state.emit_alert(
-                    "ADVERSARIAL_COORDINATED", g["devices"][0], "CRITICAL",
-                    f"Coordinated hopping: {devs} ({g['sync_ratio']*100:.0f}% sync)",
+                    "ADVERSARIAL_COORDINATED", str(g_devices[0]) if g_devices else "", "CRITICAL",
+                    f"Coordinated hopping: {devs} ({sync_ratio*100:.0f}% sync)",
                     cooldown=300,
                 )
             return {"type": "COORDINATED_MONITORING", "timestamp": now, "groups": groups}
